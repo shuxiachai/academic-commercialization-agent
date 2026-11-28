@@ -51,7 +51,9 @@ if (scenario === "keys_in_this_tab_never_see_the_landing") {
     model: "deepseek-chat", search: "tavily", searchKey: "tvly-fixture-000000000000" }));
 }
 if (scenario === "unreadable_keys_never_see_the_landing") tab.set("byok-credentials", "{not json");
-if (["signed_in", "logout_goes_home", "a_signed_in_boot_told_to_wait_keeps_the_session"].includes(scenario)) {
+if (["signed_in", "logout_goes_home", "a_signed_in_boot_told_to_wait_keeps_the_session",
+  "a_signed_in_visit_asks_for_its_history_beside_the_check", "a_boot_that_stops_at_the_card_asks_again_after_it",
+].includes(scenario)) {
   disk.set("session-token", "fixture-token");
 }
 if (scenario === "logout_without_accounts_reloads") disk.set("access-code", "fixture-code");
@@ -62,8 +64,14 @@ const { modelKind } = await import("../../web/static/js/model_kind.js");
 const compareView = await import("../../web/static/js/compare.js");
 // The real grading of a sample's score, so the list's words are the scorecard's.
 const { sampleFacts, sampleTitle } = await import("../../web/static/js/result.js");
-const source = fs.readFileSync(new URL("../../web/static/js/app.js", import.meta.url), "utf8")
+let source = fs.readFileSync(new URL("../../web/static/js/app.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "");
+// The bound on the boot's reads, shortened so a scenario can wait it out.
+const BOOT_BOUND = /const BOOT_READ_TIMEOUT_MS = [\d_]+;/;
+if (scenario === "a_boot_check_that_never_answers_ends_in_the_notice") {
+  assert.ok(BOOT_BOUND.test(source), "app.js bounds the boot's reads (BOOT_READ_TIMEOUT_MS)");
+  source = source.replace(BOOT_BOUND, "const BOOT_READ_TIMEOUT_MS = 40;");
+}
 // The elements the document itself starts hidden (#gate, #landing, the card's
 // forms...): app.js shows them and relies on the markup for the rest.
 const markup = fs.readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");
@@ -74,7 +82,12 @@ assert.ok(hiddenAtStart.includes("landing-preview-note"), "the note for a previe
 // `replies` answers the seams a scenario is about beyond the boot's access check.
 // `hold: true` keeps the access check unanswered until the scenario calls answer().
 // `dark: true` is a system set to its dark theme, as matchMedia reports it.
-function fixture({ pathname = "/", search = "", hash = "", access, replies = {}, hold = false, dark = false }) {
+// `held` names requests that wait until the scenario calls release(url, reply), with
+// a reply in the shape `replies` takes; a held request also ends when its signal aborts.
+// `clock: true` gives app.js timers that fire only when the scenario calls
+// advance(ms); without it they never fire. run.js keeps the real ones.
+function fixture({ pathname = "/", search = "", hash = "", access, replies = {}, hold = false, held = [], dark = false,
+  clock = false }) {
   const elements = new Map();
   class Element {
     constructor() {
@@ -96,12 +109,15 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     before(...nodes) { (this.placedBefore ??= []).push(...nodes); }
     showModal() { this.open = true; } close() { this.open = false; }
   }
+  // run.js and the other real modules draw with the global document.
+  globalThis.document = { createElement: () => new Element(), querySelector: (selector) => get(selector), querySelectorAll: () => [] };
   const get = (selector) => {
     if (!elements.has(selector)) elements.set(selector, new Element());
     return elements.get(selector);
   };
   for (const id of hiddenAtStart) get(`#${id}`).hidden = true;
   const requests = [], navigations = [], reloads = [], sidebarRefreshes = [], replaced = [], summaries = [];
+  const rail = { prefetched: 0, forgotten: 0, loading: [] };
   // What the page asked to hear about the system's theme, and the theme it is told.
   const system = { dark, heard: [] };
   // Where app.js writes how far its boot got (markBoot), for whoever reads a failed smoke.
@@ -114,8 +130,21 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     status, headers: { "Content-Type": "application/json", ...headers } }));
   let answer = () => {};
   let deliver = () => {};
+  const waiting = new Map();
+  // A request whose signal aborts (a bounded read: api.js) ends as fetch ends it.
+  const abortable = (options, executor) => new Promise((resolve, reject) => {
+    options.signal?.addEventListener("abort", () => reject(options.signal.reason ?? new DOMException("Aborted", "AbortError")));
+    executor(resolve, reject);
+  });
+  const answerWith = (given) => (given === "unreachable" ? Promise.reject(new TypeError("Failed to fetch"))
+    : given?.status ? reply(given.body, given.status, given.headers) : reply(given));
   globalThis.fetch = (url, options = {}) => {
     requests.push({ url, options });
+    if (held.includes(url)) {
+      return abortable(options, (resolve, reject) => {
+        waiting.set(url, (given) => answerWith(given).then(resolve, reject));
+      });
+    }
     if (url in replies) {
       const given = replies[url];
       if (given === "never") return new Promise(() => {});
@@ -129,7 +158,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     }
     if (url === "/api/access/check") {
       if (!hold) return reply(access.body, access.status, access.headers);
-      return new Promise((resolve) => { answer = () => resolve(reply(access.body, access.status)); });
+      return abortable(options, (resolve) => { answer = () => resolve(reply(access.body, access.status)); });
     }
     if (url === "/api/samples") return reply(SAMPLES);
     if (url === PREVIEW_SCORES) return reply(SCORES);
@@ -139,11 +168,26 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     // History, capacity and quota are other seams; here they never answer.
     return new Promise(() => {});
   };
+  // The timers app.js sets, by when they are due on a clock only advance() moves.
+  const timers = new Map();
+  let now = 0;
+  let nextTimer = 0;
+  const later = clock
+    ? { setTimeout: (handler, ms = 0) => { timers.set(++nextTimer, { at: now + ms, handler }); return nextTimer; },
+        clearTimeout: (id) => { timers.delete(id); } }
+    : { setTimeout: () => 1, clearTimeout: () => {} };
+  // What the page listens for on its document (visibilitychange), and whether the tab is hidden.
+  const heard = [];
+  const page = { querySelector: get, querySelectorAll: () => [], createElement: () => new Element(),
+    addEventListener: (type, handler) => { heard.push([type, handler]); }, hidden: false, documentElement };
   const context = vm.createContext({
     createPaidReceipts: () => createPaidReceipts(() => ({ getItem: () => null, setItem: () => {}, removeItem: () => {} })),
     api, runView: { ...runView }, compareView,
     // The real one asks the server for the identity's history; here each call is counted.
-    sidebar: { refresh: () => { sidebarRefreshes.push(true); return Promise.resolve([]); }, resetView: () => {} },
+    sidebar: { refresh: () => { sidebarRefreshes.push(true); return Promise.resolve([]); }, resetView: () => {},
+      // What the boot asks of the rail before it is drawn (tests/js/sidebar_history_contract.mjs has the real ones).
+      prefetch: () => { rail.prefetched++; }, forgetPrefetch: () => { rail.forgotten++; },
+      loading: (container) => { rail.loading.push(container); } },
     // The real summary is built in tests/test_web_result_readability.py; here
     // it is a stand-in that keeps what it was given and, like the real one,
     // makes nothing of a scorecard without a readable score.
@@ -155,20 +199,41 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     needsScopeWarning: () => false, modelKind,
     i18n: { t: (key) => speech.prefix + key, language: () => "English", locale: () => "en-GB", apply: () => {}, setLanguage: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
-    document: { querySelector: get, querySelectorAll: () => [], createElement: () => new Element(),
-      addEventListener: () => {}, hidden: false, documentElement },
+    document: page,
     window: { matchMedia: () => ({ get matches() { return system.dark; },
       addEventListener: (type, handler) => { if (type === "change") system.heard.push(handler); } }), addEventListener: () => {} },
     localStorage: globalThis.localStorage, Event, URLSearchParams,
     history: { pushState: () => {}, replaceState: (_state, _unused, url) => replaced.push(url) },
     location: { pathname, search, hash, reload: () => reloads.push(true), replace: (url) => navigations.push(url) },
-    setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
+    ...later, setInterval: () => 1, clearInterval: () => {},
     confirm: () => true,
   });
   vm.runInContext(source, context);
-  return { get, requests, navigations, reloads, sidebarRefreshes, replaced, summaries, system, speech, answer: () => answer(),
+  return { get, requests, navigations, reloads, sidebarRefreshes, replaced, summaries, system, speech, answer: () => answer(), rail,
+    release: (url, given) => { assert.ok(waiting.has(url), `${url} was asked for`); waiting.get(url)(given); waiting.delete(url); },
+    asked: (url) => requests.filter((r) => r.url === url).length,
     deliver: () => deliver(), boot: () => documentElement.dataset.boot,
-    run: (text) => vm.runInContext(text, context) };
+    run: (text) => vm.runInContext(text, context),
+    // Moves the page's clock on by `ms`, firing each timer that falls due in
+    // order and letting what it started answer before the next one.
+    async advance(ms) {
+      const until = now + ms;
+      for (;;) {
+        const due = [...timers].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].handler();
+        await settle();
+      }
+      now = until;
+    },
+    // The tab put in the background (true) or brought back (false), as a browser tells the page.
+    async hide(hidden) {
+      page.hidden = hidden;
+      for (const [type, handler] of heard) if (type === "visibilitychange") handler();
+      await settle();
+    } };
 }
 
 // Let the boot's promise chain and the replies above run to completion.
@@ -420,8 +485,13 @@ const scenarios = {
     await settle();
     assert.deepEqual(failure(f), { shown: true, title: "boot_failure_title", text: "boot_failure_rate_limited" });
     assert.deepEqual(shown(f), { landing: false, workbench: false, gate: false });
-    assert.equal(f.get("#viewer-bar").hidden, true, "Not the reader's bar over a report that was never asked for");
-    assert.ok(!f.requests.some((r) => r.url.startsWith(RUN_API)), "The run waits for a boot that answers");
+    assert.equal(f.get("#viewer-bar").hidden, true, "Not the reader's bar over a report");
+    // Since 2026-11-28 the run's first read goes out beside the check
+    // (app.js startBootReads): a capability read, answered the same whatever
+    // the check says. It is the only one, and nothing of it is drawn.
+    assert.equal(f.requests.filter((r) => r.url.startsWith(RUN_API)).length, 1,
+      "No poll follows a boot that did not answer");
+    assert.equal(f.get("#pane-run").hidden, true, "...and the run's pane stays put away behind the notice");
   },
   async a_boot_that_broke_in_the_page_is_not_blamed_on_the_server() {
     // A 200 the page cannot read is not an answer about the visitor, and not
@@ -1188,6 +1258,7 @@ const scenarios = {
     assert.equal(f.get("#viewer-bar").hidden, false, "A reader, as for any shared link");
     assert.deepEqual([f.get("#run-gone").hidden, f.get("#run-head").hidden, f.get("#run-body").hidden], [false, true, true],
       "The page says the assessment cannot be opened, in place of an empty run");
+    assert.deepEqual(f.get("#run-body").children, [], "...with no loading view left behind it, still saying it is busy");
     assert.equal(f.get("#run-gone-retention").hidden, false);
     assert.equal(f.get("#run-gone-retention").textContent, "gone_retention_days",
       "The retention period is the deployment's own, read from /health (tests/test_shared_link_pages.py words it)");
@@ -1202,9 +1273,269 @@ const scenarios = {
     assert.equal(forever.get("#run-gone").hidden, false);
     assert.equal(forever.get("#run-gone-retention").hidden, true);
 
-    // Another run opened from here gets its header back.
+    // Another run opened from here: the gone page goes, and the run's place
+    // says it is being read until its first answer brings the header back.
     f.run('openRun("20260926T131313Z-" + "c".repeat(32))');
-    assert.deepEqual([f.get("#run-gone").hidden, f.get("#run-head").hidden, f.get("#run-body").hidden], [true, false, false]);
+    assert.deepEqual([f.get("#run-gone").hidden, f.get("#run-head").hidden, f.get("#run-body").hidden], [true, true, false]);
+    assert.deepEqual(f.get("#run-body").children.map((node) => node.className), ["loading-view"]);
+  },
+  // ── Before the reads answer ──────────────────────────────────────────
+  // Measured on main in Chromium on 2026-11-28 (tests/test_boot_loading.py):
+  // a shared link showed the composer and "No runs yet" until its access
+  // check had answered, and only then asked for the run; a signed-in visit
+  // showed "No runs yet" and asked for its history only after the check.
+  async a_shared_link_waits_on_a_loading_view_and_asks_for_the_run_at_once() {
+    const progress = `${RUN_API}/progress?since=0`;
+    const f = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS), hold: true, held: [progress] });
+    await settle();
+    assert.equal(f.get("#pane-compose").hidden, true, "No composer before anyone knows who is visiting");
+    assert.equal(f.get("#pane-loading").hidden, false, "A loading view holds the place");
+    assert.equal(f.asked(progress), 1, "The run is asked for beside the access check, not after it");
+    assert.equal(f.rail.prefetched, 0, "Nothing stored: there is no identity whose history it would be");
+    assert.equal(f.get("#identity-loading").hidden, false);
+    f.answer();
+    await settle();
+    assert.equal(f.get("#viewer-bar").hidden, false, "A reader");
+    assert.equal(f.get("#identity-loading").hidden, true, "Who is visiting is known now");
+    assert.deepEqual(["#pane-loading", "#pane-compose", "#pane-run"].map((id) => f.get(id).hidden), [true, true, false]);
+    assert.equal(f.get("#run-head").hidden, true, "No header with a placeholder title and an unknown state");
+    const view = f.get("#run-body").children;
+    assert.deepEqual(view.map((node) => node.className), ["loading-view"], "The run's place shows that it is being read");
+    assert.equal(view[0].attributes?.role, "status");
+    assert.equal(view[0].attributes?.["aria-busy"], "true");
+    f.release(progress, { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "completed", stage: "Done",
+      steps: [], artifacts: [], elapsed_seconds: 60, viewer_can_modify: false });
+    await settle();
+    assert.equal(f.get("#run-head").hidden, false, "The first answer brings the header");
+    assert.equal(f.get("#run-title").textContent, "Fixture topic");
+    assert.ok(!f.get("#run-body").children.some((node) => node.className === "loading-view"));
+    assert.equal(f.asked(progress), 1, "...and the early read was the run's first poll, not a second request");
+  },
+  async a_signed_in_visit_asks_for_its_history_beside_the_check() {
+    const f = fixture({ access: { status: 200, body: { ok: true, account: { ...ACCOUNT, keys_saved: true }, accounts: ACCOUNTS } },
+      hold: true });
+    await settle();
+    assert.equal(f.rail.prefetched, 1, "The history is asked for while the access check is out");
+    assert.equal(f.get("#pane-compose").hidden, true, "No composer before the check says whose page this is");
+    assert.equal(f.get("#pane-loading").hidden, false);
+    assert.equal(f.get("#identity-loading").hidden, false, "The rail's foot says an identity is being read");
+    assert.equal(f.get("#account-badge").hidden, true);
+    assert.equal(f.sidebarRefreshes.length, 0);
+    f.answer();
+    await settle();
+    assert.deepEqual(["#pane-loading", "#pane-compose"].map((id) => f.get(id).hidden), [true, false]);
+    assert.equal(f.get("#identity-loading").hidden, true);
+    assert.equal(f.get("#account-badge").hidden, false);
+    assert.ok(f.sidebarRefreshes.length >= 1, "The rail is drawn, from the early reply (sidebar.js)");
+    assert.equal(f.rail.forgotten, 0, "...which is not dropped on the way");
+    assert.ok(f.rail.loading.includes(f.get("#runlist")),
+      "A rail cleared for a new identity shows its loading rows, not a blank or an empty history");
+  },
+  async a_boot_that_stops_at_the_card_asks_again_after_it() {
+    const progress = `${RUN_API}/progress?since=0`;
+    const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true, account: ACCOUNT, accounts: ACCOUNTS } },
+      held: [progress] });
+    await settle();
+    assert.equal(f.get("#gate").hidden, false, "An account without keys meets the keys card first");
+    assert.equal(f.rail.prefetched, 1);
+    assert.equal(f.rail.forgotten, 1, "What the boot asked for early is dropped: the card may stay open for minutes");
+    assert.equal(f.get("#identity-loading").hidden, true);
+    f.get("#byok-skip").onclick();
+    await settle();
+    assert.equal(f.asked(progress), 2, "The run is read again once the card is put down");
+  },
+  async a_first_read_that_fails_says_so_in_place_of_the_loading_view() {
+    for (const given of [{ status: 503, body: { detail: "Service Unavailable" } }, "unreachable"]) {
+      const f = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS), replies: { [`${RUN_API}/progress?since=0`]: given } });
+      await settle();
+      assert.equal(f.get("#run-head").hidden, true);
+      const body = f.get("#run-body").children;
+      assert.deepEqual(body.map((node) => node.className), ["empty-note run-loading-failed"], JSON.stringify(given));
+      assert.equal(body[0].textContent, "run_loading_failed", "Said in the page's words; the poll keeps retrying");
+      assert.equal(body[0].attributes?.role, "status");
+      assert.equal(f.get("#run-gone").hidden, true, "Not read is not gone");
+    }
+  },
+  async a_boot_check_that_never_answers_ends_in_the_notice() {
+    const f = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS), hold: true });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await settle();
+    assert.deepEqual(failure(f), { shown: true, title: "boot_failure_title", text: "msg_network" },
+      "A check that never answers ends in the notice, not a loading view for ever");
+    assert.equal(f.boot(), "failed");
+  },
+  async a_failed_runs_contact_comes_when_the_health_reading_does() {
+    // The contact under a run only the operator can look into is the health
+    // reading's (paintRunHelp). The run's first read now goes out beside the
+    // access check and comes back before that reading is even asked for.
+    const f = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS), held: ["/health"], replies: {
+      [`${RUN_API}/progress?since=0`]: { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "failed",
+        stage: "Writing", error: "The run stopped.", error_code: null, steps: [], artifacts: [],
+        elapsed_seconds: 60, viewer_can_modify: false } } });
+    await settle();
+    const named = () => f.get("#run-help-contact").children.some((node) => node.textContent === "operator@example.test");
+    assert.equal(f.get("#run-help").hidden, false, "A failure only the operator can look into");
+    assert.equal(named(), false, "No contact known yet");
+    f.release("/health", { retention_days: 30, active_runs: 0, max_concurrent: 5, contact: "operator@example.test" });
+    await settle();
+    assert.equal(named(), true, "The line is drawn again with the contact the reading published");
+  },
+  // ── How often the health reading is asked for ────────────────────────
+  // Found on main (55b6b7e) on 2026-11-28: any page with a run open asked
+  // for /health every second, a reader of a long-finished shared report
+  // included, for as long as the tab stayed open: 3,600 requests an hour
+  // from one reader. What the page takes from that reading (the capacity
+  // line, the operator's contact, the retention period, the deployment's
+  // model) does not change for a run that has ended or for someone who can
+  // only read it (tests/test_health_polling.py).
+  async a_finished_run_reads_the_health_once_not_every_second() {
+    const ended = (state) => ({ run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state, stage: "Done",
+      error: state === "completed" ? null : "The run stopped.", error_code: null, steps: [], artifacts: [],
+      elapsed_seconds: 60, viewer_can_modify: true });
+    const ways = [...["completed", "failed", "cancelled", "timeout"].map((state) => [state, ended(state)]),
+      ["gone", { status: 404, body: { detail: "Run not found." } }]];
+    for (const [way, given] of ways) {
+      // Its owner's page, on a deployment open to all.
+      const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true,
+        replies: { [`${RUN_API}/progress?since=0`]: given } });
+      await settle();
+      assert.equal(f.get("#pane-run").hidden, false, way);
+      assert.equal(f.get("#run-gone").hidden, way !== "gone", way);
+      assert.equal(f.asked("/health"), 1, `${way}: the boot's one reading`);
+      await f.advance(60_000);
+      assert.equal(f.asked("/health"), 1, `${way}: a minute on, still that one reading, not one a second`);
+      // Away and back: the reading it has is still the one it needs.
+      await f.hide(true);
+      await f.hide(false);
+      await f.advance(60_000);
+      assert.equal(f.asked("/health"), 1, `${way}: nor once more each time the tab comes back`);
+    }
+  },
+  async a_reader_reads_the_health_once_whether_the_run_is_going_or_done() {
+    const readers = [
+      // A visitor with no identity who followed a shared link (the viewer bar).
+      ["a visitor with the link", refused(ACCOUNTS)],
+      // Someone the server says may not change this run (viewer_can_modify).
+      ["someone else's run", { status: 200, body: { ok: true } }],
+    ];
+    for (const state of ["running", "completed"]) {
+      for (const [who, access] of readers) {
+        const f = fixture({ pathname: DEEP_LINK, access, clock: true, replies: { [`${RUN_API}/progress?since=0`]: {
+          run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state, stage: state === "running" ? "Writing" : "Done",
+          steps: [], artifacts: [], elapsed_seconds: 60, viewer_can_modify: false } } });
+        await settle();
+        assert.equal(f.get("#run-title").textContent, "Fixture topic", `${who}, ${state}: the run is on screen`);
+        assert.equal(f.asked("/health"), 1, `${who}, ${state}: the boot's one reading`);
+        await f.advance(60_000);
+        assert.equal(f.asked("/health"), 1, `${who}, ${state}: a minute on, still that one reading`);
+      }
+    }
+    // A shared comparison is read the same way, by someone who can start nothing from it.
+    const compare = fixture({ pathname: "/compare/20260926T121212Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/20260927T121212Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      access: refused(ACCOUNTS), clock: true });
+    await settle();
+    assert.equal(compare.get("#viewer-bar").hidden, false);
+    assert.equal(compare.asked("/health"), 1);
+    await compare.advance(60_000);
+    assert.equal(compare.asked("/health"), 1, "a shared comparison: still the one reading");
+  },
+  async a_reading_that_failed_is_asked_again_until_one_answers() {
+    // A finished run whose page could not reach /health says "offline" in
+    // its rail: that line must not outlast the outage.
+    const replies = { [`${RUN_API}/progress?since=0`]: { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "completed",
+      stage: "Done", steps: [], artifacts: [], elapsed_seconds: 60, viewer_can_modify: false }, "/health": "unreachable" };
+    const f = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS), clock: true, replies });
+    await settle();
+    assert.equal(f.get("#capacity-label").textContent, "offline");
+    await f.advance(30_000);
+    const tries = f.asked("/health");
+    assert.ok(tries >= 2 && tries <= 4, `${tries} tries in 30 s: asked again, every ten seconds, while it fails`);
+    replies["/health"] = { retention_days: 30, active_runs: 0, max_concurrent: 5 };
+    await f.advance(10_000);
+    assert.equal(f.get("#capacity").hidden, true, "Answered: the offline line goes");
+    const answered = f.asked("/health");
+    await f.advance(60_000);
+    assert.equal(f.asked("/health"), answered, "...and with a reading in hand the page stops asking");
+  },
+  async a_running_runs_page_reads_the_health_no_faster_than_its_progress() {
+    const progress = `${RUN_API}/progress?since=0`;
+    const running = { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "running", stage: "Writing",
+      steps: [], artifacts: [], elapsed_seconds: 600, viewer_can_modify: true };
+    const replies = { [progress]: running };
+    const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true, replies });
+    await settle();
+    assert.equal(f.asked("/health"), 1);
+    await f.advance(60_000);
+    const reads = f.asked("/health") - 1;
+    // run.js asks for a running run's progress every 4 s once it has run 90 s (intervalFor).
+    assert.ok(reads >= 1 && reads <= 60_000 / 4000, `${reads} readings in a minute beside the progress poll`);
+    // The run ends while its page is open: its slot is free, so the reading
+    // is asked once more, and then not again.
+    const beforeEnd = f.asked("/health");
+    replies[progress] = { ...running, state: "completed", stage: "Done" };
+    f.run("follower.poll()");
+    await settle();
+    assert.equal(f.get("#run-pill").textContent, runView.stateLabel("completed"), "The page saw the run end");
+    assert.equal(f.asked("/health"), beforeEnd + 1, "Asked once as the run ends: its slot is free now");
+    await f.advance(120_000);
+    assert.equal(f.asked("/health"), beforeEnd + 1, "...and then no more");
+  },
+  async a_running_runs_page_still_shows_what_the_health_reading_says() {
+    // Kept as it was: the capacity line follows the deployment while the run
+    // goes, and when the run fails in a way only the operator can look into,
+    // the contact under it is the one the reading published.
+    const progress = `${RUN_API}/progress?since=0`;
+    const running = { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "running", stage: "Writing",
+      steps: [], artifacts: [], elapsed_seconds: 600, viewer_can_modify: true };
+    const replies = { [progress]: running, "/health": { retention_days: 30, active_runs: 1, max_concurrent: 5 } };
+    const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true, replies });
+    await settle();
+    assert.equal(f.get("#capacity").hidden, true, "A free slot is nobody's business");
+    assert.equal(f.get("#run-help").hidden, true);
+    replies["/health"] = { retention_days: 30, active_runs: 5, max_concurrent: 5, contact: "operator@example.test" };
+    await f.advance(20_000);
+    assert.equal(f.get("#capacity").hidden, false, "Every slot taken: said on the running run's page");
+    assert.equal(f.get("#capacity-label").textContent, "capacity_busy");
+    replies[progress] = { ...running, state: "failed", error: "The run stopped.", error_code: null };
+    f.run("follower.poll()");
+    await settle();
+    assert.equal(f.get("#run-help").hidden, false, "A failure only the operator can look into");
+    assert.ok(f.get("#run-help-contact").children.some((node) => node.textContent === "operator@example.test"),
+      "...with the contact the reading published while the run went");
+  },
+  async a_hidden_tab_asks_for_no_health_reading_until_it_is_back() {
+    const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true, replies: {
+      [`${RUN_API}/progress?since=0`]: { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "running",
+        stage: "Writing", steps: [], artifacts: [], elapsed_seconds: 600, viewer_can_modify: true } } });
+    await settle();
+    const before = f.asked("/health");
+    await f.hide(true);
+    await f.advance(120_000);
+    assert.equal(f.asked("/health"), before, "Nothing asked while the tab is in the background");
+    await f.hide(false);
+    assert.equal(f.asked("/health"), before + 1, "Back: read at once, so the page never shows an old reading");
+
+    // Put away while a reading is on its way: its answer schedules nothing.
+    const held = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true, held: ["/health"],
+      replies: { [`${RUN_API}/progress?since=0`]: { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "running",
+        stage: "Writing", steps: [], artifacts: [], elapsed_seconds: 600, viewer_can_modify: true } } });
+    await settle();
+    const reading = { retention_days: 30, active_runs: 0, max_concurrent: 5 };
+    held.release("/health", reading);
+    await held.advance(10_000);
+    assert.equal(held.asked("/health"), 2, "The running run's page asked again");
+    await held.hide(true);
+    held.release("/health", reading);
+    await settle();
+    await held.advance(120_000);
+    assert.equal(held.asked("/health"), 2, "Answered after the tab was hidden: nothing more is asked while it stays so");
+  },
+  async nothing_stored_asks_for_no_history() {
+    const f = fixture({ access: refused(ACCOUNTS) });
+    await settle();
+    assert.deepEqual(shown(f), { landing: true, workbench: false, gate: false });
+    assert.equal(f.rail.prefetched, 0, "Nobody to ask a history for");
+    assert.ok(!f.requests.some((r) => r.url.includes("/progress")), "...and no run on this address");
   },
   // ── Whose run it is ──────────────────────────────────────────────────
   // A run's link opens for whoever holds it. Until 2026-11-15 a signed-in
