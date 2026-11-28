@@ -226,6 +226,12 @@ uv run --group e2e python -m e2e.browser_smoke
 uv run --group e2e python -m e2e.composer_smoke
 uv run --group e2e python -m e2e.keyboard_smoke
 uv run --group e2e python -m e2e.language_smoke
+uv run --group e2e python -m e2e.saved_source_smoke
+uv run --group e2e python -m e2e.saved_source_receipt_smoke
+uv run --group e2e python -m e2e.saved_source_receipt_qwen_canary
+uv run --group e2e python -m e2e.saved_source_usage_smoke
+uv run --group e2e python -m e2e.source_locator_production_smoke
+uv run --group e2e python -m e2e.source_locator_production_smoke --proxy
 ```
 
 This uses real Chromium and the real loopback application with fixture runs.
@@ -259,6 +265,15 @@ under Playwright takes the system's language unless a context names one, so
 every smoke that opens the main pages passes `locale=SMOKE_LOCALE`
 (`e2e/browser_language.py`); `tests/test_interface_language.py` fails a
 context that does not.
+
+The saved-source and production source-locator journeys cover different browser flows. Run the relevant commands for the changes below:
+
+- `saved_source_smoke` takes Chromium through the isolated saved-source app and its bounded fixture loader. Run it when changing admission or the page's static assets.
+- `saved_source_receipt_smoke` exercises the real isolated admission and journal, then drops the POST acknowledgement and recovers the receipt with synthetic callbacks. Run it when changing receipt recovery or polling.
+- `saved_source_receipt_qwen_canary` runs the intercepted receipt rehearsal in Chromium. The CLI stays offline. Run it when changing the Qwen receipt workflow or its interception.
+- `saved_source_usage_smoke` checks accounting delivery after the real operation has run and its acknowledgement is lost. Run it when changing usage reporting or how retries recover from failed reads.
+- `source_locator_production_smoke` checks the main application's receipt recovery from a second page after the real route runs. It allows only the scripts and stylesheets listed in `assets` in `e2e/source_locator_production_smoke.py`. When a main page starts loading a new file under `web/static/js/` or `web/static/css/`, add the file to that list and run this smoke. Requests outside the list fail with “Unexpected SPA GET”.
+- `source_locator_production_smoke --proxy` runs the additional proxy variant. Run it when changing proxy routing or the request and recovery flow through that path.
 
 ### Local UI demo
 
