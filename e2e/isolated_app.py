@@ -61,8 +61,12 @@ def _saved_source_fixture() -> dict[str, list[dict[str, str]]]:
         return row
 
     long_text = "  Leading\t\r\n前🙂 <img src=x onerror=alert(1)> **literal markdown**\n" + "长🙂" * 3500 + "\nEXACT_TAIL  \n"
-    academic = [source("A1", evidence_summary=long_text), source("A10", evidence_summary="Body mentions A1 only.")]
+    linked_title = "A linked saved-source title that stays compact until the reader asks to see every word " * 4
+    chinese_plain_title = "这是一个用于窄屏测试的中文来源标题，内容保持完整并且字符数少于一百六十。" * 3
+    academic = [source("A1", title=linked_title, evidence_summary=long_text),
+                source("A10", evidence_summary="Body mentions A1 only.")]
     academic.extend(source(f"A{index}") for index in range(2, 55) if index != 10)
+    academic[2].update(title=chinese_plain_title, url="")
     academic[-1]["evidence_summary"] = "x" * 16_385
     return {
         "academic_sources": academic,

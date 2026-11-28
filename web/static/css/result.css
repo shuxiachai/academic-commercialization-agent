@@ -485,11 +485,11 @@
   text-align: center;
 }
 .source__body { min-width: 0; }
-/* A title is drawn in at most six lines. One source's "title" ran to 662
-   characters and was a link 504 px tall on a phone. Cut for the eye only:
-   the whole text stays in the page, and a long one is the link's tooltip
-   (result.js renderSavedSource). An unbroken string wraps instead of
-   pushing the page sideways. */
+/* A title starts at six lines. One source's "title" ran to 662 characters
+   and was a link 504 px tall on a phone. The whole text stays in the page;
+   measured overflow gets a separate button so expanding never activates the
+   link; without ResizeObserver, long titles get that fallback button. An
+   unbroken string wraps instead of pushing the page sideways. */
 .source__link {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -504,6 +504,35 @@
   line-height: 1.4;
 }
 .source__link:hover { color: var(--accent); }
+.source__link--expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+.source__title-toggle {
+  display: block;
+  width: fit-content;
+  margin-top: var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: var(--space-1) var(--space-2);
+  cursor: pointer;
+}
+.source__title-toggle[hidden] { display: none; }
+.source__title-toggle:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-subtle);
+}
+.source__title-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 .source__meta {
   display: flex;

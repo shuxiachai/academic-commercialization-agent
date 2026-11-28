@@ -160,6 +160,73 @@ def test_literal_search_keeps_field_boundaries_and_deliberate_duplicates():
     _assert_one_source_read(result)
 
 
+@pytest.mark.parametrize("language,expand,collapse", [
+    ("English", "Show full title", "Show less"),
+    ("Simplified Chinese", "显示完整标题", "收起标题"),
+])
+def test_clipped_linked_and_plain_titles_have_bilingual_expand_controls(language, expand, collapse):
+    """A character-count threshold missed short CJK titles clipped at phone width,
+    so touch users had no way to read clipped titles in full."""
+    linked = "Linked title " * 30
+    plain = "这是一个在窄屏幕上会换行但少于一百六十个字符的中文来源标题" * 3
+    short = "Short title"
+    result = _render(_collection(
+        _source("A1", title=linked),
+        _source("A2", title=plain, url=None),
+        _source("A3", title=short),
+    ), language=language, clipped_titles=[linked, plain], observe_title_controls=True, actions=[
+        {"toggle_title": "A1"}, {"toggle_title": "A1"},
+        {"toggle_title": "A2"}, {"toggle_title": "A2"},
+    ])
+    initial = result["states"][0]["rows"]
+    for row in initial[:2]:
+        assert row["title_toggle"] == {
+            "hidden": False, "text": expand, "type": "button", "aria_expanded": "false",
+            "aria_controls": row["title_id"],
+        }
+    assert initial[0]["link"] == {
+        "tag": "a", "href": "https://example.test/a1", "rel": "noopener noreferrer", "target": "_blank",
+    }
+    assert initial[1]["link"]["tag"] == "span" and initial[1]["link"]["href"] is None
+    assert initial[2]["title_toggle"]["hidden"] is True
+    assert result["states"][1]["rows"][0]["title_toggle"]["aria_expanded"] == "true"
+    assert result["states"][1]["rows"][0]["title_toggle"]["text"] == collapse
+    assert "source__link--expanded" in result["states"][1]["rows"][0]["title_class"]
+    assert result["states"][2]["rows"][0]["title_toggle"]["aria_expanded"] == "false"
+    assert "source__link--expanded" not in result["states"][2]["rows"][0]["title_class"]
+    assert result["states"][3]["rows"][1]["title_toggle"]["text"] == collapse
+    assert "source__link--expanded" in result["states"][3]["rows"][1]["title_class"]
+    assert result["states"][4]["rows"][1]["title_toggle"]["aria_expanded"] == "false"
+    fallback = _render(_collection(_source("A1", title=linked), _source("A2", title=plain)),
+                       language=language, resize_observer=False,
+                       observe_title_controls=True)["states"][0]["rows"]
+    assert fallback[0]["title_toggle"]["hidden"] is False
+    assert fallback[1]["title_toggle"]["hidden"] is True
+
+
+def test_unclipped_title_toggle_waits_for_collapse_or_blur():
+    """An unchanged title height left a stale toggle after collapse, while a
+    focused toggle must remain reachable until focus leaves it."""
+    expanded = "Expanded guard " * 20
+    focused = "Focus guard " * 20
+    result = _render(_collection(
+        _source("A1", title=expanded),
+        _source("A2", title=focused),
+    ), clipped_titles=[expanded, focused], observe_title_controls=True, actions=[
+        {"toggle_title": "A1"},
+        {"resize_title": "A1", "clipped": False},
+        {"toggle_title": "A1"},
+        {"focus_title": "A2"},
+        {"resize_title": "A2", "clipped": False},
+        {"blur_title": "A2"},
+    ])
+    states = result["states"]
+    assert states[2]["rows"][0]["title_toggle"]["hidden"] is False
+    assert states[3]["rows"][0]["title_toggle"]["hidden"] is True
+    assert states[5]["rows"][1]["title_toggle"]["hidden"] is False
+    assert states[6]["rows"][1]["title_toggle"]["hidden"] is True
+
+
 @pytest.mark.parametrize("payload", [None, [], {"academic_sources": "bad"}])
 def test_source_root_faults_are_observed_not_invented_from_inputs(payload):
     """Malformed registry roots must show partial scope, not a clean empty list."""
@@ -363,16 +430,19 @@ def test_total_budget_boundary_does_not_search_or_display_rejected_text():
 
 def test_late_old_sources_response_cannot_pollute_new_render_or_selection():
     """Two renders sharing one container must not share pending-read destinations."""
-    result = _render(_collection(_source("M1", evidence_summary="NEW_RUN_ONLY")),
+    result = _render(_collection(_source("M1", title="Live title", evidence_summary="NEW_RUN_ONLY")),
                      stale={"payload": _collection(_source("A1", evidence_summary="OLD_RUN_ONLY"))},
-                     actions=[{"search": "OLD_RUN_ONLY"}, {"click": "clear"}, {"tab": "report"}])
+                     observe_title_controls=True,
+                     actions=[{"resize_title": "M1", "clipped": True}, {"search": "OLD_RUN_ONLY"},
+                              {"click": "clear"}, {"tab": "report"}])
     states = result["states"]
     assert states[0]["rows"] == []  # The old sources promise is actually held.
     assert _ids(states[1]) == _ids(states[2]) == ["M1"]
     assert states[1]["rows"] == states[2]["rows"]
-    assert states[3]["notes"] == [NO_MATCH]
-    assert _ids(states[4]) == ["M1"]
-    assert states[5]["active_tab"] == "report" and REPORT in states[5]["report_html"]
+    assert states[3]["rows"][0]["title_toggle"]["hidden"] is False
+    assert states[4]["notes"] == [NO_MATCH]
+    assert _ids(states[5]) == ["M1"]
+    assert states[6]["active_tab"] == "report" and REPORT in states[6]["report_html"]
     assert [r for r in result["requests"] if r["artifact"] == "sources"] == [
         {"runId": "old", "artifact": "sources"}, {"runId": "new", "artifact": "sources"},
     ]
