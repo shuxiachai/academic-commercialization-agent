@@ -248,6 +248,27 @@ export function follow(runId, { onUpdate, onDone, onError, onConnection }) {
 
 /* ── Formatting ────────────────────────────────────────────────────── */
 
+const UNSAFE_FILENAME_CHARS = /[/\\:*?"<>|\x00-\x1f\x7f]/g;
+const DOWNLOAD_NAME_LIMIT = 60;
+
+export function markdownDownloadName(topic, runId) {
+  const raw = String(topic ?? "").trim();
+  if (!raw || raw === "…") return `${runId}.md`;
+  const cleaned = raw
+    .replace(UNSAFE_FILENAME_CHARS, "-")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "");
+  if (!cleaned) return `${runId}.md`;
+  let cut = cleaned;
+  if (cut.length > DOWNLOAD_NAME_LIMIT) {
+    const head = cut.slice(0, DOWNLOAD_NAME_LIMIT);
+    const at = head.lastIndexOf("-");
+    cut = (at >= DOWNLOAD_NAME_LIMIT / 2 ? head.slice(0, at) : head).replace(/^[-.]+|[-.]+$/g, "");
+  }
+  return cut ? `${cut}-${runId}.md` : `${runId}.md`;
+}
+
 export function formatDuration(seconds) {
   if (seconds == null) return "—";
   const m = Math.floor(seconds / 60);

@@ -517,9 +517,10 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
                     if expected:
                         expect(page.locator(f"#{field}")).to_be_visible()
                 # The PDF is the first control; the Markdown is the first behind More.
-                for index, (path, suffix) in ((0, ("report.pdf", "pdf")), (3, ("report", "md"))):
+                expected_md_name = f"Browser-smoke-fixture-for-evidence-constrained-{run_id}.md"
+                for index, (path, expected_name) in ((0, ("report.pdf", f"{run_id}.pdf")), (3, ("report", expected_md_name))):
                     expect(controls.nth(index)).to_have_attribute("href", f"/api/runs/{run_id}/{path}")
-                    expect(controls.nth(index)).to_have_attribute("download", f"{run_id}.{suffix}")
+                    expect(controls.nth(index)).to_have_attribute("download", expected_name)
                 # Seed focus immediately before the actions, then use real Tab
                 # traversal through the PDF, the link and More; never activate them.
                 controls.first.focus()
@@ -1461,6 +1462,22 @@ def _exercise_browser(
                 "data-topic", "solid-state batteries for electric vehicles")
             page.locator('button.tab[data-view="report"]').click()
             expect(page.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
+
+            # Real Chromium download of the completed report: suggested filename
+            # carries the sanitized topic and run ID, and bytes match /report.
+            more_btn = page.locator("#run-more")
+            more_btn.click()
+            md_link = page.locator('#run-actions a[download$=".md"]')
+            with page.expect_download() as pending_md:
+                md_link.click()
+            md_download = pending_md.value
+            expected_md_name = f"Browser-smoke-fixture-for-evidence-constrained-{run_id}.md"
+            assert md_download.suggested_filename == expected_md_name, md_download.suggested_filename
+            saved_md = md_download.path()
+            assert saved_md is not None, "The Markdown download produced no file."
+            expected_md_bytes = page.request.get(f"{base_url}/api/runs/{run_id}/report").body()
+            assert Path(saved_md).read_bytes() == expected_md_bytes, "Downloaded Markdown bytes do not match /report."
+            more_btn.click()
 
             # A citation opens its card from the report's own reference list,
             # and "Show in Sources" filters the source list to that one ID.
