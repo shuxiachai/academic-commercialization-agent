@@ -116,7 +116,7 @@ const scenarios = {
     assert.deepEqual(container.children.slice(0, 2).map((n) => n.className), ["compare__notice", "compare__heads"]);
     const link = container.find((n) => n.tag === "a");
     assert.equal(link.href, `/run/${A}`);
-    link.listeners.click({ preventDefault() {} });
+    link.listeners.click({ button: 0, preventDefault() {} });
     assert.deepEqual(opened, [A], "the topic opens its run in the page, not a new document");
     const briefRows = container.all((n) => n.className === "compare__brief-row");
     assert.equal(briefRows.length, 6, "runs from before the decision gate get no decision rows");
@@ -129,6 +129,28 @@ const scenarios = {
     compare.render(again, compare.comparison(run(A, "completed", SCORES_A), run(A, "completed", SCORES_A)));
     assert.equal(again.children.length, 1);
     assert.equal(again.children[0].textContent, "These are the same run. Choose another to compare with.");
+  },
+  // Until #524, Ctrl/Cmd/Shift-click on a comparison card's topic was swallowed here instead of opening a new tab or window.
+  modified_clicks() {
+    const container = new Element("div");
+    const opened = [];
+    compare.render(container, compare.comparison(run(A, "completed", SCORES_A), run(B, "completed", SCORES_B)),
+      { onOpen: (id) => opened.push(id) });
+    const link = container.find((n) => n.tag === "a");
+    let prevented = 0;
+    const click = (extra = {}) => link.listeners.click({ button: 0, preventDefault() { prevented += 1; }, ...extra });
+
+    click();
+    assert.deepEqual(opened, [A], "a plain primary click opens A in the page exactly once");
+    assert.equal(prevented, 1, "in-app navigation prevents the link's default action");
+    for (const modifier of ["ctrlKey", "metaKey", "shiftKey"]) {
+      click({ [modifier]: true });
+      assert.deepEqual(opened, [A], `${modifier} leaves in-app navigation alone`);
+      assert.equal(prevented, 1, `${modifier} leaves the real link's default action intact`);
+    }
+    click({ button: 1 });
+    assert.deepEqual(opened, [A], "a middle click leaves in-app navigation alone");
+    assert.equal(prevented, 1, "a middle click leaves the real link's default action intact");
   },
   topics() {
     // Two runs on different topics can be laid side by side, and until

@@ -179,7 +179,12 @@ function runCard(s, letter, onOpen) {
   card.append(el("span", "compare__letter", letter));
   const title = el("a", "compare__topic", s.topic);
   title.href = `/run/${s.id}`;
-  title.addEventListener("click", (event) => { event.preventDefault(); onOpen(s.id); });
+  title.addEventListener("click", (event) => {
+    // Modified clicks keep the real link so the browser can open another tab or window.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    onOpen(s.id);
+  });
   const meta = el("div", "compare__meta");
   const pill = el("span", `pill pill--${s.state}`, stateLabel(s.state));
   meta.append(pill, el("span", "compare__when tabular", dateText(s.startedAt)));
