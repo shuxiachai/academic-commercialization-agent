@@ -223,7 +223,7 @@ def _exercise_sources_panel(page: Page, collection: dict, *, chinese: bool) -> N
 
     # Scope layout checks to Sources: the pre-existing run header has its own
     # narrow-screen layout, unrelated to this saved-text delivery contract.
-    page.set_viewport_size({"width": 360, "height": 720})
+    page.set_viewport_size({"width": 320, "height": 720})
     assert text.evaluate("""node => {
         const bounds = node.getBoundingClientRect();
         return getComputedStyle(node).whiteSpace === "pre-wrap"
@@ -234,6 +234,50 @@ def _exercise_sources_panel(page: Page, collection: dict, *, chinese: bool) -> N
     summary.focus()
     summary.press("Space")
     expect(text).to_be_hidden()
+
+    # The observer uses actual rendered height, not a character threshold: the
+    # plain CJK fixture is under 160 characters but still clips at phone width.
+    # Searching repaints the rows, so this runs after the excerpt checks above.
+    page.set_viewport_size({"width": 1280, "height": 720})
+    search.fill("[A2]")
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    expect(panel.locator(".source__title-toggle")).to_be_hidden()
+    # Narrowing the same painted row, with no repaint, must bring the button in.
+    page.set_viewport_size({"width": 320, "height": 720})
+    expect(panel.locator(".source__title-toggle")).to_be_visible()
+    for source_id, linked in (("A1", True), ("A2", False)):
+        search.fill(f"[{source_id}]")
+        row = panel.locator(".source").first
+        title = row.locator(".source__link")
+        toggle = row.locator(".source__title-toggle")
+        expect(toggle).to_be_visible()
+        expect(toggle).to_have_text("显示完整标题" if chinese else "Show full title")
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(toggle).to_have_attribute("aria-controls", title.get_attribute("id"))
+        assert (title.evaluate("node => node.tagName") == "A") is linked
+        if linked:
+            expect(title).to_have_attribute("href", "https://example.test/a1")
+            expect(title).to_have_attribute("target", "_blank")
+        compact_height = title.evaluate("node => node.clientHeight")
+        assert title.evaluate("node => node.scrollHeight > node.clientHeight + 1")
+        toggle.focus()
+        page.keyboard.press("Tab")
+        page.keyboard.press("Shift+Tab")
+        expect(toggle).to_be_focused()
+        assert toggle.evaluate("node => { const s = getComputedStyle(node); return s.outlineStyle !== 'none' && s.outlineWidth !== '0px'; }")
+        toggle.press("Enter")
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        expect(title).to_have_class(re.compile(r"source__link--expanded"))
+        assert title.evaluate("node => node.clientHeight >= node.scrollHeight - 1")
+        assert title.evaluate("node => node.clientHeight") > compact_height
+        toggle.press("Space")
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        assert title.evaluate("node => node.clientHeight") == compact_height
+
+    search.fill("[A3]")
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    expect(panel.locator(".source__title-toggle")).to_be_hidden()
+    search.fill("")
 
     for query, expected_ids in (
         (" A1 ", ["A1"]), ("[a1]", ["A1"]), ("body mentions A1", ["A10"]),

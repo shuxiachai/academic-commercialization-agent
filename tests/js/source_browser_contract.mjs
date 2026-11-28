@@ -1,12 +1,14 @@
 /* Observe the shipped renderer; never infer a "pass" fact from the fixture.
- * This minimal DOM records text/HTML sinks; real layout/keyboard/HTML parsing
- * is covered by the loopback Chromium smoke, not simulated here. */
+ * This minimal DOM records text/HTML sinks and mutable fixture-supplied height
+ * readings so observer lifecycles can be re-fired. Real layout, keyboard and
+ * HTML parsing are covered by the loopback Chromium smoke, not simulated here. */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
 const input = JSON.parse(fs.readFileSync(0, "utf8"));
 let focused = null;
+const clippedTitles = new Set(input.clipped_titles ?? []);
 class Element {
   constructor(tag) {
     Object.assign(this, { tag, children: [], dataset: {}, style: {}, attributes: {},
@@ -32,6 +34,8 @@ class Element {
   }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return this.attributes[name] ?? null; }
+  get clientHeight() { return clippedTitles.has(this.textContent) ? 60 : 120; }
+  get scrollHeight() { return clippedTitles.has(this.textContent) ? 120 : 60; }
   querySelector(selector) {
     const view = selector.match(/data-view="([^"]+)"/)?.[1];
     assert(view, `Unsupported harness selector: ${selector}`);
@@ -46,6 +50,13 @@ const calls = [];
 const storageWrites = [];
 const logs = [];
 let resolveOld;
+const resizeObservers = [];
+class ResizeObserver {
+  constructor(callback) { this.callback = callback; this.nodes = new Set(); resizeObservers.push(this); }
+  observe(node) { this.nodes.add(node); this.callback([{ target: node }]); }
+  disconnect() { this.nodes.clear(); }
+  refire() { this.callback([...this.nodes].map(target => ({ target }))); }
+}
 const context = vm.createContext({
   URL, // Positive HTTPS control must exercise the same URL API as the browser.
   localStorage: {
@@ -54,9 +65,11 @@ const context = vm.createContext({
     removeItem: (...args) => storageWrites.push(args),
   },
   console: { log: (...args) => logs.push(args), warn: (...args) => logs.push(args), error: (...args) => logs.push(args) },
-  document: { createElement: tag => new Element(tag), createTextNode: text => {
-    const node = new Element("#text"); node.textContent = text; return node;
-  } },
+  document: { get activeElement() { return focused; }, createElement: tag => new Element(tag),
+    createTextNode: text => {
+      const node = new Element("#text"); node.textContent = text; return node;
+    } },
+  ResizeObserver: input.resize_observer === false ? undefined : ResizeObserver,
   container: new Element("main"),
   api: {
     getArtifact: async (runId, artifact) => {
@@ -120,10 +133,21 @@ function snapshot() {
     rows: byClass(sourcePanel, "source").map(row => {
       const details = find(row, "source__excerpt");
       const link = find(row, "source__link");
+      const titleControl = input.observe_title_controls === true ? (() => {
+        const titleToggle = find(row, "source__title-toggle");
+        return {
+          title_id: link?.id ?? null,
+          title_class: link?.className ?? null,
+          title_toggle: titleToggle ? { hidden: titleToggle.hidden, text: titleToggle.textContent,
+            type: titleToggle.type, aria_expanded: titleToggle.getAttribute("aria-expanded"),
+            aria_controls: titleToggle.getAttribute("aria-controls") } : null,
+        };
+      })() : {};
       return {
         id: find(row, "source__id")?.textContent ?? null,
         title: link?.textContent ?? null,
         link: link ? { tag: link.tag, href: link.href ?? null, rel: link.rel ?? null, target: link.target ?? null } : null,
+        ...titleControl,
         excerpt_tag: details?.tag ?? null,
         summary_tag: details?.children[0]?.tag ?? null,
         excerpts: texts(row, "source__text"),
@@ -177,6 +201,32 @@ for (const action of input.actions ?? []) {
     search.dispatch("input");
   } else if (action.tab) {
     await tab(action.tab);
+  } else if (action.toggle_title) {
+    const row = byClass(context.container, "source").find(
+      candidate => find(candidate, "source__id")?.textContent === action.toggle_title,
+    );
+    assert(row, `Missing source row: ${action.toggle_title}`);
+    find(row, "source__title-toggle").dispatch("click");
+  } else if (action.focus_title || action.blur_title) {
+    const sourceId = action.focus_title ?? action.blur_title;
+    const row = byClass(context.container, "source").find(
+      candidate => find(candidate, "source__id")?.textContent === sourceId,
+    );
+    assert(row, `Missing source row: ${sourceId}`);
+    const button = find(row, "source__title-toggle");
+    if (action.focus_title) button.focus();
+    else {
+      if (focused === button) focused = null;
+      button.dispatch("blur");
+    }
+  } else if (action.resize_title) {
+    const row = byClass(context.container, "source").find(
+      candidate => find(candidate, "source__id")?.textContent === action.resize_title,
+    );
+    assert(row, `Missing source row: ${action.resize_title}`);
+    const title = find(row, "source__link").textContent;
+    if (action.clipped) clippedTitles.add(title); else clippedTitles.delete(title);
+    for (const observer of resizeObservers) observer.refire();
   } else {
     assert(["clear", "next", "prev"].includes(action.click), "Unknown action");
     const button = find(context.container, `sources__${action.click}`);
