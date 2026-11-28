@@ -20,6 +20,7 @@
 |---|---|---|
 | **阅读示例报告** | 什么都不需要。七份完整评估（其中一份为中文，一份填写了决策场景并给出结论），打开时不发起任何模型或检索请求 | [打开示例](https://academic-agent.cc/samples) |
 | **在线发起新分析** | 免费注册账号（邮箱加密码，开放注册），用自己的模型 API key 与模型 + Tavily 或 Serper 检索 key 付费运行。会产生供应商用量 | [打开应用](https://academic-agent.cc) |
+| **体验免 key 本地演示** | Python 3.11 或 3.12 和 [uv](https://docs.astral.sh/uv/)；无需 key 或账号 | [免 key 体验界面](#免-key-体验界面) |
 | **在本机运行** | Python 3.11 或 3.12、[uv](https://docs.astral.sh/uv/) 和自己的 key | [快速启动](#快速启动) |
 
 示例报告也在 [examples/](examples/README.md) 中：五份是 2026-11-08 在当前流水线上用
@@ -173,6 +174,25 @@ git clone https://github.com/shuxiachai/academic-commercialization-agent.git
 cd academic-commercialization-agent
 uv sync
 ```
+
+### 免 key 体验界面
+
+本地演示无需 `.env`、key 或账号。只要环境中设置了模型、检索或文献源的 API key
+（例如 `OPENALEX_API_KEY`），它就会拒绝启动并给出变量名，所以请先取消设置。在
+clone 的目录中，完成上面的 `uv sync` 之后运行：
+
+```bash
+uv run python -m scripts.demos.ui_demo
+```
+
+命令会打印 `UI demo on <url>` 和 `Access code: <code>`。打开该 URL 并输入
+访问码。这是只读演示：它从临时目录提供三个已完成的固定样例运行，不调用供应商，
+也不在 `outputs/` 下写入任何内容。发起运行、上传论文或注册会返回 405。按
+Ctrl+C 即可停止，并删除临时目录。详情见[贡献指南](CONTRIBUTING.md#local-ui-demo)。
+
+### 发起新分析
+
+发起新分析会调用真实的模型和检索供应商，需要你自己的 key，配置如下。
 
 将 [.env.example](.env.example) 复制为 `.env`。使用 Qwen 时填写：
 
