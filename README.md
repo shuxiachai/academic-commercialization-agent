@@ -22,6 +22,7 @@ included.
 |---|---|---|
 | **Read sample reports** | Nothing. Seven finished assessments, one in Chinese and one with a decision context and its stated conclusion; opening one makes no model or search request | [Open samples](https://academic-agent.cc/samples) |
 | **Run a new analysis online** | A free account (email and password; sign-up is open) with your own LLM API key and model plus a Tavily or Serper search key, which your runs are billed to. Incurs provider usage | [Open the app](https://academic-agent.cc) |
+| **Try the keyless local demo** | Python 3.11 or 3.12 and [uv](https://docs.astral.sh/uv/); no keys or account | [Try the interface without keys](#try-the-interface-without-keys) |
 | **Run it on your machine** | Python 3.11 or 3.12, [uv](https://docs.astral.sh/uv/) and your own keys | [Quick start](#quick-start) |
 
 The samples are also in [examples/](examples/README.md): five runs of
@@ -207,6 +208,29 @@ git clone https://github.com/shuxiachai/academic-commercialization-agent.git
 cd academic-commercialization-agent
 uv sync
 ```
+
+### Try the interface without keys
+
+The local demo needs no `.env`, keys or account. It refuses to start, and
+names the variable, while a model, search or source API key (such as
+`OPENALEX_API_KEY`) is set in the environment, so unset any first. In the
+clone, after `uv sync` above, run:
+
+```bash
+uv run python -m scripts.demos.ui_demo
+```
+
+The command prints `UI demo on <url>` and `Access code: <code>`. Open the URL
+and enter the code. This is a read-only demo: it serves three completed fixture
+runs from a temporary directory, makes no provider calls and writes nothing
+under `outputs/`. Starting a run, uploading a paper or signing up returns a
+405. Ctrl+C stops it and removes the temporary directory. See the
+[contribution guide](CONTRIBUTING.md#local-ui-demo) for details.
+
+### Run a new analysis
+
+A new analysis calls real model and search providers, so it needs your own
+keys. Set them up as follows.
 
 Copy [.env.example](.env.example) to `.env`. For Qwen, set these values and
 replace the placeholders locally; do not commit or share keys:
