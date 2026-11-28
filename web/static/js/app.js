@@ -652,17 +652,20 @@ function copyLinkButton() {
 
 /* The two ways a finished report leaves the browser. Markdown first: it is
  * instant, while the PDF renders on first request. */
-function reportDownloads() {
+function reportDownloads(topic = null) {
   const icon = `
       <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
         <path d="M8 2.5v8m0 0L4.5 7M8 10.5L11.5 7M3 12.5v.5a1 1 0 001 1h8a1 1 0 001-1v-.5"
               stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>`;
-  return [["md", "report", "Markdown"], ["pdf", "report.pdf", "PDF"]].map(([suffix, path, label]) => {
+  return [
+    ["report", runView.markdownDownloadName(topic, activeRunId), "Markdown"],
+    ["report.pdf", `${activeRunId}.pdf`, "PDF"],
+  ].map(([path, filename, label]) => {
     const link = document.createElement("a");
     link.className = "btn btn--secondary";
     link.href = `/api/runs/${activeRunId}/${path}`;
-    link.download = `${activeRunId}.${suffix}`;
+    link.download = filename;
     link.innerHTML = icon;
     link.append(label);
     return link;
@@ -752,7 +755,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     // Someone else's run: read it, keep it, pass it on. Nothing that changes
     // it or starts a paid step is offered; the server would refuse a reader
     // those anyway, and a button that only fails is worse than none.
-    if (state === "completed") actions.append(...reportDownloads());
+    if (state === "completed") actions.append(...reportDownloads(facts?.topic));
     if (state === "running" || runView.isTerminalState(state)) actions.append(copyLinkButton());
     return;
   }
@@ -803,7 +806,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   // browser instead: the PDF stays in sight, the Markdown goes behind More.
   const rare = [];
   if (state === "completed") {
-    const [markdown, pdf] = reportDownloads();
+    const [markdown, pdf] = reportDownloads(facts?.topic);
     actions.append(pdf);
     rare.push(markdown);
   }
