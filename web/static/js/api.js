@@ -270,7 +270,7 @@ function validationText(detail) {
   return sentences.length ? [...new Set(sentences)].join(" ") : null;
 }
 
-async function request(path, options = {}) {
+async function request(path, options = {}, responseBody = "auto") {
   const paidPost = options.method === "POST"
     && (/^\/api\/(runs|papers)$/.test(path) || /^\/api\/runs\/[^/]+\/resume$/.test(path));
   const acknowledgementUnknown = () => new ApiError(0,
@@ -327,6 +327,7 @@ async function request(path, options = {}) {
   }
 
   if (response.status === 204) return null;
+  if (responseBody === "blob") return { body: await response.blob(), headers: response.headers };
   const type = response.headers.get("content-type") ?? "";
   try {
     return type.includes("application/json") ? await response.json() : await response.text();
@@ -547,6 +548,26 @@ export const deleteRun = (runId) =>
 
 // For display; the Markdown download links to the saved file without ?view.
 export const getReport = (runId) => request(`/api/runs/${runId}/report?view=display`);
+
+/* The PDF endpoint emits one exact Content-Disposition shape: an ASCII
+ * fallback followed by RFC 5987 UTF-8. This is deliberately not a general
+ * header parser; an absent, changed or malformed header keeps the link's
+ * run-id fallback instead of guessing at a file name. */
+export function reportPdfName(disposition, fallback) {
+  const match = /^attachment; filename="[^"]+"; filename\*=UTF-8''([^;]+)$/.exec(disposition ?? "");
+  if (!match) return fallback;
+  try { return decodeURIComponent(match[1]) || fallback; }
+  catch { return fallback; }
+}
+
+export async function getReportPdf(runId) {
+  const fallback = `${runId}.pdf`;
+  const response = await request(`/api/runs/${runId}/report.pdf`, {}, "blob");
+  return {
+    blob: response.body,
+    filename: reportPdfName(response.headers.get("Content-Disposition"), fallback),
+  };
+}
 
 export const getArtifact = (runId, name) =>
   request(`/api/runs/${runId}/${name}`);

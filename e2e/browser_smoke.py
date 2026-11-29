@@ -1209,6 +1209,62 @@ def _exercise_shared_link_reader(browser, base_url: str, owned_pair: tuple[str, 
             "reader_health_reads_in_3_5_s": health_while_reading}
 
 
+def _exercise_pdf_downloads(browser, base_url: str, run_id: str) -> dict[str, int]:
+    """One finished-run reader sees PDF failure recovery and a successful retry."""
+    pdf_routes: list[Route] = []
+    refused: list[str] = []
+    context = browser.new_context(locale=SMOKE_LOCALE, accept_downloads=True)
+    context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+
+    def intercept(route: Route) -> None:
+        parsed = urlsplit(route.request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or route.request.method not in {"GET", "HEAD"}:
+            refused.append(f"{route.request.method} {route.request.url}")
+            route.abort("blockedbyclient")
+        elif parsed.path != f"/api/runs/{run_id}/report.pdf":
+            route.continue_()
+        elif not pdf_routes:
+            pdf_routes.append(route)
+            route.fulfill(status=500, content_type="application/json", body='{"detail":"fixture failure"}')
+        else:
+            pdf_routes.append(route)
+
+    context.route("**/*", intercept)
+    page = context.new_page()
+    try:
+        run_url = f"{base_url}/run/{run_id}"
+        page.goto(run_url, wait_until="domcontentloaded")
+        page.locator('button.tab[data-view="report"]').click()
+        expect(page.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
+        pdf = page.locator(f'#run-actions a[href="/api/runs/{run_id}/report.pdf"]')
+        pdf.focus()
+        page.keyboard.press("Enter")
+        notice = page.locator("#run-download-error")
+        expect(notice).to_contain_text("The PDF could not be downloaded.")
+        expect(page.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
+        assert page.url == run_url
+        page.select_option("#ui-lang", "Simplified Chinese")
+        expect(notice).to_contain_text("无法下载 PDF。")
+        with page.expect_download() as markdown_info:
+            notice.get_by_role("link", name="改为下载已保存的 Markdown 报告。").click()
+        assert REPORT_SENTINEL in Path(markdown_info.value.path()).read_text(encoding="utf-8")
+
+        with page.expect_download() as pdf_info:
+            pdf.press("Enter")
+            expect(notice).to_be_hidden()
+            wait_for_count(page, pdf_routes, 2, "PDF download requests")
+            pdf_routes[-1].fulfill(status=200, headers={
+                "Content-Type": "application/pdf",
+                "Content-Disposition": "attachment; filename=\"ACA-report.pdf\"; "
+                                       "filename*=UTF-8''ACA-%E9%92%99%E9%92%9B%E7%9F%BF.pdf",
+            }, body=b"%PDF-1.4\n% fixture\n")
+        assert pdf_info.value.suggested_filename == "ACA-钙钛矿.pdf"
+    finally:
+        context.close()
+    assert not refused, "Requests outside the PDF journey: " + "; ".join(refused)
+    return {"pdf_download_200": 1, "pdf_download_500": 1, "pdf_markdown_recovery_downloads": 1}
+
+
 def _exercise_report_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
     """A failed display read can recover in place, including its citation index."""
     refused: list[str] = []
@@ -2290,6 +2346,7 @@ def _exercise_browser(
             # The same runs, and a run and an address that are not there, as
             # someone with no code who was sent the link opens them.
             reader_audit = _exercise_shared_link_reader(browser, base_url, owned_pair, account_pair)
+            pdf_audit = _exercise_pdf_downloads(browser, base_url, run_id)
             retry_audit = _exercise_report_retry(browser, base_url, retry_run_id)
 
             # A page file the server refused is a page that may never boot:
@@ -2364,6 +2421,7 @@ def _exercise_browser(
         "console_errors": len(unexpected_console_errors),
         "page_errors": len(page_errors),
         **reader_audit,
+        **pdf_audit,
         **retry_audit,
     }
 

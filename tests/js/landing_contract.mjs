@@ -103,6 +103,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     append(...nodes) { this.children.push(...nodes); }
     querySelectorAll() { return []; }
     focus() { this.focused = (this.focused ?? 0) + 1; }
+    click() { this.clicked = (this.clicked ?? 0) + 1; }
     remove() {} reset() {} select() {} removeAttribute() {} scrollIntoView() {}
     setAttribute(name, value) { (this.attributes ??= {})[name] = String(value); }
     // Enough of the DOM's "put this node before me" to see that it was asked for.
@@ -116,7 +117,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     return elements.get(selector);
   };
   for (const id of hiddenAtStart) get(`#${id}`).hidden = true;
-  const requests = [], navigations = [], reloads = [], sidebarRefreshes = [], replaced = [], summaries = [];
+  const requests = [], navigations = [], reloads = [], sidebarRefreshes = [], replaced = [], summaries = [], saved = [];
   const rail = { prefetched: 0, forgotten: 0, loading: [] };
   // What the page asked to hear about the system's theme, and the theme it is told.
   const system = { dark, heard: [] };
@@ -142,7 +143,9 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     requests.push({ url, options });
     if (held.includes(url)) {
       return abortable(options, (resolve, reject) => {
-        waiting.set(url, (given) => answerWith(given).then(resolve, reject));
+        const requests = waiting.get(url) ?? [];
+        requests.push((given) => answerWith(given).then(resolve, reject));
+        waiting.set(url, requests);
       });
     }
     if (url in replies) {
@@ -179,6 +182,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
   // What the page listens for on its document (visibilitychange), and whether the tab is hidden.
   const heard = [];
   const page = { querySelector: get, querySelectorAll: () => [], createElement: () => new Element(),
+    body: { append: (node) => saved.push(node) },
     addEventListener: (type, handler) => { heard.push([type, handler]); }, hidden: false, documentElement };
   const context = vm.createContext({
     createPaidReceipts: () => createPaidReceipts(() => ({ getItem: () => null, setItem: () => {}, removeItem: () => {} })),
@@ -203,14 +207,21 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     window: { matchMedia: () => ({ get matches() { return system.dark; },
       addEventListener: (type, handler) => { if (type === "change") system.heard.push(handler); } }), addEventListener: () => {} },
     localStorage: globalThis.localStorage, Event, URLSearchParams,
+    URL: { createObjectURL: () => "blob:fixture", revokeObjectURL: () => {} },
     history: { pushState: () => {}, replaceState: (_state, _unused, url) => replaced.push(url) },
     location: { pathname, search, hash, reload: () => reloads.push(true), replace: (url) => navigations.push(url) },
     ...later, setInterval: () => 1, clearInterval: () => {},
     confirm: () => true,
   });
   vm.runInContext(source, context);
-  return { get, requests, navigations, reloads, sidebarRefreshes, replaced, summaries, system, speech, answer: () => answer(), rail,
-    release: (url, given) => { assert.ok(waiting.has(url), `${url} was asked for`); waiting.get(url)(given); waiting.delete(url); },
+  return { get, requests, navigations, reloads, sidebarRefreshes, replaced, summaries, saved, system, speech, answer: () => answer(), rail,
+    release: (url, given, index = 0) => {
+      assert.ok(waiting.has(url), `${url} was asked for`);
+      const requests = waiting.get(url);
+      assert.ok(requests[index], `${url} request ${index + 1} was asked for`);
+      requests.splice(index, 1)[0](given);
+      if (!requests.length) waiting.delete(url);
+    },
     asked: (url) => requests.filter((r) => r.url === url).length,
     deliver: () => deliver(), boot: () => documentElement.dataset.boot,
     run: (text) => vm.runInContext(text, context),
@@ -1544,7 +1555,8 @@ const scenarios = {
   // theirs. The run's reads now say whether this caller may change it
   // (tests/test_viewer_can_modify.py), and the page offers accordingly.
   async the_owners_actions_keep_the_rare_ones_behind_more() {
-    const f = fixture({ access: { status: 200, body: { ok: true } } });
+    const pdfPath = "/api/runs/fixture-run/report.pdf";
+    const f = fixture({ access: { status: 200, body: { ok: true } }, held: [pdfPath] });
     await settle();
     const names = () => f.get("#run-actions").children.map((node) => node.id || node.textContent || node.download || "");
     const shown = () => f.get("#run-actions").children.filter((node) => !node.hidden)
@@ -1580,6 +1592,63 @@ const scenarios = {
     paint("running", true);
     assert.deepEqual(names(), ["cancel", "run-copy-link"], "A running run has two actions and no More");
     assert.equal(f.get("#run-shared").hidden, true, "Nothing says 'shared with you' on one's own run");
+
+    // Modified activation stays a link. A stalled plain activation does not
+    // block a retry; only the latest activation's reply may act.
+    paint("completed", true);
+    let pdf = f.get("#run-actions").children.find((node) => node.href === pdfPath);
+    let prevented = 0;
+    pdf.listeners.click({ button: 0, ctrlKey: true, preventDefault: () => { prevented++; } });
+    assert.equal(prevented, 0);
+    assert.equal(f.asked(pdfPath), 0, "A modified click is left to the browser");
+    const plainClick = () => pdf.listeners.click({ button: 0, preventDefault: () => { prevented++; } });
+    plainClick();
+    await settle();
+    assert.equal(f.asked(pdfPath), 1);
+    plainClick();
+    await settle();
+    assert.equal(f.asked(pdfPath), 2, "A stalled export does not block a retry");
+    f.release(pdfPath, { status: 500, body: { detail: "fixture renderer failed" } }, 1);
+    await settle();
+    const notice = f.get("#run-download-error");
+    assert.equal(notice.hidden, false);
+    assert.equal(notice.children[0], "pdf_download_error ");
+    assert.equal(notice.children[1].href, "/api/runs/fixture-run/report");
+    assert.equal(notice.children[1].download, "fixture-run.md");
+    assert.equal(notice.children[1].textContent, "pdf_download_markdown");
+    f.release(pdfPath, { status: 200, body: "stale fixture pdf", headers: { "Content-Type": "application/pdf" } });
+    await settle();
+    assert.equal(f.saved.length, 0, "The older activation's reply saves nothing");
+    assert.equal(notice.hidden, false, "The older activation's reply cannot clear the latest error");
+
+    // Leaving for the composer and reopening the run starts clean.
+    f.run("showCompose()");
+    assert.equal(notice.hidden, false, "The VM-sensitive composer does not touch the notice DOM");
+    f.run('openRun("fixture-run", {known: {topic: "Fixture topic", state: "completed", viewer_can_modify: true}})');
+    assert.equal(notice.hidden, true, "Reopening through openRun clears the stale failure");
+    pdf = f.get("#run-actions").children.find((node) => node.href === pdfPath);
+    plainClick();
+    await settle();
+    plainClick();
+    await settle();
+    f.release(pdfPath, { status: 200, body: "fixture pdf", headers: { "Content-Type": "application/pdf" } }, 1);
+    await settle();
+    assert.equal(f.saved.length, 1, "The latest activation saves one file");
+    assert.equal(notice.hidden, true);
+    f.release(pdfPath, { status: 500, body: { detail: "stale renderer failure" } });
+    await settle();
+    assert.equal(f.saved.length, 1, "The older activation cannot save another file");
+    assert.equal(notice.hidden, true, "The older activation cannot show an error");
+
+    plainClick();
+    await settle();
+    f.run("showGone()");
+    assert.equal(notice.hidden, true, "The gone view clears the notice");
+    f.release(pdfPath, { status: 500, body: { detail: "late renderer failure" } });
+    await settle();
+    assert.equal(notice.hidden, true, "A reply cannot put the notice above the gone view");
+    assert.equal(api.reportPdfName(null, "fixture-run.pdf"), "fixture-run.pdf",
+      "A missing Content-Disposition uses the run-id fallback");
   },
   async a_signed_in_reader_of_someone_elses_run_is_told_so_and_offered_no_owner_action() {
     const f = fixture({ access: { status: 200, body: { ok: true } } });
