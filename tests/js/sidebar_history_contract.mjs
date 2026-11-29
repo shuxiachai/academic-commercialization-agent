@@ -170,6 +170,94 @@ const scenarios = {
     assert.equal(new Set(ids).size, ids.length, "No run is listed twice");
     void real;
   },
+  async search_shrinking() {
+    // 260 runs with the only match just past the first page; deleting one earlier
+    // run before the second reply shifts the match into the range already read.
+    const history = many(260);
+    history[200] = run(200, "Rare hyperloop study");
+    const requests = [];
+    let calls = 0;
+    const m = build({
+      listRuns: async (limit = 50, offset = 0) => {
+        requests.push({ limit, offset });
+        if (calls++ === 1) history.splice(10, 1);
+        return { runs: history.slice(offset, offset + limit), total: history.length };
+      },
+    });
+    const list = new Element();
+    m.setQuery("hyperloop");
+    await m.refresh(list, { onSelect() {} });
+    const ids = list.children.filter((node) => node.className === "runitem-row")
+      .map((row) => row.children[0].dataset.runId);
+    assert.deepEqual(ids, ["run-0200"], "The shifted match is found once");
+    assert.ok(requests.length <= 3, `Expected bounded reads, got ${requests.length}`);
+    assert.ok(!JSON.stringify(requests).toLowerCase().includes("hyperloop"), "Search terms stay in the browser");
+    assert.ok(!flat(list).some((node) => node.textContent === "runs_search_incomplete"));
+    assert.ok(!flat(list).some((node) => node.textContent === "runs_search_capped"));
+  },
+  async search_shrinking_incomplete() {
+    // When the reported total changes again during the recovery read, stop
+    // within bounded reads, say the search is incomplete, and offer a retry.
+    const history = many(260);
+    history[200] = run(200, "Rare hyperloop study");
+    const requests = [];
+    let calls = 0;
+    const m = build({
+      listRuns: async (limit = 50, offset = 0) => {
+        requests.push({ limit, offset });
+        if (calls === 1) history.splice(10, 1);
+        if (calls === 2) history.splice(20, 1);
+        calls += 1;
+        return { runs: history.slice(offset, offset + limit), total: history.length };
+      },
+    });
+    const list = new Element();
+    let retried = 0;
+    const options = { onSelect() {}, onChange: () => { retried += 1; } };
+    m.setQuery("hyperloop");
+    await m.refresh(list, options);
+    assert.ok(requests.length <= 4, `Expected bounded reads, got ${requests.length}`);
+    assert.ok(!JSON.stringify(requests).toLowerCase().includes("hyperloop"), "Search terms stay in the browser");
+    assert.ok(!flat(list).some((node) => node.textContent === "runs_no_match"), "Incomplete is not empty");
+    const notice = list.children.find((node) => node.attributes?.role === "status");
+    assert.ok(notice, "Incomplete search notice is rendered with role=status");
+    assert.equal(notice.children[0].textContent, "runs_search_incomplete");
+    const retry = notice.children[1];
+    assert.equal(retry.className, "runlist__retry");
+    assert.equal(retry.textContent, "runs_retry");
+    retry.listeners.click();
+    assert.equal(retried, 1, "Retry button triggers a fresh search");
+    // Once stable, the retry finds the run cleanly without an incomplete note.
+    await m.refresh(list, options);
+    const ids = list.children.filter((node) => node.className === "runitem-row")
+      .map((row) => row.children[0].dataset.runId);
+    assert.deepEqual(ids, ["run-0200"]);
+    assert.ok(!flat(list).some((node) => node.textContent === "runs_search_incomplete"));
+
+    // Partial matches found before the instability stay visible above the notice.
+    const partialHistory = many(260);
+    partialHistory[5] = run(5, "Early hyperloop note");
+    partialHistory[200] = run(200, "Later hyperloop study");
+    let partialCalls = 0;
+    const m2 = build({
+      listRuns: async (limit = 50, offset = 0) => {
+        if (partialCalls === 1) partialHistory.splice(10, 1);
+        if (partialCalls === 2) partialHistory.splice(20, 1);
+        partialCalls += 1;
+        return { runs: partialHistory.slice(offset, offset + limit), total: partialHistory.length };
+      },
+    });
+    const list2 = new Element();
+    m2.setQuery("hyperloop");
+    await m2.refresh(list2, { onSelect() {}, onChange() {} });
+    const partialIds = list2.children.filter((node) => node.className === "runitem-row")
+      .map((row) => row.children[0].dataset.runId);
+    assert.deepEqual(partialIds, ["run-0005"]);
+    const tail = list2.children.at(-1);
+    assert.equal(tail.className, "runlist__note runlist__incomplete");
+    assert.equal(tail.children[0].textContent, "runs_search_incomplete");
+    assert.equal(tail.children[1].className, "runlist__retry");
+  },
   // A resumed run and the run it continues were two rows with one name, one
   // failed and one completed, and nothing to say which led to which.
   async resumed() {

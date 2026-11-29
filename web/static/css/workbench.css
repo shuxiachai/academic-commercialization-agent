@@ -170,6 +170,12 @@
   font-size: var(--text-xs);
   line-height: var(--leading-normal);
 }
+.runlist__incomplete {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
 
 .runlist {
   flex: 1;

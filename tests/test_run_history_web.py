@@ -19,7 +19,8 @@ _SCRIPT = Path(__file__).with_name("js") / "sidebar_history_contract.mjs"
 
 
 @pytest.mark.parametrize("scenario", [
-    "first_page", "beyond_one_request", "search", "capped", "short_history", "shifting", "reset", "states",
+    "first_page", "beyond_one_request", "search", "capped", "short_history", "shifting",
+    "search_shrinking", "search_shrinking_incomplete", "reset", "states",
     # A resumed run and the run it continues, shown as one piece of work (sidebar.js grouped).
     "resumed", "chains",
     # Each delete button names the run it removes.
@@ -45,6 +46,7 @@ def test_the_search_box_is_in_the_page_and_both_languages_name_everything():
     assert 'type="search"' in markup[box - 80:box + 300] and " hidden>" in markup[box:box + 300]
     strings = (_ROOT / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
     for key in ("runs_search", "runs_no_match", "runs_show_more", "runs_search_capped",
+                "runs_search_incomplete",
                 "run_again", "run_again_title", "copy_link", "msg_link_copied", "msg_link_copy_failed"):
         assert strings.count(f"    {key}: ") == 2, key
 

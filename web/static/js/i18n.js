@@ -70,6 +70,7 @@ const STRINGS = {
     runs_earlier_many: "{count} earlier attempts, continued by the run above",
     run_earlier_row: "{state} after {duration}",
     runs_search_capped: "Searched the {count} most recent runs; older ones are not included.",
+    runs_search_incomplete: "The run list changed while searching, so results may be incomplete.",
     run_again: "Run again",
     run_again_edit_topic: "Edit the topic",
     // Beside it on a source shortfall: the same topic may well succeed (app.js paintActions).
@@ -1012,6 +1013,7 @@ const STRINGS = {
     runs_earlier_many: "此前的 {count} 次尝试（已由上一条续跑）",
     run_earlier_row: "{state} · 用时 {duration}",
     runs_search_capped: "已搜索最近的 {count} 条运行，更早的不在其中。",
+    runs_search_incomplete: "搜索期间运行列表发生了变化，结果可能不完整。",
     run_again: "再跑一次",
     run_again_edit_topic: "调整题目",
     run_retry_same: "按原题重试",
