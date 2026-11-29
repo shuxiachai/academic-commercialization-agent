@@ -57,7 +57,8 @@ DECISION_CARD_MARK = "decision-card:v1"
 #: v4 (2026-11-21): the card quotes the list a passage ending with a colon
 #: introduces; the first step starts with a capital; a TRL is a level and a
 #: score ("Technology readiness · TRL 7", with where 7.3 comes from).
-#: v5 (2026-11-29): ordered lists keep their numbers in the PDF body.
+#: v5 (2026-11-29): ordered lists keep their numbers in the PDF body and nested
+#: lists indent per depth.
 DISPLAY_MARK = "report-display:v5"
 
 # The marks live in the document information's Keywords. Until v3 they were
@@ -307,10 +308,28 @@ def _make_story_parser(styles: dict):
     import cost out of module load, which matters for the CLI paths.
     """
     from html.parser import HTMLParser
+    from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import cm
     from reportlab.platypus import (
         Paragraph, Spacer, Table, TableStyle, HRFlowable,
     )
+
+    nested_list_step_pt = 12
+    max_list_depth = 10
+    li_styles: dict[int, ParagraphStyle] = {0: styles["LI"]}
+
+    def _li_style(depth: int) -> ParagraphStyle:
+        depth = max(0, min(depth, max_list_depth))
+        style = li_styles.get(depth)
+        if style is None:
+            base = styles["LI"]
+            style = ParagraphStyle(
+                f"LI_{depth}",
+                parent=base,
+                leftIndent=base.leftIndent + nested_list_step_pt * depth,
+            )
+            li_styles[depth] = style
+        return style
 
     class _OutlineParagraph(Paragraph):
         def split(self, availWidth, availHeight):  # noqa: N802 - reportlab's names
@@ -340,7 +359,7 @@ def _make_story_parser(styles: dict):
             self._stk: list[str] = []
             self._block_buf: str = ""       # h1 / h2 / h3 / p
             self._list_stk: list[list] = []  # [tag, next_number] for ul / ol
-            self._li_stk: list[list[str]] = []  # [prefix, text] (stack for nested lists)
+            self._li_stk: list[list] = []  # [prefix, text, depth] (stack for nested lists)
             self._cell_buf: str = ""        # td / th
             self._tbl: list = []
             self._row: list = []
@@ -409,10 +428,11 @@ def _make_story_parser(styles: dict):
 
         # -- parser callbacks -----------------------------------------
 
-        def _flush_li(self, prefix: str, raw: str) -> None:
+        def _flush_li(self, prefix: str, raw: str, depth: int = 0) -> None:
             t = raw.strip()
             if t:
-                self.story.append(Paragraph(prefix + self._links(t, styles["LI"]), styles["LI"]))
+                style = _li_style(depth)
+                self.story.append(Paragraph(prefix + self._links(t, style), style))
 
         def handle_starttag(self, tag, attrs):
             in_li = "li" in self._stk
@@ -423,9 +443,10 @@ def _make_story_parser(styles: dict):
                 self._li_stk[-1][1] += "<br/>"
             elif tag in ("ul", "ol"):
                 if self._li_stk and self._li_stk[-1][1].strip():
-                    prefix, raw = self._li_stk[-1]
+                    prefix, raw, depth = self._li_stk[-1]
+                    self._li_stk[-1][0] = ""
                     self._li_stk[-1][1] = ""
-                    self._flush_li(prefix, raw)
+                    self._flush_li(prefix, raw, depth)
                 if tag == "ol":
                     start_raw = dict(attrs).get("start")
                     try:
@@ -436,12 +457,13 @@ def _make_story_parser(styles: dict):
                 else:
                     self._list_stk.append(["ul", 0])
             elif tag == "li":
+                depth = max(0, len(self._list_stk) - 1)
                 if self._list_stk and self._list_stk[-1][0] == "ol":
                     prefix = f"{self._list_stk[-1][1]}. "
                     self._list_stk[-1][1] += 1
                 else:
                     prefix = "• "
-                self._li_stk.append([prefix, ""])
+                self._li_stk.append([prefix, "", depth])
             elif tag == "table":
                 self._tbl = []
             elif tag == "tr":
@@ -493,8 +515,8 @@ def _make_story_parser(styles: dict):
                     self._list_stk.pop()
             elif tag == "li":
                 if self._li_stk:
-                    prefix, raw = self._li_stk.pop()
-                    self._flush_li(prefix, raw)
+                    prefix, raw, depth = self._li_stk.pop()
+                    self._flush_li(prefix, raw, depth)
             elif tag == "a":
                 if self._in_link:
                     self._in_link = False
