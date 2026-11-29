@@ -28,6 +28,10 @@ let rendered = null;
 // A slow response for a sample the visitor has already left must not paint
 // over the one they chose next.
 let generation = 0;
+// Only the route that brought this document here may move keyboard focus.
+// Back/Forward and language changes also re-render a fragment target, but
+// their existing scroll must not become a new focus jump.
+let initialRoute = true;
 // Whether the sample list arrived: a list that never came leaves its failure
 // note on screen, and a language switch redraws that note rather than
 // reopening a sample that was never chosen.
@@ -434,7 +438,7 @@ function neighbours(sample) {
   return block;
 }
 
-async function open(slug) {
+async function open(slug, focusLinkedSection = false) {
   const sample = samples.find((item) => item.slug === slug);
   current = sample ? slug : null;
   rendered = null;
@@ -464,7 +468,7 @@ async function open(slug) {
     // The retry reads the same sample again, through open(): the list and
     // the chosen language stay as they are, and the generation check still
     // drops a slow answer for a sample the reader has since left.
-    if (mine === generation) note("samples_read_failed", () => open(slug));
+    if (mine === generation) note("samples_read_failed", () => open(slug, focusLinkedSection));
     return;
   }
   const scores = await scoresRead;
@@ -500,14 +504,25 @@ async function open(slug) {
   // a shared link to a section, Back to one from another sample, or a
   // language switch while reading one.
   const anchor = location.hash ? location.hash.slice(1) : "";
-  toc?.headings.find((heading) => heading.id === anchor)?.scrollIntoView();
+  const target = toc?.headings.find((heading) => heading.id === anchor);
+  target?.scrollIntoView();
+  // The report arrives asynchronously. Do not steal focus from a control the
+  // reader reached while waiting, and prevent focus from replacing the
+  // fragment scroll that has already positioned the heading.
+  if (focusLinkedSection && target
+    && (!document.activeElement || document.activeElement === document.body)) {
+    target.setAttribute("tabindex", "-1");
+    target.focus({ preventScroll: true });
+  }
 }
 
 function route() {
   // No slug: open the first sample so the page shows a report at once
   // rather than an empty reader the visitor has to work out how to fill.
   const slug = slugFromLocation() ?? samples[0]?.slug ?? null;
-  if (slug) open(slug);
+  const focusLinkedSection = initialRoute;
+  initialRoute = false;
+  if (slug) open(slug, focusLinkedSection);
   else { paintList(); showTitle(null); note("samples_choose"); }
 }
 

@@ -80,7 +80,10 @@ export const passageIn = (blocks, _needle, section) => blocks.findIndex((block) 
 
 
 @pytest.mark.parametrize("scenario", [
-    "each_sample", "rebuilt", "fragment", "failed_read", "failed_read_stale", "deep_link", "wide", "narrow", "no_headings",
+    "each_sample", "rebuilt", "fragment", "failed_read", "failed_read_stale",
+    "deep_link:initial", "deep_link:back", "deep_link:delayed", "deep_link:retry",
+    "deep_link:no_fragment", "deep_link:unknown",
+    "wide", "narrow", "no_headings",
     "scorecard", "scorecard_missing",
     "cards", "cards_without_scores", "evidence",
     "next_create", "next_sign_in", "next_without_accounts", "next_when_sign_up_is_not_said",
@@ -90,7 +93,10 @@ export const passageIn = (blocks, _needle, section) => blocks.findIndex((block) 
     *(f"next_when_the_question_fails:{number}" for number in range(6)),
 ])
 def test_contents_follow_the_open_sample(scenario):
-    """Counter ids, one list per render, and fragment links that do not reload the sample."""
+    """Counter ids, one list per render, and fragment links that do not reload the sample.
+
+    #539 left shared-section focus on the page body.
+    """
     node = shutil.which("node")
     assert node, "Node is required; missing execution is not a passing seam"
     client = TestClient(app)

@@ -987,6 +987,7 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
         # A shared link to a section opens the report at that section.
         load(slugs[0], "#section-4")
         settle_at("section-4")
+        expect(page.locator("#section-4")).to_be_focused()
 
         # Narrow: a closed block above the report, opened from the keyboard.
         page.set_viewport_size({"width": 390, "height": 844})

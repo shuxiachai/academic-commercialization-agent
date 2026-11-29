@@ -4,14 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [dir, scenario] = process.argv.slice(2);
+const [dir, scenario, variant] = process.argv.slice(2);
 const { html, samples, markdown, decisions } = JSON.parse(fs.readFileSync(path.join(dir, "input.json"), "utf8"));
 assert(samples.length >= 2, "The scenarios need at least two committed samples");
 
 class Element {
   constructor(tag = "div") {
     Object.assign(this, { tag, className: "", href: "", value: "", html: "", id: "", open: false,
-      dataset: {}, attributes: {}, listeners: {}, children: [], scrolledTo: 0, focused: 0, tabIndex: 0 });
+      dataset: {}, attributes: {}, listeners: {}, children: [], scrolledTo: 0, focused: 0, focusOptions: [], tabIndex: 0 });
     this._text = "";
     const classes = new Set();
     this.classList = { add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name) };
@@ -42,7 +42,11 @@ class Element {
     return found;
   }
   scrollIntoView() { this.scrolledTo++; }
-  focus() { this.focused++; }
+  focus(options) {
+    this.focused++;
+    this.focusOptions.push(options);
+    document.activeElement = this;
+  }
   fire(name, event = {}) {
     for (const callback of this.listeners[name] ?? []) callback({ preventDefault() {}, button: 0, ...event });
   }
@@ -54,8 +58,11 @@ const el = (id) => { assert(elements[id], `Missing DOM #${id}`); return elements
 const windowListeners = {};
 const stored = new Map();
 const media = { matches: scenario !== "narrow", listeners: [] };
+const body = new Element("body");
 globalThis.document = {
   title: "",
+  body,
+  activeElement: body,
   documentElement: { lang: "en", dataset: {} },
   querySelector: (selector) => { assert(selector.startsWith("#"), selector); return el(selector.slice(1)); },
   querySelectorAll: () => [],
@@ -368,14 +375,55 @@ if (scenario === "each_sample") {
   await settle();
   expectContents(second);
 } else if (scenario === "deep_link") {
-  await start(pathOf(second), "#section-4");
-  expectContents(second);
-  const scrolled = article().querySelectorAll("h2").map((h) => h.scrolledTo);
-  assert.deepEqual(scrolled, scrolled.map((_, i) => (i === 3 ? 1 : 0)), "The linked section, once");
-  // Back from another sample to a section of this one.
-  await click(first);
-  await go(pathOf(second), "#section-2");
-  assert.deepEqual(article().querySelectorAll("h2").map((h) => h.scrolledTo).slice(0, 3), [0, 1, 0]);
+  if (variant === "initial") {
+    // Failure in #539: the linked heading scrolled into view but focus stayed on body.
+    await start(pathOf(second), "#section-4");
+    expectContents(second);
+    const headings = article().querySelectorAll("h2");
+    assert.deepEqual(headings.map((h) => h.scrolledTo), headings.map((_, i) => (i === 3 ? 1 : 0)),
+      "The linked section scrolls once");
+    assert.equal(document.activeElement, headings[3], "The initial linked heading receives focus");
+    assert.equal(headings[3].attributes.tabindex, "-1", "The heading stays out of the ordinary Tab sequence");
+    assert.deepEqual(headings[3].focusOptions, [{ preventScroll: true }], "Focus preserves the existing fragment scroll");
+  } else if (variant === "back") {
+    await start(pathOf(second));
+    await click(first);
+    await go(pathOf(second), "#section-2");
+    const linked = article().querySelectorAll("h2")[1];
+    assert.equal(linked.scrolledTo, 1, "Back scrolls to the restored section");
+    assert.equal(linked.focused, 0, "Back does not apply initial-entry focus");
+    await switchLanguage("Simplified Chinese");
+    const translated = article().querySelectorAll("h2")[1];
+    assert.equal(translated.scrolledTo, 1, "A language switch preserves the fragment scroll");
+    assert.equal(translated.focused, 0, "A language switch does not apply initial-entry focus");
+  } else if (variant === "delayed") {
+    deferReads = true;
+    await start(pathOf(second), "#section-2");
+    const control = el("theme-toggle");
+    control.focus();
+    pendingReads.find((read) => read.slug === second.slug).release();
+    await settle();
+    const linked = article().querySelectorAll("h2")[1];
+    assert.equal(linked.scrolledTo, 1, "A delayed report still scrolls to its section");
+    assert.equal(document.activeElement, control, "A control focused during the delayed read keeps focus");
+    assert.equal(linked.focused, 0, "The late heading does not steal the control's focus");
+  } else if (variant === "retry") {
+    failReads = true;
+    await start(pathOf(second), "#section-2");
+    assert.deepEqual(reader().children.map((child) => child.textContent),
+      ["This report could not be loaded.", "Try again"]);
+    failReads = false;
+    reader().children[1].fire("click");
+    await settle();
+    const linked = article().querySelectorAll("h2")[1];
+    assert.equal(linked.scrolledTo, 1, "A retried initial report still scrolls to its section");
+    assert.equal(document.activeElement, linked, "The linked heading receives focus after a successful retry");
+    assert.equal(linked.attributes.tabindex, "-1", "The retried heading stays out of the ordinary Tab sequence");
+  } else if (variant === "no_fragment" || variant === "unknown") {
+    await start(pathOf(second), variant === "unknown" ? "#not-a-section" : "");
+    assert.equal(document.activeElement, body, "No valid initial section leaves the usual body focus alone");
+    assert.equal(article().querySelectorAll("h2").some((heading) => heading.focused), false);
+  } else throw Error(`Unknown deep_link variant ${variant}`);
   checks++;
 } else if (scenario === "wide" || scenario === "narrow") {
   await start(pathOf(first));

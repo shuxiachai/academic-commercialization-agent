@@ -421,6 +421,8 @@
     max-width: none;
   }
 
+  .samples__reader .prose h2:focus { outline: none; }
+
   .samples .table-wrap {
     overflow: visible;
     border-color: black;
