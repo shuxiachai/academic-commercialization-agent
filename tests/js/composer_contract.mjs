@@ -31,6 +31,12 @@ function fixture(receiptStore = new Map()) {
     addEventListener(event, handler) { this.listeners[event] = handler; }
     set innerHTML(value) { this.children = []; }
     append(...children) { this.children.push(...children); }
+    contains(node) {
+      for (let current = node; current; current = current.parentNode) {
+        if (current === this) return true;
+      }
+      return false;
+    }
     querySelectorAll() { return []; }
     focus() {} remove() {} reset() {} setAttribute() {} removeAttribute() {}
     showModal() { this.open = true; } close() { this.open = false; }
@@ -91,6 +97,49 @@ function paintResume(f) {
 
 const paper = { paper_id: "paper-one", title: "Fixture paper", commercialization_topic: "Suggested topic" };
 const scenarios = {
+  async composer_drag_highlight() {
+    // Catches the drag highlight flickering off when dragleave bubbles between parts of the composer.
+    const f = fixture();
+    const composer = f.get("#composer");
+    const child = f.get("#composer-child");
+    child.parentNode = composer;
+    const textNode = {nodeType: 3, parentNode: child};
+    const outside = f.get("#outside-composer");
+    const first = new File(["%PDF-first"], "first.pdf", {type: "application/pdf"});
+    const second = new File(["%PDF-second"], "second.pdf", {type: "application/pdf"});
+    f.run("globalThis.uploadedFiles = []; uploadPaper = (file) => uploadedFiles.push(file)");
+
+    let prevented = 0;
+    const dispatch = (type, relatedTarget, files) => composer.listeners[type]({
+      preventDefault() { prevented += 1; }, relatedTarget, dataTransfer: {files},
+    });
+
+    dispatch("dragenter");
+    assert.equal(composer.dataset.dragging, "true");
+    dispatch("dragleave", child);
+    assert.equal(composer.dataset.dragging, "true", "Moving to a child keeps the drop target highlighted");
+    dispatch("dragleave", composer);
+    assert.equal(composer.dataset.dragging, "true", "Moving to the composer itself keeps the highlight");
+    dispatch("dragleave", textNode);
+    assert.equal(composer.dataset.dragging, "true", "A text node inside the composer keeps the highlight");
+
+    dispatch("dragleave", outside);
+    assert.equal(composer.dataset.dragging, "false", "Moving outside clears the highlight");
+    dispatch("dragover");
+    assert.equal(composer.dataset.dragging, "true", "Dragging back in restores the highlight");
+    dispatch("dragleave", null);
+    assert.equal(composer.dataset.dragging, "false", "Leaving without a destination clears the highlight");
+    dispatch("dragenter");
+    dispatch("dragleave");
+    assert.equal(composer.dataset.dragging, "false", "An undefined destination clears the highlight");
+
+    dispatch("dragenter");
+    dispatch("drop", outside, [first, second]);
+    assert.equal(composer.dataset.dragging, "false", "Dropping clears the highlight");
+    assert.equal(f.run("uploadedFiles.length"), 1);
+    assert.equal(f.run("uploadedFiles[0]"), first, "Drop passes only the first file to the existing uploader");
+    assert.equal(prevented, 11, "Every shipped drag handler still prevents the browser default");
+  },
   async auxiliary_attachment_and_receipt() {
     const mode = process.argv[3];
     const usage = {schema_version: 1, record_state: "recorded", coverage: "partial",
