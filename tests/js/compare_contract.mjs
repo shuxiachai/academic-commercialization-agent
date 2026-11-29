@@ -176,6 +176,14 @@ const scenarios = {
     for (const [left, right] of [["hyperloop", "hyperloop for freight"], ["CRISPR", "CRISPR-Cas9"], ["特高压直流输电", "特高压交流输电"]]) {
       assert.equal(compare.sameTopic(left, right), false, `${left} / ${right}`);
     }
+    // The symbols in C++ and C# are part of the name, not punctuation.
+    for (const [left, right] of [["C++ toolchains for embedded devices", "C toolchains for embedded devices"],
+      ["C# toolchains for embedded devices", "C toolchains for embedded devices"],
+      ["C++ toolchains for embedded devices", "C# toolchains for embedded devices"]]) {
+      assert.equal(compare.sameTopic(left, right), false, `${left} / ${right}`);
+    }
+    assert.equal(notice(on(A, "C++ toolchains for embedded devices"), on(B, "C toolchains for embedded devices")).same, false,
+      "the different-topic warning is shown for C++ against C");
     // A run whose topic is not on record is not said to differ from anything.
     const unnamed = { id: B, scores: SCORES_B, markdown: REPORT, status: { state: "completed" } };
     assert.deepEqual(notice(on(A, "hyperloop"), unnamed), { same: null, first: "compare__heads", text: null, role: null });
@@ -203,6 +211,14 @@ const scenarios = {
       [["e", true], ["a", true], ["f", false], ["c", false], ["0", false]]);
     assert.deepEqual(order("20261201T000000Z-z"), [["f", false], ["e", false], ["c", false], ["a", false], ["0", false]],
       "a run whose topic is not known has no same-topic group");
+    // A newer run on a different language does not outrank a same-topic run.
+    const languageListed = [
+      { run_id: "20261116T110000Z-f", state: "completed", topic: "C++ toolchains for embedded devices" },
+      { run_id: "20261114T160000Z-e", state: "completed", topic: "C toolchains for embedded devices." },
+      { run_id: "20261108T101500Z-a", state: "completed", topic: "c toolchains for embedded devices" },
+    ];
+    assert.deepEqual(compare.pickerOrder(languageListed, "20261108T101500Z-a").map((entry) => [entry.run.run_id.slice(-1), entry.same]),
+      [["e", true], ["f", false]], "the same-topic C run first, the newer C++ run after it");
     assert.deepEqual(compare.pickerOrder(null, "x"), []);
     assert.deepEqual(compare.pickerOrder([null, 7, { state: "completed" }], "x").length, 0, "an entry without an id cannot be opened");
   },
