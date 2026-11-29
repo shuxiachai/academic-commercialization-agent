@@ -2014,10 +2014,12 @@ export async function render(container, runId, progress) {
 
   async function showInSources(id) {
     await select("sources");
-    const search = panels.querySelector('[data-view="sources"] .sources__search');
+    const panel = panels.querySelector('[data-view="sources"]');
+    const search = panel?.querySelector(".sources__search");
     if (!search) return;
     search.value = id;
     search.dispatchEvent(new Event("input"));
+    openSoleReadableSavedExcerpt(panel.querySelector(".sources__results"));
   }
 
   // The report tab, open at the passage the conclusion card quotes. The
@@ -2720,6 +2722,20 @@ function renderSavedSource(source, titleObserver = null, titleControls = new Wea
   body.append(excerpt);
   li.append(id, body);
   return li;
+}
+
+// A citation handoff may open one readable saved excerpt; a typed filter must not.
+export function openSoleReadableSavedExcerpt(results) {
+  if (!results) return false;
+  const rows = [...results.querySelectorAll(".source")];
+  if (rows.length !== 1) return false;
+  const row = rows[0];
+  const excerpt = row.querySelector("details.source__excerpt");
+  if (!excerpt || !row.querySelector(".source__text") || row.querySelector(".source__excerpt-state")) {
+    return false;
+  }
+  excerpt.open = true;
+  return true;
 }
 
 function renderSources(collection) {

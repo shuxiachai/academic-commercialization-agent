@@ -274,6 +274,26 @@ if (input.sources) {
   out.ages = rows.map(row => flat(mod._testRenderSavedSource(row))
     .filter(n => n.className === "source__age").map(n => n.textContent));
 }
+if (input.followed_source !== undefined) {
+  const rows = (input.followed_source ?? []).map(spec => {
+    const excerpt = { open: false };
+    return {
+      excerpt,
+      querySelector: selector => ({
+        "details.source__excerpt": excerpt,
+        ".source__text": spec.text ? {} : null,
+        ".source__excerpt-state": spec.state ? {} : null,
+      })[selector] ?? null,
+    };
+  });
+  const results = input.followed_source === null ? null : {
+    querySelectorAll: selector => selector === ".source" ? rows : [],
+  };
+  out.followed_source = {
+    opened: mod.openSoleReadableSavedExcerpt(results),
+    disclosures: rows.map(row => row.excerpt.open),
+  };
+}
 if (input.feedback) {
   const clicks = [];
   const nodes = flat(mod._testFeedbackView(input.feedback, (answer, part) => clicks.push([answer, part])));
@@ -392,6 +412,27 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual(a4["url"], "https://doi.org/10.1109/access.2024.3491904")
         self.assertIsNone(index["M1"]["published"])  # "n.d." is not a date
         self.assertEqual(index["M1"]["credibility"], "low")
+
+    def test_only_one_readable_followed_source_opens_its_saved_excerpt(self):
+        """Issue #526: Show in Sources left its sole readable saved excerpt collapsed."""
+        available = self._run(followed_source=[{"text": True, "state": False}])["followed_source"]
+        self.assertEqual(available["disclosures"], [True])
+        self.assertTrue(available["opened"])
+
+        missing_results = self._run(followed_source=None)["followed_source"]
+        self.assertFalse(missing_results["opened"])
+        self.assertEqual(missing_results["disclosures"], [])
+
+        for rows in (
+            [],
+            [{"text": True, "state": False}, {"text": True, "state": False}],
+            [{"text": False, "state": True}],
+            [{"text": True, "state": True}],
+        ):
+            with self.subTest(rows=rows):
+                unchanged = self._run(followed_source=rows)["followed_source"]
+                self.assertFalse(unchanged["opened"])
+                self.assertFalse(any(unchanged["disclosures"]))
 
     def test_the_chinese_display_of_a_reference_list_is_read_too(self):
         from academic_agent.report_display import report_for_display

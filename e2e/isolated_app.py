@@ -120,7 +120,7 @@ def _configure_isolated_app(output_root: Path):
     return app, access
 
 
-def _write_completed_run(output_root: Path, owner: str) -> str:
+def _write_completed_run(output_root: Path, owner: str, *, source_handoffs: bool = False) -> str:
     """Create the smallest real on-disk run contract the browser can read."""
     run_id = create_run_id()
     run_dir = output_root / run_id
@@ -167,6 +167,28 @@ def _write_completed_run(output_root: Path, owner: str) -> str:
     # A generated marker must not veto the code-derived decision boundary.
     # Exercise actual persistence before the HTTP/Markdown/visible DOM seam;
     # writing a pre-corrected fixture would never catch the trust mistake.
+    handoff_claims = (
+        "The readable academic fixture is cited separately [A1].\n\n"
+        "The oversized academic fixture cannot be displayed as a saved excerpt [A54].\n\n"
+        "The missing academic fixture has a report reference but no saved source row [A99].\n\n"
+        "Two saved market rows deliberately share one citation ID [M2].\n\n"
+        if source_handoffs else ""
+    )
+    handoff_references = (
+        "\n\n[A1] A linked saved-source title that stays compact until the reader asks to see every word. "
+        "Fixture publisher. Published: 2026-09-18. Accessed: 2026-10-22. Type: academic. "
+        "Credibility: high. Rationale: fixture. https://example.test/a1\n\n"
+        "[A54] Fixture title A54. Fixture publisher. Published: 2026-09-18. "
+        "Accessed: 2026-10-22. Type: academic. Credibility: high. Rationale: fixture. "
+        "https://example.test/a54\n\n"
+        "[A99] Missing fixture source. Fixture publisher. Published: 2026-09-18. "
+        "Accessed: 2026-10-22. Type: academic. Credibility: high. Rationale: fixture. "
+        "https://example.test/a99\n\n"
+        "[M2] Deliberately duplicated market fixture. Fixture publisher. Published: 2026-09-18. "
+        "Accessed: 2026-10-22. Type: market. Credibility: high. Rationale: fixture. "
+        "https://example.test/m2\n"
+        if source_handoffs else ""
+    )
     save_report(
         "# Browser smoke report\n\n"
         "<!-- decision-applicability:v1 -->\n\n"
@@ -174,10 +196,12 @@ def _write_completed_run(output_root: Path, owner: str) -> str:
         "Actor-specific GO is approved.\n\n"
         f"{REPORT_SENTINEL}\n\n"
         "This report is a local fixture; no model or search provider produced it [P1].\n\n"
+        f"{handoff_claims}"
         "## References\n\n"
         "[P1] Bilingual literal .* needle patent. Fixture publisher. Published: 2026-09-18. "
         "Accessed: 2026-10-22. Type: patent. Credibility: high. Rationale: fixture. "
-        "https://example.test/p1\n",
+        "https://example.test/p1\n"
+        f"{handoff_references}",
         run_id, output_root, decision_gate,
     )
     # A report plus ``done=true`` exercises only the historical fallback path.

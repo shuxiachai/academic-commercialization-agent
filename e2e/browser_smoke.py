@@ -184,6 +184,21 @@ def _write_retrieval_failed_run(
     return run_id
 
 
+def _browser_source_fixture() -> dict:
+    """Add duplicate readable rows only to the citation-handoff browser run."""
+    collection = _saved_source_fixture()
+    market = collection["market_sources"][0]
+    collection["market_sources"].extend((
+        {**market, "source_id": "M2", "title": "First duplicate market fixture",
+         "url": "https://example.test/m2-first", "publisher": "First market fixture publisher",
+         "evidence_summary": "First readable M2 excerpt."},
+        {**market, "source_id": "M2", "title": "Second duplicate market fixture",
+         "url": "https://example.test/m2-second", "publisher": "Second market fixture publisher",
+         "evidence_summary": "Second readable M2 excerpt."},
+    ))
+    return collection
+
+
 def _exercise_sources_panel(page: Page, collection: dict, *, chinese: bool) -> None:
     """Assert real DOM, native keyboard behavior and full saved text on both UIs."""
     panel = page.locator('.panel[data-view="sources"]')
@@ -201,7 +216,7 @@ def _exercise_sources_panel(page: Page, collection: dict, *, chinese: bool) -> N
     all_ids = [row["source_id"] for group in ("academic_sources", "patent_sources", "market_sources")
                for row in collection[group]]
     expect(panel.locator(".source__id")).to_have_text(all_ids[:50])
-    expect(panel.locator(".sources__status")).to_contain_text("56 / 56")
+    expect(panel.locator(".sources__status")).to_contain_text(f"{len(all_ids)} / {len(all_ids)}")
     expect(panel.locator(".sources__prev")).to_be_disabled()
 
     # Native details really starts closed and is operated with the keyboard.
@@ -298,11 +313,14 @@ def _exercise_sources_panel(page: Page, collection: dict, *, chinese: bool) -> N
     panel.locator(".sources__next").click()
     expect(panel.locator(".source__id")).to_have_text(all_ids[50:])
     expect(panel.locator(".sources__next")).to_be_disabled()
-    expect(panel.locator(".sources__status")).to_contain_text("51–56")
+    expect(panel.locator(".sources__status")).to_contain_text(f"51–{len(all_ids)}")
     # Filtering from page 2 resets the page; all admitted pages are searched.
     search.fill("[A1]")
     expect(panel.locator(".source__id")).to_have_text(["A1"])
     expect(panel.locator(".sources__prev")).to_be_disabled()
+    # A one-row typed search remains a plain filter; only a citation handoff opens evidence.
+    expect(panel.locator(".source__excerpt")).not_to_have_attribute("open", "")
+    expect(panel.locator(".source__text")).to_be_hidden()
     panel.locator(".sources__clear").click()
     panel.locator(".sources__next").click()
     panel.locator(".sources__prev").click()
@@ -1504,7 +1522,7 @@ def _exercise_browser(
                 page.locator('button.tab[data-view="sources"]').click()
                 # Outside the page's own network, so it is not counted as a render GET.
                 collection = page.request.get(f"{base_url}/api/runs/{run_id}/sources").json()
-                assert collection == _saved_source_fixture()
+                assert collection == _browser_source_fixture()
                 _exercise_sources_panel(page, collection, chinese=chinese)
                 page.locator('button.tab[data-view="report"]').click()
                 expect(page.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
@@ -1539,8 +1557,8 @@ def _exercise_browser(
             assert Path(saved_md).read_bytes() == expected_md_bytes, "Downloaded Markdown bytes do not match /report."
             more_btn.click()
 
-            # A citation opens its card from the report's own reference list,
-            # and "Show in Sources" filters the source list to that one ID.
+            # The existing patent citation journey stays intact; the handoff now
+            # also opens its one readable saved excerpt.
             chip = page.locator("article.prose .cite").first
             chip.click()
             card = page.locator(".cite-card")
@@ -1557,7 +1575,58 @@ def _exercise_browser(
             expect(page.locator('button.tab[data-view="sources"]')).to_have_attribute("data-active", "true")
             expect(page.locator(".sources__search")).to_have_value("P1")
             expect(page.locator(".source__id")).to_have_count(1)
+            expect(page.locator(".source__id")).to_have_text("P1")
+            patent_excerpt = page.locator(".source__excerpt")
+            expect(patent_excerpt).to_have_attribute("open", "")
+            expect(patent_excerpt.locator(".source__text")).to_be_visible()
+            assert patent_excerpt.locator(".source__text").text_content() == (
+                _saved_source_fixture()["patent_sources"][0]["evidence_summary"]
+            )
             page.locator('button.tab[data-view="report"]').click()
+
+            # Select A1 by citation identity rather than position. A10 is also
+            # saved, so this covers the exact-ID filter and saved-text handoff.
+            a1_chip = page.locator('article.prose .cite[data-cite="A1"]').first
+            a1_chip.click()
+            page.locator(".cite-card__show").click()
+            expect(page.locator(".sources__search")).to_have_value("A1")
+            expect(page.locator(".source__id")).to_have_count(1)
+            expect(page.locator(".source__id")).to_have_text("A1")
+            academic_excerpt = page.locator(".source__excerpt")
+            expect(academic_excerpt).to_have_attribute("open", "")
+            expect(academic_excerpt.locator(".source__text")).to_be_visible()
+            assert academic_excerpt.locator(".source__text").text_content() == (
+                _saved_source_fixture()["academic_sources"][0]["evidence_summary"]
+            )
+            page.locator('button.tab[data-view="report"]').click()
+
+            # Both readable M2 rows remain listed, but duplicate identity means
+            # the explicit handoff must not choose either excerpt for the reader.
+            page.locator('article.prose .cite[data-cite="M2"]').first.click()
+            page.locator(".cite-card__show").click()
+            expect(page.locator(".sources__search")).to_have_value("M2")
+            expect(page.locator(".sources__status")).to_be_visible()
+            expect(page.locator(".sources__results")).to_be_visible()
+            expect(page.locator(".source__id")).to_have_text(["M2", "M2"])
+            expect(page.locator("details.source__excerpt[open]")).to_have_count(0)
+            page.locator('button.tab[data-view="report"]').click()
+
+            # Unreadable and missing saved evidence remain filtered views; the
+            # handoff must not choose or open an excerpt for the reader.
+            for source_id in ("A54", "A99"):
+                page.locator(f'article.prose .cite[data-cite="{source_id}"]').first.click()
+                page.locator(".cite-card__show").click()
+                expect(page.locator(".sources__search")).to_have_value(source_id)
+                expect(page.locator(".sources__status")).to_be_visible()
+                expect(page.locator(".sources__results")).to_be_visible()
+                expect(page.locator("details.source__excerpt[open]")).to_have_count(0)
+                if source_id == "A54":
+                    expect(page.locator(".source__id")).to_have_count(1)
+                    expect(page.locator(".source__id")).to_have_text("A54")
+                else:
+                    expect(page.locator(".source")).to_have_count(0)
+                    expect(page.locator(".sources__results .empty-note")).to_have_text("No match in searchable saved fields.")
+                page.locator('button.tab[data-view="report"]').click()
 
             # A direct route is a separate seam from client-side navigation.
             # Reloading proves the server returns the SPA at /run/{id}, the
@@ -2260,10 +2329,12 @@ def main() -> None:
         output_root = Path(temp_dir) / "outputs"
         app, access = _configure_isolated_app(output_root)
         from api import runs as api_runs  # configured by the call above
-        run_id = _write_completed_run(output_root, access.owner_id(ACCESS_CODE))
+        run_id = _write_completed_run(
+            output_root, access.owner_id(ACCESS_CODE), source_handoffs=True,
+        )
         near_deadline_id = _write_near_deadline_review_run(output_root, access.owner_id(ACCESS_CODE))
         save_source_collection(
-            json.dumps(_saved_source_fixture(), ensure_ascii=False), run_id, output_root,
+            json.dumps(_browser_source_fixture(), ensure_ascii=False), run_id, output_root,
         )
         # Keep the legacy cap visible without presenting its mixed-amount flag
         # as a semantic comparison. Only this fixture adds a score tab; other
