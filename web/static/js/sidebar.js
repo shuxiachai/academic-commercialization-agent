@@ -396,6 +396,14 @@ async function load(count, { recoverShrink = false } = {}) {
   };
 }
 
+/* The run buttons a reader can reach, in list order: a folded chain's only
+ * while its fold is open. */
+const reachable = (container) => [...container.children].flatMap((node) => {
+  if (node.className === "runitem-row") return [node.children[0]];
+  if (node.className === "runitem-earlier" && node.open) return [...node.children].slice(1).map((row) => row.children[0]);
+  return [];
+});
+
 export async function refresh(container, {
   activeId, onSelect, onDelete, onChange = () => {}, isCurrent = () => true, onActivity = () => {},
 }) {
@@ -415,6 +423,13 @@ export async function refresh(container, {
     // cannot leave the composer saying the opposite of the server.
     onActivity(activity);
     const shown = searching ? runs.filter((run) => matches(run, needle)) : runs;
+    // Drawing the list again removes the "show more" button, and focus on it
+    // fell to the page: a keyboard reader had to find the list again. Read
+    // before the redraw, so focus anywhere else is left where it is.
+    const focused = document.activeElement;
+    const fromMore = focused?.className === "runlist__more" && container.contains(focused);
+    const before = new Set(fromMore ? reachable(container).map((item) => item.dataset.runId) : []);
+    let more = null;
     if (searching && incomplete && !shown.length) {
       container.innerHTML = "";
       container.dataset.state = "shown";
@@ -445,12 +460,19 @@ export async function refresh(container, {
       note.textContent = t("runs_search_capped").replace("{count}", String(runs.length));
       container.append(note);
     } else if (!searching && runs.length < total) {
-      const more = document.createElement("button");
+      more = document.createElement("button");
       more.type = "button";
       more.className = "runlist__more";
       more.textContent = t("runs_show_more").replace("{left}", String(total - runs.length));
       more.addEventListener("click", () => { showMore(); onChange(); });
       container.append(more);
+    }
+    // It goes to the first run the redraw added; with none, to the new button,
+    // or past the last page to the last run. A failed read redraws nothing, so
+    // focus stays on the button it was on (the catch below).
+    if (fromMore) {
+      const items = reachable(container);
+      (items.find((item) => !before.has(item.dataset.runId)) ?? more ?? items.at(-1))?.focus();
     }
     return runs;
   } catch {
