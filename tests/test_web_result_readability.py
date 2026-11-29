@@ -849,6 +849,67 @@ class MarketEstimatesTests(unittest.TestCase):
         self.assertEqual(lede(*named_and_not, language="Simplified Chinese"),
                          "2 个市场规模数字来自 2 个来源，来源标题只指明了一个市场。没有两个数字属于同一市场、同一年份和同一币种，因此未做比较。")
 
+    def test_explicitly_different_regions_stay_separate_without_a_ratio(self):
+        scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
+        sources = _market(
+            ("Global Solar Inverter Market", "USD 20 billion in 2025", "A"),
+            ("North America Solar Inverter Market Report", "USD 2 billion in 2025", "B"),
+        )
+        out = self._run(estimates=sources, scores=scores, sources_for_scorecard=sources)
+        found = out["estimates"]
+        block = out["market_block"]
+        self.assertEqual([g["label"] for g in found["groups"]],
+                         ["Global Solar Inverter", "North America Solar Inverter"])
+        self.assertEqual(found["scopes"], 2)
+        self.assertIsNone(found["ratio"])
+        self.assertEqual(block["headings"], ["Global Solar Inverter", "North America Solar Inverter"])
+        self.assertEqual(block["cites"], ["M1", "M2"])
+        self.assertEqual(
+            block["lede"],
+            "2 market-size figures from 2 sources cover 2 differently defined markets. "
+            "No two figures share a market, year and currency, so none are compared.",
+        )
+
+    def test_same_explicit_region_keeps_same_market_ratio_and_year_currency_rules(self):
+        scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
+        sources = _market(
+            ("North America Solar Inverter Market", "USD 2 billion in 2025", "A"),
+            ("North America Solar Inverter Market Report", "USD 6 billion in 2025", "B"),
+            ("North America Solar Inverter Market", "EUR 20 billion in 2025", "C"),
+            ("North America Solar Inverter Market", "USD 30 billion in 2030", "D"),
+        )
+        out = self._run(estimates=sources, scores=scores, sources_for_scorecard=sources)
+        found = out["estimates"]
+        block = out["market_block"]
+        self.assertEqual([g["label"] for g in found["groups"]], ["North America Solar Inverter"])
+        self.assertEqual(found["scopes"], 1)
+        self.assertEqual(found["ratio"], 3.0)
+        self.assertEqual(block["headings"], ["North America Solar Inverter"])
+        self.assertEqual(
+            block["lede"],
+            "4 market-size figures from 4 sources, all for one market. "
+            "For the same market, year and currency, the figures differ by up to 3.0×.",
+        )
+
+    def test_global_and_unprefixed_titles_share_one_group_and_ratio(self):
+        scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
+        sources = _market(
+            ("Global Electronic Skin Market Trends 2026-2036", "USD 10 billion in 2025", "A"),
+            ("Electronic Skin Market Size, Share & Trends Report, 2030", "USD 25 billion in 2025", "B"),
+        )
+        out = self._run(estimates=sources, scores=scores, sources_for_scorecard=sources)
+        found = out["estimates"]
+        block = out["market_block"]
+        self.assertEqual([g["label"] for g in found["groups"]], ["Global Electronic Skin"])
+        self.assertEqual(found["scopes"], 1)
+        self.assertEqual(found["ratio"], 2.5)
+        self.assertEqual(block["headings"], ["Global Electronic Skin"])
+        self.assertEqual(
+            block["lede"],
+            "2 market-size figures from 2 sources, all for one market. "
+            "For the same market, year and currency, the figures differ by up to 2.5×.",
+        )
+
 
 _SCORES = {
     "overall_score": 50.0, "trl_score": 4.0, "trl_label": "TRL 4 (component validated in laboratory)",

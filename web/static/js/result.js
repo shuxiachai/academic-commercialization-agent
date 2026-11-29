@@ -503,7 +503,7 @@ function readableMarketCap(scores, signal) {
 const ESTIMATE_RE = /(USD|US\$|\$|€|EUR|£|GBP)\s*(\d[\d,]*(?:\.\d+)?)\s*(trillion|billion|million|bn|mn)\b/giu;
 const ESTIMATE_YEAR_RE = /\b(20\d{2})\b/u;
 const ESTIMATE_YEARS_RE = /\b(20\d{2})\b/gu;
-const TITLE_SCOPE_RE = /^(?:(?:global|worldwide|u\.s\.|us|north america|europe|china|asia[- ]pacific|india)\s+)?(.+?)\s+market\b/iu;
+const TITLE_SCOPE_RE = /^(?:(?:the|a|an)\s+)?(?:(global|worldwide|u\.s\.|us|north america|europe|china|asia[- ]pacific|india)\s+)?(.+?)\s+market\b/iu;
 const SCOPE_NOISE = new Set(["the", "a", "an", "global", "worldwide"]);
 const ESTIMATE_ROW_LIMIT = 200;
 
@@ -512,16 +512,23 @@ function titleScope(title) {
   const flat = title.replace(/[|–—]/g, "-").replace(/\s+/g, " ").trim();
   const match = flat.match(TITLE_SCOPE_RE);
   if (!match) return null;
-  const words = match[1].split(" ").filter(w => w && !SCOPE_NOISE.has(w.toLowerCase()));
+  const geo = match[1] ? match[1].trim() : "";
+  const words = match[2].split(" ").filter(w => w && !SCOPE_NOISE.has(w.toLowerCase()));
   // The last words name the thing; anything earlier is a qualifier. The key
   // ignores spacing, hyphens, case and a plural: "CAR T-cell Therapy",
   // "CAR-T Cell Therapies" and "Solid-State Battery" / "Solid State Battery"
-  // are each one market, as the saved runs spell them.
+  // are each one market, as the saved runs spell them. An explicit leading
+  // geographic prefix stays separate so distinct regions are not compared.
   const tail = words.slice(-4);
   let key = tail.join("").toLowerCase().replace(/[^a-z0-9]/g, "");
   if (key.endsWith("ies")) key = key.slice(0, -3) + "y";
   else if (key.endsWith("s") && !key.endsWith("ss")) key = key.slice(0, -1);
-  return key ? { key, label: tail.join(" ") } : null;
+  if (!key) return null;
+  if (!geo) return { key, label: tail.join(" ") };
+  const geoKey = geo.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const label = `${geo} ${tail.join(" ")}`;
+  if (geoKey === "global" || geoKey === "worldwide") return { key, label };
+  return { key: `${geoKey}|${key}`, label };
 }
 
 const CURRENCY_NAMES = { "$": "USD", "US$": "USD", "USD": "USD", "€": "EUR", "EUR": "EUR", "£": "GBP", "GBP": "GBP" };
