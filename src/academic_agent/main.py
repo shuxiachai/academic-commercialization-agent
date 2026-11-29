@@ -22,6 +22,7 @@ already claimed.
 """
 
 import argparse
+import re
 import subprocess
 import sys
 import warnings
@@ -31,6 +32,7 @@ from academic_agent.run_output import DEFAULT_OUTPUT_ROOT, create_run_id
 warnings.filterwarnings("ignore", category=SyntaxWarning, module="pysbd")
 
 _DEFAULT_TOPIC = "CRISPR gene editing applications in agriculture"
+_NEGATIVE_NUMBER = re.compile(r"^-\d+$|^-\d*\.\d+$")
 
 
 def build_command(run_id: str, args: argparse.Namespace) -> list[str]:
@@ -66,7 +68,20 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def run() -> None:
-    args, _ = _parser().parse_known_args()
+    parser = _parser()
+    args, unknown = parser.parse_known_args()
+    # Before `--`, reject option-shaped leftovers except argparse-style negative
+    # numbers, `-`, and single-dash strings containing a space.
+    option_boundary = unknown.index("--") if "--" in unknown else len(unknown)
+    unknown_options = [
+        value for value in unknown[:option_boundary]
+        if (value.startswith("-")
+            and value != "-"
+            and not _NEGATIVE_NUMBER.fullmatch(value)
+            and (value.startswith("--") or " " not in value))
+    ]
+    if unknown_options:
+        parser.error(f"unrecognized arguments: {' '.join(unknown_options)}")
 
     run_id = create_run_id()
     run_dir = DEFAULT_OUTPUT_ROOT / run_id
