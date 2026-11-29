@@ -229,6 +229,33 @@ class ServingSurfaceDocumentationTests(unittest.TestCase):
                     self._check_launch_commands(example, module_docstring=is_docstring)
 
 
+class ContributorSetupDocumentationTests(unittest.TestCase):
+    """Keep the manual Node prerequisite distinct from container setup."""
+
+    def test_setup_checks_node_before_sync_and_explains_container_provisioning(self):
+        guide = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        setup = guide.split("## Setup\n", 1)[1].split(
+            "\n## Checks before and after a change", 1
+        )[0]
+        self.assertRegex(
+            setup,
+            r"(?is)manual setup requires installing Node\.js.*?\bPATH\b.*?"
+            r"default tests use Node(?:\.js)? for browser-contract tests",
+        )
+
+        commands = re.search(r"```bash\s*(.*?)```", setup, re.DOTALL)
+        self.assertIsNotNone(commands)
+        self.assertIn("node --version", commands.group(1))
+        self.assertLess(
+            commands.group(1).index("node --version"),
+            commands.group(1).index("uv sync"),
+        )
+        self.assertRegex(
+            setup,
+            r"(?is)Dev Containers?.*?already\s+includes Node(?:\.js)?",
+        )
+
+
 class PublicDocumentationNavigationTests(unittest.TestCase):
     """Shorter entry points must keep their local evidence reachable."""
 
