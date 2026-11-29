@@ -308,24 +308,72 @@ function takeEarly(limit) {
 
 /* The newest `count` runs. One request, exactly as before, unless more than
  * a request's worth is wanted. A run that starts between two requests moves
- * every later one down a place, so a repeat is dropped rather than shown twice. */
-async function load(count) {
+ * every later one down a place, so a repeat is dropped rather than shown twice.
+ * During a search, a run deleted from an earlier page pulls later runs backward
+ * across the boundary just read; when a later page reports a smaller total,
+ * recover the shifted slice in a bounded number of requests, or mark the
+ * search incomplete if the reported total changes again during recovery. */
+async function load(count, { recoverShrink = false } = {}) {
   const limit = Math.min(count, FETCH_MAX);
   const first = await (takeEarly(limit) ?? api.listRuns(limit));
   const runs = [...(first?.runs ?? [])];
-  const total = Number.isFinite(first?.total) ? first.total : runs.length;
+  let total = Number.isFinite(first?.total) ? first.total : runs.length;
   const seen = new Set(runs.map((run) => run.run_id));
-  let offset = runs.length;
-  while (offset < Math.min(count, total)) {
-    const next = await api.listRuns(Math.min(FETCH_MAX, count - offset), offset);
-    if (!next?.runs?.length) break;
-    offset += next.runs.length;
-    for (const run of next.runs) {
+  const add = (batch) => {
+    for (const run of batch) {
       if (!seen.has(run.run_id)) { seen.add(run.run_id); runs.push(run); }
     }
+  };
+  let offset = runs.length;
+  let recovered = false;
+  let incomplete = false;
+  while (offset < Math.min(count, total)) {
+    const pageOffset = offset;
+    const next = await api.listRuns(Math.min(FETCH_MAX, count - offset), pageOffset);
+    const nextRuns = next?.runs ?? [];
+    const nextTotal = Number.isFinite(next?.total) ? next.total : total;
+
+    if (recoverShrink && nextTotal < total) {
+      const drop = total - nextTotal;
+      total = nextTotal;
+      if (recovered) {
+        add(nextRuns);
+        incomplete = true;
+        break;
+      }
+      recovered = true;
+      let gapOffset = Math.max(0, pageOffset - drop);
+      const gapEnd = Math.min(pageOffset, total);
+      while (gapOffset < gapEnd) {
+        const rec = await api.listRuns(Math.min(FETCH_MAX, gapEnd - gapOffset), gapOffset);
+        const recRuns = rec?.runs ?? [];
+        const recTotal = Number.isFinite(rec?.total) ? rec.total : total;
+        add(recRuns);
+        if (recTotal !== total) {
+          total = recTotal;
+          incomplete = true;
+          break;
+        }
+        if (!recRuns.length) break;
+        gapOffset += recRuns.length;
+      }
+      add(nextRuns);
+      offset += nextRuns.length;
+      if (incomplete) break;
+      continue;
+    }
+
+    if (!nextRuns.length) break;
+    add(nextRuns);
+    offset += nextRuns.length;
   }
   // What the caller's own account has going, as the newest reply says it.
-  return { runs, total, activity: { activeRuns: first?.active_runs ?? [], atCapacity: first?.at_capacity === true } };
+  return {
+    runs,
+    total,
+    incomplete,
+    activity: { activeRuns: first?.active_runs ?? [], atCapacity: first?.at_capacity === true },
+  };
 }
 
 export async function refresh(container, {
@@ -333,7 +381,10 @@ export async function refresh(container, {
 }) {
   try {
     const searching = Boolean(query);
-    const { runs, total, activity } = await load(searching ? SEARCH_CAP : wanted);
+    const { runs, total, incomplete, activity } = await load(
+      searching ? SEARCH_CAP : wanted,
+      { recoverShrink: searching },
+    );
     // A cancelled fetch is only an optimization; a late successful response
     // must independently prove it still belongs to this view and identity.
     if (!isCurrent()) return null;
@@ -343,10 +394,28 @@ export async function refresh(container, {
     onActivity(activity);
     const needle = query.toLocaleLowerCase();
     const shown = searching ? runs.filter((run) => matches(run, needle)) : runs;
-    render(container, shown, { activeId, onSelect, onDelete, emptyKey: searching ? "runs_no_match" : "no_runs" });
+    if (searching && incomplete && !shown.length) {
+      container.innerHTML = "";
+      container.dataset.state = "shown";
+    } else {
+      render(container, shown, { activeId, onSelect, onDelete, emptyKey: searching ? "runs_no_match" : "no_runs" });
+    }
     const box = document.querySelector("#run-search");
     if (box) box.hidden = !searching && total < SEARCH_FROM;
-    if (searching && total > runs.length) {
+    if (searching && incomplete) {
+      const note = document.createElement("div");
+      note.className = shown.length ? "runlist__note runlist__incomplete" : "runlist__empty runlist__failed";
+      note.setAttribute("role", "status");
+      const line = document.createElement("span");
+      line.textContent = t("runs_search_incomplete");
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "runlist__retry";
+      retry.textContent = t("runs_retry");
+      retry.addEventListener("click", () => onChange());
+      note.append(line, retry);
+      container.append(note);
+    } else if (searching && total > runs.length) {
       const note = document.createElement("div");
       note.className = "runlist__note";
       note.textContent = t("runs_search_capped").replace("{count}", String(runs.length));
