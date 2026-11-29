@@ -503,6 +503,7 @@ function readableMarketCap(scores, signal) {
 const ESTIMATE_RE = /(USD|US\$|\$|€|EUR|£|GBP)\s*(\d[\d,]*(?:\.\d+)?)\s*(trillion|billion|million|bn|mn)\b/giu;
 const ESTIMATE_YEAR_RE = /\b(20\d{2})\b/u;
 const ESTIMATE_YEARS_RE = /\b(20\d{2})\b/gu;
+const ESTIMATE_SENTENCE_END_RE = /[.!?](?<!\b[A-Za-z]\.)\s+(?=[A-Z])|[。！？]/gu;
 const TITLE_SCOPE_RE = /^(?:(?:global|worldwide|u\.s\.|us|north america|europe|china|asia[- ]pacific|india)\s+)?(.+?)\s+market\b/iu;
 const SCOPE_NOISE = new Set(["the", "a", "an", "global", "worldwide"]);
 const ESTIMATE_ROW_LIMIT = 200;
@@ -527,9 +528,16 @@ function titleScope(title) {
 const CURRENCY_NAMES = { "$": "USD", "US$": "USD", "USD": "USD", "€": "EUR", "EUR": "EUR", "£": "GBP", "GBP": "GBP" };
 
 function estimateYear(text, start, end) {
-  const after = text.slice(end, end + 45).match(ESTIMATE_YEAR_RE);
+  // Lowercase/digit continuations and bare newlines are deliberately not boundaries.
+  let sentenceStart = 0;
+  let sentenceEnd = text.length;
+  for (const boundary of text.matchAll(ESTIMATE_SENTENCE_END_RE)) {
+    if (boundary.index < start) sentenceStart = boundary.index + boundary[0].length;
+    else if (boundary.index >= end) { sentenceEnd = boundary.index; break; }
+  }
+  const after = text.slice(end, Math.min(end + 45, sentenceEnd)).match(ESTIMATE_YEAR_RE);
   if (after) return after[1];
-  const before = [...text.slice(Math.max(0, start - 45), start).matchAll(ESTIMATE_YEARS_RE)];
+  const before = [...text.slice(Math.max(sentenceStart, start - 45), start).matchAll(ESTIMATE_YEARS_RE)];
   return before.length ? before[before.length - 1][1] : null;
 }
 

@@ -247,6 +247,7 @@ if (input.scores) {
     figures: block.dataset.figures, scopes: block.dataset.scopes,
     lede: flat(block).find(n => n.className === "market-estimates__lede")?.textContent,
     headings: flat(block).filter(n => n.className === "market-estimates__scope").map(n => n.textContent),
+    years: flat(block).filter(n => n.className === "tabular").map(n => n.textContent),
     rows: flat(block).filter(n => n.className === "market-estimates__row").length,
     cites: flat(block).filter(n => n.className === "cite").map(n => n.dataset.cite),
     note: flat(block).find(n => n.className === "market-estimates__note")?.textContent,
@@ -731,6 +732,68 @@ class MarketEstimatesTests(unittest.TestCase):
             ("Sodium-ion Battery Market Size", "During 2023 analysts expected growth; revenue of USD 3 billion", "Sns"),
         ))["estimates"]
         self.assertEqual([r["year"] for r in found["rows"]], ["2030", "2023"])
+
+    def test_years_do_not_cross_sentence_boundaries_in_either_direction(self):
+        scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
+        sources = _market(
+            ("Sodium-ion Battery Market", "In 2024 the market was USD 2 billion. In 2030 it could reach USD 12 billion", "A"),
+        )
+        found = self._run(estimates=sources)["estimates"]
+        self.assertEqual([(row["figure"], row["year"]) for row in found["rows"]],
+                         [("USD 2 billion", "2024"), ("USD 12 billion", "2030")])
+
+        shown = self._run(scores=scores, sources_for_scorecard=sources)["market_block"]
+        self.assertEqual(shown["years"], ["2024", "2030"])
+        self.assertEqual(shown["lede"], "2 market-size figures from 1 source, all for one market. "
+                                        "No two figures share a market, year and currency, so none are compared.")
+
+    def test_only_clear_sentence_ends_bound_the_year_search(self):
+        cases = (
+            # The issue fixture: a full stop followed by a capital starts a sentence.
+            ("In 2024 revenue was USD 2.5 billion. In 2030 revenue may be USD 12 billion", ["2024", "2030"]),
+            # ASCII question and exclamation marks use the same capital-followed rule.
+            ("In 2024 revenue was USD 2 billion? In 2030 revenue may be USD 12 billion", ["2024", "2030"]),
+            ("In 2024 revenue was USD 2 billion! In 2030 revenue may be USD 12 billion", ["2024", "2030"]),
+            # Chinese terminators are boundaries without an ASCII lookahead.
+            ("2024 年市场规模为 USD 2 billion。2030 年可能达到 USD 12 billion", ["2024", "2030"]),
+            ("2024 年市场规模为 USD 2 billion？2030 年可能达到 USD 12 billion", ["2024", "2030"]),
+            ("2024 年市场规模为 USD 2 billion！2030 年可能达到 USD 12 billion", ["2024", "2030"]),
+            # A newline is whitespace, so punctuation plus newline plus a capital cuts.
+            ("In 2024 revenue was USD 2 billion.\nIn 2030 revenue may be USD 12 billion", ["2024", "2030"]),
+            # These dots are not clear sentence ends and must keep the nearby year.
+            ("In 2024 the U.S. market was USD 5 billion", ["2024"]),
+            ("USD 5 billion in the U.S. Market by 2030", ["2030"]),
+            ("In 2025 the market was approx. $5 billion", ["2025"]),
+            ("USD 5 billion by Dec. 2030", ["2030"]),
+            ("USD 5 billion for Acme Inc., by 2030", ["2030"]),
+            ("USD 5 billion (est.) by 2030", ["2030"]),
+            ("USD 5 billion at a 7.5% CAGR by 2030", ["2030"]),
+            ("USD 5 bn. by 2030", ["2030"]),
+        )
+        for summary, years in cases:
+            with self.subTest(summary=summary):
+                found = self._run(estimates=_market(("Battery Market", summary, "A")))["estimates"]
+                self.assertEqual([row["year"] for row in found["rows"]], years)
+
+        no_year = self._run(estimates=_market(
+            ("Battery Market", "The forecast ends in 2030. Revenue may reach USD 12 billion", "A"),
+        ))["estimates"]
+        self.assertIsNone(no_year["rows"][0]["year"])
+
+    def test_the_issue_done_when_case_assigns_2030_and_renders_its_same_market_ratio(self):
+        literal = "In 2024 analysts expected the market to reach USD 2 billion by 2030"
+        sources = _market(
+            ("Sodium-ion Battery Market", literal, "A"),
+            ("Sodium-ion Battery Market", "Analysts put the market at USD 4 billion by 2030", "B"),
+        )
+        found = self._run(estimates=sources)["estimates"]
+        self.assertEqual([row["year"] for row in found["rows"]], ["2030", "2030"])
+        self.assertEqual(found["ratio"], 2.0)
+
+        scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
+        shown = self._run(scores=scores, sources_for_scorecard=sources)["market_block"]
+        self.assertEqual(shown["years"], ["2030", "2030"])
+        self.assertIn("For the same market, year and currency, the figures differ by up to 2.0×.", shown["lede"])
 
     def test_the_only_comparison_is_within_one_market_year_and_currency(self):
         same = self._run(estimates=_market(
