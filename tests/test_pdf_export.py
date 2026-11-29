@@ -198,6 +198,56 @@ class StoryStructureTests(unittest.TestCase):
         self.assertTrue(any(t.startswith("•") and "first" in t for t in texts))
         self.assertTrue(any(t.startswith("•") and "second" in t for t in texts))
 
+    def test_ordered_list_items_preserve_numbers_and_inline_formatting(self):
+        md = (
+            "1. **First** item [A1]\n"
+            "2. *Second* item with `code()`\n\n"
+            "Separate list:\n\n"
+            "- bullet one\n"
+            "- bullet two\n"
+        )
+        texts = _texts(_story(md))
+        self.assertEqual(
+            [t for t in texts if any(w in t for w in ("First", "Second", "bullet"))],
+            [
+                "1. <b>First</b> item [A1]",
+                "2. <i>Second</i> item with <font face='Courier' size='8'>code()</font>",
+                "• bullet one",
+                "• bullet two",
+            ],
+        )
+
+    def test_loose_ordered_list_items_preserve_numbers(self):
+        texts = _texts(_story("1. **First** condition\n\n2. *Second* condition\n"))
+        self.assertEqual(
+            texts,
+            [
+                "1. <b>First</b> condition",
+                "2. <i>Second</i> condition",
+            ],
+        )
+
+    def test_generated_pdf_preserves_ordered_list_numbers_and_bullets(self):
+        import pypdfium2 as pdfium
+
+        md = (
+            "1. First numbered condition\n"
+            "2. Second numbered condition\n\n"
+            "## Other\n\n"
+            "- Separate bullet item\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _generate_pdf(md, Path(tmp))
+            doc = pdfium.PdfDocument(path)
+            try:
+                text = " ".join(doc[i].get_textpage().get_text_range() for i in range(len(doc)))
+            finally:
+                doc.close()
+        pos_one = text.index("1. First numbered condition")
+        pos_two = text.index("2. Second numbered condition")
+        self.assertLess(pos_one, pos_two)
+        self.assertIn("• Separate bullet item", text)
+
     def test_empty_markdown_yields_empty_story(self):
         self.assertEqual(_story(""), [])
 

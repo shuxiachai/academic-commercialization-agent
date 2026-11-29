@@ -57,7 +57,8 @@ DECISION_CARD_MARK = "decision-card:v1"
 #: v4 (2026-11-21): the card quotes the list a passage ending with a colon
 #: introduces; the first step starts with a capital; a TRL is a level and a
 #: score ("Technology readiness · TRL 7", with where 7.3 comes from).
-DISPLAY_MARK = "report-display:v4"
+#: v5 (2026-11-29): ordered lists keep their numbers in the PDF body.
+DISPLAY_MARK = "report-display:v5"
 
 # The marks live in the document information's Keywords. Until v3 they were
 # its Subject, which a reader's document properties show as the PDF's subject:
@@ -338,7 +339,8 @@ def _make_story_parser(styles: dict):
             self.story: list = []
             self._stk: list[str] = []
             self._block_buf: str = ""       # h1 / h2 / h3 / p
-            self._li_stk: list[str] = []    # li (stack for nested lists)
+            self._list_stk: list[list] = []  # [tag, next_number] for ul / ol
+            self._li_stk: list[list[str]] = []  # [prefix, text] (stack for nested lists)
             self._cell_buf: str = ""        # td / th
             self._tbl: list = []
             self._row: list = []
@@ -353,7 +355,10 @@ def _make_story_parser(styles: dict):
 
         def _ctx(self) -> str:
             """Innermost semantic block tag on the stack."""
+            in_li = "li" in self._stk
             for t in reversed(self._stk):
+                if t == "p" and in_li:
+                    continue
                 if t in self._SEMANTIC:
                     return t
             return ""
@@ -363,7 +368,7 @@ def _make_story_parser(styles: dict):
             ctx = self._ctx()
             if ctx == "li":
                 if self._li_stk:
-                    self._li_stk[-1] += text
+                    self._li_stk[-1][1] += text
             elif ctx in ("td", "th"):
                 self._cell_buf += text
             else:
@@ -404,12 +409,39 @@ def _make_story_parser(styles: dict):
 
         # -- parser callbacks -----------------------------------------
 
+        def _flush_li(self, prefix: str, raw: str) -> None:
+            t = raw.strip()
+            if t:
+                self.story.append(Paragraph(prefix + self._links(t, styles["LI"]), styles["LI"]))
+
         def handle_starttag(self, tag, attrs):
+            in_li = "li" in self._stk
             self._stk.append(tag)
-            if tag in ("h1", "h2", "h3", "p"):
+            if tag in ("h1", "h2", "h3") or (tag == "p" and not in_li):
                 self._block_buf = ""
+            elif tag == "p" and in_li and self._li_stk and self._li_stk[-1][1].strip():
+                self._li_stk[-1][1] += "<br/>"
+            elif tag in ("ul", "ol"):
+                if self._li_stk and self._li_stk[-1][1].strip():
+                    prefix, raw = self._li_stk[-1]
+                    self._li_stk[-1][1] = ""
+                    self._flush_li(prefix, raw)
+                if tag == "ol":
+                    start_raw = dict(attrs).get("start")
+                    try:
+                        start = int(start_raw) if start_raw is not None else 1
+                    except ValueError:
+                        start = 1
+                    self._list_stk.append(["ol", start])
+                else:
+                    self._list_stk.append(["ul", 0])
             elif tag == "li":
-                self._li_stk.append("")
+                if self._list_stk and self._list_stk[-1][0] == "ol":
+                    prefix = f"{self._list_stk[-1][1]}. "
+                    self._list_stk[-1][1] += 1
+                else:
+                    prefix = "• "
+                self._li_stk.append([prefix, ""])
             elif tag == "table":
                 self._tbl = []
             elif tag == "tr":
@@ -439,6 +471,7 @@ def _make_story_parser(styles: dict):
         def handle_endtag(self, tag):
             if self._stk and self._stk[-1] == tag:
                 self._stk.pop()
+            in_li = "li" in self._stk
 
             if tag == "h1":
                 self._flush_block(styles["H1"])
@@ -453,11 +486,15 @@ def _make_story_parser(styles: dict):
             elif tag == "h3":
                 self._flush_block(styles["H3"])
             elif tag == "p":
-                self._flush_block(styles["Body"])
+                if not in_li:
+                    self._flush_block(styles["Body"])
+            elif tag in ("ul", "ol"):
+                if self._list_stk and self._list_stk[-1][0] == tag:
+                    self._list_stk.pop()
             elif tag == "li":
-                t = (self._li_stk.pop() if self._li_stk else "").strip()
-                if t:
-                    self.story.append(Paragraph("• " + self._links(t, styles["LI"]), styles["LI"]))
+                if self._li_stk:
+                    prefix, raw = self._li_stk.pop()
+                    self._flush_li(prefix, raw)
             elif tag == "a":
                 if self._in_link:
                     self._in_link = False
