@@ -55,9 +55,14 @@ separately.
 
 ## Setup
 
+Manual setup requires installing Node.js separately and making `node` available
+on `PATH`; the default tests use Node.js for browser-contract tests. Check the
+Node.js installation before syncing the Python environment:
+
 ```bash
 git clone https://github.com/shuxiachai/academic-commercialization-agent.git
 cd academic-commercialization-agent
+node --version
 uv sync
 ```
 
@@ -67,8 +72,10 @@ yours is older. Python 3.11/3.12 are the CI-tested versions. Dependencies need n
 install; the default tests need neither provider keys nor paid requests.
 Configure `.env` only when intentionally running real analysis. You can also
 open the repository in GitHub Codespaces or VS Code Dev Containers
-(`.devcontainer/devcontainer.json`), which provisions Python 3.12, Node, `uv`,
-and `fonts-wqy-zenhei` and runs `uv sync` automatically.
+(`.devcontainer/devcontainer.json`). By contrast, the Dev Container already
+includes Node.js and provisions Python 3.12, `uv`, and `fonts-wqy-zenhei`; it
+runs `uv sync` automatically, so no separate Node.js installation is needed
+inside it.
 
 ## Checks before and after a change
 
