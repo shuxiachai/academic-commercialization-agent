@@ -311,6 +311,15 @@ def _make_story_parser(styles: dict):
         Paragraph, Spacer, Table, TableStyle, HRFlowable,
     )
 
+    class _OutlineParagraph(Paragraph):
+        def split(self, availWidth, availHeight):  # noqa: N802 - reportlab's names
+            parts = super().split(availWidth, availHeight)
+            if parts and hasattr(self, "_outline_title"):
+                parts[0]._outline_title = self._outline_title
+                if hasattr(self, "_outline_key"):
+                    parts[0]._outline_key = self._outline_key
+            return parts
+
     def link(url: str, shown: str) -> str:
         return f'<a href="{_html.escape(url, quote=True)}" color="{styles["LINK"]}">{shown}</a>'
 
@@ -378,10 +387,19 @@ def _make_story_parser(styles: dict):
                 markup,
             )
 
-        def _flush_block(self, style):
+        def _flush_block(self, style, *, outline: bool = False):
             t = self._block_buf.strip()
             if t:
-                self.story.append(Paragraph(self._links(t, style), style))
+                paragraph = (_OutlineParagraph if outline else Paragraph)(self._links(t, style), style)
+                if outline:
+                    title_markup = _PLACEHOLDER.sub(
+                        lambda m: _html.escape(self._urls[int(m.group(1))], quote=False), t,
+                    )
+                    title_markup = re.sub(r"<br\s*/?>", " ", title_markup, flags=re.IGNORECASE)
+                    title = re.sub(r"\s+", " ", Paragraph(title_markup, style).getPlainText()).strip()
+                    if title:
+                        paragraph._outline_title = title
+                self.story.append(paragraph)
             self._block_buf = ""
 
         # -- parser callbacks -----------------------------------------
@@ -428,7 +446,7 @@ def _make_story_parser(styles: dict):
                     HRFlowable(width="100%", thickness=1.5,
                                color=styles["BLUE"], spaceAfter=6))
             elif tag == "h2":
-                self._flush_block(styles["H2"])
+                self._flush_block(styles["H2"], outline=True)
                 self.story.append(
                     HRFlowable(width="100%", thickness=0.5,
                                color=styles["GRID"], spaceAfter=4))
@@ -745,10 +763,17 @@ def _page_canvas(page: dict, font_name: str):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._kept: list[dict] = []
+            self._bookmarks: list[tuple[tuple, dict]] = []
+
+        def bookmarkPage(self, *args, **kwargs):  # noqa: N802 - reportlab's name
+            # Pages are not committed until save(), so their destinations
+            # must be made during that replay rather than against page 1 now.
+            self._bookmarks.append((args, kwargs))
 
         def showPage(self):  # noqa: N802 - reportlab's name
             self._kept.append(dict(self.__dict__))
             self._startPage()
+            self._bookmarks = []
 
         def save(self):
             total = len(self._kept)
@@ -759,6 +784,8 @@ def _page_canvas(page: dict, font_name: str):
             for state in self._kept:
                 self.__dict__.update(state)
                 self._annotationCount = count
+                for args, kwargs in self._bookmarks:
+                    Canvas.bookmarkPage(self, *args, **kwargs)
                 self._furniture(total)
                 count = self._annotationCount
                 super().showPage()
@@ -826,6 +853,14 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
     from reportlab.lib.units import cm
     from reportlab.platypus import SimpleDocTemplate
 
+    class _BookmarkDocTemplate(SimpleDocTemplate):
+        def afterFlowable(self, flowable):  # noqa: N802 - reportlab's name
+            title = getattr(flowable, "_outline_title", None)
+            key = getattr(flowable, "_outline_key", None)
+            if title and key:
+                self.canv.bookmarkPage(key)
+                self.canv.addOutlineEntry(title, key)
+
     font_name = _resolve_font(output_language)
     styles = _build_styles(font_name, cjk_wrap=output_language in _CJK_WRAP)
     inserted: list = []
@@ -839,6 +874,8 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
         story = markdown_to_story(report_md[:card_at], styles) + inserted + markdown_to_story(report_md[card_at:], styles)
     else:
         story = markdown_to_story(report_md, styles)
+    for index, flowable in enumerate(item for item in story if hasattr(item, "_outline_title")):
+        flowable._outline_key = f"section-{index}"
 
     marks = DISPLAY_MARK if decision_card is None else f"{DISPLAY_MARK} {DECISION_CARD_MARK}"
     info = {"keywords": marks, "creator": "ACA"}
@@ -853,7 +890,7 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
     with NamedTemporaryFile(dir=run_dir, prefix=".report-", suffix=".pdf.tmp", delete=False) as handle:
         temporary = Path(handle.name)
     try:
-        doc = SimpleDocTemplate(
+        doc = _BookmarkDocTemplate(
             str(temporary), pagesize=A4,
             rightMargin=2 * cm, leftMargin=2 * cm,
             topMargin=2 * cm,   bottomMargin=2 * cm,
