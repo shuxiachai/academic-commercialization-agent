@@ -339,6 +339,10 @@ const STRINGS = {
     stage_report: "Writing the report",
     stage_review: "Reviewing citations and claims",
     stage_scoring: "Scoring commercialization readiness",
+    stage_state_done: "Completed",
+    stage_state_active: "Current stage",
+    stage_state_pending: "Pending",
+    stage_state_failed: "Failed",
 
     // Run pane
     cancel: "Cancel",
@@ -1256,6 +1260,10 @@ const STRINGS = {
     stage_report: "撰写报告",
     stage_review: "审查引用与论断",
     stage_scoring: "评估商业化就绪度",
+    stage_state_done: "已完成",
+    stage_state_active: "当前阶段",
+    stage_state_pending: "待进行",
+    stage_state_failed: "失败",
 
     cancel: "取消",
     cancelling: "正在取消…",
