@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from academic_agent.main import _paper_json_path_error
 from academic_agent.run_terminal import (
     TerminalRecord,
     UsageAccounting,
@@ -564,7 +565,7 @@ def main() -> None:
     parser.add_argument("topic")
     parser.add_argument("--language", default="", help="Force output language (overrides auto-detect)")
     parser.add_argument("--weight-profile", default="", help="Force scoring weight profile (overrides auto-detect)")
-    parser.add_argument("--paper-json", default="", help="Path to JSON file containing PaperContribution data")
+    parser.add_argument("--paper-json", default=None, help="Path to JSON file containing PaperContribution data")
     parser.add_argument("--auxiliary-handoff", default=None, help="Code-owned, bounded non-secret usage handoff")
     parser.add_argument(
         "--run-spec", default="",
@@ -587,6 +588,10 @@ def main() -> None:
         help="Public watchdog duration recorded in the immutable terminal outcome",
     )
     args = parser.parse_args()
+    if args.paper_json is not None:
+        paper_error = _paper_json_path_error(args.paper_json)
+        if paper_error is not None:
+            parser.error(paper_error)
     runtime_budget = RuntimeBudget.from_wall_deadline(
         args.hard_deadline_epoch,
         args.hard_timeout_seconds,
@@ -865,13 +870,15 @@ def main() -> None:
                 raise ValueError("RunSpec topic does not match the worker topic argument.")
         else:
             paper_contribution = None
-            if args.paper_json:
+            if args.paper_json is not None:
+                paper_error = _paper_json_path_error(args.paper_json)
+                if paper_error is not None:
+                    raise ValueError(paper_error)
                 paper_path = Path(args.paper_json)
-                if paper_path.is_file():
-                    candidate = json.loads(paper_path.read_text(encoding="utf-8"))
-                    if not isinstance(candidate, dict):
-                        raise ValueError("Paper contribution must be a JSON object.")
-                    paper_contribution = candidate
+                candidate = json.loads(paper_path.read_text(encoding="utf-8"))
+                if not isinstance(candidate, dict):
+                    raise ValueError("Paper contribution must be a JSON object.")
+                paper_contribution = candidate
             spec = RunSpec(
                 topic=args.topic,
                 language=args.language or None,
