@@ -896,6 +896,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     const previous = $("#run-title").textContent.trim();
     showCompose();
     if (previous && previous !== "…") topic.value = previous;
+    hidePlanForChangedTopic();
     if (retryFailed) {
       hidePlan();
       const saved = facts?.saved_decision_context;
@@ -1591,9 +1592,10 @@ function syncComposer() {
 }
 
 topic.addEventListener("input", syncComposer);
-topic.addEventListener("input", () => {
+function hidePlanForChangedTopic() {
   if (planState && topic.value.trim() !== planState.topic) hidePlan();
-});
+}
+topic.addEventListener("input", hidePlanForChangedTopic);
 topic.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
@@ -1604,6 +1606,7 @@ topic.addEventListener("keydown", (e) => {
 $$(".starter").forEach((btn) =>
   btn.addEventListener("click", () => {
     topic.value = btn.dataset.topic;
+    hidePlanForChangedTopic();
     topic.focus();
     syncComposer();
   })

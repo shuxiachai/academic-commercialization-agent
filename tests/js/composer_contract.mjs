@@ -21,7 +21,7 @@ const translations = {
   msg_history_unavailable: "accepted; bookmark this URL",
 };
 
-function fixture(receiptStore = new Map()) {
+function fixture(receiptStore = new Map(), { starterTopics = [] } = {}) {
   const elements = new Map();
   class Element {
     constructor() {
@@ -45,6 +45,11 @@ function fixture(receiptStore = new Map()) {
     if (!elements.has(selector)) elements.set(selector, new Element());
     return elements.get(selector);
   };
+  const starters = starterTopics.map((starterTopic) => {
+    const button = new Element();
+    button.dataset.topic = starterTopic;
+    return button;
+  });
   const requests = [], opened = [], reloads = [], windowEvents = {};
   globalThis.fetch = (url, options) => {
     // Access boot deliberately waits; it cannot start history/capacity timers.
@@ -65,7 +70,8 @@ function fixture(receiptStore = new Map()) {
     i18n: { t: (key) => translations[key] || key, language: () => "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
     document: { querySelector: get, querySelectorAll: (selector) => selector === '[data-resume-run]'
-      ? get("#run-actions").children.filter((el) => el.dataset?.resumeRun) : [], createElement: () => new Element(),
+      ? get("#run-actions").children.filter((el) => el.dataset?.resumeRun)
+      : selector === '.starter' ? starters : [], createElement: () => new Element(),
       addEventListener: () => {}, hidden: false },
     window: { matchMedia: () => ({ matches: false }), addEventListener: (name, fn) => { windowEvents[name] = fn; } },
     localStorage: globalThis.localStorage, history: { pushState: () => {} },
@@ -1469,6 +1475,73 @@ const scenarios = {
       assert.ok(panel.children.length > 2, 'The reason and the buttons replace the waiting line');
       assert.notEqual(panel.children[1].textContent, actualRunView.planLabel('previewing'));
     }
+  },
+  async preview_topic_choice() {
+    // Programmatic topic choices must obey the same preview ownership rule as typing.
+    const kind = process.argv[3];
+    const topicA = 'hyperloop for regional freight';
+    const topicB = 'solid-state batteries for aviation';
+    const chosenTopic = kind === 'same' ? topicA : topicB;
+    const f = fixture(new Map(), { starterTopics: [chosenTopic] });
+    const find = (node, id) => {
+      if (node?.id === id) return node;
+      for (const child of node?.children ?? []) {
+        const found = find(child, id);
+        if (found) return found;
+      }
+      return null;
+    };
+    api.setAccessCode('fixture-code');
+    f.run('planPreviewEnabled = true');
+    f.topic(topicA);
+    const firstPreview = f.submit();
+    f.respond(0, { planned: true, resolved: true, search_topic: 'hyperloop freight system',
+      aliases: ['vacuum tube cargo'], components: ['regional logistics'] });
+    await firstPreview;
+    const panel = f.get('#plan-panel');
+    const oldStart = find(panel, 'plan-start');
+    assert.ok(oldStart, 'Topic A has a Start control');
+
+    if (kind === 'run_again') {
+      f.get('#run-title').textContent = topicB;
+      f.run('paintActions("cancelled")');
+      const again = f.get('#run-actions').children.find((button) => button.id === 'run-again');
+      assert.ok(again, 'A terminal run offers Run again');
+      again.listeners.click();
+    } else {
+      f.run('document.querySelectorAll(".starter")[0].listeners.click()');
+    }
+
+    assert.equal(f.get('#topic').value, chosenTopic);
+    assert.equal(f.requests.length, 1, 'Choosing a topic sends no request');
+    if (kind === 'same') {
+      assert.equal(panel.hidden, false, 'The same topic keeps its preview');
+      assert.equal(find(panel, 'plan-start'), oldStart, 'Its Start control stays available');
+      return;
+    }
+
+    assert.equal(panel.hidden, true, 'A preview for another topic is hidden');
+    assert.equal(find(panel, 'plan-start'), null, 'Topic A\'s Start is removed');
+    await oldStart.listeners.click();
+    assert.equal(f.requests.length, 1, 'A detached Start cannot submit topic A');
+    if (kind === 'run_again') return;
+
+    const secondPreview = f.submit();
+    assert.equal(f.requests.length, 2);
+    assert.equal(f.requests[1].url, '/api/plan');
+    assert.deepEqual(JSON.parse(f.requests[1].options.body), { topic: topicB });
+    const planB = { search_topic: 'solid state battery aviation', aliases: ['solid electrolyte cell'],
+      components: ['electric aircraft', 'battery pack'] };
+    f.respond(1, { planned: true, resolved: true, ...planB });
+    await secondPreview;
+    const startB = find(panel, 'plan-start');
+    assert.ok(startB, 'Topic B gets its own Start control');
+    startB.listeners.click();
+    assert.equal(f.requests.length, 3);
+    assert.equal(f.requests[2].url, '/api/runs');
+    const run = JSON.parse(f.requests[2].options.body);
+    assert.equal(run.topic, topicB);
+    assert.deepEqual(run.search_plan, planB);
   },
   async plan_phrase() {
     // A search phrase edited into Chinese was admitted, counted as the day's
