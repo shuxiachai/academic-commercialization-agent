@@ -139,6 +139,17 @@ def test_the_waiting_preview_does_not_outlive_its_question(kind):
     assert "PASS preview_waiting" in result.stdout
 
 
+@pytest.mark.parametrize("kind", ["different", "same", "run_again"])
+def test_a_programmatic_topic_choice_keeps_only_its_own_preview(kind):
+    """Starters and Run again used to leave another topic's Start visible."""
+    node = shutil.which("node")
+    assert node, "Node is required for the preview-ownership seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "preview_topic_choice", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS preview_topic_choice" in result.stdout
+
+
 @pytest.mark.parametrize("kind", ["chinese", "mixed", "short", "english"])
 def test_a_search_phrase_the_run_would_not_search_starts_nothing(kind):
     """A search phrase edited into Chinese used up a daily run that searched nothing.
