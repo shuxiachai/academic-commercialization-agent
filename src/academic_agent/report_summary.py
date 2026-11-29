@@ -175,6 +175,10 @@ TRL_LEVELS_ZH: dict[str, str] = {
 _TRL_LABEL = re.compile(r"^TRL ([1-9]) \(.+\)$", re.DOTALL)
 _SOURCE_LISTS = (("academic", "academic_sources"), ("patent", "patent_sources"), ("market", "market_sources"))
 _STOPPED = frozenset({"failed", "cancelled", "timeout"})
+_FAILED_STATUS_COPY = {
+    "English": "Run status: Failed.",
+    "Simplified Chinese": "运行状态：失败。",
+}
 
 
 def copy_for(language: str | None) -> dict[str, str]:
@@ -346,6 +350,11 @@ def draft_note(stage: str, language: str | None) -> str:
     """What the page says above a draft (result.js draftWording), to a reader who cannot resume it."""
     copy = copy_for(language)
     return copy["draft_reviewed_note" if stage == "reviewer" else "draft_note"]
+
+
+def failed_status_note(language: str | None) -> str:
+    """State only the recorded failed outcome, without inferring its cause."""
+    return _FAILED_STATUS_COPY.get(language or "", _FAILED_STATUS_COPY["English"])
 
 
 # Characters a file name cannot carry on Windows, and control characters.
