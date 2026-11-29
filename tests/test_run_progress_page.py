@@ -58,6 +58,19 @@ _HARNESS = """
         return box.children[0].children.map((row) => [row.dataset.state, row.children.at(-1).className,
                                                       row.children.at(-1).textContent]);
       }
+      if (call === "stageDomText") {
+        class Node { constructor() { this.children = []; this.dataset = {}; this.className = ""; this.textContent = ""; }
+          set innerHTML(_v) { this.children = []; } append(...nodes) { this.children.push(...nodes); } }
+        document.createElement = () => new Node();
+        const box = new Node();
+        run.renderStages(box, run.stageStates(...args));
+        return box.children[0].children.map((row) => ({
+          state: row.dataset.state,
+          text: row.children.map((child) => child.textContent).filter(Boolean),
+          hidden: row.children.filter((child) => child.className === "visually-hidden")
+                              .map((child) => child.textContent),
+        }));
+      }
       if (call === "hasDraft" || call === "ranWithoutReport" || call === "draftWording") return result[call](...args);
       if (call === "label") return i18n.t(...args);
       return run[call](...args);
@@ -347,6 +360,41 @@ def test_a_reused_row_is_drawn_with_its_words_in_place_of_a_time(page):
     assert english[0] == ["reused", "stage__meta stage__meta--reused", "reused from the earlier run"]
     assert english[4] == ["active", "stage__meta", "0:40"]
     assert chinese[3] == ["reused", "stage__meta stage__meta--reused", "沿用上次结果"]
+
+
+def test_running_stage_states_reach_the_dom_in_both_languages(page):
+    recovery = {"state": "reused", "source_run_id": "p", "next_node": "writer",
+                "reused_nodes": ["retrieval", "academic", "patent"]}
+    timings = [{"stage": EVIDENCE, "duration_seconds": 75, "active": False},
+               {"stage": REPORT, "duration_seconds": 20, "active": True}]
+    english, chinese = page(
+        [EN, "stageDomText", [REPORT, "running", timings, recovery]],
+        [ZH, "stageDomText", [REPORT, "running", timings, recovery]],
+    )
+
+    assert [row["hidden"] for row in english] == [
+        [], ["Completed"], ["Current stage"], ["Pending"], ["Pending"]]
+    assert [row["hidden"] for row in chinese] == [
+        [], ["已完成"], ["当前阶段"], ["待进行"], ["待进行"]]
+    assert english[0]["text"].count("reused from the earlier run") == 1
+    assert chinese[0]["text"].count("沿用上次结果") == 1
+    assert english[1]["text"] == ["Academic · Patent · Market analysis", "Completed", "1:15"]
+    assert chinese[2]["text"] == ["撰写报告", "当前阶段", "0:20"]
+
+
+def test_failed_stage_state_reaches_the_dom_in_both_languages(page):
+    english, chinese = page(
+        [EN, "stageDomText", [SCORING, "failed", [], ALL_BUT_SCORING]],
+        [ZH, "stageDomText", [SCORING, "failed", [], ALL_BUT_SCORING]],
+    )
+
+    assert english[-1]["hidden"] == ["Failed"]
+    assert chinese[-1]["hidden"] == ["失败"]
+    assert english[-1]["text"] == ["Scoring commercialization readiness", "Failed"]
+    assert chinese[-1]["text"] == ["评估商业化就绪度", "失败"]
+    assert all(row["hidden"] == [] for row in english[:-1])
+    assert all(row["text"].count("reused from the earlier run") == 1 for row in english[:-1])
+    assert all(row["text"].count("沿用上次结果") == 1 for row in chinese[:-1])
 
 
 # What a worker before 2026-11-19 recorded for a resume that only scored: the
@@ -758,5 +806,6 @@ def test_every_new_string_is_in_both_languages():
                 "live_draft_reviewed", "live_draft_reviewed_note", "live_draft_loading", "live_draft_failed",
                 "live_draft_unreviewed", "live_draft_unreviewed_note",
                 "runs_earlier_one", "runs_earlier_many",
-                "run_earlier_row", "run_time", "run_time_one"):
+                "run_earlier_row", "run_time", "run_time_one",
+                "stage_state_done", "stage_state_active", "stage_state_pending", "stage_state_failed"):
         assert STRINGS.count(f"    {key}: ") == 2, key

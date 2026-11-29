@@ -1613,6 +1613,13 @@ export function terminalTitle(terminal, state = "") {
 
 /* ── Rendering ─────────────────────────────────────────────────────── */
 
+const STAGE_STATE_KEYS = {
+  done: "stage_state_done",
+  active: "stage_state_active",
+  pending: "stage_state_pending",
+  failed: "stage_state_failed",
+};
+
 export function renderStages(container, stages) {
   container.innerHTML = "";
   const list = document.createElement("div");
@@ -1637,11 +1644,18 @@ export function renderStages(container, stages) {
       note.className = "stage__meta stage__meta--reused";
       note.textContent = headerLabel("stage_reused");
       row.append(note);
-    } else if (stage.seconds != null) {
-      const time = document.createElement("span");
-      time.className = "stage__meta";
-      time.textContent = formatDuration(stage.seconds);
-      row.append(time);
+    } else {
+      const stateDescription = document.createElement("span");
+      stateDescription.className = "visually-hidden";
+      stateDescription.textContent = t(STAGE_STATE_KEYS[stage.state]);
+      row.append(stateDescription);
+
+      if (stage.seconds != null) {
+        const time = document.createElement("span");
+        time.className = "stage__meta";
+        time.textContent = formatDuration(stage.seconds);
+        row.append(time);
+      }
     }
     list.append(row);
   }
