@@ -2006,8 +2006,8 @@ async function uploadPaper(file) {
 
 attachBtn.addEventListener("click", () => {
   if (extracting || submitting) return;
-  if (attachedPaper) clearAttachment();
-  else pdfInput.click();
+  pdfInput.value = "";
+  pdfInput.click();
 });
 
 pdfInput.addEventListener("change", () => uploadPaper(pdfInput.files?.[0]));
