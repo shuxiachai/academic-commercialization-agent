@@ -54,17 +54,19 @@ def test_download_reasserts_context_despite_model_markers(tmp_path, monkeypatch,
     client = TestClient(app)
     response = client.get(f"/api/runs/{run_id}/report")
     assert response.status_code == 200
-    assert response.text == path.read_text(encoding="utf-8")
-    preamble = response.text.split("## Evidence", 1)[0]
+    # The saved view is every byte as saved, CRLF included (#571).
+    assert response.content == path.read_bytes()
+    text = response.text.replace("\r\n", "\n")
+    preamble = text.split("## Evidence", 1)[0]
     assert "Mode `orientation`" in preamble
     assert "Actor-specific `GO/NO_GO` is not assessed." in preamble
     assert "`not_established`" in preamble
-    assert "Actor-specific GO is approved." not in response.text
-    assert response.text.count("Assessment applicability (code-derived)") == 1
-    assert BODY in response.text
+    assert "Actor-specific GO is approved." not in text
+    assert text.count("Assessment applicability (code-derived)") == 1
+    assert BODY in text
     assert add_applicability_block(
-        response.text, decision_gate=gate, output_language="English",
-    ) == response.text
+        text, decision_gate=gate, output_language="English",
+    ) == text
     for endpoint in ("", "/progress"):
         status = client.get(f"/api/runs/{run_id}{endpoint}")
         assert status.status_code == 200
@@ -190,7 +192,7 @@ def test_display_view_shows_the_paragraph_without_its_markup(tmp_path, monkeypat
     client = TestClient(app)
     saved = client.get(f"/api/runs/{run_id}/report")
     display = client.get(f"/api/runs/{run_id}/report?view=display")
-    assert saved.text == path.read_text(encoding="utf-8")
+    assert saved.content == path.read_bytes()
     assert MARKER in saved.text and "Mode `orientation`" in saved.text
     assert display.status_code == 200 and "markdown" in display.headers["content-type"]
     assert MARKER not in display.text

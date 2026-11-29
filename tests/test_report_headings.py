@@ -617,6 +617,20 @@ def test_the_page_gets_chinese_headings_and_the_download_gets_every_saved_byte(r
     assert (directory / "commercialization_report.md").read_bytes() == saved.encode("utf-8")
 
 
+def test_a_crlf_report_downloads_with_every_saved_byte(run):
+    saved = _saved()
+    run_id, directory = run(saved)
+    crlf = saved.replace("\n", "\r\n").encode("utf-8")
+    (directory / "commercialization_report.md").write_bytes(crlf)
+    client = TestClient(main.app)
+    for view in ({}, {"view": "saved"}):
+        response = client.get(f"/api/runs/{run_id}/report", params=view)
+        assert response.content == crlf
+        assert response.headers["content-type"].startswith("text/markdown")
+    shown = client.get(f"/api/runs/{run_id}/report", params={"view": "display"})
+    assert shown.text == report_for_display(saved)
+
+
 def test_the_runs_language_reaches_the_report_the_page_asks_for(run):
     """The seam: a hint computed and never passed would leave a Portuguese
     report under English headings with every unit test green."""
