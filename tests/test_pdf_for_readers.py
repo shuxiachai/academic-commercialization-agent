@@ -99,12 +99,24 @@ def _read(pdf: bytes) -> tuple[list[str], dict[str, str]]:
         document.close()
 
 
+def _outline(pdf: bytes) -> list[tuple[str, int]]:
+    document = pdfium.PdfDocument(pdf)
+    try:
+        return [(bookmark.get_title(), bookmark.get_dest().get_index()) for bookmark in document.get_toc()]
+    finally:
+        document.close()
+
+
 def _flat(text: str) -> str:
     """Text as one line: a PDF breaks lines where the page ran out. The PDF
     writes "cm²" as "cm2" and every dash as "-" (pdf_export._UNICODE_FIX:
     the CJK faces have no glyph for them), so an expected sentence is
     flattened the same way."""
     return re.sub(r"\s+", " ", text.translate(_UNICODE_FIX)).strip()
+
+
+def _page_lines(text: str) -> set[str]:
+    return {_flat(line) for line in text.splitlines() if line.strip()}
 
 
 def _links(pdf: bytes) -> set[str]:
@@ -192,6 +204,97 @@ def test_the_chinese_pdf_is_in_chinese(root):
     assert unquote(disposition.split("UTF-8''", 1)[1]) == "ACA-特高压直流输电-2026-11-08.pdf"
 
 
+@pytest.mark.parametrize(("make_run", "run_id", "headings"), [
+    (_english, _EN_RUN, [
+        "Executive Summary", "1. Technology Overview & Maturity", "2. Patent Landscape & White Spaces",
+        "3. Target Industries & Use Cases", "4. Competitive Landscape",
+        "5. Commercialization Opportunities & Recommendations", "Evidence Limitations", "References",
+    ]),
+    (_chinese, _ZH_RUN, [
+        "执行摘要", "1. 技术概览与成熟度", "2. 专利布局与空白领域", "3. 目标行业与应用案例", "4. 竞争格局",
+        "5. 商业化机遇与建议", "证据局限性", "参考文献", "自动校对记录",
+    ]),
+])
+def test_a_fresh_download_has_ordered_section_bookmarks(root, make_run, run_id, headings):
+    """The outline uses the report's h2 text and lands on the page that shows it."""
+    make_run(root)
+    reply = _get(run_id)
+    pages, _info = _read(reply.content)
+    outline = _outline(reply.content)
+
+    assert [title for title, _page in outline] == headings
+    assert any(page > 0 for _title, page in outline)
+    for title, page in outline:
+        assert title in _page_lines(pages[page])
+
+
+def test_bookmarks_use_plain_heading_text_without_page_furniture(tmp_path):
+    """Markup is not an outline title, duplicate titles still have separate destinations."""
+    from ui.pdf_export import _generate_pdf
+
+    headings = ["Patent landscape link & *scope*", "Repeated", "Repeated"] + [f"Section {i}" for i in range(40)]
+    markdown = (
+        "# Not a section\n\n"
+        "## **Patent** `landscape` [link](https://example.test) &amp; \\*scope\\*\n\n"
+        + "Body text. " * 120
+        + "\n\n### Not a section either\n\n"
+        "## Repeated\n\n"
+        + "First duplicate. " * 500
+        + "\n\n## Repeated\n\nSecond duplicate.\n\n<h2></h2>\n\n"
+        + "\n\n".join(f"## Section {i}\n\n{'More text. ' * 30}" for i in range(40))
+    )
+    pdf_path = _generate_pdf(markdown, tmp_path, page=None)
+    pdf = pdf_path.read_bytes()
+    pages, _info = _read(pdf)
+    outline = _outline(pdf)
+
+    assert [title for title, _page in outline] == headings
+    repeated_pages = [page for title, page in outline if title == "Repeated"]
+    assert len(repeated_pages) == 2 and repeated_pages[0] != repeated_pages[1]
+    assert any(page > 1 for _title, page in outline)
+    for title, page in outline:
+        assert title in _page_lines(pages[page])
+
+
+def test_a_heading_split_across_pages_keeps_one_bookmark_at_its_start(tmp_path):
+    """Paragraph.split must not lose a heading's bookmark metadata."""
+    from ui.pdf_export import _generate_pdf
+
+    title = " ".join(f"headingword{i}" for i in range(18))
+    split_offsets = []
+    for offset in range(25, 56):
+        body = "<p>" + "body<br/>" * offset + "body</p>"
+        path = _generate_pdf(f"{body}\n\n## {title}\n", tmp_path, page=None,
+                             file_name=f"split-{offset}.pdf")
+        pdf = path.read_bytes()
+        pages, _info = _read(pdf)
+        start_pages = [i for i, page in enumerate(pages) if "headingword0" in page]
+        end_pages = [i for i, page in enumerate(pages) if "headingword17" in page]
+        if start_pages and end_pages and start_pages[0] != end_pages[0]:
+            split_offsets.append(offset)
+            assert _outline(pdf) == [(title, start_pages[0])]
+
+    assert split_offsets, "the offset sweep never made the heading itself cross a page break"
+
+
+def test_bookmark_titles_preserve_authored_breaks_but_not_url_wrap_breaks(tmp_path):
+    """Authored breaks are spaces; display-only URL wrapping is invisible."""
+    from ui.pdf_export import _build_styles, _generate_pdf, markdown_to_story
+
+    long_url = "https://example.com/" + "very-long-path-segment/" * 8 + "article"
+    markdown = f"## Data from https://example.com/a\n\n## C<br>D\n\n## Source {long_url}\n"
+    story = markdown_to_story(markdown, _build_styles("Helvetica"))
+    wrapped_heading = next(item for item in reversed(story) if hasattr(item, "_outline_title"))
+    assert wrapped_heading.text.count("<br/>") >= 2, "the long URL was not wrapped in the displayed heading"
+
+    pdf = _generate_pdf(markdown, tmp_path, page=None).read_bytes()
+    assert [title for title, _page in _outline(pdf)] == [
+        "Data from https://example.com/a",
+        "C D",
+        f"Source {long_url}",
+    ]
+
+
 def _draft(root: Path) -> Path:
     """A run that failed in scoring with its writer and reviewer done, as on 2026-11-18."""
     run_dir = root / _DRAFT_RUN
@@ -242,6 +345,9 @@ def test_a_stopped_run_s_draft_is_exported_as_the_page_shows_it(root):
     # Cached under its own name; the report's name stays free.
     assert (run_dir / "commercialization_draft.pdf").exists()
     assert not (run_dir / "commercialization_report.pdf").exists()
+    assert [title for title, _page in _outline(reply.content)] == [
+        "Executive Summary", "References", "Reviewer Notes",
+    ]
 
 
 def test_a_run_with_neither_report_nor_draft_is_still_409(root):
