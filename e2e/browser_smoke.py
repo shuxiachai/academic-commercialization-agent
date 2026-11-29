@@ -1354,7 +1354,7 @@ def _exercise_browser(
     decision_run_id: str, chinese_run_id: str, resumed_pair: tuple[str, str],
     owned_pair: tuple[str, str], account_pair: tuple[str, str],
     failed_decision_ids: tuple[str, str, str, str], near_deadline_id: str,
-    retry_run_id: str,
+    retry_run_id: str, focus_run_id: str,
 ) -> dict[str, int]:
     external_requests: list[str] = []
     mutation_attempts: list[str] = []
@@ -1366,7 +1366,9 @@ def _exercise_browser(
     source_requests = 0
     page: Page | None = None
     held_progress: list[Route] = []
-    faults = {"hold_progress": False, "history_503": False}
+    held_sources: list[Route] = []
+    faults = {"hold_progress": False, "hold_sources": False,
+              "fail_sources": False, "history_503": False}
     deadline_api_payload: dict | None = None
     retry_audit: dict[str, int] = {}
 
@@ -1421,6 +1423,17 @@ def _exercise_browser(
             if faults["hold_progress"] and parsed.path == f"/api/runs/{run_id}/progress":
                 held_progress.append(route)
                 return
+            if parsed.path == f"/api/runs/{focus_run_id}/sources":
+                if faults["hold_sources"]:
+                    held_sources.append(route)
+                    return
+                if faults["fail_sources"]:
+                    faults["fail_sources"] = False
+                    route.fulfill(
+                        status=503, content_type="application/json",
+                        body='{"detail":"fixture unavailable"}',
+                    )
+                    return
             if faults["history_503"] and parsed.path == f"/api/runs/{run_id}":
                 faults["history_503"] = False
                 route.fulfill(status=503, content_type="application/json", body='{"detail":"fixture unavailable"}')
@@ -1704,7 +1717,8 @@ def _exercise_browser(
             # The existing patent citation journey stays intact; the handoff now
             # also opens its one readable saved excerpt.
             chip = page.locator("article.prose .cite").first
-            chip.click()
+            chip.focus()
+            chip.press("Enter")
             card = page.locator(".cite-card")
             expect(card).to_be_visible()
             expect(card).to_contain_text("Bilingual literal .* needle patent")
@@ -1714,14 +1728,17 @@ def _exercise_browser(
             page.keyboard.press("Escape")
             expect(card).to_have_count(0)
             expect(chip).to_be_focused()
-            chip.click()
-            page.locator(".cite-card__show").click()
+            chip.press("Enter")
+            show_in_sources = page.locator(".cite-card__show")
+            show_in_sources.focus()
+            show_in_sources.press("Enter")
             expect(page.locator('button.tab[data-view="sources"]')).to_have_attribute("data-active", "true")
             expect(page.locator(".sources__search")).to_have_value("P1")
             expect(page.locator(".source__id")).to_have_count(1)
             expect(page.locator(".source__id")).to_have_text("P1")
             patent_excerpt = page.locator(".source__excerpt")
             expect(patent_excerpt).to_have_attribute("open", "")
+            expect(patent_excerpt.locator("summary")).to_be_focused()
             expect(patent_excerpt.locator(".source__text")).to_be_visible()
             assert patent_excerpt.locator(".source__text").text_content() == (
                 _saved_source_fixture()["patent_sources"][0]["evidence_summary"]
@@ -1753,6 +1770,7 @@ def _exercise_browser(
             expect(page.locator(".sources__results")).to_be_visible()
             expect(page.locator(".source__id")).to_have_text(["M2", "M2"])
             expect(page.locator("details.source__excerpt[open]")).to_have_count(0)
+            expect(page.locator(".sources__search")).to_be_focused()
             page.locator('button.tab[data-view="report"]').click()
 
             # Unreadable and missing saved evidence remain filtered views; the
@@ -1764,6 +1782,7 @@ def _exercise_browser(
                 expect(page.locator(".sources__status")).to_be_visible()
                 expect(page.locator(".sources__results")).to_be_visible()
                 expect(page.locator("details.source__excerpt[open]")).to_have_count(0)
+                expect(page.locator(".sources__search")).to_be_focused()
                 if source_id == "A54":
                     expect(page.locator(".source__id")).to_have_count(1)
                     expect(page.locator(".source__id")).to_have_text("A54")
@@ -1771,6 +1790,60 @@ def _exercise_browser(
                     expect(page.locator(".source")).to_have_count(0)
                     expect(page.locator(".sources__results .empty-note")).to_have_text("No match in searchable saved fields.")
                 page.locator('button.tab[data-view="report"]').click()
+
+            # A delayed Sources read cannot override a later tab selection.
+            page.goto(f"{base_url}/run/{focus_run_id}", wait_until="domcontentloaded")
+            focus_chip = page.locator("article.prose .cite").first
+            focus_chip.focus()
+            focus_chip.press("Enter")
+            delayed_show = page.locator(".cite-card__show")
+            delayed_show.focus()
+            faults["hold_sources"] = True
+            delayed_show.press("Enter")
+            wait_for_count(page, held_sources, 1, "source requests held")
+            report_tab = page.locator('button.tab[data-view="report"]')
+            report_tab.click()
+            faults["hold_sources"] = False
+            held_sources.pop().continue_()
+            expect(page.locator('.panel[data-view="sources"] .sources__search')).to_have_value("P1")
+            expect(page.locator('button.tab[data-view="sources"]')).to_have_attribute("data-active", "false")
+            expect(report_tab).to_have_attribute("data-active", "true")
+            expect(report_tab).to_be_focused()
+
+            # Keeping Sources selected is not permission to replace focus the
+            # reader put on another control while the same read was pending.
+            page.goto(f"{base_url}/run/{focus_run_id}", wait_until="domcontentloaded")
+            focus_chip = page.locator("article.prose .cite").first
+            focus_chip.focus()
+            focus_chip.press("Enter")
+            delayed_show = page.locator(".cite-card__show")
+            delayed_show.focus()
+            faults["hold_sources"] = True
+            delayed_show.press("Enter")
+            wait_for_count(page, held_sources, 1, "source requests held")
+            sources_tab = page.locator('button.tab[data-view="sources"]')
+            sources_tab.focus()
+            faults["hold_sources"] = False
+            held_sources.pop().continue_()
+            expect(page.locator(".sources__search")).to_have_value("P1")
+            expect(page.locator(".source__excerpt")).to_have_attribute("open", "")
+            expect(sources_tab).to_be_focused()
+
+            # A failed Sources read has no search field, so the visible panel
+            # itself receives the handoff instead of leaving focus on <body>.
+            page.goto(f"{base_url}/run/{focus_run_id}", wait_until="domcontentloaded")
+            focus_chip = page.locator("article.prose .cite").first
+            focus_chip.focus()
+            focus_chip.press("Enter")
+            failed_show = page.locator(".cite-card__show")
+            failed_show.focus()
+            faults["fail_sources"] = True
+            failed_show.press("Enter")
+            sources_panel = page.locator('.panel[data-view="sources"]')
+            expect(sources_panel.locator(".sources__error")).to_be_visible()
+            expect(sources_panel).to_be_focused()
+
+            page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
 
             # A direct route is a separate seam from client-side navigation.
             # Reloading proves the server returns the SPA at /run/{id}, the
@@ -2246,7 +2319,8 @@ def _exercise_browser(
                 ("GET", "/api/access/check", 401),
             ]
             expected_history_failures = [("GET", f"/api/runs/{run_id}", 503)]
-            assert http_failures == expected_auth_failures + expected_history_failures, (
+            expected_source_failures = [("GET", f"/api/runs/{focus_run_id}/sources", 503)]
+            assert http_failures == expected_auth_failures + expected_source_failures + expected_history_failures, (
                 f"Unexpected HTTP failures: {http_failures!r}"
             )
             expected_401_console = (
@@ -2262,7 +2336,9 @@ def _exercise_browser(
                 if message not in (expected_401_console, expected_503_console)
             ]
             assert console_errors.count(expected_401_console) == len(expected_auth_failures)
-            assert console_errors.count(expected_503_console) == len(expected_history_failures)
+            assert console_errors.count(expected_503_console) == (
+                len(expected_source_failures) + len(expected_history_failures)
+            )
             assert not unexpected_console_errors, (
                 "Browser console errors: " + "; ".join(unexpected_console_errors)
             )
@@ -2282,6 +2358,7 @@ def _exercise_browser(
         "mutation_attempts": len(mutation_attempts),
         "expected_unauthorized_responses": len(expected_auth_failures),
         "expected_history_unavailable_responses": len(expected_history_failures),
+        "expected_source_unavailable_responses": len(expected_source_failures),
         "sample_print_reports": sample_print_reports,
         "sample_contents_reports": sample_contents_reports,
         "console_errors": len(unexpected_console_errors),
@@ -2511,6 +2588,12 @@ def main() -> None:
         save_source_collection(
             json.dumps(_browser_source_fixture(), ensure_ascii=False), run_id, output_root,
         )
+        focus_run_id = _write_completed_run(
+            output_root, access.owner_id("focus-reader"), source_handoffs=True,
+        )
+        save_source_collection(
+            json.dumps(_browser_source_fixture(), ensure_ascii=False), focus_run_id, output_root,
+        )
         # Keep the legacy cap visible without presenting its mixed-amount flag
         # as a semantic comparison. Only this fixture adds a score tab; other
         # fault journeys retain their original report-first layout. Generated
@@ -2673,7 +2756,7 @@ def main() -> None:
                 base_url, run_id, (damaged_status_id, damaged_terminal_id, damaged_audit_id),
                 runtime_ids, cap_run_id, foreign_run_id, decision_run_id, chinese_run_id,
                 resumed_pair, owned_pair, account_pair, failed_decision_ids, near_deadline_id,
-                retry_run_id,
+                retry_run_id, focus_run_id,
             )
             # Written only now: the journeys above count the code holder's runs.
             time_limit_id = _write_stopped_before_scoring(output_root, access.owner_id(ACCESS_CODE))

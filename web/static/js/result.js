@@ -2059,13 +2059,29 @@ export async function render(container, runId, progress) {
   }
 
   async function showInSources(id) {
-    await select("sources");
+    // The card has already removed its focused button. From here, any new
+    // focus belongs to the reader and a slow Sources read must not steal it.
+    let focusMoved = false;
+    const noteFocus = () => { focusMoved = true; };
+    document.addEventListener("focusin", noteFocus);
+    try {
+      await select("sources");
+    } finally {
+      document.removeEventListener("focusin", noteFocus);
+    }
     const panel = panels.querySelector('[data-view="sources"]');
     const search = panel?.querySelector(".sources__search");
-    if (!search) return;
-    search.value = id;
-    search.dispatchEvent(new Event("input"));
-    openSoleReadableSavedExcerpt(panel.querySelector(".sources__results"));
+    let opened = false;
+    if (search) {
+      search.value = id;
+      search.dispatchEvent(new Event("input"));
+      opened = openSoleReadableSavedExcerpt(panel.querySelector(".sources__results"));
+    }
+    if (focusMoved) return;
+    // Without an excerpt to open, the search field; a failed read has no
+    // control at all, so the panel itself. Scrolled to, so focus is seen.
+    const excerpt = opened ? panel.querySelector("details.source__excerpt[open] > summary") : null;
+    (excerpt ?? search ?? panel)?.focus();
   }
 
   // The report tab, open at the passage the conclusion card quotes. The
