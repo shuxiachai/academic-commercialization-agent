@@ -2891,11 +2891,18 @@ def get_report(
             status_code=409,
             detail=f"No report available; run state is '{state['state']}'.",
         )
-    text = path.read_text(encoding="utf-8")
-    return PlainTextResponse(
-        # The run's recorded language names the headings of a report that
-        # names its language nowhere itself (report_display._heading_language).
-        report_for_display(text, state.get("output_language")) if view == "display" else text,
+    if view == "display":
+        text = path.read_text(encoding="utf-8")
+        return PlainTextResponse(
+            # The run's recorded language names the headings of a report that
+            # names its language nowhere itself (report_display._heading_language).
+            report_for_display(text, state.get("output_language")),
+            media_type="text/markdown; charset=utf-8",
+        )
+    # The saved view is every byte as saved: serve the file's bytes untouched
+    # so CRLF line endings survive (a text read would normalise them to LF).
+    return Response(
+        content=path.read_bytes(),
         media_type="text/markdown; charset=utf-8",
     )
 
