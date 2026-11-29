@@ -735,6 +735,17 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
             card_checked = True
             citation.click()
             expect(page.locator("body > .cite-card")).to_be_visible()
+            expect(citation).to_have_attribute("aria-expanded", "true")
+            assert page.evaluate("() => document.documentElement.scrollHeight > window.innerHeight"), (
+                slug, "The regular sample document must have a page scroll to exercise.")
+            page.evaluate("() => window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})")
+            expect(citation).not_to_be_in_viewport()
+            expect(page.locator("body > .cite-card")).to_have_count(0)
+            expect(citation).to_have_attribute("aria-expanded", "false")
+            page.evaluate("() => window.scrollTo({top: 0, behavior: 'instant'})")
+            citation.scroll_into_view_if_needed()
+            citation.click()
+            expect(page.locator("body > .cite-card")).to_be_visible()
 
         page.emulate_media(media="print", color_scheme="dark")
         # The brief and the scorecard are the page's reading of the run; paper
@@ -832,7 +843,7 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
         for fold, was_open in zip(folds, screen_open, strict=True):
             expect(fold).to_have_js_property("open", was_open)
         if citation_open:
-            citation.click()
+            page.keyboard.press("Escape")
             expect(page.locator("body > .cite-card")).to_have_count(0)
         after = screen_state()
         assert after == before, f"Print styles changed the screen layout for {slug}: {before!r} -> {after!r}"
@@ -1561,7 +1572,15 @@ def _exercise_browser(
 
             # The existing patent citation journey stays intact; the handoff now
             # also opens its one readable saved excerpt.
+            page.set_viewport_size({"width": 1280, "height": 360})
+            report_pane = page.locator("#pane-run .pane__body")
             chip = page.locator("article.prose .cite").first
+            report_pane.evaluate("""el => {
+                const behavior = el.style.scrollBehavior;
+                el.style.scrollBehavior = "auto";
+                el.querySelector("article.prose .cite")?.scrollIntoView({block: "center", behavior: "instant"});
+                el.style.scrollBehavior = behavior;
+            }""")
             chip.click()
             card = page.locator(".cite-card")
             expect(card).to_be_visible()
@@ -1569,6 +1588,27 @@ def _exercise_browser(
             expect(card).to_contain_text("Credibility high")
             expect(card.locator(".cite-card__open")).to_have_attribute("href", "https://example.test/p1")
             expect(chip).to_have_attribute("aria-expanded", "true")
+            card.evaluate("el => { el.style.maxHeight = '64px'; el.scrollTop = el.scrollHeight; }")
+            assert card.evaluate("el => el.scrollHeight > el.clientHeight"), (
+                "The long citation card fixture must have its own scroll.")
+            expect(card).to_be_visible()
+            expect(chip).to_have_attribute("aria-expanded", "true")
+            card.evaluate("el => { el.style.removeProperty('max-height'); el.scrollTop = 0; }")
+            assert report_pane.evaluate("el => el.scrollHeight > el.clientHeight"), (
+                "The desktop run report pane must have a scroll to exercise.")
+            report_pane.evaluate("el => { el.scrollTop = el.scrollHeight; }")
+            expect(chip).not_to_be_in_viewport()
+            expect(card).to_have_count(0)
+            expect(chip).to_have_attribute("aria-expanded", "false")
+            page.set_viewport_size({"width": 1280, "height": 720})
+            report_pane.evaluate("""el => {
+                const behavior = el.style.scrollBehavior;
+                el.style.scrollBehavior = "auto";
+                el.querySelector("article.prose .cite")?.scrollIntoView({block: "center", behavior: "instant"});
+                el.style.scrollBehavior = behavior;
+            }""")
+            chip.click()
+            expect(card).to_be_visible()
             page.keyboard.press("Escape")
             expect(card).to_have_count(0)
             expect(chip).to_be_focused()
@@ -1589,6 +1629,7 @@ def _exercise_browser(
             # Select A1 by citation identity rather than position. A10 is also
             # saved, so this covers the exact-ID filter and saved-text handoff.
             a1_chip = page.locator('article.prose .cite[data-cite="A1"]').first
+            a1_chip.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'instant'})")
             a1_chip.click()
             page.locator(".cite-card__show").click()
             expect(page.locator(".sources__search")).to_have_value("A1")
@@ -1604,7 +1645,9 @@ def _exercise_browser(
 
             # Both readable M2 rows remain listed, but duplicate identity means
             # the explicit handoff must not choose either excerpt for the reader.
-            page.locator('article.prose .cite[data-cite="M2"]').first.click()
+            m2_chip = page.locator('article.prose .cite[data-cite="M2"]').first
+            m2_chip.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'instant'})")
+            m2_chip.click()
             page.locator(".cite-card__show").click()
             expect(page.locator(".sources__search")).to_have_value("M2")
             expect(page.locator(".sources__status")).to_be_visible()
@@ -1616,7 +1659,9 @@ def _exercise_browser(
             # Unreadable and missing saved evidence remain filtered views; the
             # handoff must not choose or open an excerpt for the reader.
             for source_id in ("A54", "A99"):
-                page.locator(f'article.prose .cite[data-cite="{source_id}"]').first.click()
+                unreadable_chip = page.locator(f'article.prose .cite[data-cite="{source_id}"]').first
+                unreadable_chip.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'instant'})")
+                unreadable_chip.click()
                 page.locator(".cite-card__show").click()
                 expect(page.locator(".sources__search")).to_have_value(source_id)
                 expect(page.locator(".sources__status")).to_be_visible()

@@ -438,6 +438,19 @@ function listenForCardDismissal() {
       closeCitationCard();
     }
   });
+  const closeWhenTriggerScrolls = (event) => {
+    if (!openCard) return;
+    const target = event.target;
+    if (target === window || target === document
+        || (target instanceof Node && target.contains(openCard.trigger))) {
+      closeCitationCard();
+    }
+  };
+  // Scroll does not bubble, so capture nested report panes and listen for the
+  // regular document scroll separately. A scroll inside the card cannot move
+  // its trigger and leaves the card open.
+  document.addEventListener("scroll", closeWhenTriggerScrolls, true);
+  window.addEventListener("scroll", closeWhenTriggerScrolls);
   window.addEventListener("resize", () => closeCitationCard());
 }
 
