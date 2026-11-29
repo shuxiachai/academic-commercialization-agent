@@ -1209,12 +1209,152 @@ def _exercise_shared_link_reader(browser, base_url: str, owned_pair: tuple[str, 
             "reader_health_reads_in_3_5_s": health_while_reading}
 
 
+def _exercise_report_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
+    """A failed display read can recover in place, including its citation index."""
+    refused: list[str] = []
+    errors: list[str] = []
+    failed_responses: list[tuple[str, str, int]] = []
+    held_report: list[Route] = []
+    report_reads: list[str] = []
+    context = browser.new_context(locale=SMOKE_LOCALE)
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if (parsed.hostname not in {"127.0.0.1", "localhost"}
+                or request.method not in {"GET", "HEAD", "OPTIONS"}):
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        if (request.method == "GET" and parsed.path == f"/api/runs/{run_id}/report"
+                and parsed.query == "view=display"):
+            report_reads.append(request.url)
+            if len(report_reads) == 1:
+                route.fulfill(
+                    status=503, content_type="application/json",
+                    body='{"detail":"Fixture report temporarily unavailable"}',
+                )
+                return
+            if len(report_reads) == 3:
+                route.fulfill(
+                    status=503, content_type="application/json",
+                    body='{"detail":"Fixture report temporarily unavailable"}',
+                )
+                return
+            if len(report_reads) == 4:
+                held_report.append(route)
+                return
+        route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on(
+        "response",
+        lambda response: failed_responses.append(
+            (response.request.method, urlsplit(response.url).path, response.status)
+        ) if response.status >= 400 else None,
+    )
+    try:
+        run_url = f"{base_url}/run/{run_id}"
+        response = page.goto(run_url, wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The retry fixture page did not load."
+        expect(page.locator("#run-pill")).to_have_text("completed")
+        expect(page.locator('.panel[data-view="score"] .scorecard')).to_be_visible()
+        wait_for_count(page, report_reads, 1, "failed display report reads")
+
+        # This first lookup consumes the report rejection and opens an empty
+        # card. Recovery must discard that cached index as well as the report.
+        why = page.locator('.panel[data-view="score"] details.dim__why').first
+        why.locator("summary").click()
+        score_citation = why.locator(".cite").first
+        score_citation.click()
+        expect(page.locator(".cite-card__missing")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(score_citation).to_be_focused()
+
+        # A later lookup retries without requiring the Report tab to clear the
+        # rejected report and citation-index promises first.
+        score_citation.click()
+        card = page.locator(".cite-card")
+        expect(card).to_be_visible()
+        expect(card).to_contain_text("Bilingual literal .* needle patent")
+        expect(card.locator(".cite-card__open")).to_have_attribute("href", "https://example.test/p1")
+        assert len(report_reads) == 2, "The later citation lookup did not retry exactly once."
+        page.keyboard.press("Escape")
+
+        # Reload for the independent Report-tab retry journey.
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator('.panel[data-view="score"] .scorecard')).to_be_visible()
+        wait_for_count(page, report_reads, 3, "second failed display report reads")
+
+        page.locator('button.tab[data-view="report"]').click()
+        report_panel = page.locator('.panel[data-view="report"]')
+        expect(report_panel.locator(".empty-note")).to_have_text("Fixture report temporarily unavailable")
+        retry = report_panel.locator("button.report__retry")
+        expect(retry).to_have_text("Try again")
+        expect(retry).to_have_attribute("type", "button")
+        expect(retry).to_have_class(re.compile(r"\bbtn\b.*\bbtn--secondary\b"))
+        expect(page).to_have_url(run_url)
+        assert len(report_reads) == 3, "Showing the cached failure must not make an implicit GET."
+
+        # Enter starts the retry and moves focus to the panel. While that read
+        # is held, reopening Report from the tab strip exercises the in-flight
+        # guard; a second Enter would land on the panel, not the old button.
+        retry.focus()
+        retry.press("Enter")
+        wait_for_count(page, report_reads, 4, "retried display report reads")
+        assert len(held_report) == 1, "The retry did not produce exactly one held display GET."
+        expect(report_panel.locator(".empty-note")).to_have_count(0)
+        expect(report_panel.locator("button.report__retry")).to_have_count(0)
+        expect(report_panel.locator(".skeleton")).to_be_visible()
+        expect(report_panel).to_be_focused()
+        page.locator('button.tab[data-view="score"]').click()
+        page.locator('button.tab[data-view="report"]').click()
+        assert len(held_report) == 1, "Reopening Report bypassed the in-flight display GET guard."
+        assert len(report_reads) == 4, "Reopening Report sent another display GET."
+        expect(report_panel.locator("button.report__retry")).to_have_count(0)
+        expect(report_panel.locator(".skeleton")).to_be_visible()
+        held_report.pop().continue_()
+
+        report = report_panel.locator("article.prose")
+        expect(report).to_contain_text(REPORT_SENTINEL)
+        expect(report_panel.locator(".empty-note")).to_have_count(0)
+        expect(page).to_have_url(run_url)
+        assert len(report_reads) == 4, "Rendering the recovered report sent another display GET."
+
+        report.locator(".cite").first.click()
+        card = page.locator(".cite-card")
+        expect(card).to_be_visible()
+        expect(card).to_contain_text("Bilingual literal .* needle patent")
+        expect(card.locator(".cite-card__open")).to_have_attribute("href", "https://example.test/p1")
+        # This context stores no access code, so the boot's access check is
+        # refused; the only other failed responses are the injected fixtures.
+        failed = [item for item in failed_responses if item[1] != "/api/access/check"]
+        assert failed == [
+            ("GET", f"/api/runs/{run_id}/report", 503),
+            ("GET", f"/api/runs/{run_id}/report", 503),
+        ], failed_responses
+        assert not refused, "Requests outside the retry journey: " + "; ".join(refused)
+        assert not errors, "Uncaught page errors in the retry journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - keep the picture of whatever the reader was shown
+        capture_failure(page, {
+            "refused": refused, "page_errors": errors, "failed_responses": failed_responses,
+            "report_reads": report_reads,
+        })
+        raise
+    finally:
+        context.close()
+    return {"report_retry_gets": len(report_reads), "report_retry_injected_503s": len(failed)}
+
+
 def _exercise_browser(
     base_url: str, run_id: str, fault_ids: tuple[str, str, str],
     runtime_ids: tuple[str, str, str], cap_run_id: str, foreign_run_id: str,
     decision_run_id: str, chinese_run_id: str, resumed_pair: tuple[str, str],
     owned_pair: tuple[str, str], account_pair: tuple[str, str],
     failed_decision_ids: tuple[str, str, str, str], near_deadline_id: str,
+    retry_run_id: str,
 ) -> dict[str, int]:
     external_requests: list[str] = []
     mutation_attempts: list[str] = []
@@ -1228,6 +1368,7 @@ def _exercise_browser(
     held_progress: list[Route] = []
     faults = {"hold_progress": False, "history_503": False}
     deadline_api_payload: dict | None = None
+    retry_audit: dict[str, int] = {}
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -2076,6 +2217,7 @@ def _exercise_browser(
             # The same runs, and a run and an address that are not there, as
             # someone with no code who was sent the link opens them.
             reader_audit = _exercise_shared_link_reader(browser, base_url, owned_pair, account_pair)
+            retry_audit = _exercise_report_retry(browser, base_url, retry_run_id)
 
             # A page file the server refused is a page that may never boot:
             # the first failure JSON showed two modules answered 429 by the
@@ -2145,6 +2287,7 @@ def _exercise_browser(
         "console_errors": len(unexpected_console_errors),
         "page_errors": len(page_errors),
         **reader_audit,
+        **retry_audit,
     }
 
 
@@ -2353,6 +2496,18 @@ def main() -> None:
             output_root, access.owner_id(ACCESS_CODE), source_handoffs=True,
         )
         near_deadline_id = _write_near_deadline_review_run(output_root, access.owner_id(ACCESS_CODE))
+        retry_run_id = _write_completed_run(
+            output_root, access.owner_id("report-retry-reader"), source_handoffs=True,
+        )
+        save_source_collection(
+            json.dumps(_saved_source_fixture(), ensure_ascii=False), retry_run_id, output_root,
+        )
+        save_scores(json.dumps({
+            "overall_score": 65, "trl_score": 8, "mrl_score": 6,
+            "patent_strength": 3, "market_accessibility": 3.5, "evidence_confidence": 4,
+            "trl_rationale": "Fixture rationale with a saved citation.",
+            "trl_source_ids": ["P1"],
+        }), retry_run_id, output_root)
         save_source_collection(
             json.dumps(_browser_source_fixture(), ensure_ascii=False), run_id, output_root,
         )
@@ -2514,7 +2669,12 @@ def main() -> None:
                     api_runs._write_daily_charge(output_root / runtime_id, date.today())
             terminal_path.write_text(json.dumps(record), encoding="utf-8")
         with _serve(app) as base_url:
-            audit = _exercise_browser(base_url, run_id, (damaged_status_id, damaged_terminal_id, damaged_audit_id), runtime_ids, cap_run_id, foreign_run_id, decision_run_id, chinese_run_id, resumed_pair, owned_pair, account_pair, failed_decision_ids, near_deadline_id)
+            audit = _exercise_browser(
+                base_url, run_id, (damaged_status_id, damaged_terminal_id, damaged_audit_id),
+                runtime_ids, cap_run_id, foreign_run_id, decision_run_id, chinese_run_id,
+                resumed_pair, owned_pair, account_pair, failed_decision_ids, near_deadline_id,
+                retry_run_id,
+            )
             # Written only now: the journeys above count the code holder's runs.
             time_limit_id = _write_stopped_before_scoring(output_root, access.owner_id(ACCESS_CODE))
             with sync_playwright() as playwright:

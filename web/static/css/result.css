@@ -701,6 +701,7 @@
   color: var(--text-tertiary);
   font-size: var(--text-base);
 }
+.report__retry { display: flex; width: max-content; margin: 0 auto; }
 
 .skeleton {
   height: 180px;

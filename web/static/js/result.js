@@ -2021,7 +2021,13 @@ export async function render(container, runId, progress) {
   let draftRequest = null;
   const draftOnce = () => (draftRequest ??= api.getArtifact(runId, "draft"));
   // The citations of whichever text this run has: its report, or its draft.
-  const indexOnce = () => (indexRequest ??= (draft ? draftOnce() : reportOnce()).then(citationIndex));
+  const indexOnce = () => (indexRequest ??= (draft ? draftOnce() : reportOnce()).then(citationIndex).catch((err) => {
+    if (!draft) {
+      reportRequest = null;
+      indexRequest = null;
+    }
+    throw err;
+  }));
   const hasSources = artifacts.includes("sources");
   let sourcesRequest = null;
   const sourcesOnce = () => (sourcesRequest ??= api.getArtifact(runId, "sources"));
@@ -2111,7 +2117,7 @@ export async function render(container, runId, progress) {
 
   async function open(id) {
     const panel = panels.querySelector(`[data-view="${id}"]`);
-    panel.append(el("div", "skeleton", ""));
+    panel.replaceChildren(el("div", "skeleton", ""));
 
     try {
       if (id === "score") {
@@ -2175,6 +2181,21 @@ export async function render(container, runId, progress) {
         const message = err?.status === 409 ? "sources_unavailable"
           : err?.status === 404 ? "sources_resource_unavailable" : "sources_read_failed";
         panel.append(el("p", "empty-note sources__error", t(message)));
+      } else if (id === "report") {
+        // A refused display read is not the report forever. Its citation
+        // index depends on the same bytes, so neither rejection is reusable.
+        reportRequest = null;
+        indexRequest = null;
+        panel.append(el("p", "empty-note", failureText(err)));
+        const retry = el("button", "btn btn--secondary report__retry", t("runs_retry"));
+        retry.type = "button";
+        retry.addEventListener("click", () => {
+          // Keep keyboard focus in the panel while select's existing opening
+          // guard owns the request.
+          panel.focus({ preventScroll: true });
+          select("report");
+        });
+        panel.append(retry);
       } else {
         panel.append(el("p", "empty-note", failureText(err)));
       }
