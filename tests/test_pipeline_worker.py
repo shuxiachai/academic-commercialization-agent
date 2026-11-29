@@ -11,6 +11,7 @@ order, not to compute anything.
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import unittest
@@ -536,6 +537,98 @@ class MainEndToEndTests(unittest.TestCase):
         self.assertEqual(terminal["usage_accounting"]["state"], "unavailable")
         self.assertEqual(status["usage_accounting"]["state"], "unavailable")
         self.assertEqual(status["runtime_budget"]["state"], "unbounded_cli")
+
+    def test_unusable_paper_json_path_exits_nonzero_before_evidence_collection(self):
+        """A nonexistent path or directory passed to --paper-json must fail as
+        a CLI input error instead of silently persisting a topic-only run."""
+        missing_path = self.output_root / "missing-paper.json"
+        dir_path = self.output_root / "paper-dir"
+        dir_path.mkdir()
+
+        cases = (
+            ("missing", missing_path, "does not exist"),
+            ("directory", dir_path, "directory"),
+        )
+        for label, bad_path, expected_phrase in cases:
+            with self.subTest(case=label):
+                run_id = f"20260101T000000Z-bad{label}"
+                argv = [
+                    "pipeline_worker.py",
+                    run_id,
+                    "a topic",
+                    "--paper-json",
+                    str(bad_path),
+                ]
+                with patch.object(sys, "argv", argv), \
+                     patch("academic_agent.run_output.DEFAULT_OUTPUT_ROOT", self.output_root), \
+                     patch(
+                         "academic_agent.source_pipeline.collect_source_collection",
+                         side_effect=RuntimeError("offline stop"),
+                     ) as collect, \
+                     patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
+                    from academic_agent.pipeline_worker import main
+                    with self.assertRaises(SystemExit) as exit_ctx:
+                        main()
+
+                self.assertNotEqual(exit_ctx.exception.code, 0)
+                self.assertIn("--paper-json", stderr.getvalue())
+                self.assertIn(expected_phrase, stderr.getvalue())
+                collect.assert_not_called()
+                self.assertFalse((self.output_root / run_id / "run_spec.json").exists())
+
+    def test_valid_paper_json_and_omitted_option_preserve_run_spec_behaviour(self):
+        """A valid --paper-json file becomes the saved paper contribution, and
+        omitting --paper-json continues to run as an ordinary topic-only run."""
+        contribution = {
+            "title": "A battery study",
+            "core_contribution": "A new solid-state electrolyte design",
+            "application_domain": "electric vehicles",
+            "delta_from_prior": "Higher ionic conductivity",
+            "commercialization_topic": "solid-state batteries for vehicles",
+            "search_keywords": ["solid-state", "battery", "electrolyte"],
+        }
+        paper_file = self.output_root / "paper.json"
+        paper_file.write_text(json.dumps(contribution), encoding="utf-8")
+
+        run_with_paper = "20260101T000000Z-withpaper"
+        argv_with_paper = [
+            "pipeline_worker.py",
+            run_with_paper,
+            "a topic",
+            "--paper-json",
+            str(paper_file),
+        ]
+        with patch.object(sys, "argv", argv_with_paper), \
+             patch("academic_agent.run_output.DEFAULT_OUTPUT_ROOT", self.output_root), \
+             patch(
+                 "academic_agent.source_pipeline.collect_source_collection",
+                 side_effect=RuntimeError("offline stop"),
+             ) as collect_with_paper:
+            from academic_agent.pipeline_worker import main
+            with self.assertRaises(SystemExit):
+                main()
+
+        collect_with_paper.assert_called_once()
+        self.assertIsNotNone(collect_with_paper.call_args.kwargs["paper_seed"])
+        saved_with_paper = RunSpec.load(self.output_root / run_with_paper)
+        self.assertEqual(saved_with_paper.paper_contribution, contribution)
+
+        run_topic_only = "20260101T000000Z-topiconly"
+        argv_topic_only = ["pipeline_worker.py", run_topic_only, "a topic"]
+        with patch.object(sys, "argv", argv_topic_only), \
+             patch("academic_agent.run_output.DEFAULT_OUTPUT_ROOT", self.output_root), \
+             patch(
+                 "academic_agent.source_pipeline.collect_source_collection",
+                 side_effect=RuntimeError("offline stop"),
+             ) as collect_topic_only:
+            from academic_agent.pipeline_worker import main
+            with self.assertRaises(SystemExit):
+                main()
+
+        collect_topic_only.assert_called_once()
+        self.assertIsNone(collect_topic_only.call_args.kwargs["paper_seed"])
+        saved_topic_only = RunSpec.load(self.output_root / run_topic_only)
+        self.assertIsNone(saved_topic_only.paper_contribution)
 
     def test_api_deadline_is_attached_to_all_six_agent_calls(self):
         """The parent flag is useful only if it reaches every provider wrapper."""

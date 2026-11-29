@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import warnings
+from pathlib import Path
 
 from academic_agent.run_output import DEFAULT_OUTPUT_ROOT, create_run_id
 
@@ -49,6 +50,20 @@ def build_command(run_id: str, args: argparse.Namespace) -> list[str]:
     return cmd
 
 
+def _paper_json_path_error(raw: str) -> str | None:
+    """Return a CLI error message when `--paper-json` does not name an existing file."""
+    if not raw.strip():
+        return "--paper-json must name an existing file, got an empty path."
+    path = Path(raw)
+    if not path.exists():
+        return f"--paper-json file does not exist: {path}"
+    if path.is_dir():
+        return f"--paper-json must name a file, got a directory: {path}"
+    if not path.is_file():
+        return f"--paper-json path is not a regular file: {path}"
+    return None
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Academic commercialization assessment")
@@ -62,7 +77,7 @@ def _parser() -> argparse.ArgumentParser:
         "--weight-profile", default="",
         help="Force the scoring weight profile instead of detecting it")
     parser.add_argument(
-        "--paper-json", default="",
+        "--paper-json", default=None,
         help="Path to a JSON file holding an extracted PaperContribution")
     return parser
 
@@ -82,6 +97,10 @@ def run() -> None:
     ]
     if unknown_options:
         parser.error(f"unrecognized arguments: {' '.join(unknown_options)}")
+    if args.paper_json is not None:
+        paper_error = _paper_json_path_error(args.paper_json)
+        if paper_error is not None:
+            parser.error(paper_error)
 
     run_id = create_run_id()
     run_dir = DEFAULT_OUTPUT_ROOT / run_id

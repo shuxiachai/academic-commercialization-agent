@@ -16,6 +16,8 @@ import argparse
 import io
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from unittest import TestCase, mock
 
 from academic_agent import main as cli
@@ -227,6 +229,56 @@ class ExitBehaviourTests(TestCase):
 
         self.assertEqual(exit_ctx.exception.code, 0)
         spawn.assert_called_once()
+
+    def test_unusable_paper_json_is_rejected_before_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing = root / "missing.json"
+            directory = root / "paper_dir"
+            directory.mkdir()
+            for label, bad_path, expected in (
+                ("missing", missing, "does not exist"),
+                ("directory", directory, "directory"),
+            ):
+                with self.subTest(case=label):
+                    argv = [
+                        "academic_agent",
+                        "--topic",
+                        "valid",
+                        "--paper-json",
+                        str(bad_path),
+                    ]
+                    with mock.patch.object(cli.subprocess, "run") as spawn, \
+                         mock.patch.object(sys, "argv", argv), \
+                         mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr, \
+                         self.assertRaises(SystemExit) as exit_ctx:
+                        cli.run()
+
+                    self.assertNotEqual(exit_ctx.exception.code, 0)
+                    self.assertIn("--paper-json", stderr.getvalue())
+                    self.assertIn(expected, stderr.getvalue())
+                    spawn.assert_not_called()
+
+    def test_valid_paper_json_file_reaches_the_worker(self):
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            paper_file = Path(tmp) / "paper.json"
+            paper_file.write_text('{"title": "Study"}', encoding="utf-8")
+            argv = [
+                "academic_agent",
+                "--topic",
+                "valid",
+                "--paper-json",
+                str(paper_file),
+            ]
+            with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+                 mock.patch.object(sys, "argv", argv), \
+                 self.assertRaises(SystemExit) as exit_ctx:
+                cli.run()
+
+        self.assertEqual(exit_ctx.exception.code, 0)
+        command = spawn.call_args.args[0]
+        self.assertEqual(command[command.index("--paper-json") + 1], str(paper_file))
 
 
 class NoSecondPipelineTests(TestCase):
