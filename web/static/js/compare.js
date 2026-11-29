@@ -27,11 +27,15 @@ export function startedAt(runId) {
 }
 
 /** A topic as it is compared: case, letter width, spacing and punctuation
- * aside, so "Hyperloop." and "hyperloop" are one topic. Nothing cleverer:
- * two wordings of one subject are two topics here, and the notice that
- * follows from this says only that the topics differ. */
+ * aside, so "Hyperloop." and "hyperloop" are one topic. The suffixes that
+ * name languages (C++, C#) are kept as words, so they do not collapse into
+ * C. Nothing cleverer: two wordings of one subject are two topics here, and
+ * the notice that follows from this says only that the topics differ. */
 const topicKey = (topic) => (typeof topic === "string"
-  ? topic.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, " ").trim() : "");
+  ? topic.normalize("NFKC").toLowerCase()
+    .replace(/(\p{L})\s*\+\+/gu, "$1plusplus")
+    .replace(/(\p{L})\s*#/gu, "$1sharp")
+    .replace(/[\p{P}\p{S}\s]+/gu, " ").trim() : "");
 
 /** True or false for two topics on record; null when either is not, since a
  * run whose topic is unknown cannot be said to differ from anything. */
