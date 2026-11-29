@@ -28,7 +28,7 @@ _RENDERER = _REPO / "web" / "static" / "js" / "result.js"
 # Tags the renderer is allowed to emit. Anything else in the output came from
 # the input, which means an escape was missed.
 _ALLOWED_TAGS = {
-    "p", "strong", "em", "code", "ul", "li",
+    "p", "strong", "em", "code", "ul", "ol", "li",
     "h1", "h2", "h3", "h4",
     "div", "table", "thead", "tbody", "tr", "th", "td",
     "span", "a",
@@ -44,6 +44,7 @@ _PAYLOADS = [
     "# <iframe src=//evil.example>",
     "| <b>x</b> |\n|---|\n| <i>y</i> |",
     "- <script>alert(1)</script>",
+    "1. <script>alert(1)</script>",
     "`<script>alert(1)</script>`",
     "[click](javascript:alert(1))",
     "[click](JaVaScRiPt:alert(1))",

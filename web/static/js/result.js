@@ -247,7 +247,7 @@ function renderBlocks(lines) {
   };
   const flushList = () => {
     if (list) {
-      out.push(`<ul>${list.map((i) => `<li>${inline(i)}</li>`).join("")}</ul>`);
+      out.push(`<${list.tag}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`);
       list = null;
     }
   };
@@ -263,7 +263,8 @@ function renderBlocks(lines) {
   };
   const flushAll = () => { flushParagraph(); flushList(); flushTable(); };
 
-  for (const raw of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const raw = lines[index];
     const line = raw.trimEnd();
 
     if (!line.trim()) { flushAll(); continue; }
@@ -295,8 +296,26 @@ function renderBlocks(lines) {
     const item = line.match(/^\s*[-*]\s+(.*)$/);
     if (item) {
       flushParagraph();
-      (list ??= []).push(item[1]);
+      if (list?.tag !== "ul") flushList();
+      (list ??= { tag: "ul", items: [] }).items.push(item[1]);
       continue;
+    }
+
+    // Reports use consecutive, top-level 1., 2., ... items for next steps.
+    const numbered = line.match(/^(\d+)\.\s+(.*)$/);
+    if (numbered) {
+      const number = Number(numbered[1]);
+      if (list?.tag === "ol" && number === list.nextNumber) {
+        list.items.push(numbered[2]);
+        list.nextNumber += 1;
+        continue;
+      }
+      if (number === 1 && /^2\.\s+/.test(lines[index + 1] ?? "")) {
+        flushParagraph();
+        flushList();
+        list = { tag: "ol", items: [numbered[2]], nextNumber: 2 };
+        continue;
+      }
     }
     flushList();
 

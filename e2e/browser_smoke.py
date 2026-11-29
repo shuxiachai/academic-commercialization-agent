@@ -635,6 +635,19 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
         expect(report).to_be_visible()
         page.evaluate("() => document.fonts.ready")
 
+        if slug == "hyperloop":
+            next_label = report.locator("p").filter(has_text="Next Steps:")
+            expect(next_label).to_have_count(1)
+            next_steps = next_label.locator("xpath=following-sibling::*[1]")
+            assert next_steps.evaluate("el => el.tagName") == "OL", (
+                "The Hyperloop sample's Next Steps must be an ordered list.")
+            items = next_steps.locator(":scope > li")
+            expect(items).to_have_count(3)
+            expect(items.nth(0)).to_contain_text("Freedom-to-Operate")
+            expect(items.nth(1)).to_contain_text("regulatory framework")
+            expect(items.nth(2)).to_contain_text("experimental program")
+            expect(items.nth(0).locator(".cite")).to_have_count(1)
+
         # The conclusion card, where the run was asked for one: the run page's
         # card on a committed report, read by the server from that report. Its
         # link marks the quoted paragraph in the report under it.
