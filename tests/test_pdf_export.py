@@ -198,6 +198,99 @@ class StoryStructureTests(unittest.TestCase):
         self.assertTrue(any(t.startswith("•") and "first" in t for t in texts))
         self.assertTrue(any(t.startswith("•") and "second" in t for t in texts))
 
+    def test_ordered_list_items_preserve_numbers_and_inline_formatting(self):
+        md = (
+            "1. **First** item [A1]\n"
+            "2. *Second* item with `code()`\n\n"
+            "Separate list:\n\n"
+            "- bullet one\n"
+            "- bullet two\n"
+        )
+        texts = _texts(_story(md))
+        self.assertEqual(
+            [t for t in texts if any(w in t for w in ("First", "Second", "bullet"))],
+            [
+                "1. <b>First</b> item [A1]",
+                "2. <i>Second</i> item with <font face='Courier' size='8'>code()</font>",
+                "• bullet one",
+                "• bullet two",
+            ],
+        )
+
+    def test_loose_ordered_list_items_preserve_numbers(self):
+        texts = _texts(_story("1. **First** condition\n\n2. *Second* condition\n"))
+        self.assertEqual(
+            texts,
+            [
+                "1. <b>First</b> condition",
+                "2. <i>Second</i> condition",
+            ],
+        )
+
+    def test_gate_shape_nested_lists_preserve_order_and_indent(self):
+        md = (
+            "1.  **Gate 1: Clinical Target Validation**\n"
+            "    - *Action*: Validate clinical population.\n"
+            "    - *Analyst-Proposed Criterion*: Demonstrate superiority.\n\n"
+            "2.  **Gate 2: IP and Regulatory Pathway Clearance**\n"
+            "    - *Action*: Commission FTO analysis.\n"
+        )
+        styles = _build_styles(_FALLBACK_FONT)
+        paragraphs = [f for f in markdown_to_story(md, styles) if isinstance(f, Paragraph)]
+
+        self.assertEqual(
+            [p.text for p in paragraphs],
+            [
+                "1. <b>Gate 1: Clinical Target Validation</b>",
+                "• <i>Action</i>: Validate clinical population.",
+                "• <i>Analyst-Proposed Criterion</i>: Demonstrate superiority.",
+                "2. <b>Gate 2: IP and Regulatory Pathway Clearance</b>",
+                "• <i>Action</i>: Commission FTO analysis.",
+            ],
+        )
+
+        top_indent = styles["LI"].leftIndent
+        self.assertEqual(paragraphs[0].style.leftIndent, top_indent)
+        self.assertEqual(paragraphs[3].style.leftIndent, top_indent)
+        self.assertGreater(paragraphs[1].style.leftIndent, paragraphs[0].style.leftIndent)
+        self.assertEqual(paragraphs[2].style.leftIndent, paragraphs[1].style.leftIndent)
+        self.assertEqual(paragraphs[4].style.leftIndent, paragraphs[1].style.leftIndent)
+
+    def test_deeper_nested_lists_indent_one_level_per_depth(self):
+        md = (
+            "1. Level zero\n"
+            "    - Level one\n"
+            "        - Level two\n"
+        )
+        paragraphs = [f for f in _story(md) if isinstance(f, Paragraph)]
+        self.assertEqual(
+            [p.text for p in paragraphs],
+            ["1. Level zero", "• Level one", "• Level two"],
+        )
+        self.assertLess(paragraphs[0].style.leftIndent, paragraphs[1].style.leftIndent)
+        self.assertLess(paragraphs[1].style.leftIndent, paragraphs[2].style.leftIndent)
+
+    def test_generated_pdf_preserves_ordered_list_numbers_and_bullets(self):
+        import pypdfium2 as pdfium
+
+        md = (
+            "1. First numbered condition\n"
+            "2. Second numbered condition\n\n"
+            "## Other\n\n"
+            "- Separate bullet item\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _generate_pdf(md, Path(tmp))
+            doc = pdfium.PdfDocument(path)
+            try:
+                text = " ".join(doc[i].get_textpage().get_text_range() for i in range(len(doc)))
+            finally:
+                doc.close()
+        pos_one = text.index("1. First numbered condition")
+        pos_two = text.index("2. Second numbered condition")
+        self.assertLess(pos_one, pos_two)
+        self.assertIn("• Separate bullet item", text)
+
     def test_empty_markdown_yields_empty_story(self):
         self.assertEqual(_story(""), [])
 

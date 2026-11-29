@@ -180,6 +180,29 @@ def test_the_english_pdf_carries_what_the_page_shows(root):
         "filename*=UTF-8''ACA-perovskite-silicon-tandem-solar-cells-2026-11-20.pdf")
 
 
+def test_the_english_pdf_retains_the_four_numbered_evidence_conditions(root):
+    _english(root)
+    reply = _get(_EN_RUN)
+    pages, _info = _read(reply.content)
+    everything = _flat(" ".join(pages))
+    # Check the report body itself (the decision card on page 1 already quotes
+    # these conditions separately).
+    body = everything[everything.rindex("This report recommends DEFER"):]
+
+    conditions = [
+        ("1.", "The asset's certified performance, stability protocol, reproducibility and IP status are not in the validated evidence [A1][A3][P1, P2, P3, P4, P5, P6, P7, P8]."),
+        ("2.", "Field-level durability, yield and cost data are absent across all evidence domains. These appear to be the main bankability hurdles for utility use [A1][A3][M6]."),
+        ("3.", "The patent evidence is snippet-level, and legal status is unverified [P1, P2, P3, P4, P5, P6, P7, P8]."),
+        ("4.", "The market evidence consists of medium-credibility estimates that diverge widely [M3][M6][M8]."),
+    ]
+    positions = []
+    for number, condition_text in conditions:
+        expected = f"{number} {condition_text}"
+        assert expected in body, expected
+        positions.append(body.index(expected))
+    assert positions == sorted(positions)
+
+
 def test_the_chinese_pdf_is_in_chinese(root):
     _chinese(root)
     reply = _get(_ZH_RUN)
@@ -369,18 +392,31 @@ def test_without_a_public_address_the_footer_names_the_run(root):
 
 def test_a_cached_export_from_before_the_summary_is_drawn_again(root):
     run_dir = _chinese(root)
+    expected_mark = DISPLAY_MARK.encode()
     stale = b"%PDF-1.4 /Subject (report-display:v2) old pages\n%%EOF"
     (run_dir / "commercialization_report.pdf").write_bytes(stale)
     reply = _get(_ZH_RUN)
-    assert reply.content != stale and b"report-display:v4" in reply.content
+    assert reply.content != stale and expected_mark in reply.content
     # An export drawn by the rules of v3 (before the card's list and the TRL
     # wording of 2026-11-21) is drawn again too.
     stale = b"%PDF-1.4 /Keywords (report-display:v3 decision-card:v1) old pages\n%%EOF"
     (run_dir / "commercialization_report.pdf").write_bytes(stale)
     reply = _get(_ZH_RUN)
-    assert reply.content != stale and b"report-display:v4" in reply.content
+    assert reply.content != stale and expected_mark in reply.content
     again = _get(_ZH_RUN)
     assert again.content == reply.content, "once drawn, the export is served as cached"
+
+
+def test_a_cached_v4_export_is_regenerated_with_numbered_conditions(root):
+    run_dir = _english(root)
+    stale = b"%PDF-1.4 /Keywords (report-display:v4 decision-card:v1) old pages\n%%EOF"
+    (run_dir / "commercialization_report.pdf").write_bytes(stale)
+    reply = _get(_EN_RUN)
+    assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
+    pages, _info = _read(reply.content)
+    everything = _flat(" ".join(pages))
+    assert "1. The asset's certified performance, stability protocol, reproducibility and IP status" in everything
+    assert "4. The market evidence consists of medium-credibility estimates that diverge widely [M3][M6][M8]." in everything
 
 
 @pytest.mark.parametrize("url", [
