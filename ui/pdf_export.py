@@ -43,6 +43,13 @@ def pdf_cache_complete(path: Path) -> bool:
 #: complete and has none; this is how the endpoint tells the two apart.
 DECISION_CARD_MARK = "decision-card:v1"
 
+#: Written into the document information when the first page states that the
+#: saved report belongs to a run whose recorded terminal state is failed.
+#: It is independent of DISPLAY_MARK so that changing display rules does not
+#: make a failed-state cache current. The cached notice is kept only while the
+#: run reads as failed.
+FAILED_STATUS_MARK = "run-status:failed:v1"
+
 #: Written into the document information of every PDF, naming the rules its
 #: pages were drawn by: the display rules of its text (report_display.py) and,
 #: since v3, this module's own page (the first page's summary, the header and
@@ -81,6 +88,11 @@ def _marks(path: Path) -> set[str]:
 def pdf_carries_decision_card(path: Path) -> bool:
     """Whether a cached export was built with the card. A read fault is "no": rebuild."""
     return DECISION_CARD_MARK in _marks(path)
+
+
+def pdf_carries_failed_status(path: Path) -> bool:
+    """Whether a cached export states that its run's recorded state is failed."""
+    return FAILED_STATUS_MARK in _marks(path)
 
 
 def pdf_carries_display(path: Path) -> bool:
@@ -881,19 +893,22 @@ def _page_canvas(page: dict, font_name: str):
 
 def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English", *,
                   decision_card: dict | None = None, card_at: int = 0,
-                  summary: dict | None = None, notice: str | None = None, page: dict | None = None,
+                  summary: dict | None = None, notice: str | None = None,
+                  status_notice: str | None = None, page: dict | None = None,
                   file_name: str = "commercialization_report.pdf") -> Path:
     """Convert a markdown report to PDF. Raises if generation fails.
 
     The first page carries, after the first `card_at` characters of the
     report (the caller sets that to the end of the scope paragraph, or of
-    the title where there is none), in this order: the decision-conclusion
-    card (`decision_card`, decision_verdict.card_text), a draft's notice
-    (`notice`) and the summary (`summary`, report_summary.summary). `page`
+    the title where there is none), in this order: a saved report's
+    terminal-state notice (`status_notice`), the decision-conclusion card
+    (`decision_card`, decision_verdict.card_text), a draft's notice (`notice`)
+    and the summary (`summary`, report_summary.summary). `page`
     (report_summary.page_text) is the header, footer and document
     information; without it the pages have neither, as before. The document
-    information's Keywords always carry DISPLAY_MARK, and DECISION_CARD_MARK
-    when the card is drawn.
+    information's Keywords always carry DISPLAY_MARK, DECISION_CARD_MARK when
+    the card is drawn, and FAILED_STATUS_MARK when the failed-state notice is
+    drawn.
 
     Failures used to be swallowed and returned as None, on the reasoning that
     the report was already saved and shown, so a PDF problem should not take
@@ -923,6 +938,8 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
     font_name = _resolve_font(output_language)
     styles = _build_styles(font_name, cjk_wrap=output_language in _CJK_WRAP)
     inserted: list = []
+    if status_notice:
+        inserted += notice_story(status_notice, styles)
     if decision_card is not None:
         inserted += decision_card_story(decision_card, styles)
     if notice:
@@ -936,8 +953,12 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
     for index, flowable in enumerate(item for item in story if hasattr(item, "_outline_title")):
         flowable._outline_key = f"section-{index}"
 
-    marks = DISPLAY_MARK if decision_card is None else f"{DISPLAY_MARK} {DECISION_CARD_MARK}"
-    info = {"keywords": marks, "creator": "ACA"}
+    marks = [DISPLAY_MARK]
+    if decision_card is not None:
+        marks.append(DECISION_CARD_MARK)
+    if status_notice:
+        marks.append(FAILED_STATUS_MARK)
+    info = {"keywords": " ".join(marks), "creator": "ACA"}
     if page is not None:
         info.update(title=page["title"], author=page["author"], subject=page["subject"])
 

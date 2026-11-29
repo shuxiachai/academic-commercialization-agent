@@ -777,7 +777,15 @@ levels, where the decimal comes from), the source counts, the decision context,
 and the brief's three lines (the report's own summary sentence, the biggest
 risk, the first recommended step), found by the page's own rules ported to
 `academic_agent/report_brief.py` and held to them in Node. A run with no score
-gets one line saying why instead. Every page has a header ("ACA · topic") and a
+gets one line saying why instead. When a run with a saved report has the
+recorded state `failed`, the first page states that status in the report's
+output language without naming a cause; its score and saved report remain
+separate. `ui/pdf_export.FAILED_STATUS_MARK` makes an older ordinary cache
+refresh once. The cached notice is kept only while the run reads as failed;
+this matters because a run without a terminal record can read as failed before
+its final status is written. Cancelled and timed-out reports do not receive the
+failed notice, and a checkpoint-only draft keeps only its existing draft
+notice. Every page has a header ("ACA · topic") and a
 footer with the run's link on the deployment's public address (the og:url of
 `web/index.html`), the day the report was made (UTC), the model and "Page X of
 Y". Reference addresses are links on a line of their own, broken only after

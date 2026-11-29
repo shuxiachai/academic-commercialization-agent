@@ -3408,6 +3408,7 @@ def get_report_pdf(run_id: str) -> FileResponse:
     A run that stopped without a report but with a draft (runs.draft_report)
     is exported too, as the page shows it: the draft's notice first, then the
     line saying there is no score, then the text; cached under its own name.
+    A failed saved report puts its status notice first on the first page.
     The file is named for its topic and date (report_summary.download_names).
     """
     try:
@@ -3427,10 +3428,12 @@ def get_report_pdf(run_id: str) -> FileResponse:
     run_dir = markdown_path.parent if markdown_path is not None else runs.run_dir_for(run_id)
     pdf_path = run_dir / ("commercialization_report.pdf" if draft is None else "commercialization_draft.pdf")
     from ui.pdf_export import (
-        _generate_pdf, pdf_cache_complete, pdf_cache_lock, pdf_carries_decision_card, pdf_carries_display,
+        _generate_pdf, pdf_cache_complete, pdf_cache_lock, pdf_carries_decision_card,
+        pdf_carries_display, pdf_carries_failed_status,
     )
 
     language = state.get("output_language", "English")
+    failed_report = draft is None and state["state"] == "failed"
     topic = state.get("topic") or ""
     terminal = state.get("terminal")
     date = report_summary.report_date(run_id, terminal.get("ended_at") if isinstance(terminal, dict) else None)
@@ -3446,9 +3449,11 @@ def get_report_pdf(run_id: str) -> FileResponse:
             # summary or page numbers) is complete and stale: it is rendered
             # once more, and then its mark holds. The same for an export
             # cached before the decision card existed.
+            # A failed saved report also needs its failed-status notice.
             current = pdf_cache_complete(pdf_path) and pdf_carries_display(pdf_path)
             if decision.asked:
                 current = current and pdf_carries_decision_card(pdf_path)
+            current = current and pdf_carries_failed_status(pdf_path) == failed_report
             if not current:
                 # The PDF is read like the page, not like the audit file.
                 text = markdown_path.read_text(encoding="utf-8") if draft is None else draft.text
@@ -3466,6 +3471,7 @@ def get_report_pdf(run_id: str) -> FileResponse:
                     ) if decision.asked else None,
                     card_at=len(head),
                     notice=report_summary.draft_note(draft.stage, language) if draft is not None else None,
+                    status_notice=report_summary.failed_status_note(language) if failed_report else None,
                     summary=_pdf_summary(run_id, run_dir, state, shown, language),
                     page=report_summary.page_text(
                         topic=topic, run_id=run_id, run_link=f"{origin}/run/{run_id}" if origin else None,

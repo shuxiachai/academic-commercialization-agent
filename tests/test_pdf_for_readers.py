@@ -31,7 +31,7 @@ from academic_agent.run_spec import DecisionContext, RunSpec
 from academic_agent.run_terminal import TerminalRecord, UsageAccounting, commit_terminal_record
 from api import crawlers, runs, samples
 from api.main import app
-from ui.pdf_export import _UNICODE_FIX, DECISION_CARD_MARK, DISPLAY_MARK, wrap_url
+from ui.pdf_export import _UNICODE_FIX, DECISION_CARD_MARK, DISPLAY_MARK, FAILED_STATUS_MARK, wrap_url
 
 _ROOT = Path(__file__).resolve().parents[1]
 _ORIGIN = crawlers.origin_of((_ROOT / "web" / "index.html").read_text(encoding="utf-8"))
@@ -82,6 +82,25 @@ def _chinese(root: Path) -> Path:
     return _sample_run(root, _ZH_RUN, "uhvdc-transmission-zh", topic="特高压直流输电",
                        output_language="Simplified Chinese", decision_gate=DecisionContext().gate_snapshot(),
                        llm_model="deepseek-v4-pro")
+
+
+def _terminal(run_dir: Path, state: str) -> None:
+    started = datetime(2026, 11, 20, 2, 15, 5, tzinfo=UTC)
+    ended = started + timedelta(seconds=30)
+    commit_terminal_record(run_dir, TerminalRecord(
+        state=state, reason_code=f"test_{state}",
+        termination_method="worker_exit" if state == "failed" else "terminate",
+        started_at=started, ended_at=ended, elapsed_seconds=30,
+        last_stage="Error", timeout_seconds=1800,
+        usage_accounting=UsageAccounting(
+            state="unavailable", snapshot_at=ended, through_stage="Error",
+            run_complete=False, in_flight_request_may_have_spent=True,
+        ),
+    ))
+
+
+def _fail(run_dir: Path) -> None:
+    _terminal(run_dir, "failed")
 
 
 def _get(run_id: str):
@@ -227,6 +246,109 @@ def test_the_chinese_pdf_is_in_chinese(root):
     assert unquote(disposition.split("UTF-8''", 1)[1]) == "ACA-特高压直流输电-2026-11-08.pdf"
 
 
+def test_a_failed_run_with_a_saved_report_keeps_its_report_and_score_with_the_status_first(root):
+    run_dir = _english(root)
+    _fail(run_dir)
+
+    reply = _get(_EN_RUN)
+    pages, info = _read(reply.content)
+    first, everything = _flat(pages[0]), _flat(" ".join(pages))
+
+    assert first.index("Run status: Failed.") < first.index("At a glance")
+    assert "69.3 / 100 Moderate" in first
+    assert "Perovskite-silicon tandem solar cells" in everything
+    assert set(info["Keywords"].split()) == {DISPLAY_MARK, FAILED_STATUS_MARK}
+
+
+def test_a_long_decision_card_cannot_push_the_failed_status_off_the_first_page(tmp_path):
+    """The unsplittable card follows the status even when it nearly fills a page."""
+    from ui.pdf_export import _generate_pdf
+
+    prefix = "# Assessment\n\n" + "Decision scope and evidence context. " * 28 + "\n\n"
+    passage = " ".join(["Evidence-conditioned conclusion detail"] * 15)
+    assert len(passage) <= 600
+    card = {
+        "title": "Decision conclusion",
+        "asked": ["Decision owner: Technology transfer office", "Decision: License now or defer"],
+        "tone": "defer",
+        "headline": "DEFER",
+        "detail": None,
+        "quotes": [("The report says:", passage)],
+        "items": [(f"{number}.", passage) for number in range(1, 5)],
+        "listed_note": None,
+        "where": "Read in Executive Summary.",
+        "note": "This card quotes the report; it does not make a new decision.",
+    }
+    pdf = _generate_pdf(
+        prefix + "## Executive Summary\n\nReport body.\n",
+        tmp_path,
+        decision_card=card,
+        card_at=len(prefix),
+        status_notice="Run status: Failed.",
+        page=None,
+    ).read_bytes()
+    pages, _info = _read(pdf)
+
+    assert len(pages) > 1
+    assert "Run status: Failed." in _flat(pages[0])
+
+
+def test_a_failed_chinese_run_states_only_its_status_in_chinese(root):
+    run_dir = _chinese(root)
+    _fail(run_dir)
+
+    reply = _get(_ZH_RUN)
+    pages, info = _read(reply.content)
+    first = _flat(pages[0])
+
+    assert first.index("运行状态：失败。") < first.index("评估概要")
+    assert f"{samples.read_sample_scores('uhvdc-transmission-zh')['overall_score']:.1f} / 100" in first
+    assert FAILED_STATUS_MARK in info["Keywords"].split()
+
+
+@pytest.mark.parametrize("state", ["cancelled", "timeout"])
+def test_other_terminal_reports_do_not_claim_they_failed(root, state):
+    run_dir = _english(root)
+    _terminal(run_dir, state)
+
+    reply = _get(_EN_RUN)
+    first, info = _read(reply.content)
+
+    assert "Run status: Failed." not in _flat(first[0])
+    assert "69.3 / 100 Moderate" in _flat(first[0])
+    assert FAILED_STATUS_MARK not in info["Keywords"].split()
+
+
+def test_failed_status_cache_refreshes_in_both_directions(root):
+    run_dir = _english(root)
+    stale = f"%PDF-1.4 /Keywords ({DISPLAY_MARK} {DECISION_CARD_MARK}) ordinary pages\n%%EOF".encode()
+    pdf_path = run_dir / "commercialization_report.pdf"
+    pdf_path.write_bytes(stale)
+    _fail(run_dir)
+
+    failed = _get(_EN_RUN)
+    assert failed.content != stale and FAILED_STATUS_MARK.encode() in failed.content
+    assert "Run status: Failed." in _flat(_read(failed.content)[0][0])
+    assert _get(_EN_RUN).content == failed.content, "the refreshed failed export is then cached"
+
+    # A cache keeps the notice only while its run reads as failed. In
+    # particular, a run without a terminal record can read as failed before
+    # its final status is written.
+    changing_run_dir = _chinese(root)
+    _fail(changing_run_dir)
+    failed_chinese = _get(_ZH_RUN)
+    failed_pages, failed_info = _read(failed_chinese.content)
+    assert "运行状态：失败。" in _flat(failed_pages[0])
+    assert FAILED_STATUS_MARK in failed_info["Keywords"].split()
+
+    (changing_run_dir / "terminal.json").unlink()
+    completed = _get(_ZH_RUN)
+    first, info = _read(completed.content)
+    assert completed.content != failed_chinese.content
+    assert "运行状态：失败。" not in _flat(first[0])
+    assert FAILED_STATUS_MARK not in info["Keywords"].split()
+
+
 @pytest.mark.parametrize(("make_run", "run_id", "headings"), [
     (_english, _EN_RUN, [
         "Executive Summary", "1. Technology Overview & Maturity", "2. Patent Landscape & White Spaces",
@@ -359,6 +481,7 @@ def test_a_stopped_run_s_draft_is_exported_as_the_page_shows_it(root):
     assert first.index("This is a reviewed draft with no score.") < first.index(
         "This run stopped before scoring, so it has no score.") < first.index("The reviewed sentence")
     assert "The writer's sentence" not in first and "/ 100" not in first and "At a glance" not in first
+    assert "Run status: Failed." not in first
     assert "Resuming" not in first
     assert " - Google Patents" not in first and "Type: Patent." in first
     assert "Page 1 of" in first and f"{_ORIGIN}/run/{_DRAFT_RUN}" in first
