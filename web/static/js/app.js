@@ -2018,6 +2018,8 @@ pdfInput.addEventListener("change", () => uploadPaper(pdfInput.files?.[0]));
 ["dragleave", "drop"].forEach((evt) =>
   composer.addEventListener(evt, (e) => {
     e.preventDefault();
+    // dragleave also bubbles when the drag moves between parts of the composer, so clearing it flickers the highlight.
+    if (evt === "dragleave" && e.relatedTarget && composer.contains(e.relatedTarget)) return;
     composer.dataset.dragging = "false";
     if (evt === "drop") uploadPaper(e.dataTransfer?.files?.[0]);
   })

@@ -30,6 +30,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
 
 
 @pytest.mark.parametrize("scenario", [
+    "composer_drag_highlight",
     "pending_submit", "rejected_submit", "existing_topic_pdf", "empty_topic_pdf", "paper_privacy",
     "missing_suggestion_pdf", "serialized_pdf", "stale_pdf_response", "failed_pdf",
     "upload_during_submit", "classified_errors",
