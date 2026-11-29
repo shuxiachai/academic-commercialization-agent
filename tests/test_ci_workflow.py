@@ -267,6 +267,27 @@ def _is_journey(command):
     return any(flag == "-m" and module.startswith("e2e.") for flag, module in zip(command[:-1], command[1:], strict=True))
 
 
+def test_contributing_lists_every_ci_browser_journey():
+    """Run commands in the browser smoke section must match the workflow, including arguments."""
+    guide = (_WORKFLOW.parents[2] / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    section = guide.split("### Optional real-browser smoke\n", 1)[1].split("\n### ", 1)[0]
+    documented = [_tokens(line) for line in section.splitlines() if line.startswith("uv run ")]
+    jobs = _jobs()
+    actual = [
+        _tokens(step["run"])
+        for owner in _SMOKE_PARTS
+        for step in jobs[owner]["steps"]
+        if _is_journey(_tokens(step.get("run", "")))
+    ]
+
+    def invocation(command):
+        return tuple(command[command.index("-m") + 1:])
+
+    assert sorted(invocation(cmd) for cmd in documented if _is_journey(cmd)) == sorted(
+        invocation(cmd) for cmd in actual
+    )
+
+
 def _assert_browser(jobs):
     """Each journey runs once, unconditionally, after its part's setup; the required name gates both parts."""
     # Every step anywhere that starts a browser journey, wherever it is.
