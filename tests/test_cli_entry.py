@@ -13,6 +13,7 @@ the pipeline through a second door.
 from __future__ import annotations
 
 import argparse
+import io
 import subprocess
 import sys
 from unittest import TestCase, mock
@@ -125,6 +126,107 @@ class ExitBehaviourTests(TestCase):
         worker's own diagnosis under a second traceback."""
         code, _spawn = self._run_cli(1)
         self.assertEqual(code, 1)
+
+    def test_misspelled_topic_is_rejected_before_worker(self):
+        """Regression: --topci launched the worker with the default topic."""
+        with mock.patch.object(cli.subprocess, "run") as spawn, \
+             mock.patch.object(sys, "argv", ["academic_agent", "--topci", "x"]), \
+             mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr, \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+
+        self.assertNotEqual(exit_ctx.exception.code, 0)
+        self.assertIn("--topci", stderr.getvalue())
+        spawn.assert_not_called()
+
+    def test_misspelled_language_is_rejected_before_worker(self):
+        """Regression: --langauge discarded the requested report language."""
+        argv = ["academic_agent", "--topic", "valid", "--langauge", "Chinese"]
+        with mock.patch.object(cli.subprocess, "run") as spawn, \
+             mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr, \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+
+        self.assertNotEqual(exit_ctx.exception.code, 0)
+        self.assertIn("--langauge", stderr.getvalue())
+        spawn.assert_not_called()
+
+    def test_valid_topic_and_language_reach_the_worker(self):
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        argv = ["academic_agent", "--topic", "valid", "--language", "Chinese"]
+        with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+             mock.patch.object(sys, "argv", argv), \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+
+        self.assertEqual(exit_ctx.exception.code, 0)
+        command = spawn.call_args.args[0]
+        self.assertEqual(command[4], "valid")
+        self.assertEqual(command[command.index("--language") + 1], "Chinese")
+
+    def test_no_arguments_still_reach_the_worker_with_the_default_topic(self):
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+             mock.patch.object(sys, "argv", ["academic_agent"]), \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+
+        self.assertEqual(exit_ctx.exception.code, 0)
+        self.assertEqual(spawn.call_args.args[0][4], cli._DEFAULT_TOPIC)
+
+    def test_equals_abbreviations_and_positionals_remain_accepted(self):
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        argv = ["academic_agent", "--top=valid", "ignored", "--lang=Chinese"]
+        with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+             mock.patch.object(sys, "argv", argv), \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+
+        self.assertEqual(exit_ctx.exception.code, 0)
+        command = spawn.call_args.args[0]
+        self.assertEqual(command[4], "valid")
+        self.assertEqual(command[command.index("--language") + 1], "Chinese")
+
+    def test_flag_shaped_positionals_are_ignored_without_hiding_long_typos(self):
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        positionals = ["-1", "-0.5", "-.5", "-42", "-", "- some note"]
+        argv = ["academic_agent", "--topic", "valid", *positionals]
+        with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+             mock.patch.object(sys, "argv", argv), \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+
+        self.assertEqual(exit_ctx.exception.code, 0)
+        spawn.assert_called_once()
+
+        for unknown_option in ("-x", "--langauge=Simplified Chinese"):
+            with self.subTest(unknown_option=unknown_option), \
+                 mock.patch.object(cli.subprocess, "run") as spawn, \
+                 mock.patch.object(
+                     sys, "argv",
+                     ["academic_agent", "--topic", "valid", unknown_option],
+                 ), \
+                 mock.patch.object(
+                     sys, "stderr", new_callable=io.StringIO,
+                 ) as stderr, \
+                 self.assertRaises(SystemExit) as exit_ctx:
+                cli.run()
+
+            self.assertNotEqual(exit_ctx.exception.code, 0)
+            self.assertIn(unknown_option, stderr.getvalue())
+            spawn.assert_not_called()
+
+    def test_double_dash_keeps_flag_shaped_positionals_accepted(self):
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        argv = ["academic_agent", "--topic", "valid", "--", "--not-a-flag"]
+        with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+             mock.patch.object(sys, "argv", argv), \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+
+        self.assertEqual(exit_ctx.exception.code, 0)
+        spawn.assert_called_once()
 
 
 class NoSecondPipelineTests(TestCase):
