@@ -79,6 +79,8 @@ const STRINGS = {
     // On someone else's run: the same button, named for what it does there.
     run_again_own: "Assess this topic yourself",
     more_actions: "More",
+    pdf_download_error: "The PDF could not be downloaded.",
+    pdf_download_markdown: "Download the saved Markdown report instead.",
     shared_note: "This assessment was shared with you. You can read it and keep a copy; only its owner can change it.",
     shared_new: "Assess a topic of your own",
     run_again_title: "Fill the composer with this topic. Nothing is sent until you start it.",
@@ -1020,6 +1022,8 @@ const STRINGS = {
     run_retry_same_title: "用相同的题目和决策场景填好表单；你确认开始后才会发起新的评估。",
     run_again_own: "用这个课题做一份你自己的评估",
     more_actions: "更多",
+    pdf_download_error: "无法下载 PDF。",
+    pdf_download_markdown: "改为下载已保存的 Markdown 报告。",
     shared_note: "这是别人分享给你的评估。你可以阅读并保存副本；只有它的所有者可以改动它。",
     shared_new: "用你自己的课题评估",
     run_again_title: "把这个题目填入输入框。在你点击开始之前不会发送任何请求。",

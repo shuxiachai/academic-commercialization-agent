@@ -654,6 +654,65 @@ function copyLinkButton() {
   return copy;
 }
 
+/* A PDF is rendered on its first request, so a plain click on the link is
+ * read here: a failed export leaves the report on screen and says where the
+ * saved Markdown is. Every poll repaints the actions, so what failed is kept
+ * here, by run. */
+let pdfDownloadActivation = 0;
+let failedPdfRun = null;
+
+function paintPdfDownloadError(topic) {
+  const notice = $("#run-download-error");
+  notice.innerHTML = "";
+  // A failure belongs to the view it was asked from: painting another run
+  // (openRun paints the actions as soon as it shows one) forgets it.
+  if (failedPdfRun !== activeRunId) failedPdfRun = null;
+  notice.hidden = !failedPdfRun;
+  if (notice.hidden) return;
+  notice.append(`${t("pdf_download_error")} `);
+  const markdown = document.createElement("a");
+  markdown.className = "run-shared__new";
+  markdown.href = `/api/runs/${activeRunId}/report`;
+  markdown.download = runView.markdownDownloadName(topic, activeRunId);
+  markdown.textContent = t("pdf_download_markdown");
+  notice.append(markdown);
+}
+
+function saveBlob(blob, filename) {
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // A browser may still be reading the object URL after the click returns.
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+
+async function downloadPdf(event, link, runId, topic) {
+  // Leave modified clicks, middle click and Save link as to the real href.
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const activation = ++pdfDownloadActivation;
+  failedPdfRun = null;
+  paintPdfDownloadError(topic);
+  let result = null;
+  try {
+    result = await api.getReportPdf(runId);
+  } catch {
+    // Said below, by the notice.
+  }
+  // Only the latest activation may act, and only while its run is on screen.
+  if (activation !== pdfDownloadActivation || activeRunId !== runId || !$("#run-gone").hidden) return;
+  if (result) {
+    saveBlob(result.blob, result.filename);
+    return;
+  }
+  failedPdfRun = runId;
+  paintPdfDownloadError(topic);
+}
+
 /* The two ways a finished report leaves the browser. Markdown first: it is
  * instant, while the PDF renders on first request. */
 function reportDownloads(topic = null) {
@@ -672,6 +731,10 @@ function reportDownloads(topic = null) {
     link.download = filename;
     link.innerHTML = icon;
     link.append(label);
+    if (path === "report.pdf") {
+      const runId = activeRunId;
+      link.addEventListener("click", (event) => downloadPdf(event, link, runId, topic));
+    }
     return link;
   });
 }
@@ -754,6 +817,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   // anonymous reader has the viewer bar, which says the same and offers the
   // way in.
   $("#run-shared").hidden = canModify || viewerMode;
+  paintPdfDownloadError(facts?.topic);
 
   if (viewerMode) {
     // Someone else's run: read it, keep it, pass it on. Nothing that changes
@@ -1093,6 +1157,8 @@ document.addEventListener("visibilitychange", () => {
  * signed-in user. */
 function showGone() {
   stopClock();
+  failedPdfRun = null;
+  paintPdfDownloadError();
   // Nothing left to follow, and the retention period it quotes is already read.
   activeRunSettled = true;
   $("#run-head").hidden = true;
@@ -1226,6 +1292,10 @@ async function openRun(runId, { known } = {}) {
   dropLiveDraft();
   // Not known to be settled until its reads say so (onUpdate, onDone, showGone).
   activeRunSettled = false;
+  if (activeRunId !== runId) {
+    failedPdfRun = null;
+    paintPdfDownloadError();
+  }
   showRun(runId);
   $("#run-connection").textContent = "";
   $("#run-gone").hidden = true;
