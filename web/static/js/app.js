@@ -602,8 +602,9 @@ function paintRunHelp({ state, error_code, funded_by, run_id }) {
  * what is there is whatever they copied last. */
 function copyBySelection(text) {
   let field = null;
+  let focused = null;
   try {
-    const focused = document.activeElement;
+    focused = document.activeElement;
     field = document.createElement("textarea");
     field.value = text;
     // Read-only keeps a phone's keyboard down; fixed keeps the page from scrolling to it.
@@ -613,13 +614,16 @@ function copyBySelection(text) {
     document.body.append(field);
     field.select();
     field.setSelectionRange(0, text.length);
-    const copied = document.execCommand("copy") === true;
-    focused?.focus?.();
-    return copied;
+    return document.execCommand("copy") === true;
   } catch {
     return false;
   } finally {
     field?.remove();
+    try {
+      focused?.focus?.();
+    } catch {
+      // Restoring focus is best-effort if the previous node is no longer available.
+    }
   }
 }
 
