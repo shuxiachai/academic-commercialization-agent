@@ -1671,7 +1671,8 @@ function hidePlanForChangedTopic() {
 }
 topic.addEventListener("input", hidePlanForChangedTopic);
 topic.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
+  // An Enter that confirms an input method's text is not the submit shortcut.
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     if (!runBtn.disabled) $("#compose-form").requestSubmit();
   }
