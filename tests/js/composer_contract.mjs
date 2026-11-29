@@ -1827,6 +1827,54 @@ const scenarios = {
     }
     assert.equal(f.requests.length, 0);
   },
+  async attach_paper_reopen() {
+    const f = fixture();
+    let pickerClicks = 0;
+    const pdfInput = f.get("#pdf-input");
+    pdfInput.click = () => { pickerClicks += 1; };
+
+    // Initial attachment via normal upload path.
+    const firstUpload = f.upload();
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].url, "/api/papers");
+    f.respond(0, { paper_id: "paper-1", title: "First paper", commercialization_topic: "First topic" });
+    await firstUpload;
+    assert.equal(f.run("attachedPaper?.paper_id"), "paper-1");
+    assert.equal(f.get("#attachment").hidden, false);
+    assert.equal(f.get("#attach-btn").dataset.active, "true");
+
+    // Clicking attach again opens the picker; canceling keeps the paper selected with zero new requests.
+    pdfInput.value = "C:\\fakepath\\fixture.pdf";
+    f.get("#attach-btn").listeners.click();
+    assert.equal(pickerClicks, 1, "Attach control should open the PDF picker when a paper is already attached");
+    assert.equal(pdfInput.value, "", "Reset input value so re-picking the same file still fires change");
+    assert.equal(f.run("attachedPaper?.paper_id"), "paper-1");
+    assert.equal(f.get("#attachment").hidden, false);
+    assert.equal(f.get("#attach-btn").dataset.active, "true");
+    assert.equal(f.requests.length, 1, "Canceling the picker must not trigger any extraction request");
+
+    // Choosing a replacement file follows the normal upload path once.
+    f.get("#attach-btn").listeners.click();
+    assert.equal(pickerClicks, 2);
+    pdfInput.files = [new File(["%PDF-second"], "second.pdf", { type: "application/pdf" })];
+    const replacement = pdfInput.listeners.change();
+    assert.equal(f.requests.length, 2, "Selecting a replacement file should send one upload request");
+    assert.equal(f.requests[1].url, "/api/papers");
+    f.respond(1, { paper_id: "paper-2", title: "Second paper" });
+    await replacement;
+    assert.equal(f.run("attachedPaper?.paper_id"), "paper-2");
+    assert.equal(f.get("#attachment").hidden, false);
+    assert.equal(f.get("#attachment").children[0].textContent, "Second paper");
+
+    // Explicit removal stays on the attachment row's remove button.
+    const removeBtn = f.get("#attachment").children.find((el) => el.textContent === "×");
+    assert.ok(removeBtn, "Attachment row should render a remove button");
+    removeBtn.listeners.click();
+    assert.equal(f.run("attachedPaper"), null);
+    assert.equal(f.get("#attachment").hidden, true);
+    assert.equal(f.get("#attach-btn").dataset.active, "false");
+    assert.equal(f.requests.length, 2, "Removing an attachment sends no request");
+  },
 };
 assert.ok(scenarios[process.argv[2]], "Unknown contract scenario");
 await scenarios[process.argv[2]]();
