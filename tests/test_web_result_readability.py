@@ -361,6 +361,35 @@ if (input.run_scorecard) {
     } : null,
   };
 }
+if (input.article_languages) {
+  out.article_languages = input.article_languages.map(name => mod.reportLanguageTag(name));
+}
+if (input.run_article) {
+  const { kind, output_language } = input.run_article;
+  const progress = {
+    run_id: "language-contract", state: "failed", viewer_can_modify: false,
+    artifacts: [kind], output_language,
+  };
+  globalThis.__stubApi = {
+    getArtifact: async (_runId, artifact) => {
+      if (artifact === "draft") return "# Draft\n\nSaved draft.";
+      throw new Error(`unexpected artifact ${artifact}`);
+    },
+    getReport: async () => "# Report\n\nCompleted report.",
+    getDecision: async () => undefined,
+  };
+  const root = new Node("div");
+  await mod.render(root, progress.run_id, progress);
+  await new Promise(r => setTimeout(r, 0));
+  const article = flat(root).find(n => n.tagName === "ARTICLE");
+  out.run_article = article ? { classes: article.className, lang: article.lang ?? null } : null;
+}
+if (input.nested_article_language) {
+  const summary = {};
+  const article = { querySelectorAll: () => [summary] };
+  mod._testMarkArticleLanguage(article, input.nested_article_language);
+  out.nested_article_language = { article: article.lang ?? null, summary: summary.lang ?? null };
+}
 console.log(JSON.stringify(out));
 """
 
@@ -382,6 +411,7 @@ class ResultReadabilityTests(unittest.TestCase):
         source += "export const _testFeedbackView = feedbackView;\n"
         source += "export const _testRenderDecisionBrief = renderDecisionBrief;\n"
         source += "export const _testRenderReportScoreLine = renderReportScoreLine;\n"
+        source += "export const _testMarkArticleLanguage = markArticleLanguage;\n"
         (work / "result.mjs").write_text(source, encoding="utf-8")
         shutil.copy2(_I18N_JS, work / "i18n.js")
         (work / "harness.mjs").write_text(textwrap.dedent(_HARNESS), encoding="utf-8")
@@ -412,6 +442,39 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual(a4["url"], "https://doi.org/10.1109/access.2024.3491904")
         self.assertIsNone(index["M1"]["published"])  # "n.d." is not a date
         self.assertEqual(index["M1"]["credibility"], "low")
+
+    def test_report_and_draft_articles_use_their_saved_output_language(self):
+        from academic_agent.report_display import HEADING_TRANSLATIONS
+
+        names = ["English", *HEADING_TRANSLATIONS]
+        expected = [
+            "en", "zh-CN", "zh-TW", "ja", "ko", "de", "fr", "es", "it", "pt", "ru", "ar", "hi",
+        ]
+        self.assertEqual(self._run(article_languages=names)["article_languages"], expected)
+        self.assertEqual(
+            self._run(run_article={"kind": "report", "output_language": "Simplified Chinese"})["run_article"],
+            {"classes": "prose", "lang": "zh-CN"},
+        )
+        self.assertEqual(
+            self._run(run_article={"kind": "draft", "output_language": "French"})["run_article"],
+            {"classes": "prose prose--draft", "lang": "fr"},
+        )
+        self.assertEqual(
+            self._run(run_article={"kind": "report", "output_language": "English"})["run_article"]["lang"],
+            "en",
+        )
+        self.assertEqual(
+            self._run(nested_article_language="French")["nested_article_language"],
+            {"article": "fr", "summary": "en"},
+        )
+        self.assertEqual(
+            self._run(nested_article_language="French", language="Simplified Chinese")["nested_article_language"],
+            {"article": "fr", "summary": "zh-CN"},
+        )
+        for value in (None, "", "Vietnamese", "constructor", "__proto__", "toString"):
+            with self.subTest(value=value):
+                article = self._run(run_article={"kind": "report", "output_language": value})["run_article"]
+                self.assertIsNone(article["lang"])
 
     def test_only_one_readable_followed_source_opens_its_saved_excerpt(self):
         """Issue #526: Show in Sources left its sole readable saved excerpt collapsed."""

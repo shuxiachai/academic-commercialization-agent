@@ -1211,7 +1211,7 @@ def _exercise_shared_link_reader(browser, base_url: str, owned_pair: tuple[str, 
 def _exercise_browser(
     base_url: str, run_id: str, fault_ids: tuple[str, str, str],
     runtime_ids: tuple[str, str, str], cap_run_id: str, foreign_run_id: str,
-    decision_run_id: str, resumed_pair: tuple[str, str],
+    decision_run_id: str, chinese_run_id: str, resumed_pair: tuple[str, str],
     owned_pair: tuple[str, str], account_pair: tuple[str, str],
     failed_decision_ids: tuple[str, str, str, str], near_deadline_id: str,
 ) -> dict[str, int]:
@@ -1433,6 +1433,7 @@ def _exercise_browser(
             # Select the report explicitly rather than weakening its assertion.
             page.locator('button.tab[data-view="report"]').click()
             expect(page.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
+            expect(page.locator("article.prose")).to_have_attribute("lang", "en")
             # The shipped subset renderer deliberately falls back to a <p>
             # for blockquotes. Assert the actual visible paragraph contract,
             # not a blockquote element this renderer has never produced.
@@ -1526,6 +1527,7 @@ def _exercise_browser(
                 _exercise_sources_panel(page, collection, chinese=chinese)
                 page.locator('button.tab[data-view="report"]').click()
                 expect(page.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
+                expect(page.locator("article.prose")).to_have_attribute("lang", "en")
                 _assert_run_header_layout(page, chinese=chinese)
                 page.locator('button.tab[data-view="sources"]').click()
                 expect(page.locator(".source__id")).to_have_count(50)
@@ -1686,6 +1688,15 @@ def _exercise_browser(
             expect(passage).to_be_in_viewport()
             exported = page.request.get(f"{base_url}/api/runs/{decision_run_id}/report.pdf")
             assert exported.ok and b"decision-card:v1" in exported.body()
+            # Report language is independent of the interface language. Keep
+            # this foreign fixture out of the owner's history and count checks.
+            page.goto(f"{base_url}/run/{chinese_run_id}", wait_until="domcontentloaded")
+            expect(page.locator("html")).to_have_attribute("lang", "en")
+            expect(page.locator("article.prose")).to_have_attribute("lang", "zh-CN")
+            page.locator("#ui-lang").select_option("Simplified Chinese")
+            expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+            expect(page.locator("article.prose")).to_have_attribute("lang", "zh-CN")
+            page.locator("#ui-lang").select_option("English")
             # The caller's own run again: the notice is gone and Delete is back behind More.
             page.goto(f"{base_url}/run/{cap_run_id}", wait_until="domcontentloaded")
             expect(page.locator("#run-pill")).to_have_text("completed")
@@ -1975,10 +1986,18 @@ def _exercise_browser(
             expect(draft_note).not_to_contain_text("before the review")
             draft_text = page.locator("article.prose--draft")
             expect(draft_text).to_contain_text(DRAFT_SENTINEL)
+            expect(draft_text).to_have_attribute("lang", "fr")
             expect(draft_text).to_contain_text(DRAFT_REVIEWED_SENTINEL)
             expect(draft_text).not_to_contain_text("no model wrote it")
             # The reviewer's notes fold as a report's do.
             expect(draft_text.locator("details.reviewer-notes")).to_have_count(1)
+            expect(draft_text.locator("details.reviewer-notes > summary")).to_have_attribute("lang", "en")
+            page.locator("#ui-lang").select_option("Simplified Chinese")
+            expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+            expect(page.locator("article.prose--draft")).to_have_attribute("lang", "fr")
+            expect(page.locator("article.prose--draft details.reviewer-notes > summary")).to_have_attribute(
+                "lang", "zh-CN")
+            page.locator("#ui-lang").select_option("English")
             assert draft_note.bounding_box()["y"] < draft_text.bounding_box()["y"], "The notice is read before the draft"
             expect(page.locator(".reliability-none")).to_contain_text("The report as the review left it is shown below")
             expect(page.locator("#run-body")).not_to_contain_text("produced no report")
@@ -2354,7 +2373,13 @@ def main() -> None:
         foreign_run_id = _write_completed_run(output_root, access.owner_id("another-visitors-code"))
         # Also someone else's, so the owner's history and counts stay as they were.
         decision_run_id = _write_decision_run(output_root, access.owner_id("another-visitors-code"))
-        resumed_pair = _write_resumed_pair(output_root, access.owner_id("another-visitors-code"))
+        chinese_run_id = _write_completed_run(
+            output_root, access.owner_id("another-visitors-code"),
+            output_language="Simplified Chinese",
+        )
+        resumed_pair = _write_resumed_pair(
+            output_root, access.owner_id("another-visitors-code"), output_language="French",
+        )
         # The same shape on a model with no price on record: the code holder's
         # own, and an account's (a run on the account's own keys), each read
         # by its owner and by someone who was sent the link.
@@ -2488,7 +2513,7 @@ def main() -> None:
                     api_runs._write_daily_charge(output_root / runtime_id, date.today())
             terminal_path.write_text(json.dumps(record), encoding="utf-8")
         with _serve(app) as base_url:
-            audit = _exercise_browser(base_url, run_id, (damaged_status_id, damaged_terminal_id, damaged_audit_id), runtime_ids, cap_run_id, foreign_run_id, decision_run_id, resumed_pair, owned_pair, account_pair, failed_decision_ids, near_deadline_id)
+            audit = _exercise_browser(base_url, run_id, (damaged_status_id, damaged_terminal_id, damaged_audit_id), runtime_ids, cap_run_id, foreign_run_id, decision_run_id, chinese_run_id, resumed_pair, owned_pair, account_pair, failed_decision_ids, near_deadline_id)
             # Written only now: the journeys above count the code holder's runs.
             time_limit_id = _write_stopped_before_scoring(output_root, access.owner_id(ACCESS_CODE))
             with sync_playwright() as playwright:

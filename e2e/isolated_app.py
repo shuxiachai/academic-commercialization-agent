@@ -120,7 +120,13 @@ def _configure_isolated_app(output_root: Path):
     return app, access
 
 
-def _write_completed_run(output_root: Path, owner: str, *, source_handoffs: bool = False) -> str:
+def _write_completed_run(
+    output_root: Path,
+    owner: str,
+    *,
+    source_handoffs: bool = False,
+    output_language: str = "English",
+) -> str:
     """Create the smallest real on-disk run contract the browser can read."""
     run_id = create_run_id()
     run_dir = output_root / run_id
@@ -131,7 +137,7 @@ def _write_completed_run(output_root: Path, owner: str, *, source_handoffs: bool
     report_audit = save_report_audit(
         "Pass Threshold: illustrative analyst proposal.\nSulfide solid-state electrolyte [A1].",
         collection=SimpleNamespace(academic_sources=[], patent_sources=[], market_sources=[]),
-        decision_gate=decision_gate, output_language="English", run_id=run_id, output_root=output_root,
+        decision_gate=decision_gate, output_language=output_language, run_id=run_id, output_root=output_root,
     )
     (run_dir / ".owner").write_text(owner, encoding="utf-8")
     started_at = datetime.now(UTC).replace(microsecond=0)
@@ -151,7 +157,7 @@ def _write_completed_run(output_root: Path, owner: str, *, source_handoffs: bool
                 "done": True,
                 "stage": "Done",
                 "topic": FIXTURE_TOPIC,
-                "output_language": "English",
+                "output_language": output_language,
                 "decision_gate": decision_gate,
                 "report_audit": report_audit,
                 "source_counts": {"academic": 3, "patent": 2, "market": 4},
@@ -242,7 +248,13 @@ def _write_completed_run(output_root: Path, owner: str, *, source_handoffs: bool
 _REUSED_BY_THE_RESUME = ("retrieval", "academic", "patent", "market", "writer", "reviewer")
 
 
-def _write_resumed_pair(output_root: Path, owner: str, *, model: str | None = None) -> tuple[str, str]:
+def _write_resumed_pair(
+    output_root: Path,
+    owner: str,
+    *,
+    model: str | None = None,
+    output_language: str = "English",
+) -> tuple[str, str]:
     """A run that failed in scoring and the resume that finished it; returns (parent, child).
 
     The shape of the production pair of 2026-11-18, with made-up content: the
@@ -253,7 +265,7 @@ def _write_resumed_pair(output_root: Path, owner: str, *, model: str | None = No
     itself, so the draft the page shows (the reviewer's, as on the production
     run of 2026-11-20) passes the same integrity check a real one does.
     """
-    child_id = _write_completed_run(output_root, owner)
+    child_id = _write_completed_run(output_root, owner, output_language=output_language)
     # A run id starts with its start time, and a resume starts after its parent.
     earlier = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
     parent_id = f"{earlier.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex}"
@@ -271,7 +283,7 @@ def _write_resumed_pair(output_root: Path, owner: str, *, model: str | None = No
         ("Error", 1531),
     )
     (parent_dir / "status.json").write_text(json.dumps({
-        "done": True, "stage": "Error", "topic": FIXTURE_TOPIC, "output_language": "English",
+        "done": True, "stage": "Error", "topic": FIXTURE_TOPIC, "output_language": output_language,
         "error": "RuntimeError: fixture worker stopped in the scoring step",
         "decision_gate": decision_gate, "source_counts": {"academic": 3, "patent": 2, "market": 4},
         "checkpointing": checkpointing,
