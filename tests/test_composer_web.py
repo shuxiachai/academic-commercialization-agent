@@ -233,14 +233,14 @@ def test_failed_run_keeps_its_decision_context_in_the_next_submission(kind):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("kind", ["finished", "blocked", "running", "fallback", "refused"])
+@pytest.mark.parametrize("kind", ["finished", "blocked", "running", "fallback", "refused", "throws"])
 def test_a_run_offers_its_topic_again_and_its_link(kind):
     """An earlier topic had to be retyped, and a run's address copied by hand.
 
-    `fallback` and `refused` are a browser that will not let the page write
-    to the clipboard itself: the one inside a chat app, where a link to a
-    run is most often opened. The older way of copying is tried, and the
-    reader is told what the browser said.
+    `fallback`, `refused`, and `throws` are a browser that will not let the
+    page write to the clipboard itself: the one inside a chat app, where a
+    link to a run is most often opened. The older way of copying is tried,
+    focus returns where it was, and the reader is told what the browser said.
     """
     node = shutil.which("node")
     assert node, "Node is required for the run-reuse seam"

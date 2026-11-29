@@ -1755,23 +1755,12 @@ const scenarios = {
     const f = fixture();
     f.run('activeRunId = "20261106T000000Z-reuse"');
     f.get('#run-title').textContent = 'hyperloop for freight';
-    if (kind === 'fallback' || kind === 'refused') {
+    const legacy = kind === 'fallback' || kind === 'refused' || kind === 'throws';
+    if (legacy) {
       // A browser that refuses the page's own write to the clipboard, as the
       // one inside a chat app does. The older way is there; whether it works
       // is the browser's to say.
       f.run('globalThis.navigator = { clipboard: { writeText: async () => { throw new Error("NotAllowedError"); } } }');
-      f.run(`globalThis.fields = []; globalThis.commands = []; globalThis.refocused = 0;
-        document.activeElement = { focus: () => { refocused += 1; } };
-        document.body = { append: (field) => {
-          field.select = () => { field.selected = true; };
-          field.setSelectionRange = (from, to) => { field.range = [from, to]; };
-          field.remove = () => { field.removed = true; };
-          fields.push(field);
-        } };
-        document.execCommand = (command) => {
-          commands.push([command, fields.at(-1).value, fields.at(-1).selected === true, fields.at(-1).removed === true]);
-          return ${kind === 'fallback'};
-        };`);
     } else if (kind !== 'blocked') {
       f.run('globalThis.navigator = { clipboard: { writeText: async (text) => { recordCopy(text); } } }; globalThis.recordCopy = null');
     }
@@ -1802,7 +1791,24 @@ const scenarios = {
       // Neither way exists here. Nothing is claimed, and nothing is thrown.
       await copy.listeners.click();
       assert.equal(f.get('#toasts').children.at(-1).textContent, 'msg_link_copy_failed');
-    } else if (kind === 'fallback' || kind === 'refused') {
+    } else if (legacy) {
+      f.run(`globalThis.fields = []; globalThis.commands = []; globalThis.refocused = 0;
+        const copyButton = document.querySelector("#run-actions").children.find((button) => button.id === "run-copy-link");
+        copyButton.focus = () => { refocused += 1; document.activeElement = copyButton; };
+        document.activeElement = copyButton;
+        document.body = { append: (field) => {
+          field.select = () => { field.selected = true; document.activeElement = field; };
+          field.setSelectionRange = (from, to) => { field.range = [from, to]; };
+          field.remove = () => {
+            field.removed = true;
+            if (document.activeElement === field) document.activeElement = document.body;
+          };
+          fields.push(field);
+        } };
+        document.execCommand = (command) => {
+          commands.push([command, fields.at(-1).value, fields.at(-1).selected === true, fields.at(-1).removed === true]);
+          ${kind === 'throws' ? 'throw new Error("CopyBlocked");' : `return ${kind === 'fallback'};`}
+        };`);
       f.run('location.origin = "https://example.test"');
       await copy.listeners.click();
       const link = 'https://example.test/run/20261106T000000Z-reuse';
@@ -1814,6 +1820,11 @@ const scenarios = {
       assert.equal(field.removed, true, 'The field does not stay in the page, copied or not');
       assert.equal(f.run('fields').length, 1);
       assert.equal(f.run('refocused'), 1, 'Focus goes back to where it was');
+      assert.equal(
+        f.run('document.activeElement === document.querySelector("#run-actions").children.find((button) => button.id === "run-copy-link")'),
+        true,
+        'Focus returns to the Copy link button',
+      );
       // What the browser said is what the reader is told.
       assert.equal(f.get('#toasts').children.at(-1).textContent,
         kind === 'fallback' ? 'msg_link_copied' : 'msg_link_copy_failed');
