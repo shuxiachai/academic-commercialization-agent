@@ -35,6 +35,7 @@ from urllib.robotparser import RobotFileParser
 
 from fastapi.testclient import TestClient
 
+from academic_agent import report_summary
 from api import access, crawlers, samples
 from api import main as api_main
 from api.main import _is_page_asset, app
@@ -400,7 +401,12 @@ class SampleHeadTests(_Case):
                 self.assertEqual(response.status_code, 200)
                 head = _head(response.text)
                 scores = self._scores(sample)
-                overall, trl = f"{scores['overall_score']:.1f} / 100", f"TRL {scores['trl_score']:g}"
+                overall = f"{scores['overall_score']:.1f} / 100"
+                trl_score = report_summary.js_number(scores["trl_score"])
+                trl = f"TRL {report_summary.trl_level(scores['trl_score'], None)}"
+                reading = trl if float(scores["trl_score"]).is_integer() else (
+                    f"{trl}（评分 {trl_score} / 9）" if sample.language == "Simplified Chinese"
+                    else f"{trl} (score {trl_score} / 9)")
                 # The tab's name is the one the reader's script gives it
                 # where the interface is in the report's language. (In an
                 # English interface the script renames the Chinese sample
@@ -412,9 +418,12 @@ class SampleHeadTests(_Case):
                 self.assertEqual(head.canonical, head.tags["og:url"])
                 self.assertEqual(head.tags["description"], head.tags["og:description"])
                 description, card_title = head.tags["description"][0], head.tags["og:title"][0]
-                for text in (description, card_title):
-                    self.assertIn(overall, text)
-                    self.assertIn(trl, text)
+                self.assertIn(overall, description)
+                self.assertIn(overall, card_title)
+                self.assertIn(reading, description)
+                self.assertIn(trl, card_title)
+                if not float(scores["trl_score"]).is_integer():
+                    self.assertNotIn(f"TRL {trl_score}", description + card_title)
                 self.assertIn(sample.title, card_title)
                 # What a sample is: an old run kept as written, with its date and model.
                 self.assertIn(sample.committed, description)
@@ -451,16 +460,33 @@ class SampleHeadTests(_Case):
         """One reading of the scorecard: the head states what /api/samples
         hands the page for the same sample."""
         listed = {item["slug"]: item for item in self.client.get("/api/samples").json()}
+        tandem = listed["perovskite-silicon-tandem"]
+        self.assertEqual(tandem["trl_score"], 7.3)
         for sample in samples.SAMPLES:
-            description = _head(self.client.get(f"/samples/{sample.slug}").text).tags["description"][0]
+            head = _head(self.client.get(f"/samples/{sample.slug}").text)
+            description, card_title = head.tags["description"][0], head.tags["og:title"][0]
             with self.subTest(sample=sample.slug):
                 self.assertIn(f"{listed[sample.slug]['overall_score']:.1f} / 100", description)
-                self.assertIn(f"TRL {listed[sample.slug]['trl_score']:g}", description)
+                score = listed[sample.slug]["trl_score"]
+                level = report_summary.trl_level(score, None)
+                shown = report_summary.js_number(score)
+                reading = f"TRL {level}" if float(score).is_integer() else (
+                    f"TRL {level}（评分 {shown} / 9）" if sample.language == "Simplified Chinese"
+                    else f"TRL {level} (score {shown} / 9)")
+                self.assertIn(reading, description)
+                self.assertIn(f"TRL {level}", card_title)
+        tandem_head = _head(self.client.get(f"/samples/{tandem['slug']}").text)
+        self.assertIn("TRL 7 (score 7.3 / 9)", tandem_head.tags["description"][0])
+        self.assertIn("TRL 7", tandem_head.tags["og:title"][0])
+        self.assertNotIn("TRL 7.3", tandem_head.tags["description"][0] + tandem_head.tags["og:title"][0])
 
     def test_a_sample_without_a_readable_scorecard_is_still_named_and_states_no_number(self):
         bodies = {"missing": None, "not-json": "<html>no</html>", "out-of-range": '{"overall_score": 150, "trl_score": 12}',
-                  "half": '{"overall_score": 48.6}', "whole": '{"overall_score": 61, "trl_score": 6.5}'}
-        listed = [samples.Sample(name, f"{name}.md", f"Title of {name}", f"topic of {name}", "2026-01-01", "0000000", "model-x")
+                  "half": '{"overall_score": 48.6}', "tie-even": '{"overall_score": 61, "trl_score": 6.5}',
+                  "tie-up": '{"overall_score": 62, "trl_score": 7.5}',
+                  "whole": '{"overall_score": 63, "trl_score": 6}', "fraction-zh": '{"overall_score": 64, "trl_score": 7.3}'}
+        listed = [samples.Sample(name, f"{name}.md", f"Title of {name}", f"topic of {name}", "2026-01-01", "0000000", "model-x",
+                                 "Simplified Chinese" if name.endswith("-zh") else "English")
                   for name in bodies]
         heads = {}
         with TemporaryDirectory() as tmp:
@@ -484,8 +510,22 @@ class SampleHeadTests(_Case):
                 self.assertEqual(head.canonical, [f"{self.origin}/samples/{name}"])
         self.assertIn("48.6 / 100", heads["half"].tags["description"][0])
         self.assertNotIn("TRL", heads["half"].tags["description"][0])
-        self.assertIn("61.0 / 100", heads["whole"].tags["description"][0])
-        self.assertIn("TRL 6.5", heads["whole"].tags["description"][0])
+        expected = {"tie-even": ("61.0 / 100", "TRL 6 (score 6.5 / 9)", "TRL 6", "6.5"),
+                    "tie-up": ("62.0 / 100", "TRL 8 (score 7.5 / 9)", "TRL 8", "7.5"),
+                    "whole": ("63.0 / 100", "TRL 6", "TRL 6", None),
+                    "fraction-zh": ("64.0 / 100", "TRL 7（评分 7.3 / 9）", "TRL 7", "7.3")}
+        for name, (overall, reading, level, fractional) in expected.items():
+            with self.subTest(scorecard=name):
+                description, card_title = heads[name].tags["description"][0], heads[name].tags["og:title"][0]
+                self.assertIn(overall, description)
+                self.assertIn(reading, description)
+                self.assertIn(level, card_title)
+                if fractional is None:
+                    self.assertNotIn("score", description + card_title)
+                else:
+                    self.assertNotIn(f"TRL {fractional}", description + card_title)
+                    self.assertNotIn(fractional, description.replace(reading, ""))
+                    self.assertNotIn(fractional, card_title)
 
     def test_a_name_with_markup_in_it_stays_text(self):
         hostile = '"><script>alert(1)</script> & <b>'

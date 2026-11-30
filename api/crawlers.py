@@ -69,6 +69,7 @@ import re
 from urllib.parse import quote, urlsplit
 from xml.sax.saxutils import escape as _xml
 
+from academic_agent import report_summary
 from api import samples
 
 NOINDEX = "noindex, nofollow"
@@ -208,12 +209,27 @@ def unlisted_page(page: str) -> str:
 _READER_NAME = {"English": "Sample reports", "Simplified Chinese": "示例报告"}
 
 
-def _facts(entry: dict) -> tuple[str | None, str | None]:
-    """The score and the readiness level as the sample's card words them
-    (i18n.js sample_verdict, sample_trl), or None where the scorecard gave none."""
+def _facts(entry: dict) -> tuple[str | None, str | None, str | None]:
+    """The score, the whole readiness level and the description's reading of
+    it, or None where the scorecard gave none. The level is the one the
+    sample's card shows for the same list entry (result.js trlLevel, here
+    report_summary.trl_level: the score rounded, to the even level on a tie).
+    A score between two levels is read as the card reads it (i18n.js
+    trl_reading), "TRL 7 (score 7.3 / 9)", so 7.3 is never called a level. A
+    whole score is its level, and the description says only "TRL 9" where the
+    card says "TRL 9 (score 9 / 9)": the second number tells a search result
+    nothing and would push the model's name past the cut."""
     overall, trl = entry.get("overall_score"), entry.get("trl_score")
-    return (f"{overall:.1f} / 100" if overall is not None else None,
-            f"TRL {trl:g}" if trl is not None else None)
+    overall = f"{overall:.1f} / 100" if overall is not None else None
+    if trl is None:
+        return overall, None, None
+    level = f"TRL {report_summary.trl_level(trl, None)}"
+    if float(trl).is_integer():
+        return overall, level, level
+    score = report_summary.js_number(trl)
+    reading = (f"{level}（评分 {score} / 9）" if entry.get("language") == "Simplified Chinese"
+               else f"{level} (score {score} / 9)")
+    return overall, level, reading
 
 
 def _sample_words(entry: dict) -> tuple[str, str, str]:
@@ -224,20 +240,22 @@ def _sample_words(entry: dict) -> tuple[str, str, str]:
     view. A search result that left that out would present a kept output as
     a live assessment. The topic and the numbers come first and the rest is
     kept short, because a search result shows roughly 160 characters of a
-    description and a card roughly 70 of a title. The seven descriptions run
-    from 99 to 192 characters: the date and the model fall inside the cut
+    description and a card roughly 70 of a title, so a card title gives the
+    readiness level without its score. The seven descriptions run
+    from 99 to 203 characters: the date and the model fall inside the cut
     for every sample, the last clause does not for the longest topic.
     """
     name = entry["title"]
-    overall, trl = _facts(entry)
+    overall, trl, trl_reading = _facts(entry)
     if entry.get("language") == "Simplified Chinese":
-        numbers = "，".join(part for part in (f"总分 {overall}" if overall else None, trl) if part)
-        card = f"{name}：{numbers} · 商业化评估示例" if numbers else f"{name} · 商业化评估示例"
+        numbers = "，".join(part for part in (f"总分 {overall}" if overall else None, trl_reading) if part)
+        short = "，".join(part for part in (f"总分 {overall}" if overall else None, trl) if part)
+        card = f"{name}：{short} · 商业化评估示例" if short else f"{name} · 商业化评估示例"
         lead = f"{name}的商业化评估示例报告：{numbers}。" if numbers else f"{name}的商业化评估示例报告。"
         description = (f"{lead}{entry['committed']} 用 {entry['model']} 跑出的一次运行，保持原样；"
                        "展示的是报告格式，不代表最新市场判断。")
         return f"{name} · {_READER_NAME['Simplified Chinese']}", card, description
-    numbers = ", ".join(part for part in (f"{overall} overall" if overall else None, trl) if part)
+    numbers = ", ".join(part for part in (f"{overall} overall" if overall else None, trl_reading) if part)
     short = ", ".join(part for part in (overall, trl) if part)
     card = f"{name}: {short} · Sample assessment" if short else f"{name} · Sample assessment"
     lead = f"Sample commercialization assessment of {entry['topic']}"
