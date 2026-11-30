@@ -23,7 +23,8 @@ const translations = {
 
 // `clock: true` gives app.js a setInterval and a performance.now that only
 // advance(ms) moves; setTimeout stays inert as it is without it.
-function fixture(receiptStore = new Map(), { starterTopics = [], clock = false } = {}) {
+// `runReads: true` also lets per-run status reads (/api/runs/<id>) through.
+function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false } = {}) {
   const elements = new Map();
   let fixtureDocument = null;
   class Element {
@@ -59,6 +60,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false }
     // Access boot deliberately waits; it cannot start history/capacity timers.
     if (url === "/api/access/check") return new Promise(() => {});
     assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/quota"].includes(url)
+      || (runReads && /^\/api\/runs\/[^/?]+$/.test(url))
       || /^\/api\/runs\?limit=200(?:&offset=\d+)?$/.test(url), `Unexpected HTTP: ${url}`);
     return new Promise((resolve, reject) => {
       requests.push({ url, options, resolve, reject });
@@ -2103,6 +2105,99 @@ const scenarios = {
     ] });
     await third;
     assert.deepEqual(f.get('#compare-choices').children.map((item) => item.children[0].dataset.sameTopic ?? null), [null, null]);
+  },
+  async compare_pick_byok() {
+    const opener = '20261106T000000Z-opener';
+    const other = '20261105T000000Z-other';
+    const running = '20261104T000000Z-running';
+    const unread = '20261103T000000Z-unread';
+    const entries = [
+      {run_id: opener, topic: 'the opener'},
+      {run_id: other, topic: 'the other'},
+      {run_id: other, topic: 'duplicate other'},
+      {run_id: running, topic: 'still running'},
+      {run_id: unread, topic: 'unread'},
+    ];
+    const openPicker = (f, runId = opener) => {
+      f.run(`activeRunId = ${JSON.stringify(runId)}; paintActions("completed")`);
+      return f.get('#run-actions').children.find((button) => button.id === 'run-compare').listeners.click();
+    };
+
+    const f = fixture(undefined, {runReads: true});
+    f.run(`byokMode = true; api = {...api, getByokRuns: () => ${JSON.stringify(entries)}};
+      globalThis.compared = null; openCompare = (a, b) => { compared = [a, b]; }`);
+    const picking = openPicker(f);
+    assert.deepEqual(f.requests.map((request) => request.url), [other, running, unread]
+      .map((runId) => `/api/runs/${runId}`));
+    assert.ok(!f.requests.some((request) => request.url.startsWith('/api/runs?limit=')));
+    f.respond(0, {state: 'completed', topic: 'the other'});
+    f.respond(1, {state: 'running', topic: 'still running'});
+    f.respond(2, {detail: 'temporarily unreadable'}, 503);
+    await picking;
+    const choices = f.get('#compare-choices').children.map((item) => item.children[0]);
+    assert.deepEqual(choices.map((choice) => choice.dataset.runId), [other]);
+    assert.equal(f.get('#compare-older').hidden, true);
+    assert.equal(f.get('#compare-older-error').hidden, false);
+    assert.equal(f.get('#compare-older-error').textContent, 'compare_tab_unread');
+    choices[0].listeners.click();
+    assert.equal(f.get('#compare-dialog').open, false);
+    assert.equal(JSON.stringify(f.run('compared')), JSON.stringify([opener, other]));
+
+    const alone = fixture(undefined, {runReads: true});
+    alone.run(`byokMode = true; api = {...api, getByokRuns: () => [{run_id: ${JSON.stringify(opener)}, topic: 'only'}]}`);
+    const empty = openPicker(alone);
+    await empty;
+    assert.equal(alone.requests.length, 0, 'The opener is not read');
+    assert.equal(alone.get('#compare-tab-empty').hidden, false);
+    assert.equal(alone.get('#compare-empty').hidden, true);
+    assert.equal(alone.get('#compare-newest-empty').hidden, true);
+    assert.equal(alone.get('#compare-older').hidden, true);
+
+    const noEntries = fixture();
+    noEntries.run('byokMode = true; api = {...api, getByokRuns: () => []}');
+    await openPicker(noEntries);
+    assert.equal(noEntries.requests.length, 0, 'An empty tab history sends no request');
+    assert.equal(noEntries.get('#compare-tab-empty').hidden, false);
+    assert.equal(noEntries.get('#compare-empty').hidden, true);
+    assert.equal(noEntries.get('#compare-newest-empty').hidden, true);
+
+    const allUnread = fixture(undefined, {runReads: true});
+    allUnread.run(`byokMode = true; api = {...api, getByokRuns: () => [
+      {run_id: ${JSON.stringify(opener)}, topic: 'only'},
+      {run_id: ${JSON.stringify(unread)}, topic: 'unread'}]}`);
+    const unreadPicking = openPicker(allUnread);
+    allUnread.respond(0, {detail: 'temporarily unreadable'}, 503);
+    await unreadPicking;
+    assert.equal(allUnread.get('#compare-tab-empty').hidden, false);
+    assert.equal(allUnread.get('#compare-empty').hidden, true);
+    assert.equal(allUnread.get('#compare-newest-empty').hidden, true);
+    assert.equal(allUnread.get('#compare-older-error').hidden, false);
+    assert.equal(allUnread.get('#compare-older-error').textContent, 'compare_tab_unread');
+
+    const account = fixture(undefined, {runReads: true});
+    account.run(`byokMode = true; accountMode = true;
+      api = {...api, getByokRuns: () => ${JSON.stringify(entries)}}`);
+    const accountPicking = openPicker(account);
+    assert.ok(!account.requests.some((request) => /^\/api\/runs\/[^?]/.test(request.url)));
+    assert.equal(account.requests[0].url, '/api/runs?limit=200');
+    account.respond(0, {total: 2, runs: [
+      {run_id: opener, state: 'completed'},
+      {run_id: other, state: 'completed', topic: 'server history'},
+    ]});
+    await accountPicking;
+    assert.deepEqual(account.get('#compare-choices').children
+      .map((item) => item.children[0].dataset.runId), [other]);
+    assert.equal(account.get('#compare-tab-empty').hidden, true);
+    assert.equal(account.get('#compare-older-error').hidden, true);
+
+    const stale = fixture(undefined, {runReads: true});
+    stale.run(`byokMode = true; api = {...api, getByokRuns: () => ${JSON.stringify(entries.slice(0, 3))}}`);
+    const abandoned = openPicker(stale);
+    stale.get('#compare-cancel').listeners.click();
+    stale.respond(0, {state: 'completed', topic: 'the other'});
+    await abandoned;
+    assert.equal(stale.get('#compare-dialog').open, false);
+    assert.equal(stale.get('#compare-choices').children.length, 0);
   },
   async compare_pick_older() {
     // A full first page can contain no usable run while an older page does.

@@ -275,6 +275,16 @@ def test_compare_asks_which_run_and_only_navigates():
     assert "PASS compare_pick" in result.stdout
 
 
+def test_byok_compare_offers_finished_runs_from_this_tab():
+    """No-account BYOK read /api/runs, so two open finished tab runs looked absent."""
+    node = shutil.which("node")
+    assert node, "Node is required for the compare-picker seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "compare_pick_byok"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS compare_pick_byok" in result.stdout
+
+
 def test_compare_can_read_older_history_pages():
     """The first 200 rows may contain no other completed run while an older page does."""
     node = shutil.which("node")

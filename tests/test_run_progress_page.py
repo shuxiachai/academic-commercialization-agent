@@ -635,9 +635,12 @@ def test_an_earlier_run_with_no_time_on_record_makes_the_time_a_floor(page):
 
 def test_a_keys_only_visitors_list_names_the_run_a_resume_continues():
     """That list is built in the page from each run's own read, which carries the lineage."""
-    start = APP_JS.index("const runs = await Promise.all(entries.map(async ({ run_id, topic }) => {")
-    body = APP_JS[start:APP_JS.index("if (!isCurrent()) return null;", start)]
+    start = APP_JS.index("function readTabRuns(entries) {")
+    body = APP_JS[start:APP_JS.index("async function refreshSidebar()", start)]
+    assert "const status = await api.getRun(run_id);" in body
     assert "resumed_from: status.lineage?.earlier?.[0]?.run_id ?? null," in body
+    sidebar = APP_JS[APP_JS.index("async function refreshSidebar()"):]
+    assert "const runs = await readTabRuns(entries);" in sidebar[:sidebar.index("if (!isCurrent()) return null;")]
 
 
 def test_the_line_sits_under_the_header_and_links_the_earlier_run():
