@@ -1150,6 +1150,8 @@ const PLAN_STRINGS = {
     search_topic: "Search phrase",
     aliases: "Also searched as",
     components: "Parts searched separately",
+    // In place of the chips once fewer than two parts are left (app.js activeComponents).
+    components_too_few: "Fewer than two parts are left, so none is searched separately.",
     remove: "Remove",
     start: "Start assessment",
     edit: "Change topic",
@@ -1193,6 +1195,7 @@ const PLAN_STRINGS = {
     search_topic: "检索词",
     aliases: "同时检索",
     components: "分别检索的组成部分",
+    components_too_few: "剩余的组成部分不足两个，因此不再分别检索。",
     remove: "移除",
     start: "开始评估",
     edit: "修改题目",

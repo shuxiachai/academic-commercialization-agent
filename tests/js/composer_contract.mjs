@@ -1895,6 +1895,65 @@ const scenarios = {
     const said = kind === 'short' ? 'too_short' : 'not_english';
     assert.equal(f.get('#toasts').children.at(-1).textContent, label(said));
   },
+  async plan_components() {
+    // The panel must describe the same separate searches that Start sends.
+    const kind = process.argv[3];
+    const f = fixture();
+    const label = actualRunView.planLabel;
+    const descendants = (node) => [node, ...(node?.children ?? []).flatMap(descendants)];
+    const groupFor = (name) => f.get('#plan-panel').children.find(
+      (node) => node.dataset?.planGroup === name,
+    );
+    api.setAccessCode('fixture-code');
+    f.run('planPreviewEnabled = true');
+    f.topic('commercial prospects for electric aviation');
+    const submitted = f.submit();
+    const components = kind === 'two'
+      ? ['electric aircraft', 'battery pack']
+      : ['electric aircraft', 'battery pack', 'electric motor'];
+    f.respond(0, { planned: true, resolved: true, search_topic: 'electric aviation',
+      aliases: ['battery-electric aircraft'], components });
+    await submitted;
+
+    const componentGroup = groupFor('components');
+    const electricAircraft = descendants(componentGroup).find(
+      (node) => node.textContent === 'electric aircraft',
+    );
+    assert.ok(electricAircraft, 'The preview shows the first separate search');
+    const chip = descendants(componentGroup).find(
+      (node) => node.children?.[0]?.textContent === 'electric aircraft',
+    );
+    assert.ok(chip, 'The first separate search has a removable chip');
+    chip.children[1].listeners.click();
+    assert.equal(f.requests.length, 1, 'Removing a part sends no request');
+
+    const repainted = groupFor('components');
+    assert.ok(repainted, 'The group keeps its label');
+    const visible = descendants(repainted).map((node) => node.textContent).filter(Boolean);
+    const chips = descendants(repainted)
+      .filter((node) => node.className === 'plan-chip')
+      .map((node) => node.children[0].textContent);
+    assert.ok(visible.includes(label('components')));
+    if (kind === 'two') {
+      assert.deepEqual(chips, [], 'One remaining part is not presented as a separate search');
+      assert.ok(!visible.includes('battery pack'));
+      assert.ok(visible.includes(label('components_too_few')), 'The panel explains why separate searches stopped');
+    } else {
+      assert.deepEqual(chips, ['battery pack', 'electric motor']);
+      assert.ok(!visible.includes(label('components_too_few')));
+    }
+
+    const beforeStart = f.requests.length;
+    byId(f.get('#plan-panel'), 'plan-start').listeners.click();
+    assert.equal(f.requests.length, beforeStart + 1, 'Start sends one confirmed run request');
+    const runRequests = f.requests.filter((request) => request.url === '/api/runs');
+    assert.equal(runRequests.length, 1);
+    const searchPlan = JSON.parse(runRequests[0].options.body).search_plan;
+    assert.equal(searchPlan.search_topic, 'electric aviation');
+    assert.deepEqual(searchPlan.aliases, ['battery-electric aircraft']);
+    assert.deepEqual(searchPlan.components,
+      kind === 'two' ? [] : ['battery pack', 'electric motor']);
+  },
   async cancel_feedback() {
     // Every poll repaints the run's actions. Until 2026-11-11 that replaced a
     // Cancel that had just been pressed with a fresh, enabled one: for the
