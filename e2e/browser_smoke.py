@@ -2012,19 +2012,69 @@ def _exercise_browser(
             feedback = page.locator(".feedback")
             expect(feedback).to_be_visible()
             expect(feedback.locator(".feedback__parts")).to_be_hidden()
+            # Answered from the keyboard: one request, and focus moves on to
+            # the part question rather than falling to the page body.
+            feedback_posts: list[str] = []
+            page.on("request", lambda request: feedback_posts.append(request.url) if (
+                request.method == "POST" and urlsplit(request.url).path == f"/api/runs/{run_id}/feedback") else None)
+            feedback.get_by_role("button", name="Yes", exact=True).focus()
             with page.expect_response(
                 lambda response: urlsplit(response.url).path == f"/api/runs/{run_id}/feedback"
                 and response.request.method == "POST",
             ) as answered:
-                feedback.get_by_role("button", name="Yes", exact=True).click()
+                page.keyboard.press("Enter")
             assert answered.value.status == 200
             expect(feedback.locator(".feedback__status")).to_contain_text("Recorded with this run.")
             expect(feedback.locator(".feedback__parts")).to_be_visible()
+            expect(feedback.get_by_role("button", name="Scorecard", exact=True)).to_be_focused()
+            assert len(feedback_posts) == 1, feedback_posts
             feedback.get_by_role("button", name="Report", exact=True).click()
             expect(feedback.get_by_role("button", name="Report", exact=True)).to_have_attribute("aria-pressed", "true")
             recorded = page.request.get(f"{base_url}/api/runs/{run_id}/feedback",
                                         headers={"X-Access-Code": ACCESS_CODE}).json()
             assert (recorded["recorded"], recorded["changed_view"], recorded["part"]) == (True, "yes", "report")
+
+            # A failed save keeps its message and returns focus to the control
+            # used, enabled, so the reader can retry. Answered here, not sent.
+            feedback_path = f"{base_url}/api/runs/{run_id}/feedback"
+            held_feedback: list[Route] = []
+
+            def fail_feedback(route: Route) -> None:
+                if route.request.method != "POST":
+                    route.continue_()
+                elif hold_feedback:
+                    held_feedback.append(route)
+                else:
+                    route.fulfill(status=500, json={"detail": "fixture failure"})
+
+            hold_feedback = False
+            page.route(feedback_path, fail_feedback)
+            try:
+                no = feedback.get_by_role("button", name="No", exact=True)
+                no.focus()
+                page.keyboard.press("Enter")
+                expect(feedback.locator(".feedback__status")).to_contain_text("Your answer could not be saved.")
+                expect(no).to_be_focused()
+                expect(no).to_be_enabled()
+
+                # Focus the reader moves away while the save is out stays put.
+                hold_feedback = True
+                unsure = feedback.get_by_role("button", name="Not sure", exact=True)
+                unsure.focus()
+                page.keyboard.press("Enter")
+                deadline = time.monotonic() + 2
+                while not held_feedback and time.monotonic() < deadline:
+                    page.wait_for_timeout(10)
+                assert held_feedback, "The held feedback save was not intercepted."
+                report_tab = page.locator('button.tab[data-view="report"]')
+                report_tab.focus()
+                held_feedback.pop().fulfill(status=500, json={"detail": "fixture failure"})
+                expect(feedback.locator(".feedback__status")).to_contain_text("Your answer could not be saved.")
+                expect(report_tab).to_be_focused()
+            finally:
+                for held in held_feedback:
+                    held.fulfill(status=500, json={"detail": "fixture failure"})
+                page.unroute(feedback_path, fail_feedback)
 
             # Disk -> real HTTP JSON -> actual Chromium textContent, with one
             # source GET per render. A render opens the score tab, which reads
@@ -2695,9 +2745,13 @@ def _exercise_browser(
                 ("GET", "/api/access/check", 401),
                 ("GET", "/api/access/check", 401),
             ]
+            # The two feedback saves the journey fails on purpose (a retry and
+            # a reader who moved focus), answered by the page and never sent.
+            expected_feedback_failures = [("POST", f"/api/runs/{run_id}/feedback", 500)] * 2
             expected_history_failures = [("GET", f"/api/runs/{run_id}", 503)]
             expected_source_failures = [("GET", f"/api/runs/{focus_run_id}/sources", 503)]
-            assert http_failures == expected_auth_failures + expected_source_failures + expected_history_failures, (
+            assert http_failures == (expected_auth_failures + expected_feedback_failures
+                                     + expected_source_failures + expected_history_failures), (
                 f"Unexpected HTTP failures: {http_failures!r}"
             )
             expected_401_console = (
@@ -2708,10 +2762,15 @@ def _exercise_browser(
                 "Failed to load resource: the server responded with a status "
                 "of 503 (Service Unavailable)"
             )
+            expected_500_console = (
+                "Failed to load resource: the server responded with a status "
+                "of 500 (Internal Server Error)"
+            )
             unexpected_console_errors[:] = [
                 message for message in console_errors
-                if message not in (expected_401_console, expected_503_console)
+                if message not in (expected_401_console, expected_503_console, expected_500_console)
             ]
+            assert console_errors.count(expected_500_console) == len(expected_feedback_failures)
             assert console_errors.count(expected_401_console) == len(expected_auth_failures)
             assert console_errors.count(expected_503_console) == (
                 len(expected_source_failures) + len(expected_history_failures)

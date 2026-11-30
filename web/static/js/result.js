@@ -1959,13 +1959,28 @@ function renderFeedback(container, runId) {
     node = next;
   };
   async function submit(changed_view, part) {
+    // The control the reader used, if focus was in the block. Disabling it
+    // and replacing the block on the reply left focus on the body, so a
+    // keyboard reader lost their place right where the next question shows.
+    const from = node.contains(document.activeElement) ? document.activeElement.dataset : null;
+    const first = !current.recorded;
     for (const button of node.querySelectorAll("button")) button.disabled = true;
+    let saved = false;
     try {
       paint(await api.sendFeedback(runId, { changed_view, part }));
+      saved = true;
     } catch {
       // Keep what was recorded; the failed save is the one fact to add.
       paint({ ...current, failed: true });
     }
+    // Focus the reader moved elsewhere while waiting stays where they put it.
+    const active = document.activeElement;
+    if (!from || (active && active !== document.body && !node.contains(active))) return;
+    // A first answer leads on to the part question; anything else, including
+    // a failed save to retry, returns to the control that was used.
+    const target = saved && first && from.answer ? node.querySelector(".feedback__part")
+      : node.querySelector(from.answer ? `[data-answer="${from.answer}"]` : `[data-part="${from.part}"]`);
+    target?.focus();
   }
   // A reader who cannot answer (a shared link to a code-owned run, or a
   // deployment fault) gets no block at all rather than a broken control.
