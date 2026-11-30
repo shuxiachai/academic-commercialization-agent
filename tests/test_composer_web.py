@@ -32,7 +32,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
 @pytest.mark.parametrize("scenario", [
     "composer_drag_highlight", "attach_paper_reopen",
     "pending_submit", "rejected_submit", "existing_topic_pdf", "empty_topic_pdf", "paper_privacy",
-    "missing_suggestion_pdf", "serialized_pdf", "stale_pdf_response", "failed_pdf",
+    "topic_enter_shortcut", "missing_suggestion_pdf", "serialized_pdf", "stale_pdf_response", "failed_pdf",
     "upload_during_submit", "classified_errors",
     "accepted_history_failure", "resume_rerender", "lost_acknowledgement", "malformed_history",
     "gate_pending", "gate_finished", "cross_tab_exit", "receipt_handoff", "receipt_storage_failure",

@@ -515,6 +515,35 @@ const scenarios = {
     assert.equal(f.requests.length, 2);
     f.respond(1, { detail: "fixture rejected" }, 422); await second;
   },
+  async topic_enter_shortcut() {
+    const f = fixture();
+    let submits = 0;
+    f.get("#compose-form").requestSubmit = () => { submits += 1; };
+    const press = (keys) => {
+      const event = { key: "Enter", keyCode: 13, shiftKey: false, isComposing: false, ...keys,
+        defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      f.get("#topic").listeners.keydown(event);
+      return event;
+    };
+    f.topic("Topic typed with an input method");
+    assert.equal(f.get("#run-btn").disabled, false, "Run is enabled, so only the key decides");
+    const composing = press({ isComposing: true });
+    assert.equal(submits, 0, "Enter that confirms an input method's text must not submit");
+    assert.equal(composing.defaultPrevented, false, "The input method keeps its Enter");
+    const safari = press({ keyCode: 229 });
+    assert.equal(submits, 0, "Safari's Enter that confirms an input method's text must not submit");
+    assert.equal(safari.defaultPrevented, false, "Safari's input method keeps its Enter");
+    const plain = press({});
+    assert.equal(submits, 1, "Plain Enter still submits once");
+    assert.equal(plain.defaultPrevented, true);
+    const shifted = press({ shiftKey: true });
+    assert.equal(submits, 1, "Shift+Enter does not submit");
+    assert.equal(shifted.defaultPrevented, false, "Shift+Enter keeps its newline");
+    f.topic("ab");
+    assert.equal(f.get("#run-btn").disabled, true);
+    press({});
+    assert.equal(submits, 1, "Enter does not submit while Run is disabled");
+  },
   async existing_topic_pdf() {
     const f = fixture(); f.topic("My original topic");
     const pending = f.upload();
