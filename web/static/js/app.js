@@ -1931,15 +1931,26 @@ async function refreshQuota() {
   paintQuota();
 }
 
+/* The parts Start sends as separate searches, with their index in the plan:
+ * those other than the search phrase, and none when fewer than two remain
+ * (one part on its own is just another alias, and run_spec.py drops it). The
+ * preview shows exactly these, so it never lists a search Start will not make. */
+function activeComponents(plan, searchTopic) {
+  const topic = searchTopic.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+  const components = plan.components
+    .map((phrase, index) => ({ phrase, index }))
+    .filter(({ phrase }) => phrase.toLowerCase() !== topic);
+  return components.length >= 2 ? components : [];
+}
+
 function readConfirmedPlan() {
   const searchTopic = planState.plan.search_topic.split(/\s+/).filter(Boolean).join(" ");
-  // An edited phrase may now equal an alternative; searching it twice adds nothing.
+  // An edited phrase may now equal an alias; searching it twice adds nothing.
   const distinct = (phrases) => phrases.filter((p) => p.toLowerCase() !== searchTopic.toLowerCase());
-  const components = distinct(planState.plan.components);
   return {
     search_topic: searchTopic,
     aliases: distinct(planState.plan.aliases),
-    components: components.length >= 2 ? components : [],
+    components: activeComponents(planState.plan, searchTopic).map(({ phrase }) => phrase),
   };
 }
 
@@ -1980,8 +1991,18 @@ function renderPlan() {
       if (!phrases.length) continue;
       const group = planNode("div", "plan-panel__group");
       group.dataset.planGroup = kind;
+      const labelNode = planNode("span", "plan-panel__label", label(kind));
+      const visible = kind === "components"
+        ? activeComponents(planState.plan, planState.plan.search_topic)
+        : phrases.map((phrase, index) => ({ phrase, index }));
+      if (kind === "components" && !visible.length) {
+        group.append(labelNode,
+          planNode("p", "plan-panel__components-note", label("components_too_few")));
+        planPanel.append(group);
+        continue;
+      }
       const chips = planNode("ul", "plan-panel__chips");
-      phrases.forEach((phrase, index) => {
+      visible.forEach(({ phrase, index }) => {
         const chip = planNode("li", "plan-chip");
         const remove = planNode("button", null, "×");
         remove.type = "button";
@@ -1993,7 +2014,7 @@ function renderPlan() {
         chip.append(planNode("span", null, phrase), remove);
         chips.append(chip);
       });
-      group.append(planNode("span", "plan-panel__label", label(kind)), chips);
+      group.append(labelNode, chips);
       planPanel.append(group);
     }
   }

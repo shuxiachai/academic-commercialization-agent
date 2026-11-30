@@ -933,6 +933,12 @@
   padding: 0;
   list-style: none;
 }
+.plan-panel__components-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
 .plan-chip {
   display: inline-flex;
   align-items: center;

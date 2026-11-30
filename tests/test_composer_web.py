@@ -206,6 +206,18 @@ def test_a_search_phrase_the_run_would_not_search_starts_nothing(kind):
     assert "PASS plan_phrase" in result.stdout
 
 
+@pytest.mark.parametrize("kind", ["two", "three"])
+def test_the_plan_shows_the_parts_start_will_search_separately(kind):
+    """With one of two parts removed, the preview still listed the other as searched separately
+    while Start sent no parts; with three, the two left must be the two sent."""
+    node = shutil.which("node")
+    assert node, "Node is required for the plan-components seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "plan_components", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS plan_components" in result.stdout
+
+
 @pytest.mark.parametrize("kind", ["pending", "done", "failed"])
 def test_a_pressed_cancel_stays_pressed_until_the_run_stops(kind):
     """Each poll repainted Cancel as if it had never been pressed."""
