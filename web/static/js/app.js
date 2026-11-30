@@ -1603,6 +1603,11 @@ let uploadGeneration = 0;
 let planPreviewEnabled = false;
 let previewing = false;
 let planState = null;
+// The wait for a reading, while there is one: when it began, its one-second
+// timer, the controller that cancels its request, and the nodes it repaints.
+let planWaiting = null;
+// The note beside the button that starts the run, while the panel has one.
+let planStartNote = null;
 // Paid operations left today: shown when the deployment advertises a cap.
 let quotaEnabled = false;
 let quotaGeneration = 0;
@@ -1699,8 +1704,9 @@ $("#compose-form").addEventListener("submit", async (e) => {
   // run yet should not spend a model call learning that.
   if (accountMode && !accountVerified) { toast(t("msg_email_unverified"), "error"); return; }
   const submittedTopic = topic.value.trim();
-  if (planState?.topic === submittedTopic) {
+  if (planState?.topic === submittedTopic && !planState.cancelled) {
     // The panel already shows this topic's reading; Enter must not re-read it.
+    // A cancelled preview has no reading: asked again, the topic is read again.
     $("#plan-start")?.focus();
     return;
   }
@@ -1777,45 +1783,100 @@ async function submitAssessment(submittedTopic, searchPlan) {
  * is brought into view, here and again when the reading (which is taller, and
  * ends in the button that starts the run) replaces the line. "nearest" moves
  * the page no further than it has to, and not at all when the panel shows. */
-function showPlanWaiting() {
+function showPlanWaiting(controller) {
   hidePlan();
-  const label = runView.planLabel;
   planPanel.hidden = false;
-  planPanel.append(planNode("h2", "plan-panel__title", label("title")),
-    planNode("p", "plan-panel__lede", label("previewing")));
+  const nodes = { title: planNode("h2", "plan-panel__title"), lede: planNode("p", "plan-panel__lede"),
+    wait: planNode("p", "plan-panel__wait") };
+  nodes.wait.id = "plan-wait";
+  // A timer's text changes each second; it is not read out each time.
+  nodes.wait.setAttribute("role", "timer");
+  planPanel.append(nodes.title, nodes.lede, nodes.wait);
+  const now = () => globalThis.performance?.now() ?? Date.now();
+  planWaiting = { started: now(), now, controller, nodes, timer: setInterval(paintPlanWait, 1000) };
+  paintPlanWait();
   planPanel.scrollIntoView?.({ block: "nearest" });
+}
+
+/* The wait, said again: each second, and in the new language when it is
+ * changed. On 2026-11-27 a preview took 55-60 s and the panel said only
+ * "Reading the topic…" all along. It now counts the seconds against the
+ * usual range (run.js PLAN_WAIT_USUAL); past that range it says the topic
+ * is still being read and offers Cancel. Counted from a monotonic clock,
+ * not by ticks, so a tab the browser slowed in the background shows the
+ * real time when it is looked at again. The text nodes are changed in
+ * place, so a Cancel that has the focus keeps it. */
+function paintPlanWait() {
+  if (!planWaiting) return;
+  const label = runView.planLabel;
+  const { nodes } = planWaiting;
+  const seconds = Math.max(0, Math.floor((planWaiting.now() - planWaiting.started) / 1000));
+  const { text, slow } = runView.planWait(seconds);
+  nodes.title.textContent = label("title");
+  nodes.lede.textContent = label("previewing");
+  nodes.wait.textContent = text;
+  if (slow && !nodes.cancel) {
+    nodes.cancel = planNode("button", "btn btn--secondary", label("cancel"));
+    nodes.cancel.type = "button";
+    nodes.cancel.id = "plan-cancel";
+    nodes.cancel.addEventListener("click", () => planWaiting?.controller.abort());
+    const actions = planNode("div", "plan-panel__actions");
+    actions.append(nodes.cancel);
+    planPanel.append(actions);
+  }
+  if (nodes.cancel) nodes.cancel.textContent = label("cancel");
+}
+
+function stopPlanWait() {
+  if (planWaiting) clearInterval(planWaiting.timer);
+  planWaiting = null;
 }
 
 async function previewPlan(submittedTopic) {
   previewing = true;
   syncComposer();
-  showPlanWaiting();
+  const controller = new AbortController();
+  showPlanWaiting(controller);
+  // Whose key the check is made on, decided as the request is: an account's
+  // keys are sent when the tab holds them, and then the check is on its
+  // model key. An account with none gets here only where the deployment
+  // pays (an administrator it funds, a newcomer's trial), and must not be
+  // told the request was on "your model key", or to go and check a key it
+  // does not have.
+  const own = accountMode && accountHasKeys();
+  const funded = accountMode && !own;
   let next;
   try {
-    // Whose key the check is made on, decided as the request is: an account's
-    // keys are sent when the tab holds them, and then the check is on its
-    // model key. An account with none gets here only where the deployment
-    // pays (an administrator it funds, a newcomer's trial), and must not be
-    // told the request was on "your model key", or to go and check a key it
-    // does not have.
-    const own = accountMode && accountHasKeys();
-    const funded = accountMode && !own;
-    const plan = await api.planTopic(submittedTopic, { ownKeys: accountMode });
+    const asked = api.planTopic(submittedTopic, { ownKeys: accountMode, signal: controller.signal });
+    // The start button will say what is left of today's runs: the server's
+    // count, read again now in case another tab has used one since.
+    refreshQuota();
+    const plan = await asked;
+    // How long a run takes and the limit it would have, for beside the start
+    // button; undefined from a server that sends neither.
+    const timing = { eta: plan?.run_eta, limit: plan?.time_limit_seconds };
     next = plan?.planned === false
-      ? { topic: submittedTopic, failure: own ? "no_answer_own" : "no_answer", plan: null }
+      ? { topic: submittedTopic, failure: own ? "no_answer_own" : "no_answer", plan: null, ...timing }
       : plan?.resolved
-        ? { topic: submittedTopic, failure: null, own, funded, plan: {
+        ? { topic: submittedTopic, failure: null, own, funded, ...timing, plan: {
           search_topic: plan.search_topic, aliases: [...plan.aliases], components: [...plan.components] } }
         : { topic: submittedTopic, failure: "unresolved", plan: null };
   } catch (err) {
-    if (err.status === 401) {
+    if (controller.signal.aborted) {
+      // Cancelled: the page stops waiting; the server's call may still finish,
+      // on the account's own key where it was made on one, and a preview never
+      // takes one of the day's runs (api/plan_preview.py).
+      next = { topic: submittedTopic, plan: null, cancelled: true, failure: own ? "cancelled_own" : "cancelled" };
+    } else if (err.status === 401) {
       hidePlan();
       toast(operationErrorMessage(err), "error");
       return;
+    } else {
+      next = { topic: submittedTopic, plan: null, reason: errorText(err),
+        failure: err.code === "plan_preview_limit" ? "limit" : "unavailable" };
     }
-    next = { topic: submittedTopic, plan: null, reason: errorText(err),
-      failure: err.code === "plan_preview_limit" ? "limit" : "unavailable" };
   } finally {
+    stopPlanWait();
     previewing = false;
     syncComposer();
   }
@@ -1831,7 +1892,9 @@ async function previewPlan(submittedTopic) {
 }
 
 function hidePlan() {
+  stopPlanWait();
   planState = null;
+  planStartNote = null;
   planPanel.hidden = true;
   planPanel.innerHTML = "";
 }
@@ -1845,6 +1908,7 @@ function paintQuota() {
   el.textContent = summary.text;
   el.title = summary.title;
   el.classList?.toggle("composer__quota--empty", summary.exhausted);
+  paintPlanStartNote();
 }
 
 async function refreshQuota() {
@@ -1946,8 +2010,38 @@ function renderPlan() {
   edit.id = "plan-edit";
   edit.addEventListener("click", () => { hidePlan(); topic.focus(); });
   actions.append(edit);
+  planStartNote = null;
+  if (planState.failure !== "unresolved") {
+    planStartNote = planNode("p", "plan-panel__note");
+    planStartNote.id = "plan-start-note";
+    actions.append(planStartNote);
+  }
   planPanel.append(actions);
+  paintPlanStartNote();
   syncComposer();
+}
+
+/* Beside the button that starts the run: how long a run takes, and that it
+ * uses one of today's runs with what is left. Until 2026-11-30 the button
+ * said neither, and the reader learned the time from the run page and the
+ * cost from the composer's line further up. Repainted when the day's count
+ * is read again (paintQuota), which a preview asks for as it starts. */
+function paintPlanStartNote() {
+  const note = planStartNote;
+  if (!note || !planState) return;
+  const { time, quota, title } = runView.planStartNote({
+    eta: planState.eta, limitSeconds: planState.limit, quota: lastQuota,
+    quotaApplies: quotaEnabled && !(byokMode && !accountMode), ownKeys: accountMode && accountHasKeys(),
+  });
+  note.innerHTML = "";
+  for (const [id, text] of [["plan-start-time", time], ["plan-start-quota", quota]]) {
+    if (!text) continue;
+    const line = planNode("span", "plan-panel__note-line", text);
+    line.id = id;
+    note.append(line);
+  }
+  note.hidden = !time && !quota;
+  note.title = title;
 }
 
 async function startFromPlan() {
@@ -4075,6 +4169,7 @@ langSelect.addEventListener("change", () => {
   paintTrialNote();
   localizeSourceLocatorLink();
   renderPlan();
+  paintPlanWait();
   paintQuota();
   paintPaidReceipt();
   paintCapacityLabel();

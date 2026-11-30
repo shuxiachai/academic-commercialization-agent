@@ -1877,7 +1877,27 @@ def preview_plan(request: PlanRequest, http_request: Request) -> PlanPreview:
             detail=f"{exc}. Start the run without a preview, or try again after 00:00 UTC.",
             headers={"X-Error-Code": "plan_preview_limit"},
         ) from exc
-    return PlanPreview(**plan_preview.preview(request.topic, credentials))
+    reading = plan_preview.preview(request.topic, credentials)
+    return PlanPreview(**reading, **_new_run_timing(request))
+
+
+def _new_run_timing(request: PlanRequest) -> dict:
+    """What the button that starts the run says beside itself: how long, and against which limit.
+
+    Asked after the preview, on the keys the run will use (the account's,
+    saved or sent, or none for the deployment's), because the preview's
+    request may just have shown its model to be thinking-only, which gives
+    the run a longer limit. The range is api/eta.py's for a run with every
+    stage ahead. A history that cannot be read is no estimate, never a
+    failed preview: the reading is what was asked for.
+    """
+    from api import eta
+
+    try:
+        run_eta = eta.for_new_run()
+    except OSError:
+        run_eta = None
+    return {"run_eta": run_eta, "time_limit_seconds": runs.time_limit_for(_byok_credentials(request))}
 
 
 _WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
@@ -2488,7 +2508,7 @@ def submit_run(request: RunRequest, http_request: Request) -> RunAccepted:
                              lambda: _submit_run_without_receipt(request, http_request))
 
 
-def _byok_credentials(request: RunRequest | ResumeRunRequest) -> runs.BYOKCredentials | None:
+def _byok_credentials(request: RunRequest | ResumeRunRequest | PlanRequest) -> runs.BYOKCredentials | None:
     """The visitor's complete credential set, or None for operator billing.
 
     The request model has already rejected partial sets, so a BYOK request

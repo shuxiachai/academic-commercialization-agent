@@ -530,7 +530,7 @@ semantic correctness of all report prose; see the
 | GET | `/api/quota` | Paid operations left today for the calling code; `null` when uncapped |
 | GET, PUT, PATCH, DELETE | `/api/auth/keys` | The signed-in account's saved API keys: whether any are saved and which (never a key), save a set in place of any saved before, change the model the saved keys are used with (`PATCH`, body `llm_model` alone), remove them |
 | POST | `/api/auth/keys/check` | Ask the providers whether they still accept the keys saved with the signed-in account; no body, the same answer and the same limit as `/api/keys/check`; 409 `no_saved_keys` when none are saved |
-| POST | `/api/plan` | Preview how the planner reads a topic; on the deployment's key for a code holder, on its own key set for an account; own daily cap, not a paid operation |
+| POST | `/api/plan` | Preview how the planner reads a topic; on the deployment's key for a code holder, on its own key set for an account; own daily cap, not a paid operation. Also returns the run-time estimate and time limit a run started now would have |
 | GET | `/api/runs/{run_id}/feedback` | The caller's own answer about a delivered report, if any. Authorized like a mutation: a code-owned run answers to its code or the admin, an ownerless run to whoever holds its URL |
 | POST | `/api/runs/{run_id}/feedback` | One click on a delivered report: did it change the reader's view (`yes`/`no`/`unsure`) and which part mattered. Fixed words, no text; one record per responder, replaced on a later answer; kept in the run's `feedback.json` for `scripts/ops_report.py`. Not a paid operation |
 | POST | `/api/runs` | Start an assessment; shared capacity can return 429 |
@@ -1234,6 +1234,23 @@ These are example policy values, not a cost/SLO guarantee.
   confirmed plan with any phrase in a non-Latin script is not searched
   either: the worker stops as above. The page refuses such a search phrase
   before starting the run, as it refuses one under 3 characters.
+  While the reading is awaited the panel counts the seconds against a usual
+  range of 10-60 s (`run.js` `PLAN_WAIT_USUAL`; nothing records a preview's
+  time, so the range is from previews seen on production and the planner
+  call's own 60 s wait for a non-thinking answer). Past it, the panel says
+  the topic is still being read and offers Cancel, which aborts the browser's
+  request and leaves "Start without a preview". It does not stop the
+  server: the endpoint is synchronous, its model call runs on in a worker
+  thread to its answer, on whichever key it was made, and the preview's
+  daily count was taken before the call. No daily run is used either way.
+  The reply also carries `run_eta`, the running run's `eta` (under
+  "Artifacts and recovery") for a run with every stage ahead
+  (`eta.for_new_run`), and `time_limit_seconds`, the limit a run
+  on the same keys would get (`runs.time_limit_for`; a thinking-only model
+  the preview has just met gets its longer limit). The page puts both beside
+  the start button, with the day's run it uses and GET `/api/quota`'s count of
+  what is left, read again as the preview starts; an account's run counts on
+  its own keys too, and the line says so.
 - Counts are atomically persisted in
   `outputs/.paid-operation-ledger.json`; restart does not reset that day's
   budget. Unreadable accounting fails closed before paid work.

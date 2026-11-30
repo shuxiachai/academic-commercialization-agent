@@ -147,7 +147,65 @@ class EndpointTests(unittest.TestCase):
     def test_a_preview_returns_the_planner_reading(self):
         r = self._preview()
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json(), {"planned": True, "resolved": True, **_PLAN})
+        # No ended run on record here, so no estimate; the limit is the default one.
+        self.assertEqual(r.json(), {"planned": True, "resolved": True, **_PLAN,
+                                    "run_eta": None, "time_limit_seconds": runs.TIMEOUT_SECONDS})
+
+    def _ended_runs(self):
+        """The replay fixture's ended runs (tests/test_eta_replay.py), in this test's output root."""
+        from api import eta
+        from tests.test_eta_replay import FIXTURE, _write
+
+        for serial, entry in enumerate(FIXTURE["history"], start=1):
+            _write(self.tmp, serial, entry)
+        eta._cache.pop(self.tmp, None)
+        self.addCleanup(eta._cache.pop, self.tmp, None)
+
+    def test_a_preview_says_what_a_run_started_now_would_take(self):
+        """The 2026-11-27 review: the button that starts the run, under the reading, said nothing of
+        how long the run takes. The reply carries the estimate a running run's page shows before
+        its worker names a stage (api/eta.py), so the button can say it beside itself; not a second
+        estimate. Asserted on the reply, where an undeclared field would be dropped, and as the rule:
+        every field of that estimate arrives."""
+        from api import eta
+
+        self._ended_runs()
+        expected = eta.estimate("", [])
+        self.assertIsNotNone(expected, "the fixture has a time for every stage")
+        body = self._preview().json()
+        self.assertEqual(body["run_eta"], expected)
+        self.assertEqual(set(body["run_eta"]), set(expected))
+        self.assertEqual(body["time_limit_seconds"], runs.TIMEOUT_SECONDS)
+
+    def test_a_history_that_cannot_be_read_is_no_estimate_not_a_failed_preview(self):
+        from api import eta
+
+        with patch.object(eta, "_records", side_effect=OSError("output root unreadable")):
+            r = self._preview()
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIsNone(r.json()["run_eta"])
+
+    def test_the_limit_said_is_the_one_a_run_on_the_same_keys_would_get(self):
+        """A model known to run only in thinking mode gets a longer limit (runs._hard_timeout_seconds),
+        and the preview has just asked that model: the limit is resolved for the keys the run will
+        use, the account's own or none."""
+        asked = []
+
+        def limit(byok):
+            asked.append(byok)
+            return runs.THINKING_TIMEOUT_SECONDS
+
+        keys = {"llm_provider": "qwen", "llm_api_key": "sk-OWN-SECRET", "llm_model": "qwen3.8-flash",
+                "tavily_api_key": "tvly-OWN-SECRET"}
+        with patch.object(runs, "_hard_timeout_seconds", limit):
+            plain = self._preview().json()
+            own = self.client.post("/api/plan", json={"topic": "hyperloop", **keys},
+                                   headers={"X-Access-Code": "for-bob"}).json()
+        self.assertEqual((plain["time_limit_seconds"], own["time_limit_seconds"]),
+                         (runs.THINKING_TIMEOUT_SECONDS, runs.THINKING_TIMEOUT_SECONDS))
+        # None: a code holder's run is on the deployment's keys.
+        self.assertEqual([(byok.llm_provider, byok.llm_model) if byok else None for byok in asked],
+                         [None, ("qwen", "qwen3.8-flash")])
 
     def test_a_model_that_gave_no_answer_is_not_shown_as_a_reading(self):
         # The planner falls back to the topic as typed; a run may proceed on

@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, Route, expect, sync_playwright
 
 from e2e.browser_language import SMOKE_LOCALE
@@ -445,6 +446,133 @@ def _plan_preview_journey(browser, base: str) -> int:
         assert not errors, errors
         assert not unexpected, unexpected
         return len(posts)
+    finally:
+        context.close()
+
+
+def _plan_wait_journey(browser, base: str) -> int:
+    """The preview's wait is counted each second; past the usual range it can be cancelled.
+
+    On 2026-11-27 a preview took 55-60 s and said only "Reading the topic…".
+    The page's clock is Playwright's, paused, so a minute passes when the
+    journey says so. Cancel must abort the request itself, leave a start
+    without the preview, and ask for nothing paid. A reading that comes back
+    puts beside the start button how long a run takes and the day's run it
+    uses, with the server's count; and on a phone the note fits the width.
+    """
+    context = browser.new_context(locale=SMOKE_LOCALE)
+    previews, posts, unexpected, errors, aborted = [], [], [], [], []
+    quota_reads = []
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("requestfailed", lambda request: aborted.append(request.failure)
+            if urlsplit(request.url).path == "/api/plan" else None)
+
+    def intercept(route: Route) -> None:
+        request = route.request
+        url = urlsplit(request.url)
+        if url.netloc != urlsplit(base).netloc:
+            unexpected.append(request.url)
+            route.abort()
+        elif request.method == "POST" and url.path == "/api/plan":
+            previews.append(route)
+        elif request.method == "POST" and url.path == "/api/runs":
+            posts.append(route)  # Never continue to an ASGI paid endpoint.
+        elif request.method != "GET":
+            unexpected.append(f"{request.method} {url.path}")
+            route.abort()
+        elif url.path == "/api/access/check":
+            _json(route, {"ok": True, "plan_preview": True, "daily_quota": True}
+                  if request.headers.get("x-access-code") == "fixture-A" else {"detail": "code required"},
+                  status=200 if request.headers.get("x-access-code") == "fixture-A" else 401)
+        elif url.path == "/api/quota":
+            quota_reads.append(url.path)
+            _json(route, {"limit": 3, "used": 1, "remaining": 2, "resets_at": "2026-12-01T00:00:00+00:00"})
+        elif url.path == "/api/runs":
+            _json(route, {"runs": []})
+        elif url.path == "/health":
+            _json(route, {"active_runs": 0, "max_concurrent": 5})
+        elif answer_landing_read(route):
+            pass
+        elif url.path == "/" or url.path.startswith("/static/"):
+            route.continue_()
+        else:
+            unexpected.append(url.path)
+            route.abort()
+
+    context.route("**/*", intercept)
+    try:
+        page.clock.install()
+        page.goto(base)
+        page.locator("#gate-input").fill("fixture-A")
+        page.locator("#gate-submit").click()
+        expect(page.locator("#gate")).to_be_hidden()
+        # From here the page's clock moves only when the journey moves it.
+        page.clock.pause_at(page.evaluate("Date.now()") + 1000)
+        topic, run, wait = page.locator("#topic"), page.locator("#run-btn"), page.locator("#plan-wait")
+        topic.fill("hyperloop for regional freight")
+        run.click()
+        _wait_requests(page, previews, 1)
+        expect(wait).to_have_text("Waiting 0 s · usually 10–60 s")
+        for seconds in (1, 2, 3):
+            page.clock.run_for(1000)
+            expect(wait).to_have_text(f"Waiting {seconds} s · usually 10–60 s")
+        expect(page.locator("#plan-cancel")).to_have_count(0)
+        page.clock.run_for(57_000)
+        expect(wait).to_have_text("Waiting 60 s · usually 10–60 s")
+        expect(page.locator("#plan-cancel")).to_have_count(0)
+        page.clock.run_for(1000)
+        expect(wait).to_have_text("Waiting 61 s, longer than the usual 10–60 s. "
+                                  "The topic is still being read: keep waiting, or cancel.")
+        page.locator("#plan-cancel").click()
+        expect(page.locator("#plan-panel")).to_contain_text("Preview cancelled; it uses none of today's runs.")
+        expect(wait).to_have_count(0)
+        deadline = time.monotonic() + 5
+        while not aborted and time.monotonic() < deadline:
+            page.wait_for_timeout(10)
+        assert aborted and "ABORTED" in aborted[0].upper(), f"the preview request was not aborted: {aborted}"
+        try:
+            previews[0].abort()  # Drain the interception the page has walked away from.
+        except PlaywrightError:
+            pass
+        expect(page.locator("#plan-start")).to_have_text("Start without a preview")
+        expect(page.locator("#plan-start-quota")).to_have_text("Uses 1 of today's runs (2 left now)")
+        expect(page.locator("#plan-start-time")).to_have_count(0)
+        expect(run).to_be_enabled()
+        assert not posts, "Cancelling a preview starts nothing"
+
+        # Asked again, the topic is read again, and this time it answers.
+        run.click()
+        _wait_requests(page, previews, 2)
+        expect(wait).to_have_text("Waiting 0 s · usually 10–60 s")
+        _json(previews[1], {
+            "planned": True, "resolved": True, "search_topic": "hyperloop freight transport",
+            "aliases": ["vacuum tube cargo transport"], "components": [],
+            "run_eta": {"remaining_seconds": 1090, "low_seconds": 190, "high_seconds": 1990, "basis_runs": 19,
+                        "basis": "stages", "overdue": False, "few_sample_stages": ["review"]},
+            "time_limit_seconds": 1800})
+        expect(page.locator("#plan-topic")).to_have_value("hyperloop freight transport")
+        expect(wait).to_have_count(0)
+        expect(page.locator("#plan-start-time")).to_have_text(
+            "Takes about 3–34 min (few runs here have finished these steps yet, so the range is widened)"
+            " · Going by past runs, this run may come close to the 30-minute limit")
+        expect(page.locator("#plan-start-quota")).to_have_text("Uses 1 of today's runs (2 left now)")
+        assert len(quota_reads) >= 3, f"each preview reads the day's count again: {quota_reads}"
+        # The same words in Chinese, from the same reply.
+        page.locator("#ui-lang").select_option("Simplified Chinese")
+        expect(page.locator("#plan-start-time")).to_have_text(
+            "预计用时约 3–34 分钟（本站完成过这些步骤的运行还少，区间已放宽） · 按以往的运行估计，可能接近 30 分钟时限")
+        expect(page.locator("#plan-start-quota")).to_have_text("使用 1 次今日额度（当前剩 2 次）")
+        # A phone: the note goes under the buttons, and nothing is wider than the screen.
+        page.set_viewport_size({"width": 375, "height": 812})
+        note, start = page.locator("#plan-start-note").bounding_box(), page.locator("#plan-start").bounding_box()
+        assert note["y"] >= start["y"] + start["height"] - 1, (note, start)
+        widths = page.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+        assert widths[0] <= widths[1], f"the page scrolls sideways at phone width: {widths}"
+        assert not posts, "Nothing was started"
+        assert not errors, errors
+        assert not unexpected, unexpected
+        return len(previews)
     finally:
         context.close()
 
@@ -1222,6 +1350,7 @@ def main() -> None:
             assert len(requests) == 12
             identity_posts = _access_identity_journey(browser, base)
             plan_posts = _plan_preview_journey(browser, base)
+            plan_wait_previews = _plan_wait_journey(browser, base)
             context_posts = _decision_context_journey(browser, base)
             wait_posts = _waiting_journey(browser, base)
             refresh_posts = _paid_refresh_journey(browser, base)
@@ -1241,6 +1370,7 @@ def main() -> None:
     print(json.dumps({"status": "passed", "browser": "chromium", "stubbed_posts": len(requests),
                       "identity_stubbed_posts": identity_posts,
                       "plan_preview_stubbed_posts": plan_posts,
+                      "plan_wait_previews": plan_wait_previews,
                       "decision_context_stubbed_posts": context_posts,
                       "waiting_stubbed_posts": wait_posts,
                       "refresh_stubbed_posts": refresh_posts,

@@ -44,8 +44,9 @@ def test_nothing_else_is(method, path):
 def test_every_request_audit_in_the_two_smokes_answers_them():
     """One line per intercept, placed where the audit would otherwise fail."""
     # composer_smoke's eighth is the loading journey (_loading_journey), which
-    # also serves the page for /run/<id> addresses.
-    for name, audits in (("keyboard_smoke.py", 1), ("composer_smoke.py", 8)):
+    # also serves the page for /run/<id> addresses; its ninth the preview's
+    # wait and Cancel (_plan_wait_journey).
+    for name, audits in (("keyboard_smoke.py", 1), ("composer_smoke.py", 9)):
         text = (_E2E / name).read_text(encoding="utf-8")
         assert "from e2e.landing_reads import answer_landing_read" in text, name
         assert text.count("elif answer_landing_read(route):") == audits, name
