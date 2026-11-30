@@ -123,6 +123,20 @@ function unread(container, onChange) {
   container.append(note);
 }
 
+/* How long a run ran, in the interface's language. The list carries the time
+ * as the server writes it, "25m 38s" or "33s" (api/runs.py _format_duration),
+ * and the Chinese rail said "失败 · 用时 25m 38s" (2026-11-30). A time of
+ * another shape is shown as it came; "" for none. */
+export function lastedText(duration) {
+  if (typeof duration !== "string" || !duration || duration === "—") return "";
+  const read = /^(?:(\d+)m )?(\d+)s$/.exec(duration);
+  if (!read) return duration;
+  const [, minutes, seconds] = read;
+  const values = { m: Number(minutes), s: Number(seconds), ss: seconds.padStart(2, "0") };
+  const said = t(minutes === undefined ? "run_lasted_seconds" : "run_lasted_minutes");
+  return Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, String(value)), said);
+}
+
 export function render(container, runs, {
   activeId, onSelect, onDelete, emptyKey = "no_runs", drawnQuery = "",
 }) {
@@ -177,7 +191,7 @@ export function render(container, runs, {
     const label = document.createElement("span");
     label.className = "runitem__label";
     const stateWord = STATE_WORDS.has(run.state) ? t(`run_state_${run.state}`) : t("run_state_unknown");
-    const lasted = typeof run.duration === "string" && run.duration && run.duration !== "—" ? run.duration : "";
+    const lasted = lastedText(run.duration);
     label.textContent = !earlier ? (run.topic || run.run_id)
       : lasted ? t("run_earlier_row").replace("{state}", stateWord).replace("{duration}", lasted) : stateWord;
     // The rail truncates aggressively, so the full topic lives in the title.

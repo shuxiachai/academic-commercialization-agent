@@ -298,37 +298,80 @@ export function sourceSummary(counts) {
        + ` · ${patent} ${t("patent")} · ${market} ${t("market")}`;
 }
 
+/* "$0.0123" for the detail inside the fold, which keeps four places where
+ * the heading rounds to two; a positive sum too small for four is not "$0". */
+function detailMoney(value) {
+  return value > 0 && value < 0.00005 ? say("usage_detail_under", { cost: "$0.0001" }) : `$${value.toFixed(4)}`;
+}
+
 /**
- * Tokens and cost for a finished run.
+ * What the assessment's own steps used and cost, as the first sentence
+ * inside a run's "Usage & cost" fold (app.js paintHeader); "" where nothing was
+ * counted and nothing says the count is short.
  *
- * Tokens are measured and always shown. Cost is an estimate from a price the
- * server cannot verify, so it is shown only when there is one, and a partial
- * total is prefixed with ~ and marked in the tooltip rather than being
- * rounded up into a figure that looks authoritative. A run whose model has no
- * price shows its tokens and no dollar figure at all — which is the honest
- * output, and the reason this is not simply `cost ?? 0`.
+ * Tokens are measured and always said. Cost is an estimate from a price the
+ * server cannot verify, so it is said only when there is one, and a partial
+ * total is said as a floor rather than a figure that looks authoritative. A
+ * run whose model has no price says its tokens and no dollar figure at all
+ * (the fold's heading says why), which is the reason this is not simply
+ * `cost ?? 0`. An unavailable record, or a zero that may be short, is said as
+ * one, never as zero.
+ *
+ * It said "105.5k tokens · Crew nodes only" until 2026-11-30: the pipeline's
+ * name for its steps, which, followed by the helper ledger's "excludes
+ * Crew", read as the page contradicting itself (tests/test_owner_look_findings.py).
  */
 export function usageSummary(usage, accounting = null) {
   // An unavailable collector can still leave numeric defaults in its payload.
   // Honor the accounting fact before looking at either tokens or prices.
-  if (accounting?.state === "unavailable") return t("usage_unavailable");
+  if (accounting?.state === "unavailable") return say("usage_detail_steps_unread");
+  const floor = accounting?.state === "lower_bound";
   if (!usage || !usage.total_tokens) {
     // Zero observed counters can still be a lower bound when a provider
     // accepted an in-flight request but never returned its usage payload.
-    if (accounting?.state === "lower_bound") return t("usage_partial");
-    return "";
+    return floor ? say("usage_detail_steps_partial") : "";
   }
-  const tokens = usage.total_tokens >= 1000
-    ? `${(usage.total_tokens / 1000).toFixed(1)}k`
-    : String(usage.total_tokens);
-  const parts = [`${tokens} ${t("tokens_suffix")}`];
-  if (usage.cost_usd != null) {
-    const approx = usage.cost_complete ? "" : "~";
-    parts.push(`${approx}$${usage.cost_usd.toFixed(4)}`);
+  const cost = Number.isFinite(usage.cost_usd) && usage.cost_usd > 0
+    ? say(floor || !usage.cost_complete ? "usage_detail_cost_floor" : "usage_detail_cost", { cost: detailMoney(usage.cost_usd) })
+    : "";
+  const scope = usage.accounting_scope === "crew_nodes" ? "" : say("usage_detail_scope_unknown");
+  return say(floor ? "usage_detail_steps_floor" : "usage_detail_steps",
+    { tokens: tokenAmount(usage.total_tokens), cost: cost + scope });
+}
+
+/**
+ * The helper calls' sentence inside the fold: search planning, translation
+ * and reading a PDF, which the assessment's steps do not count, and what
+ * neither figure includes. The ledger is read exactly as auxiliarySummary
+ * reads it (one check of its shape), and a record that is missing or cannot
+ * be read is said as such, never as none. Its sum is said beside the steps',
+ * never added to it.
+ */
+export function auxiliarySentence(value) {
+  const limits = (helpers) => say("usage_detail_limits", { helpers });
+  const state = auxiliaryState(value);
+  if (state !== "recorded") return limits(say(`usage_detail_helpers_${state}`));
+  if (value.call_count === 0 && value.coverage === "complete") {
+    return limits(say("usage_detail_helpers_none")
+      + (value.pdf_reference?.relation === "reference_only" ? say("usage_detail_helpers_pdf") : ""));
   }
-  if (accounting?.state === "lower_bound") parts.push(t("usage_partial"));
-  parts.push(t(usage.accounting_scope === "crew_nodes" ? "usage_scope_crew" : "usage_scope_unknown"));
-  return parts.join(" · ");
+  const tokens = value.observed_tokens === null
+    ? say("usage_detail_helper_tokens_unknown")
+    : say("usage_detail_helper_tokens", { tokens: tokenAmount(value.observed_tokens) });
+  const partial = value.coverage !== "complete" || !value.cost_complete;
+  const cost = value.observed_cost_usd > 0
+    ? say(partial ? "usage_detail_cost_floor" : "usage_detail_cost", { cost: detailMoney(value.observed_cost_usd) }) : "";
+  const calls = value.call_count === null
+    ? say("usage_detail_helpers_uncounted", { usage: tokens + cost })
+    : say("usage_detail_helpers", {
+      calls: value.call_count,
+      requests: say(value.call_count === 1 ? "usage_detail_request_one" : "usage_detail_request_many"),
+      usage: tokens + cost,
+    });
+  return limits(calls
+    + (partial ? say("usage_detail_helpers_partial") : "")
+    + (value.record_state === "write_failed" ? say("usage_detail_helpers_write_failed") : "")
+    + (value.pdf_reference?.relation === "reference_only" ? say("usage_detail_helpers_pdf") : ""));
 }
 
 /**
@@ -455,6 +498,29 @@ const HEADER_STRINGS = {
     usage_head_no_price: "no cost shown, as no unit price is on record yet for {models}",
     usage_head_no_price_own: "no cost shown, as no unit price is on record yet for {models}; see your provider's console for the exact amount",
     usage_head_no_cost_plain: "cost cannot be estimated",
+    // Inside the fold (usageSummary, then auxiliarySentence): the assessment's steps, then the helper calls.
+    usage_detail_join: " ",
+    usage_detail_steps: "This assessment's steps used {tokens} tokens{cost}.",
+    usage_detail_steps_floor: "This assessment's steps used at least {tokens} tokens{cost}, as some requests returned no usage.",
+    usage_detail_steps_unread: "The usage of this assessment's steps could not be read (which does not mean none).",
+    usage_detail_steps_partial: "The usage of this assessment's steps is only partly on record; the real figure may be higher.",
+    usage_detail_cost: ", an estimated {cost}",
+    usage_detail_cost_floor: ", an estimated {cost} or more",
+    usage_detail_under: "under {cost}",
+    usage_detail_scope_unknown: " (what was counted is not on record)",
+    usage_detail_helpers_none: "There were no helper calls for search planning, translation or reading a PDF",
+    usage_detail_helpers: "Helper calls for search planning, translation or reading a PDF made {calls} more {requests}{usage}",
+    usage_detail_helpers_uncounted: "Helper calls for search planning, translation or reading a PDF were made, how many is not on record{usage}",
+    usage_detail_request_one: "request",
+    usage_detail_request_many: "requests",
+    usage_detail_helper_tokens: " using {tokens} tokens",
+    usage_detail_helper_tokens_unknown: " with no token count on record",
+    usage_detail_helpers_partial: " (incomplete; a lower bound)",
+    usage_detail_helpers_write_failed: " (saving this record failed)",
+    usage_detail_helpers_pdf: "; reading the uploaded paper's PDF was counted when it was read, not again here",
+    usage_detail_helpers_not_recorded: "Helper calls for search planning, translation or reading a PDF left no usage record (which does not mean none)",
+    usage_detail_helpers_unreadable: "The usage record of helper calls for search planning, translation or reading a PDF could not be read (which does not mean none)",
+    usage_detail_limits: "{helpers}; none of this includes the search services' charges, so it is not a full bill.",
     stage_timing: "Stage timing",
     eta_left: "about {range} left",
     // Why a range is as wide as it is, after it in brackets (etaSummary).
@@ -596,6 +662,28 @@ const HEADER_STRINGS = {
     usage_head_no_price: "{models} 还没有登记单价，所以不显示费用",
     usage_head_no_price_own: "{models} 还没有登记单价，所以不显示费用；准确金额请看你的服务商控制台",
     usage_head_no_cost_plain: "费用无法估算",
+    usage_detail_join: "",
+    usage_detail_steps: "本次评估各步骤共用了 {tokens} token{cost}。",
+    usage_detail_steps_floor: "本次评估各步骤至少用了 {tokens} token{cost}，有的请求没有返回用量。",
+    usage_detail_steps_unread: "本次评估各步骤的用量记录无法读取（不代表为零）。",
+    usage_detail_steps_partial: "本次评估各步骤的用量只记下了一部分，实际可能更多。",
+    usage_detail_cost: "，估算费用 {cost}",
+    usage_detail_cost_floor: "，估算费用至少 {cost}",
+    usage_detail_under: "不到 {cost}",
+    usage_detail_scope_unknown: "（没有记录统计了哪些部分）",
+    usage_detail_helpers_none: "本次没有规划搜索、翻译或读取 PDF 的辅助调用",
+    usage_detail_helpers: "另有 {calls} 次规划搜索、翻译或读取 PDF 的辅助调用{usage}",
+    usage_detail_helpers_uncounted: "另有规划搜索、翻译或读取 PDF 的辅助调用，次数没有记录{usage}",
+    usage_detail_request_one: "",
+    usage_detail_request_many: "",
+    usage_detail_helper_tokens: "，用了 {tokens} token",
+    usage_detail_helper_tokens_unknown: "，token 数没有记录",
+    usage_detail_helpers_partial: "（不完整，只是下限）",
+    usage_detail_helpers_write_failed: "（这份记录保存失败）",
+    usage_detail_helpers_pdf: "；上传论文的 PDF 在读取时已计过用量，这里不重复计算",
+    usage_detail_helpers_not_recorded: "规划搜索、翻译或读取 PDF 的辅助调用没有留下用量记录（不代表为零）",
+    usage_detail_helpers_unreadable: "规划搜索、翻译或读取 PDF 的辅助调用用量记录无法读取（不代表为零）",
+    usage_detail_limits: "{helpers}；以上都不含检索服务的费用，不是完整账单。",
     stage_timing: "阶段耗时",
     eta_left: "预计还需约 {range}",
     eta_with_why: "{text}（{why}）",
@@ -1342,11 +1430,11 @@ export function timingSummary(timings, recovery = null) {
     .join(" · ");
 }
 
-/** Independent helper observations; never folded into Crew's numeric total. */
-export function auxiliarySummary(value) {
-  const labels = AUXILIARY_STRINGS[uiLanguage()] ?? AUXILIARY_STRINGS.English;
-  const t = key => labels[key];
-  if (value == null || value?.record_state === "not_recorded") return t("aux_not_recorded");
+/* Whether a helper ledger can be read: "not_recorded", "unreadable", or
+ * "recorded" (which includes a record whose saving failed). Its shape is
+ * checked once, here, for both ways of saying it. */
+function auxiliaryState(value) {
+  if (value == null || value?.record_state === "not_recorded") return "not_recorded";
   const count = v => v === null || (Number.isSafeInteger(v) && v >= 0);
   const cost = v => v === null || (typeof v === "number" && Number.isFinite(v) && v >= 0);
   if (typeof value !== "object" || Array.isArray(value) || value.schema_version !== 1
@@ -1355,8 +1443,19 @@ export function auxiliarySummary(value) {
       || !["complete", "partial", "pending", "unavailable"].includes(value.coverage)
       || typeof value.cost_complete !== "boolean"
       || ![value.call_count, value.provider_attempt_count, value.total_tokens, value.observed_tokens].every(count)
-      || !cost(value.observed_cost_usd)) return t("aux_unreadable");
-  if (value.record_state === "unreadable") return t("aux_unreadable");
+      || !cost(value.observed_cost_usd)) return "unreadable";
+  return value.record_state === "unreadable" ? "unreadable" : "recorded";
+}
+
+/** Independent helper observations; never folded into Crew's numeric total.
+ * The record as one line, beside an uploaded paper and its receipt; a run's
+ * header says the same ledger in a sentence (auxiliarySentence). */
+export function auxiliarySummary(value) {
+  const labels = AUXILIARY_STRINGS[uiLanguage()] ?? AUXILIARY_STRINGS.English;
+  const t = key => labels[key];
+  const state = auxiliaryState(value);
+  if (state === "not_recorded") return t("aux_not_recorded");
+  if (state === "unreadable") return t("aux_unreadable");
   const parts = [t("aux_scope"), `${t("aux_calls")}: ${value.call_count ?? "—"}`,
     `${t("aux_tokens")}: ${value.observed_tokens ?? "—"}`,
     `${t("aux_estimate")}: ${value.observed_cost_usd === null ? "—" : "$" + String(value.observed_cost_usd)}`];

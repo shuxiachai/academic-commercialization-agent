@@ -1104,11 +1104,24 @@
 .decision-picks { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .decision-picks .chip-btn { height: 26px; font-size: var(--text-xs); }
 /* The pick whose words are in its field. Without this a pressed pick looked
-   chosen only while the pointer rested on it. */
+   chosen only while the pointer rested on it. A tint and an outline were
+   then all that told it from the others, and beside them it read as a hover
+   (2026-11-30): it is filled now, with a tick before its words. The tick is
+   drawn and not read; aria-pressed already says the pick is chosen. */
 .decision-pick[aria-pressed="true"] {
-  background: var(--accent-subtle);
-  border-color: var(--accent-border);
-  color: var(--accent);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.decision-pick[aria-pressed="true"]::before {
+  content: "✓";
+  content: "✓" / "";
+}
+.decision-pick[aria-pressed="true"]:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--on-accent);
 }
 .decision-context__status {
   margin: 0 var(--space-4) var(--space-4);

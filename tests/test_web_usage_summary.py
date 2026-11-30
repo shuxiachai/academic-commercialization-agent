@@ -160,7 +160,9 @@ class UsageSummaryTests(unittest.TestCase):
             usage = collect_usage(SimpleNamespace(agents=[SimpleNamespace(role="A", llm=llm)])).as_dict()
         self.assertTrue(usage["cost_complete"])
         out = self._render(usage)
-        self.assertIn("Crew nodes only", out["summary"])
+        # Said as what it counts, the assessment's steps (no "Crew", 2026-11-30).
+        self.assertTrue(out["summary"].startswith("This assessment's steps used 150 tokens"), out["summary"])
+        self.assertNotIn("Crew", out["summary"])
         self.assertIn("PDF extraction", out["title"])
         self.assertIn("not a full invoice", out["title"])
 
@@ -168,7 +170,7 @@ class UsageSummaryTests(unittest.TestCase):
         """Legacy absence and invalid configuration are not successful checks."""
         out = self._render({"total_tokens": 100, "cost_usd": 0.01,
                             "pricing_warnings": ["invalid_price_override"], "agents": []})
-        self.assertIn("Accounting scope not recorded", out["summary"])
+        self.assertIn("what was counted is not on record", out["summary"])
         self.assertIn("incomplete", out["title"])
 
     def test_unpriced_run_shows_tokens_and_no_dollar_figure(self):
@@ -186,7 +188,7 @@ class UsageSummaryTests(unittest.TestCase):
             "total_tokens": 5000, "cost_usd": 0.01, "cost_complete": False,
             "unpriced_models": ["mystery-model"], "agents": [],
         })
-        self.assertIn("~$0.01", out["summary"])
+        self.assertIn("an estimated $0.0100 or more", out["summary"])
         self.assertIn("mystery-model", out["title"])
 
     def test_tooltip_carries_the_price_basis(self):
@@ -235,7 +237,9 @@ class UsageSummaryTests(unittest.TestCase):
             "cost_complete": True,
             "agents": [],
         }, accounting)
-        self.assertIn("partial usage", out["summary"])
+        self.assertTrue(out["summary"].startswith("This assessment's steps used at least 5.0k tokens, "
+                                                  "an estimated $0.0100 or more"), out["summary"])
+        self.assertTrue(out["summary"].endswith(", as some requests returned no usage."), out["summary"])
         self.assertIn("lower bound", out["title"])
     def test_zero_observed_tokens_still_exposes_lower_bound_accounting(self):
         """A durable zero is not an exact bill while a request may be in flight."""
@@ -245,7 +249,8 @@ class UsageSummaryTests(unittest.TestCase):
         }
         out = self._render({"total_tokens": 0, "agents": []}, accounting)
 
-        self.assertEqual(out["summary"], "partial usage")
+        self.assertEqual(out["summary"], "The usage of this assessment's steps is only partly on record; "
+                                         "the real figure may be higher.")
         self.assertIn("lower bound", out["title"])
 
 
@@ -255,7 +260,8 @@ class UsageSummaryTests(unittest.TestCase):
             "in_flight_request_may_have_spent": True,
         }
         out = self._render(None, accounting)
-        self.assertEqual(out["summary"], "usage unavailable")
+        self.assertEqual(out["summary"], "The usage of this assessment's steps could not be read "
+                                         "(which does not mean none).")
         self.assertIn("does not mean zero", out["title"])
 
     def test_unavailable_accounting_overrides_numeric_snapshot_defaults(self):
@@ -264,7 +270,8 @@ class UsageSummaryTests(unittest.TestCase):
             "total_tokens": 100, "cost_usd": 0.0, "cost_complete": True,
             "agents": [{"role": "A", "total_tokens": 100, "cost_usd": 0.0}],
         }, {"state": "unavailable"})
-        self.assertEqual(out["summary"], "usage unavailable")
+        self.assertEqual(out["summary"], "The usage of this assessment's steps could not be read "
+                                         "(which does not mean none).")
         self.assertNotIn("$", out["summary"] + out["title"])
         self.assertIn("does not mean zero", out["title"])
 

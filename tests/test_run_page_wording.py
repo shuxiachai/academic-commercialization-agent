@@ -152,8 +152,9 @@ def test_the_header_uses_the_headline_and_keeps_the_full_accounting_inside():
     assert 'const headline = reader ? "" : runView.usageHeadline(usage, usage_accounting, funded_by);' in _APP
     # The headline heads the fold; the plain name is only the fallback.
     assert '$("#run-usage-label").textContent = `· ${headline || runView.headerLabel("usage_details")}`;' in _APP
-    # The accounting text and the helper ledger are still written into the fold, unchanged.
-    assert 'spendEl.textContent = [spend, auxiliary].filter(Boolean).join(" · ");' in _APP
+    # The accounting and the helper ledger are still written into the fold, as
+    # two sentences since 2026-11-30 (tests/test_owner_look_findings.py).
+    assert 'spendEl.textContent = [spend, helpers].filter(Boolean).join(runView.headerLabel("usage_detail_join"));' in _APP
 
 
 # ── Sources ───────────────────────────────────────────────────────────────
