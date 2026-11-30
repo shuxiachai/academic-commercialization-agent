@@ -883,14 +883,17 @@
   </main>
 </div>
 
-<!-- Which run to compare with: the finished ones this identity can see,
-     from the same list the rail shows. Nothing is sent until one is chosen,
-     and choosing only navigates. -->
+<!-- Which run to compare with: the finished ones this identity can see.
+     The first page is the same list the rail requests; the picker can read
+     older /api/runs pages on request. Choosing a run only navigates. -->
 <dialog class="picker" id="compare-dialog">
   <h2 class="picker__title" data-i18n="compare_pick_title">Compare with which run?</h2>
   <p class="picker__intro" data-i18n="compare_pick_intro">Finished runs you can see, newest first.</p>
   <ul class="picker__list" id="compare-choices"></ul>
   <p class="empty-note" id="compare-empty" hidden data-i18n="compare_no_other">No other finished run yet.</p>
+  <p class="empty-note" id="compare-newest-empty" hidden data-i18n="compare_no_newest">No other finished run among the newest runs.</p>
+  <button type="button" class="btn btn--secondary" id="compare-older" hidden data-i18n="compare_older">Look for older runs</button>
+  <p class="empty-note" id="compare-older-error" role="status" hidden></p>
   <div class="picker__actions">
     <button type="button" class="btn btn--secondary" id="compare-cancel" data-i18n="cancel">Cancel</button>
   </div>

@@ -25,6 +25,7 @@ const translations = {
 // advance(ms) moves; setTimeout stays inert as it is without it.
 function fixture(receiptStore = new Map(), { starterTopics = [], clock = false } = {}) {
   const elements = new Map();
+  let fixtureDocument = null;
   class Element {
     constructor() {
       Object.assign(this, { value: "", disabled: false, hidden: false, dataset: {},
@@ -40,7 +41,8 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false }
       return false;
     }
     querySelectorAll() { return []; }
-    focus() {} remove() {} reset() {} setAttribute() {} removeAttribute() {}
+    focus() { fixtureDocument.activeElement = this; }
+    remove() {} reset() {} setAttribute() {} removeAttribute() {}
     showModal() { this.open = true; } close() { this.open = false; }
   }
   const get = (selector) => {
@@ -56,7 +58,8 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false }
   globalThis.fetch = (url, options) => {
     // Access boot deliberately waits; it cannot start history/capacity timers.
     if (url === "/api/access/check") return new Promise(() => {});
-    assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs?limit=200", "/api/runs/running-one?intent=cancel", "/api/quota"].includes(url), `Unexpected HTTP: ${url}`);
+    assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/quota"].includes(url)
+      || /^\/api\/runs\?limit=200(?:&offset=\d+)?$/.test(url), `Unexpected HTTP: ${url}`);
     return new Promise((resolve, reject) => {
       requests.push({ url, options, resolve, reject });
       // A request whose signal aborts ends as fetch ends it.
@@ -71,6 +74,10 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false }
     ? { setInterval: (handler, ms) => { intervals.set(++nextInterval, { at: now + ms, every: ms, handler }); return nextInterval; },
         clearInterval: (id) => { intervals.delete(id); }, performance: { now: () => now } }
     : { setInterval: () => 1, clearInterval: () => {} };
+  fixtureDocument = { querySelector: get, querySelectorAll: (selector) => selector === '[data-resume-run]'
+    ? get("#run-actions").children.filter((el) => el.dataset?.resumeRun)
+    : selector === '.starter' ? starters : [], createElement: () => new Element(),
+    addEventListener: () => {}, hidden: false, activeElement: null };
   const context = vm.createContext({
     createPaidReceipts: () => createPaidReceipts(() => ({
       getItem: key => receiptStore.get(key) ?? null,
@@ -83,10 +90,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false }
     result: {}, needsScopeWarning: () => false,
     i18n: { t: (key) => translations[key] || key, language: () => "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
-    document: { querySelector: get, querySelectorAll: (selector) => selector === '[data-resume-run]'
-      ? get("#run-actions").children.filter((el) => el.dataset?.resumeRun)
-      : selector === '.starter' ? starters : [], createElement: () => new Element(),
-      addEventListener: () => {}, hidden: false },
+    document: fixtureDocument,
     window: { matchMedia: () => ({ matches: false }), addEventListener: (name, fn) => { windowEvents[name] = fn; } },
     localStorage: globalThis.localStorage, history: { pushState: () => {} },
     location: { pathname: "/", reload: () => reloads.push(true) },
@@ -2099,6 +2103,227 @@ const scenarios = {
     ] });
     await third;
     assert.deepEqual(f.get('#compare-choices').children.map((item) => item.children[0].dataset.sameTopic ?? null), [null, null]);
+  },
+  async compare_pick_older() {
+    // A full first page can contain no usable run while an older page does.
+    const markup = fs.readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
+    assert.match(markup, /<p class="empty-note" id="compare-older-error" role="status" hidden><\/p>/);
+    assert.match(markup, /id="compare-newest-empty" hidden data-i18n="compare_no_newest"/);
+    const opener = '20261130T120000Z-opener';
+    const olderId = '20261101T120000Z-older';
+    const newestPage = (runId = opener) => [
+      { run_id: runId, state: 'completed', topic: 'the opener' },
+      ...Array.from({length: 199}, (_, i) => ({run_id: `${runId}-failed-${i}`, state: 'failed'})),
+    ];
+    const openPicker = (f, runId) => {
+      f.run(`activeRunId = ${JSON.stringify(runId)}; paintActions("completed")`);
+      return f.get('#run-actions').children.find((button) => button.id === 'run-compare').listeners.click();
+    };
+
+    const f = fixture();
+    f.run('globalThis.compared = null; openCompare = (a, b) => { compared = [a, b]; }');
+    const opening = openPicker(f, opener);
+    f.respond(0, {total: 201, runs: newestPage()});
+    await opening;
+    const older = f.get('#compare-older');
+    assert.equal(f.get('#compare-choices').children.length, 0);
+    assert.equal(f.get('#compare-empty').hidden, true, 'The history has not been exhausted');
+    assert.equal(f.get('#compare-newest-empty').hidden, false, 'The dialog explains why only the older-page action is shown');
+    assert.equal(older.hidden, false);
+    const loading = older.listeners.click();
+    older.listeners.click();
+    assert.equal(older.disabled, true);
+    assert.equal(f.requests.length, 2, 'Repeated clicks while loading send one older-page read');
+    assert.equal(f.requests[1].url, '/api/runs?limit=200&offset=200');
+    f.respond(1, {total: 201, runs: [
+      {run_id: olderId, state: 'completed', topic: 'the older finished run'},
+    ]});
+    await loading;
+    const choice = f.get('#compare-choices').children[0].children[0];
+    assert.equal(choice.dataset.runId, olderId);
+    assert.equal(f.get('#compare-newest-empty').hidden, true);
+    assert.equal(older.hidden, true, 'The button leaves when every history row was read');
+    assert.equal(f.run('document.activeElement.dataset.runId'), olderId, 'The newly added choice receives focus');
+    choice.listeners.click();
+    assert.equal(JSON.stringify(f.run('compared')), JSON.stringify([opener, olderId]));
+
+    // A genuinely short history uses the existing final empty state.
+    const short = fixture();
+    const shortOpening = openPicker(short, 'short-opener');
+    short.respond(0, {total: 2, runs: [
+      {run_id: 'short-opener', state: 'completed'},
+      {run_id: 'short-failed', state: 'failed'},
+    ]});
+    await shortOpening;
+    assert.equal(short.get('#compare-empty').hidden, false);
+    assert.equal(short.get('#compare-newest-empty').hidden, true);
+    assert.equal(short.get('#compare-older').hidden, true);
+
+    // A short page is not the end while the total counts more (the server can
+    // skip an unreadable run it still counts); an empty older page ends it.
+    const skipped = fixture();
+    const skippedOpening = openPicker(skipped, 'skipped-opener');
+    skipped.respond(0, {total: 250, runs: [
+      {run_id: 'skipped-opener', state: 'completed'},
+      {run_id: 'skipped-failed', state: 'failed'},
+    ]});
+    await skippedOpening;
+    assert.equal(skipped.get('#compare-older').hidden, false);
+    assert.equal(skipped.get('#compare-empty').hidden, true);
+    const skippedOlder = skipped.get('#compare-older').listeners.click();
+    assert.equal(skipped.requests[1].url, '/api/runs?limit=200&offset=2');
+    skipped.respond(1, {total: 250, runs: []});
+    await skippedOlder;
+    assert.equal(skipped.get('#compare-older').hidden, true);
+    assert.equal(skipped.get('#compare-empty').hidden, false);
+
+    // A failed older read leaves the dialog and its retry in place.
+    const retry = fixture();
+    const retryOpening = openPicker(retry, 'retry-opener');
+    retry.respond(0, {total: 201, runs: newestPage('retry-opener')});
+    await retryOpening;
+    const firstTry = retry.get('#compare-older').listeners.click();
+    retry.requests[1].reject(new Error('offline'));
+    await firstTry;
+    assert.equal(retry.get('#compare-dialog').open, true);
+    assert.equal(retry.get('#compare-older').hidden, false);
+    assert.equal(retry.get('#compare-older').disabled, false);
+    assert.equal(retry.get('#toasts').children.length, 0, 'A modal error is not sent behind the top layer');
+    assert.equal(retry.get('#compare-older-error').hidden, false);
+    assert.equal(retry.get('#compare-older-error').textContent, 'msg_network');
+    assert.equal(retry.run('document.activeElement === document.querySelector("#compare-older")'), true);
+    const secondTry = retry.get('#compare-older').listeners.click();
+    assert.equal(retry.get('#compare-older-error').hidden, true, 'Retry clears the previous error immediately');
+    assert.equal(retry.requests[2].url, '/api/runs?limit=200&offset=200', 'A failed page does not advance the offset');
+    retry.respond(2, {total: 201, runs: [{run_id: 'retry-older', state: 'completed'}]});
+    await secondTry;
+    assert.equal(retry.get('#compare-choices').children[0].children[0].dataset.runId, 'retry-older');
+    assert.equal(retry.get('#compare-older-error').hidden, true);
+
+    // Reopening also clears an inline error before the new first page answers.
+    const reopenError = fixture();
+    const reopenErrorFirst = openPicker(reopenError, 'error-A');
+    reopenError.respond(0, {total: 201, runs: newestPage('error-A')});
+    await reopenErrorFirst;
+    const failedOlder = reopenError.get('#compare-older').listeners.click();
+    reopenError.requests[1].reject(new Error('offline again'));
+    await failedOlder;
+    assert.equal(reopenError.get('#compare-older-error').hidden, false);
+    reopenError.get('#compare-cancel').listeners.click();
+    const reopenErrorSecond = openPicker(reopenError, 'error-B');
+    assert.equal(reopenError.get('#compare-older-error').hidden, true);
+    reopenError.respond(2, {total: 1, runs: [{run_id: 'error-B', state: 'completed'}]});
+    await reopenErrorSecond;
+
+    // Deleting a row behind the first page shifts the next unread row backward.
+    const shrunk = fixture();
+    const shrunkOpening = openPicker(shrunk, 'shrink-opener');
+    shrunk.respond(0, {total: 201, runs: newestPage('shrink-opener')});
+    await shrunkOpening;
+    const missedBoundary = shrunk.get('#compare-older').listeners.click();
+    shrunk.respond(1, {total: 200, runs: []});
+    await missedBoundary;
+    assert.equal(shrunk.get('#compare-older').hidden, false, 'A shrink gets one boundary re-read');
+    const boundaryRetry = shrunk.get('#compare-older').listeners.click();
+    assert.equal(shrunk.requests[2].url, '/api/runs?limit=200&offset=199');
+    shrunk.respond(2, {total: 200, runs: [{run_id: 'shifted-older', state: 'completed'}]});
+    await boundaryRetry;
+    assert.equal(shrunk.get('#compare-choices').children[0].children[0].dataset.runId, 'shifted-older');
+    assert.equal(shrunk.get('#compare-older').hidden, true);
+
+    // A malformed older reply is a failed read, not proof of exhaustion. It
+    // keeps the dialog and same-offset retry in place, as a network failure does.
+    const nullOlder = fixture();
+    const nullOlderOpening = openPicker(nullOlder, 'null-older-opener');
+    nullOlder.respond(0, {total: 201, runs: newestPage('null-older-opener')});
+    await nullOlderOpening;
+    const nullOlderPage = nullOlder.get('#compare-older').listeners.click();
+    nullOlder.respond(1, null);
+    await nullOlderPage;
+    assert.equal(nullOlder.get('#compare-dialog').open, true);
+    assert.equal(nullOlder.get('#compare-older').hidden, false);
+    assert.equal(nullOlder.get('#compare-older').disabled, false);
+    assert.equal(nullOlder.get('#compare-older-error').hidden, false);
+    const nullOlderRetry = nullOlder.get('#compare-older').listeners.click();
+    assert.equal(nullOlder.requests[2].url, '/api/runs?limit=200&offset=200',
+      'A malformed page does not advance the offset');
+    nullOlder.respond(2, {total: 201, runs: [{run_id: 'null-retry-older', state: 'completed'}]});
+    await nullOlderRetry;
+    assert.equal(nullOlder.get('#compare-choices').children[0].children[0].dataset.runId, 'null-retry-older');
+    assert.equal(nullOlder.get('#compare-older-error').hidden, true);
+
+    // A first-page null follows the existing first-read close-and-report path.
+    const nullFirst = fixture();
+    const nullFirstOpening = openPicker(nullFirst, 'null-first-opener');
+    nullFirst.respond(0, null);
+    await nullFirstOpening;
+    assert.equal(nullFirst.get('#compare-dialog').open, false);
+    assert.equal(nullFirst.get('#toasts').children.length, 1);
+
+    // The API accepts offset 100000 but no greater one.
+    const capped = fixture();
+    const cappedOpening = openPicker(capped, 'cap-opener');
+    capped.respond(0, {total: 100001, runs: newestPage('cap-opener')});
+    await cappedOpening;
+    capped.run('comparePage.rowsRead = 99800');
+    const capPage = capped.get('#compare-older').listeners.click();
+    assert.equal(capped.requests[1].url, '/api/runs?limit=200&offset=99800');
+    capped.respond(1, {total: 100001, runs: Array.from({length: 200}, (_, i) => ({run_id: `cap-${i}`, state: 'failed'}))});
+    await capPage;
+    assert.equal(capped.get('#compare-older').hidden, false, 'The accepted offset 100000 is still offered');
+    const finalCapPage = capped.get('#compare-older').listeners.click();
+    assert.equal(capped.requests[2].url, '/api/runs?limit=200&offset=100000');
+    capped.respond(2, {total: 100001, runs: [{run_id: 'cap-final', state: 'failed'}]});
+    await finalCapPage;
+    assert.equal(capped.get('#compare-older').hidden, true, 'The final accepted offset exhausts the history');
+
+    const overCap = fixture();
+    const overCapOpening = openPicker(overCap, 'over-cap-opener');
+    overCap.respond(0, {total: 100101, runs: newestPage('over-cap-opener')});
+    await overCapOpening;
+    overCap.run('comparePage.rowsRead = 99900');
+    const overCapPage = overCap.get('#compare-older').listeners.click();
+    assert.equal(overCap.requests[1].url, '/api/runs?limit=200&offset=99900');
+    overCap.respond(1, {total: 100101, runs: Array.from({length: 200}, (_, i) => ({run_id: `over-cap-${i}`, state: 'failed'}))});
+    await overCapPage;
+    assert.equal(overCap.get('#compare-older').hidden, true, 'No rejected offset above 100000 is offered');
+
+    // A page from a closed opening cannot enter the picker after it reopens.
+    const reopened = fixture();
+    const fromA = openPicker(reopened, 'run-A');
+    reopened.respond(0, {total: 201, runs: newestPage('run-A')});
+    await fromA;
+    const oldPage = reopened.get('#compare-older').listeners.click();
+    reopened.get('#compare-cancel').listeners.click();
+    const fromB = openPicker(reopened, 'run-B');
+    reopened.respond(1, {total: 201, runs: [{run_id: 'run-A-older', state: 'completed'}]});
+    await oldPage;
+    assert.equal(reopened.get('#compare-dialog').open, true);
+    assert.equal(reopened.get('#compare-choices').children.length, 0);
+    assert.equal(reopened.get('#compare-older').hidden, true, 'B is still waiting for its own first page');
+    reopened.respond(2, {total: 1, runs: [{run_id: 'run-B', state: 'completed'}]});
+    await fromB;
+    assert.equal(reopened.get('#compare-empty').hidden, false);
+
+    // A run repeated across page boundaries is rendered once.
+    const repeats = fixture();
+    const repeatOpening = openPicker(repeats, 'repeat-opener');
+    repeats.respond(0, {total: 202, runs: [
+      {run_id: 'repeat-opener', state: 'completed'},
+      {run_id: 'repeat-choice', state: 'completed'},
+      ...Array.from({length: 198}, (_, i) => ({run_id: `repeat-failed-${i}`, state: 'failed'})),
+    ]});
+    await repeatOpening;
+    const repeatPage = repeats.get('#compare-older').listeners.click();
+    assert.equal(repeats.requests[1].url, '/api/runs?limit=200&offset=200');
+    repeats.respond(1, {total: 202, runs: [
+      {run_id: 'repeat-choice', state: 'completed'},
+      {run_id: 'new-choice', state: 'completed'},
+    ]});
+    await repeatPage;
+    assert.deepEqual(repeats.get('#compare-choices').children.map((item) => item.children[0].dataset.runId),
+      ['repeat-choice', 'new-choice']);
+    assert.equal(repeats.run('document.activeElement.dataset.runId'), 'new-choice');
   },
   async compare_pick_reopened() {
     // A reply from an earlier opening must not populate or close the current picker.

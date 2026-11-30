@@ -4047,8 +4047,8 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
 /* ── Comparing two runs ────────────────────────────────────────────── */
 
 /* The run page's "Compare": pick a second finished run, then the view at
- * /compare/<this>/<that>. The list is the identity's own history, from the
- * same request the rail makes; the dialog sends nothing else. */
+ * /compare/<this>/<that>. The first page is the identity's own history from
+ * the rail's request; the picker reads older /api/runs pages when asked. */
 function compareButton() {
   const runId = activeRunId;
   const compare = document.createElement("button");
@@ -4063,30 +4063,30 @@ function compareButton() {
 
 // Each opening of the picker; a history reply belongs only to the latest one.
 let comparePicking = 0;
+let comparePage = null;
 
-async function pickComparison(runId) {
-  const picking = ++comparePicking;
-  const dialog = $("#compare-dialog");
+function addComparisonRows(page, runs) {
+  page.rowsRead += runs.length;
+  for (const run of runs) {
+    const id = run && typeof run === "object" ? run.run_id : null;
+    if (typeof id === "string" && id) {
+      if (page.runIds.has(id)) continue;
+      page.runIds.add(id);
+    }
+    page.runs.push(run);
+  }
+}
+
+function renderComparisonChoices(page, focusFrom = null) {
   const list = $("#compare-choices");
   list.innerHTML = "";
-  $("#compare-empty").hidden = true;
-  dialog.showModal();
-  let runs = [];
-  try {
-    runs = (await api.listRuns(200)).runs ?? [];
-  } catch (err) {
-    if (picking !== comparePicking || !dialog.open) return;
-    dialog.close();
-    toast(operationErrorMessage(err), "error");
-    return;
-  }
-  // A closed or reopened picker no longer belongs to this history reply.
-  if (picking !== comparePicking || !dialog.open) return;
-  // The runs on this run's topic first. Its topic is the list's own entry for
-  // it; a run the list does not hold is named by the title on screen.
-  const title = String($("#run-title").textContent ?? "").trim();
-  const others = compareView.pickerOrder(runs, runId, title && title !== "—" ? title : null);
-  $("#compare-empty").hidden = others.length > 0;
+  const others = compareView.pickerOrder(page.runs, page.runId, page.topic);
+  const exhausted = page.exhausted;
+  $("#compare-empty").hidden = others.length > 0 || !exhausted;
+  $("#compare-newest-empty").hidden = others.length > 0 || exhausted;
+  const older = $("#compare-older");
+  older.hidden = exhausted;
+  let firstNew = null;
   for (const { run, same } of others) {
     const item = document.createElement("li");
     const choose = document.createElement("button");
@@ -4106,14 +4106,106 @@ async function pickComparison(runId) {
       .filter(Boolean).join(" · ");
     choose.append(label, meta);
     choose.addEventListener("click", () => {
-      dialog.close();
-      openCompare(runId, run.run_id, { push: true });
+      $("#compare-dialog").close();
+      openCompare(page.runId, run.run_id, { push: true });
     });
+    if (focusFrom && !focusFrom.has(run.run_id) && !firstNew) firstNew = choose;
     item.append(choose);
     list.append(item);
   }
+  if (focusFrom) {
+    if (firstNew) firstNew.focus();
+    else if (!older.hidden) older.focus();
+    else $("#compare-cancel").focus();
+  }
 }
 
+async function loadOlderComparisons() {
+  const page = comparePage;
+  const dialog = $("#compare-dialog");
+  const older = $("#compare-older");
+  if (!page || page.loading || page.exhausted || !dialog.open) return;
+  page.loading = true;
+  older.disabled = true;
+  const error = $("#compare-older-error");
+  error.hidden = true;
+  const before = new Set(compareView.pickerOrder(page.runs, page.runId, page.topic)
+    .map(({ run }) => run.run_id));
+  const offset = page.rowsRead;
+  try {
+    const reply = await api.listRuns(200, offset);
+    if (page !== comparePage || page.picking !== comparePicking || !dialog.open) return;
+    if (reply === null || typeof reply !== "object") {
+      throw new TypeError("Run history reply is not an object");
+    }
+    const runs = Array.isArray(reply?.runs) ? reply.runs : [];
+    const total = Number.isInteger(reply?.total) && reply.total >= 0 ? reply.total : null;
+    const drop = total !== null && total < page.total ? page.total - total : 0;
+    addComparisonRows(page, runs);
+    if (total !== null) page.total = total;
+    // A deletion can move an unread row behind the offset just requested.
+    // Re-read one boundary per observed shrink; run_id de-duplication absorbs overlap.
+    if (drop) page.rowsRead = Math.max(0, offset - drop);
+    page.exhausted = page.rowsRead > 100_000
+      || (!drop && (runs.length === 0 || page.rowsRead >= page.total));
+    page.loading = false;
+    older.disabled = false;
+    error.hidden = true;
+    renderComparisonChoices(page, before);
+  } catch (err) {
+    if (page !== comparePage || page.picking !== comparePicking || !dialog.open) return;
+    page.loading = false;
+    older.disabled = false;
+    error.textContent = operationErrorMessage(err);
+    error.hidden = false;
+    older.focus();
+  } finally {
+    if (page === comparePage && page.picking === comparePicking && dialog.open) {
+      page.loading = false;
+      older.disabled = false;
+    }
+  }
+}
+
+async function pickComparison(runId) {
+  const picking = ++comparePicking;
+  const dialog = $("#compare-dialog");
+  const list = $("#compare-choices");
+  list.innerHTML = "";
+  $("#compare-empty").hidden = true;
+  $("#compare-newest-empty").hidden = true;
+  $("#compare-older-error").hidden = true;
+  const older = $("#compare-older");
+  older.hidden = true;
+  older.disabled = false;
+  const title = String($("#run-title").textContent ?? "").trim();
+  const page = { picking, runId, topic: title && title !== "—" ? title : null,
+    runs: [], runIds: new Set(), rowsRead: 0, total: 0, exhausted: true, loading: false };
+  comparePage = page;
+  dialog.showModal();
+  let reply;
+  try {
+    reply = await api.listRuns(200);
+    // Keep malformed first-page handling inside this opening's error path.
+    if (reply === null) throw new TypeError("Run history reply is null");
+    if (page !== comparePage || picking !== comparePicking || !dialog.open) return;
+    const runs = Array.isArray(reply?.runs) ? reply.runs : [];
+    addComparisonRows(page, runs);
+    page.total = Number.isInteger(reply?.total) && reply.total >= 0 ? reply.total : page.rowsRead;
+    // A page can come back short when the server skips an unreadable run it
+    // still counts, so only the total (or an empty page) ends the history.
+    page.exhausted = runs.length === 0 || page.rowsRead >= page.total || page.rowsRead > 100_000;
+    $("#compare-older-error").hidden = true;
+    renderComparisonChoices(page);
+  } catch (err) {
+    if (page !== comparePage || picking !== comparePicking || !dialog.open) return;
+    dialog.close();
+    toast(operationErrorMessage(err), "error");
+    return;
+  }
+}
+
+$("#compare-older").addEventListener("click", loadOlderComparisons);
 $("#compare-cancel").addEventListener("click", () => $("#compare-dialog").close());
 
 let comparePair = null;      // [a, b] on screen
