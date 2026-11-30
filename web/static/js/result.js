@@ -977,7 +977,7 @@ export function verdictLine(view) {
 
 /** The card. `onOpen(needle, section)` shows the passage in the report tab;
  * without it (no report tab) the card names the section and offers no link. */
-export function renderDecisionVerdict(view, { onOpen = null } = {}) {
+export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = {}) {
   const wrap = el("section", "verdict-card");
   wrap.dataset.state = view.state;
   wrap.dataset.tone = view.tone;
@@ -1058,9 +1058,22 @@ export function renderDecisionVerdict(view, { onOpen = null } = {}) {
     const missing = view.state === "not_stated";
     wrap.append(el("strong", "verdict-card__verdict", t(missing ? "verdict_not_stated" : "verdict_unread")));
     wrap.append(el("p", "verdict-card__detail", t(missing ? "verdict_not_stated_detail" : "verdict_unread_detail")));
-    if (onOpen) {
+    // A read that failed can be asked again here, beside the way to the
+    // report, so the reader need not reload the page to see the conclusion.
+    const retry = !missing && onRetry ? el("button", "btn btn--secondary verdict-card__retry", t("runs_retry")) : null;
+    if (retry) {
+      retry.type = "button";
+      retry.addEventListener("click", () => {
+        // One read at a time: the button stays until the reply replaces the card.
+        retry.disabled = true;
+        onRetry();
+      });
+    }
+    if (retry || onOpen) {
       const where = el("p", "verdict-card__where");
-      where.append(open(null, null, t("verdict_open_report")));
+      if (retry) where.append(retry);
+      if (retry && onOpen) where.append(" ");
+      if (onOpen) where.append(open(null, null, t("verdict_open_report")));
       wrap.append(where);
     }
   }
@@ -2088,14 +2101,27 @@ export async function render(container, runId, progress) {
 
   if (verdictSlot) {
     // A read that fails is said to have failed: an empty space here would
-    // read as "the report concluded nothing", which nobody found.
-    api.getDecision(runId).catch(() => undefined).then((reply) => {
-      const view = decisionVerdict(reply);
-      if (!view) { verdictSlot.remove(); return; }
-      const node = renderDecisionVerdict(view, { onOpen: showInReport });
-      verdictSlot.replaceWith(node);
-      attachCitations(node, indexOnce, { onShowInSources: hasSources ? showInSources : null });
-    });
+    // read as "the report concluded nothing", which nobody found. That card
+    // offers the read again; each try is one GET, and its reply replaces the
+    // card in place.
+    const readVerdict = (slot) => {
+      api.getDecision(runId).catch(() => undefined).then((reply) => {
+        const view = decisionVerdict(reply);
+        if (!view) { slot.remove(); return; }
+        const retried = slot !== verdictSlot;
+        const onRetry = reply === undefined ? () => readVerdict(node) : null;
+        const node = renderDecisionVerdict(view, { onOpen: showInReport, onRetry });
+        slot.replaceWith(node);
+        attachCitations(node, indexOnce, { onShowInSources: hasSources ? showInSources : null });
+        // Keep keyboard focus at the card the reader asked to read again.
+        if (retried) {
+          const again = node.querySelector(".verdict-card__retry");
+          if (again) again.focus({ preventScroll: true });
+          else { node.tabIndex = -1; node.focus({ preventScroll: true }); }
+        }
+      });
+    };
+    readVerdict(verdictSlot);
   }
 
   if (briefSlot) {
