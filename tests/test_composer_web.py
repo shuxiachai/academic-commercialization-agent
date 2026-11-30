@@ -275,6 +275,17 @@ def test_compare_asks_which_run_and_only_navigates():
     assert "PASS compare_pick" in result.stdout
 
 
+def test_swapping_twice_keeps_only_the_newest_comparison():
+    """Swap twice returns to the same A/B; the first load's late failed read
+    used to replace the newest scores and delta with dashes."""
+    node = shutil.which("node")
+    assert node, "Node is required for the compare seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "compare_swap_twice"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS compare_swap_twice" in result.stdout
+
+
 def test_byok_compare_offers_finished_runs_from_this_tab():
     """No-account BYOK read /api/runs, so two open finished tab runs looked absent."""
     node = shutil.which("node")

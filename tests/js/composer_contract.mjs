@@ -2046,6 +2046,49 @@ const scenarios = {
     assert.equal(hint.children.length, 0);
     assert.equal(f.requests.length, 0, 'The contact arrives with the gate; it is not fetched');
   },
+  async compare_swap_twice() {
+    // Swap twice before the first pair loads comes back to the same A/B. Only
+    // the newest load may draw: the first A/B, answering last with a failed
+    // read, once replaced the newest scores with dashes.
+    const f = fixture();
+    const a = "20261106T000000Z-aaaa", b = "20261105T000000Z-bbbb";
+    // Reads wait for the test; each draw records the overall row and the
+    // state of both sides, which is what the table shows.
+    f.run(`globalThis.pendingLoads = []; globalThis.drawn = [];
+      compareView = { ...compareView,
+        load: (id) => new Promise((resolve) => pendingLoads.push({ id, resolve })),
+        render: (body, model) => drawn.push(JSON.stringify({ ids: model.sides.map((s) => s.id),
+          states: model.sides.map((s) => s.state), overall: model.rows[0].values, delta: model.rows[0].delta })) };`);
+    const run = (id, overall) => ({ id, decision: null, markdown: "",
+      status: { state: "completed", topic: `Topic ${id.slice(-4)}` }, scores: { overall_score: overall } });
+    const failed = (id) => ({ id, decision: null, markdown: "", status: null, scores: null });
+    const settle = async (index, value) => {
+      f.run("pendingLoads")[index].resolve(value);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+    // The draws come from the page's realm, so they are compared as JSON.
+    const drawn = () => JSON.stringify(f.run("drawn").map((d) => JSON.parse(d)));
+    const newest = JSON.stringify([{ ids: [a, b], states: ["completed", "completed"], overall: [48.6, 61.2], delta: 12.6 }]);
+
+    const first = f.run(`openCompare("${a}", "${b}")`);
+    f.get("#compare-swap").listeners.click();
+    f.get("#compare-swap").listeners.click();
+    assert.equal(JSON.stringify(f.run("pendingLoads").map((load) => load.id)), JSON.stringify([a, b, b, a, a, b]));
+
+    // The newest A/B answers first and draws its scores and delta.
+    await settle(4, run(a, 48.6));
+    await settle(5, run(b, 61.2));
+    assert.equal(drawn(), newest);
+
+    // The swapped B/A and then the first A/B, one side failed, answer late.
+    await settle(2, run(b, 10.0));
+    await settle(3, run(a, 90.0));
+    assert.equal(drawn(), newest, "A superseded B/A load must not draw");
+    await settle(0, run(a, 30.0));
+    await settle(1, failed(b));
+    await first;
+    assert.equal(drawn(), newest, "The first A/B load, answering last, must not replace the newest");
+  },
   async compare_pick() {
     // "Compare" asks which finished run; the list is the rail's own request,
     // the choice only navigates, and nothing else is sent.
