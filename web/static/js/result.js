@@ -2879,13 +2879,18 @@ function renderSavedSource(source, titleObserver = null, titleControls = new Wea
   if (source.invalid) body.append(el("p", "source__fault", t("sources_record_partial")));
 
   const excerpt = el("details", "source__excerpt");
-  excerpt.append(el("summary", null, t("sources_excerpt")));
   const label = source.summary_source.text;
+  const saved = source.evidence_summary;
+  // A readable excerpt of a known kind says which kind on the closed
+  // disclosure, so a reader can choose between an abstract and a search
+  // snippet without opening each one. The kind is what was recorded, not a
+  // check of the text; anything else keeps the generic label.
+  const knownKind = saved.state === "available" && ["abstract", "search_snippet"].includes(label);
+  excerpt.append(el("summary", null, t(knownKind ? `sources_excerpt_kind_${label}` : "sources_excerpt")));
   const labelKey = ["abstract", "search_snippet"].includes(label)
     ? "sources_summary_source" : "sources_summary_unrecognized";
   excerpt.append(el("p", "source__summary-source", label
     ? t(labelKey).replace("{label}", () => label) : t("sources_summary_unrecorded")));
-  const saved = source.evidence_summary;
   if (saved.text !== null) {
     // Direct textContent, including an empty string and all original white
     // space. No Markdown, autolinks, highlighting or excerpt normalization.

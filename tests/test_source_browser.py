@@ -285,6 +285,34 @@ def test_missing_null_blank_invalid_excerpts_and_recorded_labels_remain_distinct
     assert result["states"][0]["source_html_writes"] == result["states"][0]["forbidden_tags"] == []
 
 
+@pytest.mark.parametrize("language,abstract,snippet,generic", [
+    ("English", "Saved abstract", "Saved search-result snippet", "Saved excerpt"),
+    ("Simplified Chinese", "已保存摘要", "已保存搜索结果片段", "已保存摘录"),
+])
+def test_disclosure_names_the_recorded_kind_of_a_readable_excerpt(language, abstract, snippet, generic):
+    """Every disclosure read "Saved excerpt", and the kind showed only once
+    opened, as the raw field value even in the Chinese interface."""
+    missing_kind = _source("A3", evidence_summary=EXACT_TEXT)
+    missing_kind.pop("summary_source")
+    result = _render(_collection(
+        _source("A1", evidence_summary=EXACT_TEXT),
+        _source("A2", summary_source="search_snippet", evidence_summary=EXACT_TEXT),
+        missing_kind,
+        _source("A4", summary_source="press_release", evidence_summary=EXACT_TEXT),
+        _source("A5", evidence_summary=None),
+        _source("A6", summary_source="search_snippet", evidence_summary="  "),
+    ), language=language, observe_excerpt_labels=True)
+    rows = result["states"][0]["rows"]
+    assert [row["summary_text"] for row in rows] == [
+        abstract, snippet, generic, generic, generic, generic,
+    ]
+    # Opening still shows the raw recorded value and the exact saved text.
+    assert rows[0]["summary_source"][0].endswith("abstract")
+    assert rows[1]["summary_source"][0].endswith("search_snippet")
+    _assert_exact_excerpt(rows[0], EXACT_TEXT)
+    _assert_exact_excerpt(rows[1], EXACT_TEXT)
+
+
 def test_explicit_empty_arrays_and_no_match_are_distinct_from_missing_groups():
     """No rows inspected must not masquerade as a complete empty registry."""
     empty = _render(_collection(), actions=[{"search": "anything"}])["states"]

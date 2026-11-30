@@ -150,6 +150,10 @@ function snapshot() {
         ...titleControl,
         excerpt_tag: details?.tag ?? null,
         summary_tag: details?.children[0]?.tag ?? null,
+        // Opt-in like the title controls: the frozen observers hash this
+        // snapshot, so a new field must not appear in their default output.
+        ...(input.observe_excerpt_labels === true
+          ? { summary_text: details?.children[0]?.textContent ?? null } : {}),
         excerpts: texts(row, "source__text"),
         excerpt_children: byClass(row, "source__text").map(n => n.children.length),
         excerpt_state: texts(row, "source__excerpt-state"),
