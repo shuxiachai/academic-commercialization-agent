@@ -225,6 +225,44 @@ class MarkdownEscapingTests(unittest.TestCase):
         self.assertIn('href="https://example.com/a"', html)
         self.assertIn('rel="noopener noreferrer"', html)
 
+    def test_balanced_parentheses_in_a_link_url_are_kept(self):
+        html, = self._render([
+            "See [Study](https://example.test/paper_(2024)) for details."
+        ])
+        # Parse the href the way a browser would: the closing ")" of a URL
+        # like .../paper_(2024) belongs to the address, not to the prose.
+        self.assertEqual(
+            [(tag, attr, value) for tag, attr, value in _parse_attributes(html)
+             if attr == "href"],
+            [("a", "href", "https://example.test/paper_(2024)")],
+        )
+        self.assertEqual(
+            html,
+            '<p>See <a href="https://example.test/paper_(2024)" '
+            'target="_blank" rel="noopener noreferrer">Study</a> '
+            'for details.</p>',
+        )
+
+    def test_link_target_does_not_swallow_later_parentheses(self):
+        cases = [
+            (
+                "See [A](https://a.test/x) and [B](https://b.test/y).",
+                '<p>See <a href="https://a.test/x" target="_blank" '
+                'rel="noopener noreferrer">A</a> and '
+                '<a href="https://b.test/y" target="_blank" '
+                'rel="noopener noreferrer">B</a>.</p>',
+            ),
+            (
+                "As [Study](https://example.test/a) (2024) found.",
+                '<p>As <a href="https://example.test/a" target="_blank" '
+                'rel="noopener noreferrer">Study</a> (2024) found.</p>',
+            ),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                [html] = self._render([source])
+                self.assertEqual(html, expected)
+
 
 if __name__ == "__main__":
     unittest.main()
