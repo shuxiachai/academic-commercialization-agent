@@ -243,6 +243,31 @@ class MarkdownEscapingTests(unittest.TestCase):
             'for details.</p>',
         )
 
+    def test_inline_code_keeps_its_operators(self):
+        """Emphasis ran before code spans, so `a*b*c` became
+        <code>a<em>b</em>c</code> and lost both multiplication signs."""
+        html, = self._render([
+            "Use `a*b*c` with *italic* and **bold**, and `x < y && [A1]`."
+        ])
+        self.assertEqual(
+            html,
+            "<p>Use <code>a*b*c</code> with <em>italic</em> and "
+            "<strong>bold</strong>, and <code>x &lt; y &amp;&amp; [A1]</code>.</p>",
+        )
+
+    def test_a_code_span_inside_a_link_label_still_links(self):
+        html, = self._render(["See [`run()`](https://example.test/run)."])
+        self.assertEqual(
+            html,
+            '<p>See <a href="https://example.test/run" target="_blank" '
+            'rel="noopener noreferrer"><code>run()</code></a>.</p>',
+        )
+
+    def test_a_code_span_never_lands_in_a_link_target(self):
+        html, = self._render(["[x](https://example.test/`a`)"])
+        self.assertNotIn("href", html)
+        self.assertIn("<code>a</code>", html)
+
     def test_link_target_does_not_swallow_later_parentheses(self):
         cases = [
             (

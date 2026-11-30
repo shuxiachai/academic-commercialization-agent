@@ -102,10 +102,17 @@ function escapeHtml(text) {
 }
 
 function inline(text) {
-  return escapeHtml(text)
+  // Code spans are set aside before any other rule runs, so their contents
+  // stay literal: with emphasis applied first, `a*b*c` rendered as
+  // a<em>b</em>c and lost both operators. Each span is swapped for a
+  // NUL-delimited index and put back after the prose rules, so a bold run or
+  // link label around a span still matches. NUL is dropped from the input
+  // first, so report text cannot forge a marker.
+  const codes = [];
+  return escapeHtml(text.replace(/\0/g, ""))
+    .replace(/`(.+?)`/g, (_, code) => `\0${codes.push(code) - 1}\0`)
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)/g, "<em>$1</em>")
-    .replace(/`(.+?)`/g, "<code>$1</code>")
     // Citation markers get their own affordance: they are the reason the
     // report is auditable, and running them together with prose hides that.
     // Each opens a card for its sources (attachCitations); a run of
@@ -115,10 +122,12 @@ function inline(text) {
     // A URL target may contain one balanced "(...)" pair, as in
     // .../paper_(2024). Whitespace is never part of a target, so later prose
     // or another link cannot be swallowed by the match. Quotes are already
-    // escaped by escapeHtml above.
-    .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)/g,
+    // escaped by escapeHtml above. A code-span marker is never part of a
+    // target either, or restoring it would put <code> inside the href.
+    .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^()\s\0]|\([^()\s\0]*\))+)\)/g,
              (_, label, url) =>
-               `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+               `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`)
+    .replace(/\0(\d+)\0/g, (_, i) => `<code>${codes[i]}</code>`);
 }
 
 /** "P3–P8" for three or more consecutive IDs of one kind, else "A1, M2". */
