@@ -1671,8 +1671,9 @@ function hidePlanForChangedTopic() {
 }
 topic.addEventListener("input", hidePlanForChangedTopic);
 topic.addEventListener("keydown", (e) => {
-  // An Enter that confirms an input method's text is not the submit shortcut.
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  // An Enter that confirms an input method's text is not the submit shortcut;
+  // Safari sends it after the composition ends, marked only by keyCode 229.
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     if (!runBtn.disabled) $("#compose-form").requestSubmit();
   }

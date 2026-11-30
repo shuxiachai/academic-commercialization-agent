@@ -520,7 +520,7 @@ const scenarios = {
     let submits = 0;
     f.get("#compose-form").requestSubmit = () => { submits += 1; };
     const press = (keys) => {
-      const event = { key: "Enter", shiftKey: false, isComposing: false, ...keys,
+      const event = { key: "Enter", keyCode: 13, shiftKey: false, isComposing: false, ...keys,
         defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
       f.get("#topic").listeners.keydown(event);
       return event;
@@ -530,6 +530,9 @@ const scenarios = {
     const composing = press({ isComposing: true });
     assert.equal(submits, 0, "Enter that confirms an input method's text must not submit");
     assert.equal(composing.defaultPrevented, false, "The input method keeps its Enter");
+    const safari = press({ keyCode: 229 });
+    assert.equal(submits, 0, "Safari's Enter that confirms an input method's text must not submit");
+    assert.equal(safari.defaultPrevented, false, "Safari's input method keeps its Enter");
     const plain = press({});
     assert.equal(submits, 1, "Plain Enter still submits once");
     assert.equal(plain.defaultPrevented, true);
