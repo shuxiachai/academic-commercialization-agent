@@ -213,6 +213,19 @@ def test_an_assigned_issue_counts_towards_the_five():
     assert_nothing_posted(result, "@bob already holds 5 (#21, #22, #23, #24, #30), and the limit is 5")
 
 
+def test_a_queued_second_claim_counts_the_reply_the_first_one_posted():
+    """One commenter's runs wait for each other, so that the second counts the first's reply.
+
+    That only helps if the reply the workflow posts is one its own count recognises.
+    """
+    first = run(CLAIM, issues=_held(21, 22, 23, 24))
+    assert_confirmed(first)
+    (reply,) = first["posted"]
+    just_confirmed = issue(13, said("bob", CLAIM), said("github-actions[bot]", reply["body"], bot=True))
+    second = run(CLAIM, issues=[*_held(21, 22, 23, 24), just_confirmed])
+    assert_nothing_posted(second, "@bob already holds 5 (#13, #21, #22, #23, #24), and the limit is 5")
+
+
 def test_only_open_maintainer_issues_and_assigned_issues_count():
     """Four held; a closed issue, someone else's issue and an assigned pull request are not holdings."""
     closed = issue(26, said(MAINTAINER, "Thanks, @bob — it's yours."), state="closed")
@@ -230,8 +243,13 @@ def test_the_workflow_answers_new_issue_comments_and_nothing_else():
     # YAML 1.1 reads the bare key `on` as True.
     assert workflow[True] == {"issue_comment": {"types": ["created"]}}
     assert workflow["permissions"] == {"issues": "write", "pull-requests": "read"}
-    assert workflow["concurrency"] == {"group": "claim-confirm-${{ github.event.issue.number }}",
-                                       "cancel-in-progress": False}
+    # Keyed by the commenter, not the issue: two claims by one person on two
+    # issues must run one after the other, or both count the same holdings and
+    # together pass the five. A pull request comment never shares a claim's group.
+    assert workflow["concurrency"] == {
+        "group": "claim-confirm-${{ github.event.issue.pull_request && format('pull-request-comment-{0}', "
+                 "github.run_id) || github.event.comment.user.login }}",
+        "cancel-in-progress": False}
     (job,) = workflow["jobs"].values()
     assert "permissions" not in job
     assert " ".join(job["if"].split()) == (
