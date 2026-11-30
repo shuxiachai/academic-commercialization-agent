@@ -32,6 +32,10 @@ class Element {
   setAttribute(name, value) { this.attributes[name] = String(value); }
   removeAttribute(name) { delete this.attributes[name]; }
   addEventListener(name, callback) { (this.listeners[name] ??= []).push(callback); }
+  querySelector(selector) {
+    assert.equal(selector, '.sample-card[aria-current="page"]', selector);
+    return this.children.find((child) => child.className === "sample-card" && child.attributes["aria-current"] === "page") ?? null;
+  }
   querySelectorAll(selector) {
     // The contents read the article's h2 headings; the conclusion card's link
     // looks through its text blocks, of which the stub renderer draws only h2.
@@ -757,6 +761,41 @@ if (scenario === "each_sample") {
   assert.deepEqual(linksOf(), [
     ["a", "samples__neighbour", pathOf(samples[samples.length - 2]), `Previous: ${samples[samples.length - 2].title}`],
   ]);
+  checks++;
+} else if (scenario === "focus") {
+  // #603: Enter on a card or Previous/Next link left focus on body when the
+  // list and reader were redrawn. The final check guards against report
+  // arrival taking focus from a control reached while loading.
+  await start(pathOf(opened));
+  const oldCard = cardOf(samples[1]);
+  oldCard.focus();
+  oldCard.fire("click");
+  const selected = cardOf(samples[1]);
+  assert.notEqual(selected, oldCard, "Opening a sample redraws its card");
+  assert.equal(document.activeElement, selected, "The redrawn selected card keeps keyboard focus");
+  assert.deepEqual(selected.focusOptions, [{ preventScroll: true }]);
+  await settle();
+
+  const previous = reader().children.find((child) => child.className === "samples__neighbours").children[0];
+  previous.focus();
+  previous.fire("click");
+  assert.equal(document.activeElement, reader(), "A followed neighbour moves focus to the reader");
+  assert.deepEqual(reader().focusOptions.at(-1), { preventScroll: true });
+  await settle();
+  assert.equal(document.activeElement, reader(), "The report arrival leaves reader focus in place");
+
+  deferReads = true;
+  const next = reader().children.find((child) => child.className === "samples__neighbours").children.at(-1);
+  const delayed = samples.find((sample) => pathOf(sample) === next.href);
+  assert(delayed, "The delayed neighbour names a sample");
+  next.focus();
+  next.fire("click");
+  assert.equal(document.activeElement, reader(), "The reader receives focus when the link is followed");
+  const control = cardOf(delayed);
+  control.focus();
+  pendingReads.find((read) => read.slug === delayed.slug).release();
+  await settle();
+  assert.equal(document.activeElement, control, "A report arriving later does not steal focus from another control");
   checks++;
 } else if (scenario === "first_card_is_the_decision") {
   // The one sample with a decision conclusion stood seventh, out of sight on a
