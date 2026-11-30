@@ -87,6 +87,7 @@ export const passageIn = (blocks, _needle, section) => blocks.findIndex((block) 
     "scorecard", "scorecard_missing",
     "cards", "cards_without_scores", "evidence",
     "next_create", "next_sign_in", "next_without_accounts", "next_when_sign_up_is_not_said",
+    "next_pending:success", "next_pending:failure",
     "decision", "decision_with_scores", "decision_open", "decision_not_asked", "first_card_is_the_decision",
     "skeleton", "skeleton_empty", "skeleton_failed", "notice", "dates", "neighbours", "focus", "marking", "marking_without_observer",
     *(f"decision_unread:{number}" for number in range(3)),

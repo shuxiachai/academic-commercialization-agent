@@ -129,6 +129,8 @@ let listHold = null;
 // whether it has accounts and takes new ones. "refused" fails the request
 // itself, a string is served as that body.
 let access = { status: 200, body: { retention_days: 90, accounts: true, signup_open: true } };
+let releaseAccess;
+const accessHold = scenario === "next_pending" ? new Promise((resolve) => { releaseAccess = resolve; }) : null;
 const accessReads = [];
 const reads = [];
 // A sample's scorecard, read beside its report. By slug: an object is served
@@ -148,6 +150,7 @@ globalThis.fetch = async (url, options) => {
   assert.notEqual(url, "/api/access/check", "The access check refuses a page that sends no credential; it is not asked");
   if (url === "/api/site") {
     accessReads.push(url);
+    if (accessHold) await accessHold;
     if (access === "refused") throw new TypeError("network");
     return new Response(typeof access.body === "string" ? access.body : JSON.stringify(access.body),
       { status: access.status, headers: { "Content-Type": "application/json" } });
@@ -571,6 +574,25 @@ if (scenario === "each_sample") {
   assert.equal(brief().dataset.markdown, markdown[second.slug]);
   expectScores(second);
   checks++;
+} else if (scenario === "next_pending") {
+  if (variant === "failure") access = "refused";
+  await start(pathOf(first));
+  expectContents(first);
+  assert.equal(reader().children.find((c) => c.className === "samples__download").href,
+    `/api/samples/${encodeURIComponent(first.slug)}?view=saved`);
+  expectNext("Run one on your own topic.", "Open the app", "/");
+  await click(second);
+  expectContents(second);
+  const opened = article();
+  const link = reader().children.at(-1).children[1];
+  releaseAccess();
+  await settle();
+  assert.equal(article(), opened, "The late site answer must not redraw the report");
+  assert.equal(reader().children.at(-1).children[1], link, "Keep the link and its focus");
+  expectContents(second);
+  expectNext("Run one on your own topic.", variant === "failure" ? "Open the app" : "Create account",
+    variant === "failure" ? "/" : "/#create-account");
+  assert.equal(accessReads.length, 1);
 } else if (scenario === "next_create" || scenario === "next_sign_in" || scenario === "next_without_accounts"
     || scenario === "next_when_sign_up_is_not_said" || scenario === "next_when_the_question_fails") {
   // After the report, where a reader goes for one of their own. The link
