@@ -22,12 +22,19 @@ permissions:
   issues: write
   pull-requests: read
 
-# One run per issue at a time, so a second claim sees the first one's
-# confirmation. GitHub keeps only the newest waiting run of a group: if three
-# claims land within seconds, the middle run is cancelled, and the third then
-# finds the second's unconfirmed claim and posts nothing.
+# One run per commenter at a time, so a second claim by the same person, on
+# this issue or another, sees the first one's confirmation and counts it
+# towards the five. Grouped by issue instead, someone holding four could
+# claim two issues within seconds, both runs would count four, and they
+# would hold six. Claims by different people on one issue may run at the
+# same time: the earlier-claim rule below orders them by when the comments
+# were posted, not by which run finishes first. A pull request comment gets
+# a group of its own, so it never waits behind or displaces a claim. GitHub
+# keeps only the newest waiting run of a group: if one person posts three
+# comments within seconds, the middle run is cancelled and that comment
+# waits for the maintainer.
 concurrency:
-  group: claim-confirm-${{ github.event.issue.number }}
+  group: claim-confirm-${{ github.event.issue.pull_request && format('pull-request-comment-{0}', github.run_id) || github.event.comment.user.login }}
   cancel-in-progress: false
 
 jobs:
