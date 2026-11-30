@@ -14,6 +14,7 @@ in CI, where it is present.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import textwrap
@@ -205,6 +206,22 @@ class MarkdownEscapingTests(unittest.TestCase):
         ])
         for fragment in ["<h1>", "<strong>", "<em>", "<code>", "<ul>", "<li>", "<table>"]:
             self.assertIn(fragment, html)
+
+    def test_an_escaped_pipe_stays_inside_its_table_cell(self):
+        """Every "|" used to split a row, so "R&D \\| licensing" became two
+        cells and the amount moved under a column with no header."""
+        escaped, plain = self._render([
+            "| Segment \\| line | Revenue |\n|---|---|\n"
+            "| R&D \\| licensing | USD 5 million |\n",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n",
+        ])
+        self.assertEqual(
+            re.findall(r"<th>(.*?)</th>", escaped), ["Segment | line", "Revenue"])
+        self.assertEqual(
+            re.findall(r"<td>(.*?)</td>", escaped),
+            ["R&amp;D | licensing", "USD 5 million"])
+        self.assertEqual(re.findall(r"<th>(.*?)</th>", plain), ["a", "b"])
+        self.assertEqual(re.findall(r"<td>(.*?)</td>", plain), ["1", "2"])
 
     def test_citation_markers_get_their_own_element(self):
         """They are what makes the report auditable, so each is a control that opens its sources."""

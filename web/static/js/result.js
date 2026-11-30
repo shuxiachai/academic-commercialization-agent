@@ -280,7 +280,11 @@ function renderBlocks(lines) {
     if (/^\|[\s|:-]+\|$/.test(line)) continue;
 
     if (line.startsWith("|") && line.endsWith("|")) {
-      const cells = line.slice(1, -1).split("|").map((c) => c.trim());
+      // An escaped pipe is cell text, as in GitHub's tables: splitting on
+      // every "|" turned "R&D \| licensing" into two cells and pushed the
+      // rest of the row under a column with no header.
+      const cells = line.slice(1, -1).split(/(?<!\\)\|/)
+        .map((c) => c.trim().replace(/\\\|/g, "|"));
       flushParagraph(); flushList();
       if (!table) table = { head: cells, rows: [] };
       else table.rows.push(cells);
