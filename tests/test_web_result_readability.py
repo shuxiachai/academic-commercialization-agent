@@ -225,6 +225,18 @@ if (input.verdict) {
     for (const node of nodes.filter(n => n.className === "verdict-card__open")) node.listeners?.click?.();
     card.opened = opened;
     card.without_a_report_tab = draw(null).filter(n => n.className === "verdict-card__open").length;
+    // The same card when the page offers the read again (it does so only
+    // after a failed GET): the button, where it sits, and what a click does.
+    const asked = [];
+    const again = flat(mod.renderDecisionVerdict(view, { onOpen: () => {}, onRetry: () => asked.push("read") }));
+    const retry = again.find(n => n.tagName === "BUTTON" && n.className.includes("verdict-card__retry"));
+    card.retry = retry ? { className: retry.className, text: retry.textContent, type: retry.type,
+                           where: text(again.find(n => n.className === "verdict-card__where")) } : null;
+    if (retry) {
+      retry.listeners?.click?.();
+      card.retry.reads = asked.length;
+      card.retry.disabled = retry.disabled === true;
+    }
     out.verdict.card = card;
   }
 }
@@ -2593,6 +2605,20 @@ class DecisionConclusionTests(unittest.TestCase):
         # A status this page does not know is not turned into a verdict either.
         self.assertEqual(self._card(_reply(status="approved"))["card"]["state"], "unread")
         self.assertEqual(self._card(_reply(verdict="maybe"))["card"]["state"], "unread")
+
+    def test_a_failed_read_offers_to_read_the_conclusion_again(self):
+        retry = self._card("unread")["card"]["retry"]
+        self.assertEqual((retry["className"], retry["text"], retry["type"]),
+                         ("btn btn--secondary verdict-card__retry", "Try again", "button"))
+        # Beside the way to the report, which stays.
+        self.assertEqual(retry["where"], "Try again Open the report")
+        # One click asks for one read, and the button waits for its reply.
+        self.assertEqual((retry["reads"], retry["disabled"]), (1, True))
+        self.assertEqual(self._card("unread", "Simplified Chinese")["card"]["retry"]["text"], "重试")
+        # Only a card that could not be read offers it: a report that states
+        # no conclusion, or one that does, has nothing to read again.
+        self.assertIsNone(self._card(_reply(status="not_stated", verdict=None, statement=None))["card"]["retry"])
+        self.assertIsNone(self._card(_reply())["card"]["retry"])
 
     def test_a_run_that_was_not_asked_has_no_card(self):
         for reply in ({"run_id": "r", "asked": False, "question": None, "conclusion": None}, None, "text", []):

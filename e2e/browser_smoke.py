@@ -1524,6 +1524,97 @@ def _exercise_report_retry(browser, base_url: str, run_id: str) -> dict[str, int
     return {"report_retry_gets": len(report_reads), "report_retry_injected_503s": len(failed)}
 
 
+def _exercise_decision_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
+    """A failed decision-conclusion read can be asked again from its card."""
+    refused: list[str] = []
+    errors: list[str] = []
+    failed_responses: list[tuple[str, str, int]] = []
+    decision_reads: list[str] = []
+    context = browser.new_context(locale=SMOKE_LOCALE)
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if (parsed.hostname not in {"127.0.0.1", "localhost"}
+                or request.method not in {"GET", "HEAD", "OPTIONS"}):
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        if request.method == "GET" and parsed.path == f"/api/runs/{run_id}/decision":
+            decision_reads.append(request.url)
+            # The first read and the first retry fail; the second retry is
+            # answered by the saved conclusion.
+            if len(decision_reads) <= 2:
+                route.fulfill(
+                    status=503, content_type="application/json",
+                    body='{"detail":"Fixture decision temporarily unavailable"}',
+                )
+                return
+        route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on(
+        "response",
+        lambda response: failed_responses.append(
+            (response.request.method, urlsplit(response.url).path, response.status)
+        ) if response.status >= 400 else None,
+    )
+    try:
+        run_url = f"{base_url}/run/{run_id}"
+        response = page.goto(run_url, wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The decision retry fixture page did not load."
+        expect(page.locator("#run-pill")).to_have_text("completed")
+        verdict = page.locator(".verdict-card")
+        expect(verdict).to_have_attribute("data-state", "unread")
+        expect(verdict.locator(".verdict-card__verdict")).to_have_text("The report's conclusion could not be read")
+        retry = verdict.locator("button.verdict-card__retry")
+        expect(retry).to_have_text("Try again")
+        expect(retry).to_have_attribute("type", "button")
+        expect(verdict.locator(".verdict-card__open")).to_have_text("Open the report")
+        assert len(decision_reads) == 1, "The unread card was shown after more than one decision GET."
+
+        # A second failure keeps the explanation and a retry that still works.
+        retry.click()
+        wait_for_count(page, decision_reads, 2, "retried decision reads")
+        expect(verdict).to_have_attribute("data-state", "unread")
+        expect(verdict.locator(".verdict-card__verdict")).to_have_text("The report's conclusion could not be read")
+        expect(retry).to_be_enabled()
+        expect(retry).to_be_focused()
+        expect(verdict.locator(".verdict-card__open")).to_have_text("Open the report")
+        assert len(decision_reads) == 2, "One retry sent more than one decision GET."
+
+        # The next retry reads the saved conclusion into the same place.
+        retry.click()
+        wait_for_count(page, decision_reads, 3, "second retried decision reads")
+        expect(verdict).to_have_attribute("data-state", "stated")
+        expect(verdict).to_have_attribute("data-verdict", "defer")
+        expect(verdict.locator(".verdict-card__verdict")).to_have_text("DEFER")
+        expect(verdict.locator(".verdict-card__quote")).to_contain_text("the actor-specific conclusion is DEFER")
+        expect(verdict.locator("button.verdict-card__retry")).to_have_count(0)
+        expect(page.locator(".verdict-card")).to_have_count(1)
+        expect(page).to_have_url(run_url)
+        assert len(decision_reads) == 3, "Showing the recovered conclusion sent another decision GET."
+
+        failed = [item for item in failed_responses if item[1] != "/api/access/check"]
+        assert failed == [
+            ("GET", f"/api/runs/{run_id}/decision", 503),
+            ("GET", f"/api/runs/{run_id}/decision", 503),
+        ], failed_responses
+        assert not refused, "Requests outside the decision retry journey: " + "; ".join(refused)
+        assert not errors, "Uncaught page errors in the decision retry journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - keep the picture of whatever the reader was shown
+        capture_failure(page, {
+            "refused": refused, "page_errors": errors, "failed_responses": failed_responses,
+            "decision_reads": decision_reads,
+        })
+        raise
+    finally:
+        context.close()
+    return {"decision_retry_gets": len(decision_reads), "decision_retry_injected_503s": len(failed)}
+
+
 def _exercise_draft_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
     """A failed saved-draft read can recover without disturbing another tab."""
     refused: list[str] = []
@@ -2563,6 +2654,7 @@ def _exercise_browser(
             pdf_audit = _exercise_pdf_downloads(browser, base_url, run_id)
             retry_audit = _exercise_report_retry(browser, base_url, retry_run_id)
             retry_audit.update(_exercise_draft_retry(browser, base_url, draft_retry_run_id))
+            retry_audit.update(_exercise_decision_retry(browser, base_url, decision_run_id))
 
             # A page file the server refused is a page that may never boot:
             # the first failure JSON showed two modules answered 429 by the
