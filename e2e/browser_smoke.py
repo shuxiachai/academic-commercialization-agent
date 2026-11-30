@@ -1265,6 +1265,80 @@ def _exercise_pdf_downloads(browser, base_url: str, run_id: str) -> dict[str, in
     return {"pdf_download_200": 1, "pdf_download_500": 1, "pdf_markdown_recovery_downloads": 1}
 
 
+def _exercise_run_history(browser, base_url: str, saved: tuple[tuple[str, str, str], tuple[str, str, str]]) -> dict[str, int]:
+    """Back and Forward must select saved reports without rewriting their history."""
+    refused: list[str] = []
+    errors: list[str] = []
+    context = browser.new_context(locale=SMOKE_LOCALE)
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    (a_id, a_topic, a_marker), (b_id, b_topic, b_marker) = saved
+
+    def expect_run(run_id: str, topic: str, marker: str, other_marker: str) -> None:
+        expect(page).to_have_url(f"{base_url}/run/{run_id}")
+        expect(page.locator("#pane-run")).to_be_visible()
+        expect(page.locator("#pane-compose")).to_be_hidden()
+        expect(page.locator("#run-title")).to_have_text(topic)
+        page.locator('button.tab[data-view="report"]').click()
+        report = page.locator('.panel[data-view="report"] article.prose')
+        expect(report).to_be_visible()
+        expect(report).to_contain_text(marker)
+        expect(report).not_to_contain_text(other_marker)
+
+    def expect_workbench() -> None:
+        expect(page).to_have_url(f"{base_url}/")
+        expect(page.locator("#pane-compose")).to_be_visible()
+        expect(page.locator("#pane-run")).to_be_hidden()
+
+    try:
+        response = page.goto(base_url, wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The history fixture page did not load."
+        expect(page.locator("#gate")).to_be_visible()
+        page.locator("#gate-input").fill(ACCESS_CODE)
+        page.locator("#gate-submit").click()
+        expect(page.locator("#gate")).to_be_hidden()
+        expect_workbench()
+
+        page.locator(f'button.runitem[data-run-id="{a_id}"]').click()
+        expect_run(a_id, a_topic, a_marker, b_marker)
+        page.locator(f'button.runitem[data-run-id="{b_id}"]').click()
+        expect_run(b_id, b_topic, b_marker, a_marker)
+        history_length = page.evaluate("history.length")
+        page.locator("#ui-lang").select_option("Simplified Chinese")
+        page.locator("#ui-lang").select_option("English")
+        expect_run(b_id, b_topic, b_marker, a_marker)
+        assert page.evaluate("history.length") == history_length, "A language redraw added a history entry."
+
+        page.go_back()
+        expect_run(a_id, a_topic, a_marker, b_marker)
+        page.go_back()
+        expect_workbench()
+        page.go_forward()
+        expect_run(a_id, a_topic, a_marker, b_marker)
+        page.go_forward()
+        expect_run(b_id, b_topic, b_marker, a_marker)
+
+        assert not refused, "The history journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the history journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"refused": refused, "page_errors": errors})
+        raise
+    finally:
+        context.close()
+    return {"history_navigation_steps": 7, "history_refused_requests": len(refused)}
+
+
 def _exercise_report_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
     """A failed display read can recover in place, including its citation index."""
     refused: list[str] = []
@@ -2816,11 +2890,21 @@ def main() -> None:
                 resumed_pair, owned_pair, account_pair, failed_decision_ids, near_deadline_id,
                 retry_run_id, focus_run_id,
             )
+            # Create these only after the other journeys have counted the owner's history.
+            history_saved = (
+                (_write_completed_run(output_root, access.owner_id(ACCESS_CODE),
+                                      topic="History fixture A", report_marker="History report A body"),
+                 "History fixture A", "History report A body"),
+                (_write_completed_run(output_root, access.owner_id(ACCESS_CODE),
+                                      topic="History fixture B", report_marker="History report B body"),
+                 "History fixture B", "History report B body"),
+            )
             # Written only now: the journeys above count the code holder's runs.
             time_limit_id = _write_stopped_before_scoring(output_root, access.owner_id(ACCESS_CODE))
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
                 try:
+                    audit.update(_exercise_run_history(browser, base_url, history_saved))
                     audit.update(_exercise_resume_before_scoring(
                         browser, base_url, time_limit_id, access.owner_id(ACCESS_CODE)))
                 finally:
