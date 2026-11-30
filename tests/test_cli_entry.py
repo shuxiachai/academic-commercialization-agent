@@ -60,14 +60,16 @@ class CommandConstructionTests(TestCase):
 
     def test_run_id_and_topic_are_positional_in_that_order(self):
         cmd = cli.build_command("20260101T000000Z-abc", _args())
-        self.assertEqual(cmd[3], "20260101T000000Z-abc")
-        self.assertEqual(cmd[4], "solid-state batteries")
+        self.assertEqual(
+            cmd[-3:],
+            ["--", "20260101T000000Z-abc", "solid-state batteries"],
+        )
 
     def test_topic_is_stripped(self):
         """An unstripped topic reaches the retrieval layer as a different
         string and quietly changes what is searched for."""
         cmd = cli.build_command("r", _args(topic="  perovskite  "))
-        self.assertEqual(cmd[4], "perovskite")
+        self.assertEqual(cmd[-3:], ["--", "r", "perovskite"])
 
     def test_optional_flags_are_omitted_when_unset(self):
         """Passing --language '' would force an empty language rather than
@@ -87,16 +89,31 @@ class CommandConstructionTests(TestCase):
             with self.subTest(flag=flag):
                 self.assertEqual(cmd[cmd.index(flag) + 1], value)
 
-    def test_the_worker_accepts_every_flag_the_cli_forwards(self):
-        """Guards the seam rather than the spelling: a flag renamed in the
-        worker makes the CLI fail at runtime, on a paid run, and only for
-        whoever used that flag."""
+    def test_cli_arguments_round_trip_through_the_worker_parser(self):
+        """Guards the seam with the worker's real parser: a renamed flag fails
+        here, and a topic like -196°C used to be read as an option, so the
+        worker exited before the assessment began."""
         import academic_agent.pipeline_worker as worker
 
-        source = __import__("inspect").getsource(worker.main)
-        for flag in ("--language", "--weight-profile", "--paper-json"):
-            with self.subTest(flag=flag):
-                self.assertIn(flag, source)
+        for topic in ("-196°C", "solid-state batteries", "--weird", "-x"):
+            with self.subTest(topic=topic):
+                cli_args = cli._parser().parse_args([
+                    f"--topic={topic}",
+                    "--language=Chinese",
+                    "--weight-profile=biomedical",
+                    "--paper-json=/tmp/paper.json",
+                ])
+                cmd = cli.build_command("20260101T000000Z-abc", cli_args)
+                parsed = worker._parser().parse_args(cmd[3:])
+
+                self.assertEqual(
+                    cmd[-3:], ["--", "20260101T000000Z-abc", topic]
+                )
+                self.assertEqual(parsed.run_id, "20260101T000000Z-abc")
+                self.assertEqual(parsed.topic, topic)
+                self.assertEqual(parsed.language, "Chinese")
+                self.assertEqual(parsed.weight_profile, "biomedical")
+                self.assertEqual(parsed.paper_json, "/tmp/paper.json")
 
 
 class ExitBehaviourTests(TestCase):
@@ -155,40 +172,68 @@ class ExitBehaviourTests(TestCase):
         spawn.assert_not_called()
 
     def test_valid_topic_and_language_reach_the_worker(self):
+        run_id = "20260101T000000Z-fixedcli"
         completed = subprocess.CompletedProcess(args=[], returncode=0)
         argv = ["academic_agent", "--topic", "valid", "--language", "Chinese"]
         with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+             mock.patch.object(cli, "create_run_id", return_value=run_id), \
              mock.patch.object(sys, "argv", argv), \
              self.assertRaises(SystemExit) as exit_ctx:
             cli.run()
 
         self.assertEqual(exit_ctx.exception.code, 0)
         command = spawn.call_args.args[0]
-        self.assertEqual(command[4], "valid")
+        self.assertEqual(command[-3:], ["--", run_id, "valid"])
         self.assertEqual(command[command.index("--language") + 1], "Chinese")
 
     def test_no_arguments_still_reach_the_worker_with_the_default_topic(self):
+        run_id = "20260101T000000Z-fixedcli"
         completed = subprocess.CompletedProcess(args=[], returncode=0)
         with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+             mock.patch.object(cli, "create_run_id", return_value=run_id), \
              mock.patch.object(sys, "argv", ["academic_agent"]), \
              self.assertRaises(SystemExit) as exit_ctx:
             cli.run()
 
         self.assertEqual(exit_ctx.exception.code, 0)
-        self.assertEqual(spawn.call_args.args[0][4], cli._DEFAULT_TOPIC)
+        self.assertEqual(
+            spawn.call_args.args[0][-3:], ["--", run_id, cli._DEFAULT_TOPIC]
+        )
 
     def test_equals_abbreviations_and_positionals_remain_accepted(self):
+        run_id = "20260101T000000Z-fixedcli"
         completed = subprocess.CompletedProcess(args=[], returncode=0)
         argv = ["academic_agent", "--top=valid", "ignored", "--lang=Chinese"]
         with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+             mock.patch.object(cli, "create_run_id", return_value=run_id), \
              mock.patch.object(sys, "argv", argv), \
              self.assertRaises(SystemExit) as exit_ctx:
             cli.run()
 
         self.assertEqual(exit_ctx.exception.code, 0)
         command = spawn.call_args.args[0]
-        self.assertEqual(command[4], "valid")
+        self.assertEqual(command[-3:], ["--", run_id, "valid"])
         self.assertEqual(command[command.index("--language") + 1], "Chinese")
+
+    def test_dash_prefixed_topic_reaches_the_worker_parser_through_run(self):
+        """A -196°C topic was parsed as an option and exited before assessment."""
+        import academic_agent.pipeline_worker as worker
+
+        run_id = "20260101T000000Z-fixedcli"
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        argv = ["academic_agent", "--topic=-196°C", "--language", "Chinese"]
+        with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+             mock.patch.object(cli, "create_run_id", return_value=run_id), \
+             mock.patch.object(sys, "argv", argv), \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+
+        self.assertEqual(exit_ctx.exception.code, 0)
+        command = spawn.call_args.args[0]
+        parsed = worker._parser().parse_args(command[3:])
+        self.assertEqual(parsed.topic, "-196°C")
+        self.assertEqual(parsed.language, "Chinese")
+        self.assertEqual(parsed.run_id, run_id)
 
     def test_flag_shaped_positionals_are_ignored_without_hiding_long_typos(self):
         completed = subprocess.CompletedProcess(args=[], returncode=0)

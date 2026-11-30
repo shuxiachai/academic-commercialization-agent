@@ -1244,7 +1244,7 @@ def _start_run_from_spec(
         hard_deadline_epoch = time.time() + hard_timeout_seconds
         cmd = [
             sys.executable, "-m", "academic_agent.pipeline_worker",
-            run_id, spec.topic, "--run-spec", str(spec_path),
+            "--run-spec", str(spec_path),
             "--auxiliary-handoff", auxiliary_handoff,
             "--hard-deadline-epoch", repr(hard_deadline_epoch),
             "--hard-timeout-seconds", str(hard_timeout_seconds),
@@ -1262,6 +1262,9 @@ def _start_run_from_spec(
             # The id remains provenance; the worker reads the immutable local
             # snapshot above rather than racing the source directory.
             cmd += ["--resume-from", resume_from]
+
+        # Keep option-shaped topics on the positional side of argparse's boundary.
+        cmd += ["--", run_id, spec.topic]
 
         # BYOK credentials travel as env, never as argv: command-line arguments
         # are visible to any other process on the same host via `ps`/the process

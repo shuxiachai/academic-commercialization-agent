@@ -16,9 +16,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from academic_agent import pipeline_worker
 from academic_agent.checkpoint_runtime import retrieval_identity
 from academic_agent.checkpoints import CheckpointStore
-from academic_agent.run_spec import RESUME_SNAPSHOT_DIRECTORY, RunSpec
+from academic_agent.run_spec import (
+    RESUME_SNAPSHOT_DIRECTORY,
+    RUN_SPEC_FILENAME,
+    RunSpec,
+)
 from api import access, runs
 from api.main import app
 
@@ -116,8 +121,9 @@ def test_resume_endpoint_snapshots_parent_before_starting_worker(
     assert RunSpec.load(child_directory) == spec
 
     command = popen.call_args.args[0]
-    assert command[command.index("--resume-from") + 1] == source_id
-    assert "--run-spec" in command
+    parsed = pipeline_worker._parser().parse_args(command[3:])
+    assert parsed.resume_from == source_id
+    assert parsed.run_spec == str(child_directory / RUN_SPEC_FILENAME)
 
     # This is the race the snapshot exists to close. Once the API has returned
     # 202, deleting the failed parent must not invalidate the child's inputs.

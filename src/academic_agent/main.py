@@ -39,14 +39,15 @@ _NEGATIVE_NUMBER = re.compile(r"^-\d+$|^-\d*\.\d+$")
 def build_command(run_id: str, args: argparse.Namespace) -> list[str]:
     """The worker invocation for `args`. Separated so it can be tested without
     starting a run that costs money."""
-    cmd = [sys.executable, "-m", "academic_agent.pipeline_worker",
-           run_id, args.topic.strip()]
+    cmd = [sys.executable, "-m", "academic_agent.pipeline_worker"]
     if args.language:
         cmd += ["--language", args.language]
     if args.weight_profile:
         cmd += ["--weight-profile", args.weight_profile]
     if args.paper_json:
         cmd += ["--paper-json", args.paper_json]
+    # Keep option-shaped topics on the positional side of argparse's boundary.
+    cmd += ["--", run_id, args.topic.strip()]
     return cmd
 
 
