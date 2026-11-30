@@ -652,12 +652,13 @@ def main() -> None:
     parser.add_argument(
         "--only",
         metavar="01,02",
-        help="Comma-separated case numbers to run (e.g. --only 01,06)",
+        help="Comma-separated case numbers to run (e.g. --only 01,06). "
+             "With --cohort, use its IDs; an unknown ID is a usage error.",
     )
     parser.add_argument(
         "--skip",
         metavar="03,04",
-        help="Comma-separated case numbers to skip",
+        help="Comma-separated case numbers to skip; an unknown ID is a usage error",
     )
     parser.add_argument(
         "-c", "--concurrency",
@@ -751,8 +752,15 @@ def main() -> None:
     if args.repeat < 1:
         parser.error("--repeat must be at least 1")
 
-    only_set = {n.strip() for n in args.only.split(",")} if args.only else None
-    skip_set = {n.strip() for n in args.skip.split(",")} if args.skip else set()
+    # Empty entries (a stray comma) are ignored; any other ID must name a case.
+    def _ids(value: str | None) -> list[str]:
+        return list(dict.fromkeys(n.strip() for n in (value or "").split(",") if n.strip()))
+
+    only_ids, skip_ids = _ids(args.only), _ids(args.skip)
+    if args.only is not None and not only_ids:
+        parser.error("--only names no case ID")
+    only_set = set(only_ids) if args.only is not None else None
+    skip_set = set(skip_ids)
 
     source = TOPICS
     if args.cohort:
@@ -761,6 +769,14 @@ def main() -> None:
         except (OSError, ValueError) as exc:
             parser.error(f"--cohort: {exc}")
         _log(f"Cohort         : {args.cohort} ({len(source)} cases)")
+    # A typo would otherwise drop or keep cases silently.
+    known_ids = [num for num, *_ in source]
+    known_from = f"cohort {args.cohort} has" if args.cohort else "the built-in topics are"
+    for option, requested in (("--only", only_ids), ("--skip", skip_ids)):
+        unknown = [num for num in requested if num not in known_ids]
+        if unknown:
+            parser.error(f"{option}: unknown case ID(s) {', '.join(unknown)} "
+                         f"({known_from} {', '.join(known_ids)})")
     topics = [
         (num, topic, trl_range, industry)
         for num, topic, trl_range, industry in source
