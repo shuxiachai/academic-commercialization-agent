@@ -13,6 +13,9 @@ Look for issues labelled
 [`good first issue`](https://github.com/shuxiachai/academic-commercialization-agent/labels/good%20first%20issue)
 or [`help wanted`](https://github.com/shuxiachai/academic-commercialization-agent/labels/help%20wanted).
 Comment on one before you start, so two people don't take the same issue.
+On an issue the maintainer opened, a workflow answers a claim such as "I'd
+like to take this one" with "it's yours" when nobody holds the issue and you
+hold fewer than five; any other comment waits for the maintainer.
 You can hold up to five at a time, counting the ones whose pull request is
 still open. If three days pass after your claim without a pull request, or
 after a review that asks for changes without a reply or a push, the issue

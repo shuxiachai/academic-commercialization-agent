@@ -59,6 +59,7 @@ _CONDITION_CELLS = {_PLAIN_IF: _CELLS - _CANONICAL, _COVERAGE_IF: _CANONICAL}
 _REVIEWED_NODE24_REFS = {
     "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",            # v7
     "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",   # v8.0.2
+    "actions/github-script": "3a2844b7e9c422d3c10d287c895573f7108da1b3",       # v9.0.0
     "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",     # v7.0.2
     "astral-sh/setup-uv": "1db35dd8eee11c5894872e0b383ae6c406cf738d",         # v10.4.0
     "docker/build-push-action": "c3c9e263c25d99ce0380d002d59b67737d91b0dc",   # v7
@@ -140,14 +141,29 @@ def _uses_index(steps, action):
     ])
 
 
+def _uses(jobs):
+    return {step["uses"] for job in jobs.values() for step in job.get("steps", []) if "uses" in step}
+
+
 def _assert_actions(jobs):
-    observed = [
-        step["uses"] for job in jobs.values() for step in job["steps"]
-        if "uses" in step
-    ]
-    assert set(observed) == {
+    assert _uses(jobs) <= {
         f"{action}@{ref}" for action, ref in _REVIEWED_NODE24_REFS.items()
     }, "Every executable action must use its exact reviewed Node 24 ref"
+
+
+def test_every_workflow_uses_only_reviewed_refs_and_each_reviewed_ref_is_used():
+    """The pins hold in every workflow, not only this file's, and none outlives its use.
+
+    Not every workflow uses every action (claim-confirm.yml uses only
+    github-script), so each file is held to the reviewed set and the files
+    together must use all of it: a stale entry would still be called reviewed.
+    """
+    used = set()
+    for path in sorted(_WORKFLOW.parent.glob("*.yml")):
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        _assert_actions(jobs)
+        used |= _uses(jobs)
+    assert used == {f"{action}@{ref}" for action, ref in _REVIEWED_NODE24_REFS.items()}
 
 
 def _assert_test_execution(jobs):

@@ -1,0 +1,164 @@
+name: Claim confirm
+
+# Contributors claim an issue by commenting on it (CONTRIBUTING.md, "Where
+# newcomers can work"), and each claim used to wait for the maintainer to
+# answer "Thanks, @X — it's yours." by hand. This answers the plain cases and
+# leaves every other one to the maintainer, with the reason in the run's
+# summary. It decides by fixed rules: no model, no secret beyond the
+# workflow's own token, and no checkout, so nothing from a branch or a pull
+# request ever runs here. The reply comes from github-actions[bot], and a
+# comment made with this token starts no further workflow run. Merging,
+# closing a stalled pull request and returning an issue to the pool stay
+# with the maintainer.
+#
+# The script is inline because there is no checkout to load a file from.
+# tests/test_claim_confirm_workflow.py runs this exact text in Node against
+# an in-memory GitHub, the way actions/github-script calls it.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+  pull-requests: read
+
+# One run per issue at a time, so a second claim sees the first one's
+# confirmation. GitHub keeps only the newest waiting run of a group: if three
+# claims land within seconds, the middle run is cancelled, and the third then
+# finds the second's unconfirmed claim and posts nothing.
+concurrency:
+  group: claim-confirm-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  confirm:
+    name: confirm an issue claim
+    # A comment on a pull request arrives as an issue comment too.
+    if: >-
+      github.repository == 'shuxiachai/academic-commercialization-agent'
+      && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm the claim, or say why not
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+        with:
+          script: |
+            // The first rule that fails ends the run: nothing is posted and
+            // the reason goes to the run summary for the maintainer.
+            const MAINTAINER = 'shuxiachai';
+            const LIMIT = 5;  // CONTRIBUTING.md: up to five held at a time
+            const { owner, repo } = context.repo;
+            const comment = context.payload.comment;
+            const number = context.payload.issue.number;
+            const login = comment.user.login;
+            const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+            // The confirmation and the longer forms of it the maintainer has
+            // written here: "Thanks, @X — it's yours.", "— it's yours, and
+            // I've assigned it to you", "Thanks for waiting, @X — #283 is yours."
+            const CONFIRMATION = /@([a-z\d][a-z\d-]*)\s*(?:—|–|\s--?\s)\s*(?:it['’]s|#\d+\s+is)\s+yours\b/gi;
+            const confirmedFor = (comments) => comments.flatMap(
+              (c) => [...String(c.body || '').matchAll(CONFIRMATION)].map((m) => m[1]));
+
+            // Measured on the 83 comments contributors had left on the
+            // maintainer's issues by 2026-11-30: 72 of the 76 claims read as
+            // claims and none of the 7 other comments did. The 4 missed (two
+            // plans with no claim phrase, "I would like to update ...", and a
+            // claim made with its pull request already open) are left to the
+            // maintainer. A false confirmation costs more than a missed one,
+            // so a phrase counts only with an object ("take this", not "take"),
+            // a question counts only when it asks for the issue ("Can I take
+            // this?", not "Is anyone working on this?"), and a negated
+            // sentence never counts ("I can't take this one after all").
+            const CLAIM_PHRASES = [
+              /(?<!\b(?:your|my|his|her|their|our|a|the)\s)\b(?:take|taking)\s+(?:on\s+)?(?:this|it|that|#\d+)\b/,
+              /\b(?:work|working)\s+on\s+(?:this|it|that|#\d+)\b/,
+              /\bpick(?:ing)?\s+(?:this|it|that|#\d+)\s+up\b/,
+              /\bpick(?:ing)?\s+up\s+(?:this|it|that|#\d+)\b/,
+              /\bclaim(?:ing)?\s+(?:this|it|that|#\d+)\b/,
+              /^\/claim\b/,
+              /\bassign\s+(?:me|this|it|that|#\d+)\b/,
+              /\bassigned\s+to\s+me\b/,
+              /\b(?:i'?d|i\s+would|i\s+want)\s+(?:like\s+|love\s+)?to\s+(?:take|work|pick|claim|tackle|handle|try|fix|implement|contribute)\b/,
+              /\b(?:can|could|may)\s+i\s+(?:take|work|pick|claim|tackle|handle|try|fix|have|grab|get\s+assigned|be\s+assigned)\b/,
+            ];
+            const ASKS_FOR_IT = /\b(?:can|could|may)\s+i\b|\bassign/;
+            const NEGATED = /\b(?:not|no\s+longer|cannot|never|anymore|unable)\b|n't\b/;
+            function readsAsClaim(body) {
+              // Quotes and code are someone else's words, not this claim.
+              const text = String(body || '')
+                .replace(/```[\s\S]*?```/g, ' ')
+                .replace(/`[^`\n]*`/g, ' ')
+                .replace(/^\s*>.*$/gm, ' ')
+                .replace(/[‘’]/g, "'")
+                .toLowerCase();
+              return text.split(/\n+|(?<=[.!?])\s+/).some((raw) => {
+                const sentence = raw.replace(/\s+/g, ' ').trim();
+                if (!CLAIM_PHRASES.some((phrase) => phrase.test(sentence))) return false;
+                if (NEGATED.test(sentence)) return false;
+                return !sentence.endsWith('?') || ASKS_FOR_IT.test(sentence);
+              });
+            }
+
+            const REFERENCE = new RegExp(`(?<![\\w&])#${number}(?!\\d)|/issues/${number}(?!\\d)`);
+            const refersHere = (pull) => REFERENCE.test(pull.title || '') || REFERENCE.test(pull.body || '');
+            const isBot = (user) => user.type === 'Bot' || user.login.endsWith('[bot]');
+            const listComments = (issue_number) => github.paginate(
+              github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const openIssues = async (filter) => (await github.paginate(
+              github.rest.issues.listForRepo, { owner, repo, state: 'open', per_page: 100, ...filter }))
+              .filter((item) => !item.pull_request);  // the listing includes pull requests
+
+            // Open issues of the maintainer's that carry a confirmation naming
+            // them, which counts the ones whose pull request is still open, and
+            // issues assigned to them: an accepted proposal is assigned and
+            // counts towards the five as well.
+            async function held(name) {
+              const mine = (await openIssues({ creator: MAINTAINER })).filter((issue) => issue.comments > 0);
+              const confirmed = await Promise.all(mine.map(async (issue) =>
+                confirmedFor(await listComments(issue.number)).some((n) => same(n, name)) ? issue.number : 0));
+              const assigned = (await openIssues({ assignee: name })).map((issue) => issue.number);
+              return [...new Set([...confirmed.filter(Boolean), ...assigned])].sort((a, b) => a - b);
+            }
+
+            async function whyPostNothing() {
+              if (same(login, MAINTAINER)) return `the comment is @${MAINTAINER}'s own`;
+              if (isBot(comment.user)) return `@${login} is a bot`;
+              if (!readsAsClaim(comment.body)) return 'the comment does not read as a claim';
+
+              const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: number });
+              if (!same(issue.user.login, MAINTAINER)) return `the issue was opened by @${issue.user.login}, not @${MAINTAINER}`;
+              if (issue.state !== 'open') return 'the issue is closed';
+              if (issue.assignees.length) return `the issue is assigned to ${issue.assignees.map((a) => '@' + a.login).join(', ')}`;
+
+              const comments = await listComments(number);
+              const confirmed = confirmedFor(comments);
+              if (confirmed.some((n) => same(n, login))) return `a comment already confirms it for @${login}`;
+              if (confirmed.length) return `it is already claimed: a comment confirms it for @${confirmed[0]}`;
+              const first = comments.find((c) => c.id < comment.id && !same(c.user.login, login)
+                && !same(c.user.login, MAINTAINER) && !isBot(c.user) && readsAsClaim(c.body));
+              if (first) return `@${first.user.login} claimed it first, and that claim has no confirmation yet`;
+
+              const pulls = (await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 }))
+                .filter(refersHere);
+              const own = pulls.find((pull) => same(pull.user.login, login));
+              if (own) return `@${login}'s open pull request #${own.number} already refers to it, and a claim followed by a pull request needs no confirmation`;
+              if (pulls.length) return `open pull request #${pulls[0].number} by @${pulls[0].user.login} already refers to it`;
+
+              const holding = await held(login);
+              if (holding.length >= LIMIT) return `@${login} already holds ${holding.length} (${holding.map((n) => '#' + n).join(', ')}), and the limit is ${LIMIT}`;
+              return '';
+            }
+
+            const where = `[Comment](${comment.html_url}) by @${login} on #${number}`;
+            const reason = await whyPostNothing();
+            if (reason) {
+              core.info(`Posted nothing: ${reason}.`);
+              await core.summary.addRaw(`${where}: posted nothing, because ${reason}. Answer it by hand if it needs an answer.\n`).write();
+            } else {
+              const body = `Thanks, @${login} — it's yours.`;
+              await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+              core.info(`Posted: ${body}`);
+              await core.summary.addRaw(`${where}: posted "${body}"\n`).write();
+            }
