@@ -1749,6 +1749,68 @@ const scenarios = {
     await third;
     assert.deepEqual(f.get('#compare-choices').children.map((item) => item.children[0].dataset.sameTopic ?? null), [null, null]);
   },
+  async compare_pick_reopened() {
+    // A reply from an earlier opening must not populate or close the current picker.
+    const runs = (prefix) => ({ total: 2, runs: [
+      { run_id: prefix, state: 'completed', topic: `${prefix} topic` },
+      { run_id: `${prefix}-choice`, state: 'completed', topic: `${prefix} choice` },
+    ] });
+    const openPicker = (f, runId) => {
+      f.run(`activeRunId = ${JSON.stringify(runId)}; paintActions("completed")`);
+      return f.get('#run-actions').children.find((button) => button.id === 'run-compare').listeners.click();
+    };
+
+    const f = fixture();
+    f.run('globalThis.compared = []; openCompare = (a, b) => { compared.push([a, b]); }');
+    const fromA = openPicker(f, 'run-A');
+    f.get('#compare-cancel').listeners.click();
+    const fromB = openPicker(f, 'run-B');
+    f.respond(0, runs('run-A'));
+    await fromA;
+    assert.equal(f.get('#compare-dialog').open, true, "A's reply must not close B's picker");
+    assert.equal(f.get('#compare-choices').children.length, 0, "A's choices must not enter B's picker");
+    f.respond(1, runs('run-B'));
+    await fromB;
+    const choices = f.get('#compare-choices').children;
+    assert.equal(choices.length, 1, "B's eligible choice appears exactly once");
+    choices[0].children[0].listeners.click();
+    assert.equal(JSON.stringify(f.run('compared')), JSON.stringify([['run-B', 'run-B-choice']]));
+
+    const failed = fixture();
+    const oldFailure = openPicker(failed, 'run-A');
+    failed.get('#compare-cancel').listeners.click();
+    const current = openPicker(failed, 'run-B');
+    failed.respond(0, { detail: 'old failure' }, 500);
+    await oldFailure;
+    assert.equal(failed.get('#compare-dialog').open, true, "A's error must not close B's picker");
+    assert.equal(failed.get('#compare-choices').children.length, 0);
+    assert.equal(failed.get('#toasts').children.length, 0, "A's error must not toast in B's picker");
+    failed.respond(1, runs('run-B'));
+    await current;
+    assert.equal(failed.get('#compare-choices').children.length, 1, "B's reply still fills its picker");
+
+    // Closed and not reopened: the late reply fills nothing and opens nothing.
+    const closed = fixture();
+    const abandoned = openPicker(closed, 'run-A');
+    closed.get('#compare-cancel').listeners.click();
+    closed.respond(0, runs('run-A'));
+    await abandoned;
+    assert.equal(closed.get('#compare-dialog').open, false);
+    assert.equal(closed.get('#compare-choices').children.length, 0, 'A closed picker takes no late choices');
+    const closedFailure = openPicker(closed, 'run-A');
+    closed.get('#compare-cancel').listeners.click();
+    closed.respond(1, { detail: 'late failure' }, 500);
+    await closedFailure;
+    assert.equal(closed.get('#toasts').children.length, 0, 'A closed picker reports no late error');
+
+    // The current, still-open opening's own failure still closes it and says so.
+    const own = fixture();
+    const only = openPicker(own, 'run-A');
+    own.respond(0, { detail: 'own failure' }, 500);
+    await only;
+    assert.equal(own.get('#compare-dialog').open, false);
+    assert.equal(own.get('#toasts').children.length, 1, "The current opening's error is shown");
+  },
   async failed_run_context() {
     // A topic edit must leave the saved decision intact all the way to the new POST.
     const f = fixture();

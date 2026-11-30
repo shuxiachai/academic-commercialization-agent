@@ -3934,7 +3934,11 @@ function compareButton() {
   return compare;
 }
 
+// Each opening of the picker; a history reply belongs only to the latest one.
+let comparePicking = 0;
+
 async function pickComparison(runId) {
+  const picking = ++comparePicking;
   const dialog = $("#compare-dialog");
   const list = $("#compare-choices");
   list.innerHTML = "";
@@ -3944,10 +3948,13 @@ async function pickComparison(runId) {
   try {
     runs = (await api.listRuns(200)).runs ?? [];
   } catch (err) {
+    if (picking !== comparePicking || !dialog.open) return;
     dialog.close();
     toast(operationErrorMessage(err), "error");
     return;
   }
+  // A closed or reopened picker no longer belongs to this history reply.
+  if (picking !== comparePicking || !dialog.open) return;
   // The runs on this run's topic first. Its topic is the list's own entry for
   // it; a run the list does not hold is named by the title on screen.
   const title = String($("#run-title").textContent ?? "").trim();

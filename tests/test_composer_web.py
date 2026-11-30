@@ -223,6 +223,16 @@ def test_compare_asks_which_run_and_only_navigates():
     assert "PASS compare_pick" in result.stdout
 
 
+def test_reopened_compare_ignores_the_previous_opening():
+    """An old history reply previously populated or closed the reopened picker."""
+    node = shutil.which("node")
+    assert node, "Node is required for the compare-picker seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "compare_pick_reopened"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS compare_pick_reopened" in result.stdout
+
+
 @pytest.mark.parametrize("kind", ["full", "partial", "empty", "unavailable"])
 def test_failed_run_keeps_its_decision_context_in_the_next_submission(kind):
     """Editing only a failed run's topic used to silently change its assessment mode."""
