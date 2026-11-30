@@ -34,6 +34,9 @@ const DELETABLE_STATES = new Set(["completed", "failed", "cancelled", "timeout"]
 const DELETE_NAME_LIMIT = 60;
 // The states the list colours (workbench.css .runitem__state), each with a word in i18n.js (run_state_*).
 const STATE_WORDS = new Set(["running", "completed", "failed", "cancelled", "timeout"]);
+// Which search the rows in a list represent. Keep this out of the DOM: search
+// text can contain unpublished ideas and must remain only in page memory.
+const drawnQueries = new WeakMap();
 
 const TRASH_ICON = `
   <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -120,9 +123,12 @@ function unread(container, onChange) {
   container.append(note);
 }
 
-export function render(container, runs, { activeId, onSelect, onDelete, emptyKey = "no_runs" }) {
+export function render(container, runs, {
+  activeId, onSelect, onDelete, emptyKey = "no_runs", drawnQuery = "",
+}) {
   container.innerHTML = "";
   container.dataset.state = "shown";
+  drawnQueries.set(container, drawnQuery.toLocaleLowerCase());
 
   if (!runs.length) {
     const empty = document.createElement("div");
@@ -379,8 +385,10 @@ async function load(count, { recoverShrink = false } = {}) {
 export async function refresh(container, {
   activeId, onSelect, onDelete, onChange = () => {}, isCurrent = () => true, onActivity = () => {},
 }) {
+  const requestedQuery = query;
+  const needle = requestedQuery.toLocaleLowerCase();
   try {
-    const searching = Boolean(query);
+    const searching = Boolean(requestedQuery);
     const { runs, total, incomplete, activity } = await load(
       searching ? SEARCH_CAP : wanted,
       { recoverShrink: searching },
@@ -392,13 +400,15 @@ export async function refresh(container, {
     // handed on before the rows are drawn, so a list that fails to draw
     // cannot leave the composer saying the opposite of the server.
     onActivity(activity);
-    const needle = query.toLocaleLowerCase();
     const shown = searching ? runs.filter((run) => matches(run, needle)) : runs;
     if (searching && incomplete && !shown.length) {
       container.innerHTML = "";
       container.dataset.state = "shown";
+      drawnQueries.set(container, needle);
     } else {
-      render(container, shown, { activeId, onSelect, onDelete, emptyKey: searching ? "runs_no_match" : "no_runs" });
+      render(container, shown, {
+        activeId, onSelect, onDelete, emptyKey: searching ? "runs_no_match" : "no_runs", drawnQuery: needle,
+      });
     }
     const box = document.querySelector("#run-search");
     if (box) box.hidden = !searching && total < SEARCH_FROM;
@@ -430,11 +440,14 @@ export async function refresh(container, {
     }
     return runs;
   } catch {
-    // A failed refresh leaves a list already drawn in place: an empty rail
-    // would read as "your runs are gone". A rail that has drawn none yet
-    // says the history could not be read; left as it was, its loading rows
-    // would wait for ever. A reply for an older view or identity paints nothing.
-    if (isCurrent() && container.dataset.state !== "shown") unread(container, onChange);
+    // Keep rows only when they belong under the words now in the search box;
+    // rows drawn for another search would otherwise be mislabeled. A rail that
+    // has drawn none yet says the history could not be read, while a late
+    // failure for an older query or identity paints nothing.
+    if (isCurrent() && (container.dataset.state !== "shown"
+        || (requestedQuery === query && (drawnQueries.get(container) ?? "") !== needle))) {
+      unread(container, onChange);
+    }
     return null;
   }
 }
