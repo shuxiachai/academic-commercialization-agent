@@ -112,8 +112,13 @@ function inline(text) {
     // consecutive IDs ("P1, P2, … P8") reads as one range.
     .replace(/\[([APM]\d+(?:\s*,\s*[APM]\d+)*)\]/g,
              (_, group) => citeChipHtml(group.split(/\s*,\s*/)))
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
-             '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    // A URL target may contain one balanced "(...)" pair, as in
+    // .../paper_(2024). Whitespace is never part of a target, so later prose
+    // or another link cannot be swallowed by the match. Quotes are already
+    // escaped by escapeHtml above.
+    .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)/g,
+             (_, label, url) =>
+               `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
 }
 
 /** "P3–P8" for three or more consecutive IDs of one kind, else "A1, M2". */
