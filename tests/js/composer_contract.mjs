@@ -1549,7 +1549,7 @@ const scenarios = {
     assert.equal(waiting.hidden, false, 'The panel is there as soon as the planner is asked');
     // Since 2026-11-30 it also counts the seconds against the usual range (preview_wait_clock).
     assert.deepEqual(waiting.children.map((node) => node.textContent),
-      [label('title'), label('previewing'), 'Waiting 0 s · usually 10–60 s']);
+      [label('title'), label('previewing'), 'Waiting 0 s · usually within 60 s']);
     // On a phone the panel opens below the fold: the composer fills the
     // screen and the reading, with the button that starts the run, appeared
     // where nobody was looking. It is brought into view, and no further than
@@ -1625,12 +1625,12 @@ const scenarios = {
     const panel = f.get('#plan-panel');
     const wait = () => byId(panel, 'plan-wait');
     assert.equal(f.requests[0].url, '/api/plan');
-    assert.equal(wait().textContent, 'Waiting 0 s · usually 10–60 s', 'The usual range is said from the start');
+    assert.equal(wait().textContent, 'Waiting 0 s · usually within 60 s', 'How long it usually takes is said from the start');
     assert.equal(wait().getAttribute?.('role') ?? 'timer', 'timer');
     // Each second, on the second.
     for (const seconds of [1, 2, 3]) {
       await f.advance(1000);
-      assert.equal(wait().textContent, `Waiting ${seconds} s · usually 10–60 s`);
+      assert.equal(wait().textContent, `Waiting ${seconds} s · usually within 60 s`);
     }
     assert.equal(byId(panel, 'plan-cancel'), null, 'Within the usual range there is nothing to press');
 
@@ -1654,11 +1654,11 @@ const scenarios = {
     }
 
     await f.advance(57_000);
-    assert.equal(wait().textContent, 'Waiting 60 s · usually 10–60 s', 'Sixty seconds is still the usual range');
+    assert.equal(wait().textContent, 'Waiting 60 s · usually within 60 s', 'Sixty seconds is still usual');
     assert.equal(byId(panel, 'plan-cancel'), null);
     await f.advance(1000);
     assert.equal(wait().textContent,
-      'Waiting 61 s, longer than the usual 10–60 s. The topic is still being read: keep waiting, or cancel.');
+      'Waiting 61 s, longer than the usual 60 s. The topic is still being read: keep waiting, or cancel.');
     const cancel = byId(panel, 'plan-cancel');
     assert.ok(cancel, 'Past the usual range the wait can be cancelled');
     assert.equal(cancel.textContent, label('cancel'));
@@ -1695,7 +1695,7 @@ const scenarios = {
     f.submit();
     assert.equal(f.requests.length, 2);
     assert.equal(f.requests[1].url, '/api/plan');
-    assert.equal(byId(panel, 'plan-wait').textContent, 'Waiting 0 s · usually 10–60 s', 'The count starts again');
+    assert.equal(byId(panel, 'plan-wait').textContent, 'Waiting 0 s · usually within 60 s', 'The count starts again');
   },
   async preview_start_note() {
     // Under the reading, the button that starts the run said nothing of how

@@ -513,16 +513,16 @@ def _plan_wait_journey(browser, base: str) -> int:
         topic.fill("hyperloop for regional freight")
         run.click()
         _wait_requests(page, previews, 1)
-        expect(wait).to_have_text("Waiting 0 s · usually 10–60 s")
+        expect(wait).to_have_text("Waiting 0 s · usually within 60 s")
         for seconds in (1, 2, 3):
             page.clock.run_for(1000)
-            expect(wait).to_have_text(f"Waiting {seconds} s · usually 10–60 s")
+            expect(wait).to_have_text(f"Waiting {seconds} s · usually within 60 s")
         expect(page.locator("#plan-cancel")).to_have_count(0)
         page.clock.run_for(57_000)
-        expect(wait).to_have_text("Waiting 60 s · usually 10–60 s")
+        expect(wait).to_have_text("Waiting 60 s · usually within 60 s")
         expect(page.locator("#plan-cancel")).to_have_count(0)
         page.clock.run_for(1000)
-        expect(wait).to_have_text("Waiting 61 s, longer than the usual 10–60 s. "
+        expect(wait).to_have_text("Waiting 61 s, longer than the usual 60 s. "
                                   "The topic is still being read: keep waiting, or cancel.")
         page.locator("#plan-cancel").click()
         expect(page.locator("#plan-panel")).to_contain_text("Preview cancelled; it uses none of today's runs.")
@@ -544,7 +544,17 @@ def _plan_wait_journey(browser, base: str) -> int:
         # Asked again, the topic is read again, and this time it answers.
         run.click()
         _wait_requests(page, previews, 2)
-        expect(wait).to_have_text("Waiting 0 s · usually 10–60 s")
+        expect(wait).to_have_text("Waiting 0 s · usually within 60 s")
+        # In Chinese too, said again at once when the language changes. Until
+        # 2026-11-30 it gave a usual range of 10-60 s; production answered in 2 s.
+        page.locator("#ui-lang").select_option("Simplified Chinese")
+        expect(wait).to_have_text("已等待 0 秒 · 通常 60 秒内")
+        page.clock.run_for(61_000)
+        expect(wait).to_have_text("已等待 61 秒，超过通常的 60 秒。仍在处理，可以继续等，也可以取消。")
+        expect(page.locator("#plan-cancel")).to_have_text("取消预览")
+        page.locator("#ui-lang").select_option("English")
+        expect(wait).to_have_text("Waiting 61 s, longer than the usual 60 s. "
+                                  "The topic is still being read: keep waiting, or cancel.")
         _json(previews[1], {
             "planned": True, "resolved": True, "search_topic": "hyperloop freight transport",
             "aliases": ["vacuum tube cargo transport"], "components": [],
