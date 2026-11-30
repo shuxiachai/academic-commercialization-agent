@@ -19,7 +19,8 @@ from fastapi.testclient import TestClient
 
 from api import access, runs
 from api.main import app
-from academic_agent.run_spec import RunSpec
+from academic_agent import pipeline_worker
+from academic_agent.run_spec import RUN_SPEC_FILENAME, RunSpec
 
 
 def _run_id(suffix: str = "abcdef0123") -> str:
@@ -231,6 +232,36 @@ class SubmitRunTests(_ApiTestCase):
         self.assertIn("--hard-timeout-seconds", cmd)
         timeout_index = cmd.index("--hard-timeout-seconds")
         self.assertEqual(cmd[timeout_index + 1], str(runs.TIMEOUT_SECONDS))
+
+    @patch("api.runs.subprocess.Popen")
+    def test_dash_prefixed_topic_round_trips_through_worker_parser(self, mock_popen):
+        """A -196°C topic was parsed as an option and exited before assessment."""
+        mock_popen.return_value = self._live_proc()
+        response = self.client.post(
+            "/api/runs",
+            json={
+                "topic": "-196°C",
+                "language": "Simplified Chinese",
+                "weight_profile": "biomedical",
+            },
+        )
+
+        self.assertEqual(response.status_code, 202, response.text)
+        cmd = mock_popen.call_args.args[0]
+        parsed = pipeline_worker._parser().parse_args(cmd[3:])
+        run_id = response.json()["run_id"]
+
+        self.assertEqual(cmd[-3:], ["--", run_id, "-196°C"])
+        self.assertEqual(parsed.topic, "-196°C")
+        self.assertEqual(parsed.run_id, run_id)
+        self.assertEqual(
+            parsed.run_spec, str(self.tmp / run_id / RUN_SPEC_FILENAME)
+        )
+        self.assertIsNotNone(parsed.auxiliary_handoff)
+        self.assertIsNotNone(parsed.hard_deadline_epoch)
+        self.assertEqual(parsed.hard_timeout_seconds, runs.TIMEOUT_SECONDS)
+        self.assertEqual(parsed.language, "Simplified Chinese")
+        self.assertEqual(parsed.weight_profile, "biomedical")
 
     @patch("api.runs.subprocess.Popen")
     def test_chinese_topic_is_normalized_across_the_paid_boundary(self, mock_popen):

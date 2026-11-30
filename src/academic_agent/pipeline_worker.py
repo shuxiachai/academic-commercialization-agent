@@ -557,9 +557,7 @@ def _merge_status_fields(
     return data
 
 
-def main() -> None:
-    worker_started_at = datetime.now(UTC)
-    worker_started_monotonic = time.monotonic()
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument("run_id")
     parser.add_argument("topic")
@@ -587,6 +585,13 @@ def main() -> None:
         default=None,
         help="Public watchdog duration recorded in the immutable terminal outcome",
     )
+    return parser
+
+
+def main() -> None:
+    worker_started_at = datetime.now(UTC)
+    worker_started_monotonic = time.monotonic()
+    parser = _parser()
     args = parser.parse_args()
     if args.paper_json is not None:
         paper_error = _paper_json_path_error(args.paper_json)
