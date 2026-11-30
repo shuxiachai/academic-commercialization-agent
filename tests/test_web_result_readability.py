@@ -273,6 +273,8 @@ if (input.sources) {
   const rows = mod._testAdmitSavedSources(input.sources).rows;
   out.ages = rows.map(row => flat(mod._testRenderSavedSource(row))
     .filter(n => n.className === "source__age").map(n => n.textContent));
+  out.tiers = rows.map(row => flat(mod._testRenderSavedSource(row))
+    .filter(n => n.className === "tier").map(n => [n.textContent, n.dataset.tier ?? null]));
 }
 if (input.followed_source !== undefined) {
   const rows = (input.followed_source ?? []).map(spec => {
@@ -1804,7 +1806,8 @@ class TrlWordingTests(unittest.TestCase):
         self.assertEqual(brief["brief"]["trl"], "TRL 7 (score 7.3 / 9)")
         self.assertEqual(brief["brief_view"]["readiness"], "TRL 7 (score 7.3 / 9) · Manufacturing readiness 6.5 / 10")
         self.assertTrue(brief["brief_view"]["lines"][0].startswith(
-            "Strongest dimension: Technology readiness TRL 7 (score 7.3 / 9). Weakest:"), brief["brief_view"]["lines"][0])
+            "Strongest dimension: Technology readiness TRL 7 (score 7.3 / 9). Weakest, tied: Patent position and "
+            "Evidence confidence, each 2.5 / 5."), brief["brief_view"]["lines"][0])
         card = self._run(sample_facts=[{"overall_score": 69.3, "trl_score": 7.3}])["sample_facts"][0]
         self.assertEqual(card["trl"], "TRL 7 (score 7.3 / 9)")
         shown = self._run(scores=self._TANDEM)
@@ -1898,6 +1901,59 @@ class SaidAccuratelyTests(unittest.TestCase):
         self.assertIn("cites no source", uncited["cards"]["evidence"])
         for view_ in (view, zh, uncited):
             self.assertNotRegex(view_["labels"]["evidence"], r"(?i)strongest evidence|最强的一条证据")
+
+    def test_tied_dimensions_are_said_to_be_tied_and_the_source_says_which_it_is_for(self):
+        """Seen on production, 2026-11-30 (tests/test_owner_look_findings.py,
+        finding 4): patent position, market access and evidence confidence
+        were all 3 / 5 and the brief said "Strongest dimension: Patent
+        position 3 / 5", then showed a patent aggregator's snippet as its
+        main source. The pick was the first of the tied in scorecard order,
+        and nothing said so. The line names every tied dimension now, and
+        the card's label says the rule by which its one dimension was taken.
+        No score, and no pick, changes."""
+        tied = {**_SCORES, "trl_score": 5.0, "trl_label": "TRL 5", "mrl_score": 4.0, "patent_strength": 3.0,
+                "market_accessibility": 3.0, "evidence_confidence": 3.0}
+        english = self._brief(scores=tied)
+        chinese = self._run(language="Simplified Chinese", brief={"scores": tied, "markdown": _REPORT,
+                                                                 "sources": _SOURCES, "progress": _PROGRESS})
+        self.assertEqual(english["brief"]["strongest"], ["patent_strength", 3.0], "The same pick as before")
+        self.assertEqual(english["brief_view"]["lines"][0],
+                         "Strongest dimensions, tied: Patent position, Market accessibility and Evidence confidence, "
+                         "each 3 / 5. Weakest: Manufacturing readiness 4 / 10.")
+        self.assertEqual(chinese["brief_view"]["lines"][0],
+                         "并列最强维度：专利地位、市场可及性、证据置信度，均为 3 / 5；最弱维度：制造就绪度 4 / 10。")
+        self.assertEqual(english["brief_view"]["labels"]["evidence"],
+                         "Main source for Patent position, the first on the scorecard of the tied strongest dimensions")
+        self.assertEqual(chinese["brief_view"]["labels"]["evidence"], "专利地位的主要依据（并列最强维度中，评分卡上排在最前的一项）")
+        # Tied at one share but drawn on different scales: each keeps its own figure.
+        scales = self._brief(scores={**tied, "mrl_score": 6.0, "market_accessibility": 2.0, "evidence_confidence": 2.0,
+                                     "trl_score": 4.0})["brief_view"]["lines"][0]
+        self.assertEqual(scales, "Strongest dimensions, tied: Manufacturing readiness 6 / 10 and Patent position 3 / 5. "
+                                 "Weakest, tied: Market accessibility and Evidence confidence, each 2 / 5.")
+        # Every dimension at one share: no strongest and no weakest to name.
+        level = self._brief(scores={**tied, "trl_score": 5.4, "trl_label": "TRL 5", "mrl_score": 6.0})["brief_view"]
+        self.assertEqual(level["lines"][0], "All 5 dimensions stand at the same share of their scales.")
+        self.assertEqual(level["labels"]["evidence"],
+                         "Main source for Technology readiness, the first on the scorecard of the tied strongest dimensions")
+        # One strongest: as it was.
+        self.assertEqual(self._brief()["brief_view"]["lines"][0],
+                         "Strongest dimension: Patent position 3 / 5. Weakest: Manufacturing readiness 3.5 / 10.")
+
+    def test_a_saved_sources_rating_is_said_in_the_interfaces_language(self):
+        """Finding 3 (tests/test_owner_look_findings.py): the Sources tab of
+        a Chinese page rated its sources "High" and "Medium", the saved
+        value with its first letter raised by the style sheet. A rating the
+        page knows is now said in the interface's language, as the citation
+        card already did; anything else is shown as it was saved."""
+        rows = {"academic_sources": [{"source_id": "A1", "title": "One", "credibility_tier": "high"},
+                                     {"source_id": "A2", "title": "Two", "credibility_tier": "medium"},
+                                     {"source_id": "A3", "title": "Three", "credibility_tier": "low"},
+                                     {"source_id": "A4", "title": "Four", "credibility_tier": "unrated"}],
+                "patent_sources": [], "market_sources": []}
+        chinese = self._run(language="Simplified Chinese", sources=rows)["tiers"]
+        self.assertEqual(chinese, [[["高", "high"]], [["中", "medium"]], [["低", "low"]], [["unrated", None]]])
+        english = self._run(sources=rows)["tiers"]
+        self.assertEqual(english, [[["high", "high"]], [["medium", "medium"]], [["low", "low"]], [["unrated", None]]])
 
     def _lead(self, sentence):
         report = f"# T\n\n## Executive Summary\n\n{sentence} A second sentence follows.\n\n## 1. Technology\n\nBody.\n"

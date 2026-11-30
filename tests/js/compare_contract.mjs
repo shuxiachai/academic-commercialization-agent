@@ -181,6 +181,20 @@ const scenarios = {
     assert.equal(again.children.length, 1);
     assert.equal(again.children[0].textContent, "These are the same run. Choose another to compare with.");
   },
+  // Three dimensions at 3 / 5 were compared as "Patent position 3 / 5", the
+  // first of them in scorecard order (2026-11-30): the row names every tied one.
+  tied() {
+    const tied = { overall_score: 54, trl_score: 5, mrl_score: 4, patent_strength: 3, market_accessibility: 3,
+      evidence_confidence: 3, key_risks: ["Cycle life"] };
+    const container = new Element("div");
+    compare.render(container, compare.comparison(run(A, "completed", tied), run(B, "completed", SCORES_B)));
+    const row = (label) => container.all((n) => n.className === "compare__brief-row")
+      .find((n) => n.children[0].textContent === label);
+    assert.deepEqual(row("Strongest dimension").children.slice(1, 3).map((n) => n.textContent),
+      ["Patent position, Market accessibility and Evidence confidence, each 3 / 5 (tied)", "Patent position 4 / 5"]);
+    assert.deepEqual(row("Weakest dimension").children.slice(1, 3).map((n) => n.textContent),
+      ["Manufacturing readiness 4 / 10", "Manufacturing readiness 5 / 10"]);
+  },
   // Until #524, Ctrl/Cmd/Shift-click on a comparison card's topic was swallowed here instead of opening a new tab or window.
   modified_clicks() {
     const container = new Element("div");

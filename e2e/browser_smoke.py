@@ -2221,7 +2221,9 @@ def _exercise_browser(
             expect(page.locator("#run-pill")).to_have_text("unknown")
             expect(page.locator("#run-terminal")).to_have_text("· terminal record unreadable")
             expect(page.locator("#run-elapsed")).to_have_text("—")
-            expect(page.locator("#run-usage")).to_contain_text("partial usage")
+            # A lower bound is said as one, in the fold's sentence (2026-11-30).
+            expect(page.locator("#run-usage")).to_contain_text("used at least 100 tokens")
+            expect(page.locator("#run-usage")).to_contain_text("as some requests returned no usage")
             expect(page.locator('.stage[data-state="done"]')).to_have_count(0)
             expect(page.locator('.stage[data-state="pending"]')).to_have_count(5)
             # Recorded durations stay in the header; unverified rows show none.
@@ -2268,7 +2270,8 @@ def _exercise_browser(
             expect(page.locator(".scorecard__band")).to_contain_text("no conclusion can be drawn")
             page.locator('button.tab[data-view="report"]').click()
             expect(page.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
-            expect(page.locator("#run-usage")).to_contain_text("usage unavailable")
+            expect(page.locator("#run-usage")).to_contain_text(
+                "The usage of this assessment's steps could not be read (which does not mean none)")
             expect(page.locator("#run-usage")).not_to_contain_text("$")
             for label in ("Usage and cost", "Checkpoint persistence", "Recovery"):
                 expect(page.locator("#run-runtime-record")).to_contain_text(label)

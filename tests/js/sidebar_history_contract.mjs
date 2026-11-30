@@ -337,7 +337,7 @@ const scenarios = {
   // controls held one per run and nothing to tell them apart (2026-11-20).
   async delete_names() {
     const words = { delete_run: "Delete", delete_run_named: "Delete: {topic}", run_state_failed: "Failed",
-                    run_earlier_row: "{state} after {duration}" };
+                    run_earlier_row: "{state} after {duration}", run_lasted_minutes: "{m}m {ss}s" };
     const long = "solid-state lithium-metal batteries for electric aircraft with a very long topic indeed";
     const parent = { ...run(1, "sodium-ion storage"), state: "failed", duration: "25m 31s" };
     const child = { ...run(3, "sodium-ion storage"), resumed_from: parent.run_id };

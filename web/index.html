@@ -461,7 +461,7 @@
          a comparison (app.js, enterViewer): they read it, and this is the
          way in if they want to run their own. -->
     <div class="viewer-bar" id="viewer-bar" hidden>
-      <span class="viewer-bar__note" data-i18n="viewer_note">You are reading a shared assessment. Sign in to run your own.</span>
+      <span class="viewer-bar__note" id="viewer-note" data-i18n="viewer_note">You are reading a shared assessment. Sign in to run your own.</span>
       <span class="viewer-bar__actions">
         <button type="button" class="btn btn--primary" id="viewer-create" data-i18n="viewer_create">Create account</button>
         <button type="button" class="btn btn--secondary" id="viewer-sign-in" data-i18n="viewer_sign_in">Sign in</button>
@@ -535,7 +535,7 @@
             commercialization potential. Reports show references, evidence gaps,
             and applicability limits.
           </p>
-          <p class="compose__samples"><a href="/samples" data-samples-i18n="samples_link">Browse sample reports — no key needed</a></p>
+          <p class="compose__samples"><a href="/samples" id="compose-samples" data-i18n="compose_samples_no_key">Browse sample reports — no key needed</a></p>
 
           <form id="compose-form" novalidate>
             <div class="composer" id="composer">

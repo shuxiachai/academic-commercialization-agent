@@ -171,6 +171,19 @@ function paintKeysNeeded() {
   $("#keys-needed").hidden = !need;
   $("#quota").classList?.toggle("composer__quota--muted", need);
   paintKeyFormDismiss();
+  paintSamplesLink(need);
+}
+
+/* The composer's link to the samples. "Browse sample reports — no key
+ * needed" is for someone the composer is about to ask for keys; it was shown
+ * as well to an account whose keys were saved (2026-11-30). Painted with the
+ * line above, from the same fact; the key goes on the element for the
+ * language switch, as paintKeyFormDismiss does. */
+function paintSamplesLink(need) {
+  const link = $("#compose-samples");
+  const key = need ? "compose_samples_no_key" : "compose_samples";
+  link.dataset.i18n = key;
+  link.textContent = t(key);
 }
 
 /* The key form's way out, worded by what leaving means. It read "Add keys
@@ -275,6 +288,22 @@ function localizeSourceLocatorLink() {
 const PANES = ["loading", "compose", "run", "compare"];
 function showPane(name) {
   for (const pane of PANES) $(`#pane-${pane}`).hidden = pane !== name;
+  paintViewerNote(false);
+}
+
+/* The sentence on the bar over a shared link (enterViewer). "You are reading
+ * a shared assessment" stood above "This assessment can no longer be opened"
+ * (2026-11-30); on that page (showGone) the bar keeps only the way in, and any
+ * pane drawn after it says the sentence again. The key goes on the element
+ * too, so the language switch (i18n.apply) writes the same words. showPane
+ * calls it for every view, so a page without the bar is left alone. */
+function paintViewerNote(gone) {
+  const note = $("#viewer-note");
+  if (!note) return;
+  const key = gone ? "viewer_note_gone" : "viewer_note";
+  if (note.dataset.i18n === key) return;
+  note.dataset.i18n = key;
+  note.textContent = t(key);
 }
 
 function showCompose() {
@@ -413,12 +442,15 @@ function paintHeader(progress) {
 
   // Shown for failed runs too: a run that died halfway still spent whatever
   // it spent, and that is the bill nobody can otherwise estimate. Not to a
-  // reader: what the run used and cost is its owner's account.
+  // reader: what the run used and cost is its owner's account. Said in two
+  // sentences, the steps' and the helper calls': the two ledgers joined by
+  // dots read as 33.5k tokens and then 0, "Crew nodes only" and then
+  // "excludes Crew" (2026-11-30). The helpers' sum is said, never added.
   const spend = reader ? "" : runView.usageSummary(usage, usage_accounting);
   const spendEl = $("#run-usage");
-  const auxiliary = reader ? "" : runView.auxiliarySummary(auxiliary_usage);
-  spendEl.textContent = [spend, auxiliary].filter(Boolean).join(" · ");
-  spendEl.title = reader ? "" : [runView.usageTitle(usage, usage_accounting), auxiliary].filter(Boolean).join("\n");
+  const helpers = reader ? "" : runView.auxiliarySentence(auxiliary_usage);
+  spendEl.textContent = [spend, helpers].filter(Boolean).join(runView.headerLabel("usage_detail_join"));
+  spendEl.title = reader ? "" : [runView.usageTitle(usage, usage_accounting), helpers].filter(Boolean).join("\n");
   // Folded, never dropped: the full accounting text with its caveats stays in
   // the DOM and one click away, while the header leads with the outcome.
   $("#run-usage-details").hidden = !spendEl.textContent;
@@ -1167,6 +1199,7 @@ function showGone() {
   $("#run-body").innerHTML = "";
   $("#run-body").hidden = true;
   $("#run-gone").hidden = false;
+  paintViewerNote(true);
   paintGone();
 }
 

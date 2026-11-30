@@ -1236,6 +1236,19 @@
   border-bottom: 1px solid var(--border);
   vertical-align: top;
 }
+/* At 375 px the tables were 307 and 301 px in a 293 px box (production,
+   2026-11-30): "Grandviewresearch" whole beside a figure that does not wrap,
+   and the last column padded on a right edge it does not need. A firm's name
+   breaks only where nothing else fits; on a phone the columns sit closer. */
+.market-estimates__table th:last-child,
+.market-estimates__table td:last-child { padding-right: 0; }
+.market-estimates__firm { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .market-estimates__table th,
+  .market-estimates__table td { padding-right: var(--space-2); }
+  .market-estimates__table th:last-child,
+  .market-estimates__table td:last-child { padding-right: 0; }
+}
 .market-estimates__figure { white-space: nowrap; }
 .market-estimates__note { margin: var(--space-2) 0 0; font-size: var(--text-xs); color: var(--text-tertiary); }
 

@@ -71,34 +71,38 @@ assert.ok(known.auxiliary_usage.pdf_reference.observation.observed_cost_usd > 0)
 
 const paint = body => vm.runInContext(`paintHeader(${JSON.stringify(body)})`, context);
 const usage = get("#run-usage");
+// The helper sum as the header says it: four places, or "under $0.0001".
+const helperCost = known.auxiliary_usage.observed_cost_usd < 0.00005
+  ? "0.0001" : known.auxiliary_usage.observed_cost_usd.toFixed(4);
+// Since 2026-11-30 the fold says the steps' usage and the helper calls' in
+// two sentences (tests/test_owner_look_findings.py); the rules are the same.
 const assertKnownHeader = () => {
-  assert.match(usage.textContent, /Auxiliary LLM only/, "run header lost auxiliary observation");
-  assert.match(usage.textContent, /usage unavailable/);
+  assert.match(usage.textContent, /Helper calls for search planning/, "run header lost auxiliary observation");
+  assert.match(usage.textContent, /steps could not be read \(which does not mean none\)/);
   assert.match(usage.title, /does not mean zero/);
   for (const text of [usage.textContent, usage.title]) {
-    assert.match(text, /Auxiliary LLM only/);
-    assert.match(text, /historical reference, not a new charge/);
-    assert.match(text, /not a full invoice/);
-    assert.doesNotMatch(text, /Crew nodes only|not recorded|unreadable/);
+    assert.match(text, /Helper calls for search planning, translation or reading a PDF made 1 more request/);
+    assert.match(text, /counted when it was read, not again here/);
+    assert.match(text, /not a full bill/);
+    assert.doesNotMatch(text, /Crew|left no usage record|usage record of helper calls/);
     // New helper usage is positive. The positive historical PDF observation
     // and the numeric-but-unavailable Crew snapshot must not be added to it.
-    assert.deepEqual([...text.matchAll(/Observed tokens: (\d+)/g)].map(match => match[1]), ["12"]);
-    assert.deepEqual([...text.matchAll(/\$([0-9.]+)/g)].map(match => match[1]),
-      [String(known.auxiliary_usage.observed_cost_usd)]);
+    assert.deepEqual([...text.matchAll(/using (\d+) tokens/g)].map(match => match[1]), ["12"]);
+    assert.deepEqual([...text.matchAll(/\$([0-9.]+)/g)].map(match => match[1]), [helperCost]);
   }
 };
 const assertUnavailableAuxiliary = label => {
   assert.strictEqual(get("#run-usage"), usage, "updates must reuse the same DOM node");
   for (const text of [usage.textContent, usage.title]) {
     assert.match(text, label);
-    assert.match(text, /not zero/);
-    assert.doesNotMatch(text, /Observed tokens: 12|\$|historical reference/);
+    assert.match(text, /does not mean none/);
+    assert.doesNotMatch(text, /using 12 tokens|\$|counted when it was read/);
   }
 };
 
 // This CLI mutation leaves the real paintHeader and its other formatters
 // unchanged. Its caller requires the exact lost-observation AssertionError.
-if (fault === "drop_auxiliary") context.runView.auxiliarySummary = () => "";
+if (fault === "drop_auxiliary") context.runView.auxiliarySentence = () => "";
 
 paint(known); // Actual status response, with both a new charge and a PDF reference.
 assertKnownHeader();
@@ -115,13 +119,13 @@ assert.match(identity.textContent, new RegExp(known.pipeline_revision.slice(0, 1
 assert.match(identity.title, /neither name is a quality measurement/);
 
 paint(missing); // Actual progress response after removing the sidecar.
-assertUnavailableAuxiliary(/not recorded/);
+assertUnavailableAuxiliary(/left no usage record/);
 
 // Repaint the same known HTTP body so corrupt storage must clear stale costs
 // and its tooltip independently of the preceding missing-sidecar transition.
 paint(known);
 assertKnownHeader();
 paint(unreadable);
-assertUnavailableAuxiliary(/unreadable/);
+assertUnavailableAuxiliary(/usage record of helper calls .* could not be read/);
 
 console.log("PASS run_auxiliary_header");

@@ -506,6 +506,17 @@ class ReliabilityPanelTests(unittest.TestCase):
                            quality_review={"status": "passed"})
         self.assertEqual(risk["verdict"]["label"], "1 of 2 checks found a conflict in this report")
 
+    def test_the_chinese_headline_for_a_flagged_check_reads_as_a_sentence(self):
+        """Seen on production, 2026-11-30 (tests/test_owner_look_findings.py,
+        finding 5): "6 项检查中有 1 项提示了依赖本报告前值得先读的内容", the
+        English "flagged something to read before relying on this report"
+        put into Chinese word by word. Said as a reader would say it now."""
+        warn = self._panel("Simplified Chinese",
+                           claim_grounding={"status": "completed", "checked": 7, "ungrounded": 2, "unverifiable": 0},
+                           consistency={"blockers": 0, "warnings": 0})
+        self.assertEqual(warn["verdict"]["label"], "2 项检查中有 1 项提出了提醒，使用本报告前建议先看一下")
+        self.assertNotIn("值得先读", warn["verdict"]["label"])
+
     def test_a_clean_headline_counts_its_checks_without_calling_them_verification(self):
         panel = self._panel(consistency={"blockers": 0, "warnings": 0},
                             quality_review={"status": "passed"},

@@ -652,7 +652,7 @@ function renderMarketEstimates(sources) {
       const line = el("tr", "market-estimates__row");
       const source = el("td", "market-estimates__source");
       source.append(citeButton([row.id]));
-      line.append(source, el("td", null, row.firm ?? "—"), el("td", "tabular", row.year ?? "—"),
+      line.append(source, el("td", "market-estimates__firm", row.firm ?? "—"), el("td", "tabular", row.year ?? "—"),
                   el("td", "tabular market-estimates__figure", row.figure));
       table.append(line);
     }
@@ -1593,6 +1593,10 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
       shown: dim.key === "trl_score" ? trlReading(dim.value, scores.trl_label) : `${dim.value} / ${dim.max}` }));
   const strongest = dims.length ? dims.reduce((a, b) => (b.share > a.share ? b : a)) : null;
   const weakest = dims.length ? dims.reduce((a, b) => (b.share < a.share ? b : a)) : null;
+  // Every dimension at the strongest's share, and at the weakest's, in
+  // scorecard order: the strongest is the first of its ties, and a brief
+  // that names only it says the others are weaker (2026-11-30).
+  const level = (pick) => (pick ? dims.filter(dim => Math.abs(dim.share - pick.share) < 1e-9) : []);
   // The level and the score; the label alone where the score cannot be read, as before.
   const trl = trlReading(scores.trl_score, scores.trl_label)
     ?? (typeof scores.trl_label === "string" && scores.trl_label.trim() ? trlText(scores.trl_label.trim()) : null);
@@ -1608,7 +1612,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
   return {
     overall, band: band(overall), trl,
     mrl: scoreNumber(scores.mrl_score, 10) && scores.mrl_score >= 1 ? scores.mrl_score : null,
-    strongest, weakest,
+    strongest, weakest, strongestTied: level(strongest), weakestTied: level(weakest),
     // Cut for the brief where it is long; the whole sentence travels with it.
     summary: lead ? quotedAtClause(lead) : null,
     summaryWhole: lead && lead.length > BRIEF_SENTENCE_LIMIT ? lead : null,
@@ -1627,6 +1631,46 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
 
 const fillText = (key, values = {}) => Object.entries(values).reduce(
   (out, [name, value]) => out.replace(`{${name}}`, () => String(value)), t(key));
+
+/** "Patent position 3 / 5"; for several, "Patent position, Market
+ * accessibility and Evidence confidence, each 3 / 5", or each with its own
+ * figure where their scales differ (6 / 10 and 3 / 5 are one share). */
+export function dimensionsText(dims) {
+  const list = (items) => (items.length < 2 ? items.join("")
+    : items.slice(0, -1).join(t("brief_dims_sep")) + t("brief_dims_and") + items.at(-1));
+  if (dims.length > 1 && dims.every(dim => dim.shown === dims[0].shown)) {
+    return fillText("brief_dims_same", { names: list(dims.map(dim => t(dim.label))), value: dims[0].shown });
+  }
+  return list(dims.map(dim => `${t(dim.label)} ${dim.shown}`));
+}
+
+/** The brief's line naming its strongest and weakest dimensions, or null.
+ *
+ * It named one of each, the first in scorecard order where several shared
+ * the top or the bottom share. On production, 2026-11-30, patent position,
+ * market access and evidence confidence were all 3 / 5 and the line said
+ * "Strongest dimension: Patent position 3 / 5". Every tied dimension is
+ * named now; where all of them stand at one share there is no strongest or
+ * weakest to name, and the line says that instead. */
+export function dimensionsLine(data) {
+  if (!data?.strongest || !data?.weakest) return null;
+  const strong = data.strongestTied?.length ? data.strongestTied : [data.strongest];
+  const weak = data.weakestTied?.length ? data.weakestTied : [data.weakest];
+  if (strong.includes(data.weakest)) {
+    return strong.length > 1 ? fillText("brief_dims_level", { n: strong.length }) : null;
+  }
+  return fillText("brief_dims", {
+    strong: fillText(strong.length > 1 ? "brief_dims_strong_tied" : "brief_dims_strong", { dims: dimensionsText(strong) }),
+    weak: fillText(weak.length > 1 ? "brief_dims_weak_tied" : "brief_dims_weak", { dims: dimensionsText(weak) }),
+  });
+}
+
+/** One side of the comparison's strongest or weakest row: the dimension and
+ * its figure, or every tied one, marked as tied. */
+export function comparedDimensions(dims) {
+  if (!dims?.length) return null;
+  return dims.length > 1 ? fillText("compare_tied", { dims: dimensionsText(dims) }) : dimensionsText(dims);
+}
 
 const SAMPLE_LANGUAGES = { English: "sample_language_english", "Simplified Chinese": "sample_language_chinese" };
 
@@ -1689,12 +1733,8 @@ export function renderDecisionBrief(data, { note = t("brief_note") } = {}) {
   wrap.append(head);
 
   const lines = el("div", "brief__lines");
-  if (data.strongest && data.weakest) {
-    lines.append(el("p", "brief__line brief__dims", fillText("brief_dims", {
-      strong: t(data.strongest.label), strong_value: data.strongest.shown,
-      weak: t(data.weakest.label), weak_value: data.weakest.shown,
-    })));
-  }
+  const dimsLine = dimensionsLine(data);
+  if (dimsLine) lines.append(el("p", "brief__line brief__dims", dimsLine));
   if (data.summary) {
     const line = el("p", "brief__line brief__summary");
     const quote = el("q", null, data.summary);
@@ -1721,9 +1761,12 @@ export function renderDecisionBrief(data, { note = t("brief_note") } = {}) {
   };
   // Not "strongest evidence": the source is the best-rated one the strongest
   // DIMENSION cites, which may be a vendor's page rated medium where that
-  // dimension is the market. The label names the dimension it stands for.
+  // dimension is the market. The label names the dimension it stands for,
+  // and, where others are tied with it, the rule it was taken by.
+  const tied = (data.strongestTied?.length ?? 0) > 1;
   const evidenceLabel = data.strongest
-    ? fillText("brief_evidence", { dimension: t(data.strongest.label) }) : t("brief_evidence_plain");
+    ? fillText(tied ? "brief_evidence_tied" : "brief_evidence", { dimension: t(data.strongest.label) })
+    : t("brief_evidence_plain");
   if (data.evidence) {
     const body = el("p", "brief__text");
     body.append(citeButton([data.evidence.id]));
@@ -2795,10 +2838,12 @@ function renderSavedSource(source, titleObserver = null, titleControls = new Wea
   const bits = [source.publisher.text, source.published_date.text?.slice(0, 4)].filter(Boolean);
   meta.append(el("span", null, bits.join(" · ")));
   if (source.credibility_tier.text) {
-    const tier = el("span", "tier", source.credibility_tier.text);
-    if (["high", "medium", "low"].includes(source.credibility_tier.text)) {
-      tier.dataset.tier = source.credibility_tier.text;
-    }
+    // A rating the page knows is said in the interface's language, as the
+    // citation card says it; the Chinese page read "High" and "Medium"
+    // (2026-11-30). Anything else is shown as it was saved.
+    const known = ["high", "medium", "low"].includes(source.credibility_tier.text);
+    const tier = el("span", "tier", known ? t("tier_" + source.credibility_tier.text) : source.credibility_tier.text);
+    if (known) tier.dataset.tier = source.credibility_tier.text;
     meta.append(tier);
   }
   const age = marketSourceAge(source.source_id.text, source.published_date.text, source.accessed_date.text);
