@@ -25,6 +25,9 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
  * or every visited run keeps polling for the life of the page. */
 let follower = null;
 let activeRunId = null;
+// The result tab a language switch reopens. Kept until the run is opened any
+// other way, so a second switch before the first redraw still carries it.
+let tabToRestore = null;
 // Requests from an old view/session cannot repaint the current identity's
 // capability list. A generation also rejects older responses within one login.
 let sidebarRevision = 0;
@@ -1286,7 +1289,8 @@ function runUnreadNote() {
   return note;
 }
 
-async function openRun(runId, { known, push = true } = {}) {
+async function openRun(runId, { known, push = true, view } = {}) {
+  if (!view) tabToRestore = null;
   stopFollowing();
   // Another run, or this one drawn again in another language.
   dropLiveDraft();
@@ -1396,7 +1400,7 @@ async function openRun(runId, { known, push = true } = {}) {
       // artifact names is how they stayed invisible while being computed,
       // stored and returned on every run.
       if (progress.artifacts.length) {
-        result.render(body, runId, progress);
+        result.render(body, runId, progress, { view });
       }
     },
     onError(err) {
@@ -4083,7 +4087,12 @@ langSelect.addEventListener("change", () => {
   // Re-render whatever is on screen so switching mid-run does not leave a
   // half-translated pane behind.
   refreshSidebar();
-  if (activeRunId) openRun(activeRunId, { push: false });
+  if (activeRunId) {
+    const shown = $("#run-body [role=tab][aria-selected=true]")?.dataset.view;
+    if (shown) tabToRestore = { runId: activeRunId, view: shown };
+    const view = tabToRestore?.runId === activeRunId ? tabToRestore.view : undefined;
+    openRun(activeRunId, { push: false, view });
+  }
 });
 
 /* ── Boot ──────────────────────────────────────────────────────────── */
