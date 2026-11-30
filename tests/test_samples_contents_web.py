@@ -88,7 +88,7 @@ export const passageIn = (blocks, _needle, section) => blocks.findIndex((block) 
     "cards", "cards_without_scores", "evidence",
     "next_create", "next_sign_in", "next_without_accounts", "next_when_sign_up_is_not_said",
     "decision", "decision_with_scores", "decision_open", "decision_not_asked", "first_card_is_the_decision",
-    "skeleton", "skeleton_empty", "skeleton_failed", "notice", "dates", "neighbours", "marking", "marking_without_observer",
+    "skeleton", "skeleton_empty", "skeleton_failed", "notice", "dates", "neighbours", "focus", "marking", "marking_without_observer",
     *(f"decision_unread:{number}" for number in range(3)),
     *(f"next_when_the_question_fails:{number}" for number in range(6)),
 ])
@@ -96,6 +96,7 @@ def test_contents_follow_the_open_sample(scenario):
     """Counter ids, one list per render, and fragment links that do not reload the sample.
 
     #539 left shared-section focus on the page body.
+    #603 left card and Previous/Next activation focus on the page body after redraw.
     """
     node = shutil.which("node")
     assert node, "Node is required; missing execution is not a passing seam"

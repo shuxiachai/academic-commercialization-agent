@@ -155,6 +155,8 @@ function paintList() {
       event.preventDefault();
       try { history.pushState({}, "", card.href); } catch { /* still render */ }
       open(sample.slug);
+      // open() has redrawn the list; keep keyboard focus on the chosen card.
+      listNode.querySelector('.sample-card[aria-current="page"]')?.focus({ preventScroll: true });
     });
     return card;
   }));
@@ -411,8 +413,10 @@ function nextStep() {
  * returned — never one of this block's own. A link is followed as a card
  * is, so Back returns to the sample the reader came from; and the reader
  * is brought back into view, because the link sits at the foot of the old
- * report, which is not where the new one starts. The first sample has no
- * previous and the last no next; a list of one gets no block. */
+ * report, which is not where the new one starts. It is given keyboard focus
+ * too, without a second scroll: the focused link goes with the old report.
+ * The first sample has no previous and the last no next; a list of one gets
+ * no block. */
 function neighbours(sample) {
   const index = samples.findIndex((item) => item.slug === sample.slug);
   const links = [];
@@ -425,6 +429,7 @@ function neighbours(sample) {
       event.preventDefault();
       try { history.pushState({}, "", link.href); } catch { /* still render */ }
       open(neighbour.slug);
+      reader.focus({ preventScroll: true });
       reader.scrollIntoView();
     });
     links.push(link);

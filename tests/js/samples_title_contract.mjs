@@ -23,8 +23,13 @@ class Element {
   setAttribute(name, value) { this.attributes[name] = String(value); }
   removeAttribute(name) { delete this.attributes[name]; }
   addEventListener(name, callback) { (this.listeners[name] ??= []).push(callback); }
+  querySelector(selector) {
+    assert.equal(selector, '.sample-card[aria-current="page"]', selector);
+    return this.children.find((child) => child.className === "sample-card" && child.attributes["aria-current"] === "page") ?? null;
+  }
   // The stub renderer emits no headings, so the contents list (#285) stays empty here.
   querySelectorAll() { return []; }
+  focus() { document.activeElement = this; }
   fire(name, event = {}) {
     for (const callback of this.listeners[name] ?? []) callback({ preventDefault() {}, button: 0, ...event });
   }

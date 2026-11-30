@@ -901,11 +901,17 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
         """Open a sample from its card, as a reader does. One read rather than a
         page load: the whole smoke shares one loopback rate-limit bucket
         (API_RATE_LIMIT_PER_MINUTE), and reloading the page per sample spent
-        enough of it to turn later steps' requests into 429s."""
+        enough of it to turn later steps' requests into 429s. It presses Enter
+        on the card and checks focus stays on the redrawn card (#603)."""
         slug = slugs[index]
-        page.locator(".samples__list .sample-card").nth(index).click()
+        card = page.locator(".samples__list .sample-card").nth(index)
+        card.focus()
+        page.keyboard.press("Enter")
         page.wait_for_function("(suffix) => location.pathname.endsWith(suffix)", arg=f"/{slug}")
         shown()
+        selected = page.locator('.samples__list .sample-card[aria-current="page"]')
+        expect(selected).to_have_attribute("href", f"/samples/{slug}")
+        expect(selected).to_be_focused()
         return slug
 
     def state(slug: str, label: str = "Contents") -> dict:
@@ -983,6 +989,46 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
             assert reads[before:] == [] and page.evaluate(
                 "() => document.querySelector('#sample-reader > article') === window.__smokeArticle"
             ), f"Back from a section of {slug} reloaded the sample."
+
+        # #603: Enter on a card or Previous/Next link left focus on body when
+        # the list and reader were redrawn. The final check guards against the
+        # report arrival taking focus from a control reached while loading.
+        neighbour = page.locator(".samples__neighbour").first
+        previous_path = urlsplit(neighbour.get_attribute("href") or "").path
+        neighbour.focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function("(path) => location.pathname === path", arg=previous_path)
+        shown()
+        expect(page.locator("#sample-reader")).to_be_focused()
+
+        delayed = page.locator(f'.samples__neighbour[href="/samples/{slugs[-1]}"]')
+        delayed_url = f"{base_url}/api/samples/{slugs[-1]}"
+        held_reads: list[Route] = []
+
+        def hold_read(route: Route) -> None:
+            held_reads.append(route)
+
+        page.route(delayed_url, hold_read)
+        try:
+            delayed.focus()
+            page.keyboard.press("Enter")
+            page.wait_for_function("(slug) => location.pathname.endsWith(slug)", arg=f"/{slugs[-1]}")
+            expect(page.locator("#sample-reader")).to_be_focused()
+            selected = page.locator('.samples__list .sample-card[aria-current="page"]')
+            expect(selected).to_have_attribute("href", f"/samples/{slugs[-1]}")
+            selected.focus()
+            expect(selected).to_be_focused()
+            deadline = time.monotonic() + 2
+            while not held_reads and time.monotonic() < deadline:
+                page.wait_for_timeout(10)
+            assert held_reads, f"The delayed sample read for {slugs[-1]} was not intercepted."
+            held_reads.pop().continue_()
+            shown()
+            expect(selected).to_be_focused()
+        finally:
+            for held in held_reads:
+                held.continue_()
+            page.unroute(delayed_url, hold_read)
 
         # A shared link to a section opens the report at that section.
         load(slugs[0], "#section-4")
