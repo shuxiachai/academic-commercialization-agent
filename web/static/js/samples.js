@@ -54,6 +54,7 @@ wide?.addEventListener?.("change", () => {
 // report of their own: null until the server has said, and for good when it
 // could not be asked.
 let accounts = null;
+let nextLink = null;
 // The tab's name for /samples, and again whenever no sample matches, so an
 // unknown slug does not keep the last sample's name. From the strings, not
 // from the served <title>, which is English whatever the reader chose.
@@ -390,7 +391,14 @@ async function readAccounts() {
     return null;
   }
 }
-const accountsRead = readAccounts().then((answer) => { accounts = answer; });
+readAccounts().then((answer) => { accounts = answer; updateNextLink(); });
+
+function updateNextLink() {
+  if (!nextLink) return;
+  const offer = !accounts?.enabled ? "open" : accounts.signup_open ? "create" : "signin";
+  nextLink.textContent = t(`samples_next_${offer}`);
+  nextLink.href = { create: "/#create-account", signin: "/#sign-in", open: "/" }[offer];
+}
 
 /** Where a reader goes next. Until 2026-11-13 the page ended with the
  * report's last reference and no way on but the back link in its head. The
@@ -398,11 +406,10 @@ const accountsRead = readAccounts().then((answer) => { accounts = answer; });
  * ones, the sign-in where it has accounts and takes none, and otherwise just
  * the app, whose own first screen says what it needs. */
 function nextStep() {
-  const offer = !accounts?.enabled ? "open" : accounts.signup_open ? "create" : "signin";
-  const link = el("a", "samples__next-link", t(`samples_next_${offer}`));
-  link.href = { create: "/#create-account", signin: "/#sign-in", open: "/" }[offer];
+  nextLink = el("a", "samples__next-link");
+  updateNextLink();
   const block = el("aside", "samples__next");
-  block.append(el("p", "samples__next-text", t("samples_next")), link);
+  block.append(el("p", "samples__next-text", t("samples_next")), nextLink);
   return block;
 }
 
@@ -478,7 +485,6 @@ async function open(slug, focusLinkedSection = false) {
   }
   const scores = await scoresRead;
   const decision = await decisionRead;
-  await accountsRead;
   if (mine !== generation) return;
 
   const article = el("article", "prose");
