@@ -462,3 +462,40 @@ def test_contract_assertions_kill_in_memory_production_mutations(mutation):
         _assert_exact_excerpt(healthy["states"][0]["rows"][0], EXACT_TEXT)
         with pytest.raises(AssertionError, match="Saved excerpt"):
             _assert_exact_excerpt(mutant["states"][0]["rows"][0], EXACT_TEXT)
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("English", {
+            "A1": "Saved abstract",
+            "A2": "Saved search snippet",
+            "A3": "Saved excerpt",
+            "A4": "Saved excerpt",
+            "A5": "Saved excerpt",
+        }),
+        ("Simplified Chinese", {
+            "A1": "已保存摘要",
+            "A2": "已保存搜索片段",
+            "A3": "已保存摘录",
+            "A4": "已保存摘录",
+            "A5": "已保存摘录",
+        }),
+    ],
+)
+def test_saved_excerpt_disclosure_names_recorded_kind_in_both_languages(language, expected):
+    payload = _collection(
+        _source("A1", evidence_summary="Abstract text", summary_source="abstract"),
+        _source("A2", evidence_summary="Snippet text", summary_source="search_snippet"),
+        _source("A3", evidence_summary="Custom text", summary_source="custom_kind"),
+        _source("A4", evidence_summary="Missing kind text", summary_source=None),
+        _source("A5", evidence_summary=None, summary_source="abstract"),
+    )
+    result = _render(payload, language=language, summary_text=True)
+    by_id = {row["id"]: row for row in result["states"][0]["rows"]}
+    for sid, label in expected.items():
+        assert by_id[sid]["summary_text"] == label
+    assert any("abstract" in line for line in by_id["A1"]["summary_source"])
+    assert any("search_snippet" in line for line in by_id["A2"]["summary_source"])
+    assert by_id["A1"]["excerpts"] == ["Abstract text"]
+    assert by_id["A2"]["excerpts"] == ["Snippet text"]
