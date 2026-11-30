@@ -12,6 +12,8 @@ import json
 import re
 import sys
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -119,6 +121,22 @@ class CohortCliTests(unittest.TestCase):
             benchmark.main()
         return captured[0]
 
+    def _usage_error(self, *extra: str, cohort: bool = False) -> str:
+        argv = ["benchmark.py", "--dry-run"]
+        if cohort:
+            argv.extend(("--cohort", str(_COHORT)))
+        argv.extend(extra)
+        stderr = StringIO()
+        with patch.object(sys, "argv", argv), \
+             patch.object(benchmark, "_run_serial") as serial, \
+             patch.object(benchmark, "_log"), \
+             redirect_stderr(stderr), \
+             self.assertRaises(SystemExit) as raised:
+            benchmark.main()
+        self.assertNotEqual(raised.exception.code, 0)
+        serial.assert_not_called()
+        return stderr.getvalue()
+
     def test_cohort_replaces_topics_and_repeats_interleave(self):
         selected = self._dry_run("--repeat", "3")
         self.assertEqual(len(selected), 30)
@@ -129,6 +147,48 @@ class CohortCliTests(unittest.TestCase):
         selected = self._dry_run("--only", "H02,H07")
         self.assertEqual([(s[0], s[1]) for s in selected],
                          [("H02", "fusion power"), ("H07", "人工光合作用制备太阳能燃料")])
+
+    def test_unknown_only_is_rejected_before_work(self):
+        """--only 99 printed "No topics selected" and exited 0; --only 01,99 ran 01 alone."""
+        for value in ("99", "01,99"):
+            with self.subTest(value=value):
+                stderr = self._usage_error("--only", value)
+                self.assertIn("--only: unknown case ID(s) 99 (the built-in topics are 01,", stderr)
+
+    def test_unknown_skip_is_rejected_before_work(self):
+        """An unknown --skip ID was ignored, so a mistyped skip ran the case it meant to skip."""
+        for extra in (("--skip", "99"), ("--only", "01", "--skip", "99")):
+            with self.subTest(extra=extra):
+                stderr = self._usage_error(*extra)
+                self.assertIn("--skip: unknown case ID(s) 99 (", stderr)
+
+    def test_cohort_rejects_builtin_id(self):
+        """With --cohort the IDs are the cohort's: a built-in number names no case there."""
+        for option in ("--only", "--skip"):
+            with self.subTest(option=option):
+                stderr = self._usage_error(option, "01", cohort=True)
+                self.assertIn(f"{option}: unknown case ID(s) 01 (cohort {_COHORT} has H01,", stderr)
+
+    def test_builtin_topics_reject_cohort_id(self):
+        """Without --cohort a cohort ID names no case."""
+        stderr = self._usage_error("--only", "H02")
+        self.assertIn("--only: unknown case ID(s) H02 (the built-in topics are", stderr)
+
+    def test_trailing_comma_and_repeated_ids_are_ignored(self):
+        """A stray comma or a repeated ID is not an unknown ID; the error names an ID once."""
+        self.assertIn("unknown case ID(s) 99 (", self._usage_error("--only", "99,99"))
+        captured: list[list[tuple]] = []
+        with patch.object(sys, "argv", ["benchmark.py", "--dry-run", "--only", "01,"]), \
+             patch.object(benchmark, "_run_serial", lambda sel, *a, **k: captured.append(sel) or []), \
+             patch.object(benchmark, "_log"):
+            benchmark.main()
+        self.assertEqual([s[0] for s in captured[0]], ["01"])
+
+    def test_only_naming_no_id_is_rejected(self):
+        """--only "" ran every case and --only , ran none, both with exit 0."""
+        for value in ("", ",", " , "):
+            with self.subTest(value=value):
+                self.assertIn("--only names no case ID", self._usage_error("--only", value))
 
     def test_without_cohort_the_advertised_topics_are_unchanged(self):
         captured: list[list[tuple]] = []
