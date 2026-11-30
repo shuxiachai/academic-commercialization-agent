@@ -1156,8 +1156,8 @@ const PLAN_STRINGS = {
     start_without: "Start without a preview",
     previewing: "Reading the topic…",
     // Under "Reading the topic…", each second (planWait).
-    waited: "Waiting {seconds} s · usually {low}–{high} s",
-    waited_long: "Waiting {seconds} s, longer than the usual {low}–{high} s. "
+    waited: "Waiting {seconds} s · usually within {usual} s",
+    waited_long: "Waiting {seconds} s, longer than the usual {usual} s. "
       + "The topic is still being read: keep waiting, or cancel.",
     cancel: "Cancel preview",
     cancelled: "Preview cancelled; it uses none of today's runs. You can start without it "
@@ -1198,8 +1198,8 @@ const PLAN_STRINGS = {
     edit: "修改题目",
     start_without: "跳过预览直接开始",
     previewing: "正在理解题目…",
-    waited: "已等待 {seconds} 秒 · 通常需要 {low}–{high} 秒",
-    waited_long: "已等待 {seconds} 秒，比通常的 {low}–{high} 秒久。仍在处理，可以继续等，也可以取消。",
+    waited: "已等待 {seconds} 秒 · 通常 {usual} 秒内",
+    waited_long: "已等待 {seconds} 秒，超过通常的 {usual} 秒。仍在处理，可以继续等，也可以取消。",
     cancel: "取消预览",
     cancelled: "已取消预览，不占今日额度。可以跳过预览直接开始（由系统自动确定检索词），也可以重新提交题目，再预览一次。",
     cancelled_own: "已取消预览，不占今日额度。已经发出的那次小请求仍可能在你的模型密钥上完成。"
@@ -1230,26 +1230,29 @@ function planSay(key, values = {}) {
     (text, [name, value]) => text.replace(`{${name}}`, () => String(value)), planLabel(key));
 }
 
-/* How long a preview usually takes, in seconds. Nothing on the server
- * records a preview's time (it is one planner call, api/plan_preview.py,
- * with no stage record like a run's), so this is a fixed range from what
- * has been seen, stated as such:
+/* How long a preview usually takes at most, in seconds. Nothing on the
+ * server records a preview's time (it is one planner call,
+ * api/plan_preview.py, with no stage record like a run's), so this is a
+ * fixed bound from what has been seen, stated as such:
  * - on production, qwen3.8-2.4t-a95b: 55-60 s in the page review of
  *   2026-11-27, and 14 s the next day for another topic;
  * - 28-42 s on qwen3.7-max-preview with thinking on (2026-10-23, the comment
- *   on language._llm_call's timeout).
- * Its top is also how long the server waits for one planner answer from a
+ *   on language._llm_call's timeout);
+ * - 2 s on production on 2026-11-30, the deployment's key.
+ * Until 2026-11-30 the page said "usually 10-60 s", and a 2 s answer showed
+ * that for a second or two, below its own low end; only the top is said now.
+ * It is also how long the server waits for one planner answer from a
  * model with thinking off (60 s, language._llm_call). Past it the server is
  * on a second request (a resend after a refused parameter, or the plain
  * translation a Chinese topic falls back to) or a thinking model's longer
  * wait, so the page says the wait is longer than usual and offers Cancel.
  * Not by model, as the run's estimate is not (api/eta.py). */
-export const PLAN_WAIT_USUAL = Object.freeze({ low: 10, high: 60 });
+export const PLAN_WAIT_USUAL_SECONDS = 60;
 
-/** The line under "Reading the topic…" after `seconds`, and whether that is past the usual range. */
+/** The line under "Reading the topic…" after `seconds`, and whether that is past the usual time. */
 export function planWait(seconds) {
-  const slow = seconds > PLAN_WAIT_USUAL.high;
-  return { text: planSay(slow ? "waited_long" : "waited", { seconds, ...PLAN_WAIT_USUAL }), slow };
+  const slow = seconds > PLAN_WAIT_USUAL_SECONDS;
+  return { text: planSay(slow ? "waited_long" : "waited", { seconds, usual: PLAN_WAIT_USUAL_SECONDS }), slow };
 }
 
 /* How long the run takes, from api/eta.py's range for a run with every stage

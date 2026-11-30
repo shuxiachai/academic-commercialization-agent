@@ -1802,7 +1802,7 @@ function showPlanWaiting(controller) {
 /* The wait, said again: each second, and in the new language when it is
  * changed. On 2026-11-27 a preview took 55-60 s and the panel said only
  * "Reading the topic…" all along. It now counts the seconds against the
- * usual range (run.js PLAN_WAIT_USUAL); past that range it says the topic
+ * usual time (run.js PLAN_WAIT_USUAL_SECONDS); past that it says the topic
  * is still being read and offers Cancel. Counted from a monotonic clock,
  * not by ticks, so a tab the browser slowed in the background shows the
  * real time when it is looked at again. The text nodes are changed in

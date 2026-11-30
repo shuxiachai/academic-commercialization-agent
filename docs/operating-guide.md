@@ -1234,10 +1234,11 @@ These are example policy values, not a cost/SLO guarantee.
   confirmed plan with any phrase in a non-Latin script is not searched
   either: the worker stops as above. The page refuses such a search phrase
   before starting the run, as it refuses one under 3 characters.
-  While the reading is awaited the panel counts the seconds against a usual
-  range of 10-60 s (`run.js` `PLAN_WAIT_USUAL`; nothing records a preview's
-  time, so the range is from previews seen on production and the planner
-  call's own 60 s wait for a non-thinking answer). Past it, the panel says
+  While the reading is awaited the panel counts the seconds against the
+  usual 60 s at most (`run.js` `PLAN_WAIT_USUAL_SECONDS`; nothing records a
+  preview's time, so the bound is from previews seen on production, 2 s to
+  60 s, and the planner call's own 60 s wait for a non-thinking answer).
+  Past it, the panel says
   the topic is still being read and offers Cancel, which aborts the browser's
   request and leaves "Start without a preview". It does not stop the
   server: the endpoint is synchronous, its model call runs on in a worker
