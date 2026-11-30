@@ -126,7 +126,7 @@ def test_the_picker_opens_in_the_middle_and_puts_the_same_topic_first():
     assert re.search(r"(?m)^\*, \*::before, \*::after \{[^}]*margin: 0", (_ROOT / "web/static/css/base.css").read_text(encoding="utf-8"))
     # The order is the module's, the list is the rail's own request, and the
     # run's own topic comes from that list or, failing that, from its title.
-    assert "compareView.pickerOrder(runs, runId, " in _APP
+    assert "compareView.pickerOrder(page.runs, page.runId, page.topic)" in _APP
     assert 'choose.dataset.sameTopic = "true"' in _APP
     for key in ("compare_pick_same", "compare_different_topics", "compare_pick_intro"):
         assert _STRINGS.count(f"    {key}: ") == 2, key
