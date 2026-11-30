@@ -332,9 +332,28 @@ def test_a_stage_reused_only_in_part_ran_here(page):
     assert [row[1] for row in rows] == ["reused", "done", "active", "pending", "pending"]
 
 
-def test_the_stage_a_resume_stopped_in_is_its_own_failure(page):
-    rows = page([EN, "stages", [SCORING, "failed", [], ALL_BUT_SCORING]])[0]
+@pytest.mark.parametrize("state", ["failed", "timeout"])
+def test_the_stage_a_resume_stopped_in_is_its_own_failure(page, state):
+    rows = page([EN, "stages", [SCORING, state, [], ALL_BUT_SCORING]])[0]
     assert [row[1] for row in rows] == ["reused"] * 4 + ["failed"]
+
+
+def test_a_run_cancelled_while_writing_stops_there(page):
+    timings = [{"stage": SOURCES, "duration_seconds": 40, "active": False},
+               {"stage": EVIDENCE, "duration_seconds": 75, "active": False},
+               {"stage": REPORT, "duration_seconds": 20, "active": True}]
+    rows = page([EN, "stages", [REPORT, "cancelled", timings]])[0]
+    assert [row[1:3] for row in rows] == [
+        ["done", 40], ["done", 75], ["stopped", 20], ["pending", None], ["pending", None]]
+
+
+def test_a_cancelled_resume_keeps_earlier_and_current_reused_markers(page):
+    at_scoring, still_on_reused_review = page(
+        [EN, "stages", [SCORING, "cancelled", [], ALL_BUT_SCORING]],
+        [EN, "stages", [REVIEW, "cancelled", [], ALL_BUT_SCORING]],
+    )
+    assert [row[1] for row in at_scoring] == ["reused"] * 4 + ["stopped"]
+    assert [row[1] for row in still_on_reused_review] == ["reused"] * 4 + ["pending"]
 
 
 @pytest.mark.parametrize("recovery", [
@@ -382,10 +401,25 @@ def test_running_stage_states_reach_the_dom_in_both_languages(page):
     assert chinese[2]["text"] == ["撰写报告", "当前阶段", "0:20"]
 
 
-def test_failed_stage_state_reaches_the_dom_in_both_languages(page):
+def test_stopped_stage_state_reaches_the_dom_in_both_languages(page):
+    timings = [{"stage": REPORT, "duration_seconds": 20, "active": True}]
     english, chinese = page(
-        [EN, "stageDomText", [SCORING, "failed", [], ALL_BUT_SCORING]],
-        [ZH, "stageDomText", [SCORING, "failed", [], ALL_BUT_SCORING]],
+        [EN, "stageDomText", [REPORT, "cancelled", timings]],
+        [ZH, "stageDomText", [REPORT, "cancelled", timings]],
+    )
+
+    assert english[2] == {
+        "state": "stopped", "text": ["Writing the report", "Stopped", "0:20"], "hidden": ["Stopped"]}
+    assert chinese[2] == {
+        "state": "stopped", "text": ["撰写报告", "已停止", "0:20"], "hidden": ["已停止"]}
+    assert [row["state"] for row in english] == ["done", "done", "stopped", "pending", "pending"]
+
+
+@pytest.mark.parametrize("state", ["failed", "timeout"])
+def test_failed_stage_state_reaches_the_dom_in_both_languages(page, state):
+    english, chinese = page(
+        [EN, "stageDomText", [SCORING, state, [], ALL_BUT_SCORING]],
+        [ZH, "stageDomText", [SCORING, state, [], ALL_BUT_SCORING]],
     )
 
     assert english[-1]["hidden"] == ["Failed"]
@@ -807,5 +841,6 @@ def test_every_new_string_is_in_both_languages():
                 "live_draft_unreviewed", "live_draft_unreviewed_note",
                 "runs_earlier_one", "runs_earlier_many",
                 "run_earlier_row", "run_time", "run_time_one",
-                "stage_state_done", "stage_state_active", "stage_state_pending", "stage_state_failed"):
+                "stage_state_done", "stage_state_active", "stage_state_stopped", "stage_state_pending",
+                "stage_state_failed"):
         assert STRINGS.count(f"    {key}: ") == 2, key

@@ -1220,6 +1220,10 @@
   border-color: var(--danger);
   background: var(--danger);
 }
+.stage[data-state="stopped"] .stage__dot {
+  border-color: var(--text-disabled);
+  background: var(--text-disabled);
+}
 
 .stage__label {
   flex: 1;
@@ -1229,6 +1233,7 @@
 .stage[data-state="active"] .stage__label { color: var(--text-primary); font-weight: 600; }
 .stage[data-state="done"]   .stage__label { color: var(--text-secondary); }
 .stage[data-state="failed"] .stage__label { color: var(--danger); }
+.stage[data-state="stopped"] .stage__label { color: var(--text-secondary); }
 
 .stage__meta {
   font-size: var(--text-sm);
