@@ -1511,6 +1511,32 @@ function noteAccountActivity(activity) {
   if (going && !followed && !document.hidden) activityTimer = setTimeout(refreshSidebar, ACTIVITY_INTERVAL);
 }
 
+/* The tab's BYOK run entries with each run's current state, read one by one
+ * (api.getByokRuns has no server list): the sidebar and the Compare picker. */
+function readTabRuns(entries) {
+  return Promise.all(entries.map(async ({ run_id, topic }) => {
+    try {
+      const status = await api.getRun(run_id);
+      return {
+        run_id, topic: status.topic || topic, state: status.state,
+        started_at: _startedAtFromRunId(run_id),
+        // The run this one continues, so the list shows the two as one (sidebar.js grouped).
+        resumed_from: status.lineage?.earlier?.[0]?.run_id ?? null,
+      };
+    } catch {
+      // The run itself is still a capability URL even if this poll
+      // failed transiently — keep it in the list rather than dropping it.
+      // A transport/HTTP failure says nothing about the worker. Marking it
+      // failed would expose Delete, which older servers interpreted as
+      // cancellation if the run was actually still active.
+      return {
+        run_id, topic, state: "unknown", unread: true,
+        started_at: _startedAtFromRunId(run_id),
+      };
+    }
+  }));
+}
+
 async function refreshSidebar() {
   // A reader has no identity whose history this would be; the list stays
   // behind the gate and asking would only earn a refusal.
@@ -1536,24 +1562,7 @@ async function refreshSidebar() {
       list.append(note);
       return null;
     }
-    const runs = await Promise.all(entries.map(async ({ run_id, topic }) => {
-      try {
-        const status = await api.getRun(run_id);
-        return {
-          run_id, topic: status.topic || topic, state: status.state,
-          started_at: _startedAtFromRunId(run_id),
-          // The run this one continues, so the list shows the two as one (sidebar.js grouped).
-          resumed_from: status.lineage?.earlier?.[0]?.run_id ?? null,
-        };
-      } catch {
-        // The run itself is still a capability URL even if this poll
-        // failed transiently — keep it in the list rather than dropping it.
-        // A transport/HTTP failure says nothing about the worker. Marking it
-        // failed would expose Delete, which older servers interpreted as
-        // cancellation if the run was actually still active.
-        return { run_id, topic, state: "unknown", started_at: _startedAtFromRunId(run_id) };
-      }
-    }));
+    const runs = await readTabRuns(entries);
     if (!isCurrent()) return null;
     sidebar.render(list, runs, {
       activeId: activeRunId,
@@ -4080,8 +4089,8 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
 /* ── Comparing two runs ────────────────────────────────────────────── */
 
 /* The run page's "Compare": pick a second finished run, then the view at
- * /compare/<this>/<that>. The first page is the identity's own history from
- * the rail's request; the picker reads older /api/runs pages when asked. */
+ * /compare/<this>/<that>. No-account BYOK reads the current tab's complete
+ * run list; account and access-code pickers read /api/runs and older pages. */
 function compareButton() {
   const runId = activeRunId;
   const compare = document.createElement("button");
@@ -4115,8 +4124,9 @@ function renderComparisonChoices(page, focusFrom = null) {
   list.innerHTML = "";
   const others = compareView.pickerOrder(page.runs, page.runId, page.topic);
   const exhausted = page.exhausted;
-  $("#compare-empty").hidden = others.length > 0 || !exhausted;
-  $("#compare-newest-empty").hidden = others.length > 0 || exhausted;
+  $("#compare-empty").hidden = page.tab || others.length > 0 || !exhausted;
+  $("#compare-tab-empty").hidden = !page.tab || others.length > 0 || !exhausted;
+  $("#compare-newest-empty").hidden = page.tab || others.length > 0 || exhausted;
   const older = $("#compare-older");
   older.hidden = exhausted;
   let firstNew = null;
@@ -4206,6 +4216,7 @@ async function pickComparison(runId) {
   const list = $("#compare-choices");
   list.innerHTML = "";
   $("#compare-empty").hidden = true;
+  $("#compare-tab-empty").hidden = true;
   $("#compare-newest-empty").hidden = true;
   $("#compare-older-error").hidden = true;
   const older = $("#compare-older");
@@ -4218,6 +4229,25 @@ async function pickComparison(runId) {
   dialog.showModal();
   let reply;
   try {
+    if (byokMode && !accountMode) {
+      const seen = new Set([runId]);
+      const entries = api.getByokRuns().filter(({ run_id }) => {
+        if (seen.has(run_id)) return false;
+        seen.add(run_id);
+        return true;
+      });
+      const runs = await readTabRuns(entries);
+      if (page !== comparePage || picking !== comparePicking || !dialog.open) return;
+      page.tab = true;
+      addComparisonRows(page, runs);
+      page.total = page.rowsRead;
+      page.exhausted = true;
+      const unread = runs.some((run) => run.unread === true);
+      $("#compare-older-error").textContent = unread ? t("compare_tab_unread") : "";
+      $("#compare-older-error").hidden = !unread;
+      renderComparisonChoices(page);
+      return;
+    }
     reply = await api.listRuns(200);
     // Keep malformed first-page handling inside this opening's error path.
     if (reply === null) throw new TypeError("Run history reply is null");
