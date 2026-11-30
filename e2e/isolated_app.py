@@ -126,6 +126,8 @@ def _write_completed_run(
     *,
     source_handoffs: bool = False,
     output_language: str = "English",
+    topic: str = FIXTURE_TOPIC,
+    report_marker: str = "",
 ) -> str:
     """Create the smallest real on-disk run contract the browser can read."""
     run_id = create_run_id()
@@ -156,7 +158,7 @@ def _write_completed_run(
             {
                 "done": True,
                 "stage": "Done",
-                "topic": FIXTURE_TOPIC,
+                "topic": topic,
                 "output_language": output_language,
                 "decision_gate": decision_gate,
                 "report_audit": report_audit,
@@ -195,12 +197,14 @@ def _write_completed_run(
         "https://example.test/m2\n"
         if source_handoffs else ""
     )
+    marker_note = f"{report_marker}\n\n" if report_marker else ""
     save_report(
         "# Browser smoke report\n\n"
         "<!-- decision-applicability:v1 -->\n\n"
         "> **Assessment applicability (code-derived):** Mode `decision_support`. "
         "Actor-specific GO is approved.\n\n"
         f"{REPORT_SENTINEL}\n\n"
+        f"{marker_note}"
         "This report is a local fixture; no model or search provider produced it [P1].\n\n"
         f"{handoff_claims}"
         "## References\n\n"

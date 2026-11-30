@@ -1286,7 +1286,7 @@ function runUnreadNote() {
   return note;
 }
 
-async function openRun(runId, { known } = {}) {
+async function openRun(runId, { known, push = true } = {}) {
   stopFollowing();
   // Another run, or this one drawn again in another language.
   dropLiveDraft();
@@ -1310,10 +1310,14 @@ async function openRun(runId, { known } = {}) {
   if (!known) body.append(runLoadingView());
   paintHeader({ topic: known?.topic ?? "…", state: known?.state ?? "unknown" });
   paintActions(known?.state ?? "unknown", known?.checkpointing, mayModify(known), known ?? null);
-  try { history.pushState({}, "", `/run/${runId}`); }
-  catch {
-    // Optional URL persistence cannot strand an accepted run before follow.
-    toast(t("msg_history_unavailable"), "error");
+  // A route selected by Back, Forward or a direct link already has its URL.
+  // Only a deliberate move to a different run adds a history entry.
+  if (push && location.pathname !== `/run/${runId}`) {
+    try { history.pushState({}, "", `/run/${runId}`); }
+    catch {
+      // Optional URL persistence cannot strand an accepted run before follow.
+      toast(t("msg_history_unavailable"), "error");
+    }
   }
 
   // A run first seen already finished is history, not news: announce only a
@@ -4039,7 +4043,7 @@ function routeFromLocation() {
   const match = location.pathname.match(/^\/run\/([^/]+)$/);
   const pair = location.pathname.match(/^\/compare\/([^/]+)\/([^/]+)$/);
   if (match) {
-    openRun(match[1]);
+    openRun(match[1], { push: false });
   } else if (pair) {
     openCompare(pair[1], pair[2]);
   } else {
@@ -4079,7 +4083,7 @@ langSelect.addEventListener("change", () => {
   // Re-render whatever is on screen so switching mid-run does not leave a
   // half-translated pane behind.
   refreshSidebar();
-  if (activeRunId) openRun(activeRunId);
+  if (activeRunId) openRun(activeRunId, { push: false });
 });
 
 /* ── Boot ──────────────────────────────────────────────────────────── */
