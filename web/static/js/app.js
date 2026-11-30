@@ -4273,6 +4273,8 @@ $("#compare-cancel").addEventListener("click", () => $("#compare-dialog").close(
 
 let comparePair = null;      // [a, b] on screen
 let compareModel = null;
+// Each comparison load; its reads draw only while it is the newest one.
+let compareLoad = 0;
 
 function showCompare() {
   stopFollowing();
@@ -4290,6 +4292,7 @@ function renderCompare() {
 
 async function openCompare(a, b, { push = false } = {}) {
   showCompare();
+  const load = ++compareLoad;
   comparePair = [a, b];
   compareModel = null;
   const body = $("#compare-body");
@@ -4300,8 +4303,10 @@ async function openCompare(a, b, { push = false } = {}) {
     catch { toast(t("msg_history_unavailable"), "error"); }
   }
   const [left, right] = await Promise.all([compareView.load(a), compareView.load(b)]);
-  // The reader may have moved on while the reads were out.
-  if (!comparePair || comparePair[0] !== a || comparePair[1] !== b) return;
+  // The reader may have moved on while the reads were out. Matching the pair
+  // is not enough: Swap twice comes back to the same A/B, and the first
+  // load's late reply then replaced the newest one's scores.
+  if (load !== compareLoad || !comparePair || comparePair[0] !== a || comparePair[1] !== b) return;
   compareModel = compareView.comparison(left, right);
   renderCompare();
 }
