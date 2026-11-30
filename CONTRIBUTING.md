@@ -224,6 +224,30 @@ the same underlying assertions directly for deliberate mutants. Mocking
 Keep real, fixed Node harness launches separate from worker-launch mocks,
 with explicit timeout termination and bounded stream cleanup.
 
+### Cached report PDFs
+
+A change to what a saved report shows in the PDF counts as a display change,
+including shared rules in
+[`report_display.py`](src/academic_agent/report_display.py) and summary or page
+text in [`report_summary.py`](src/academic_agent/report_summary.py) when cached
+pages should change. Raise [`DISPLAY_MARK`](ui/pdf_export.py) for such changes.
+A PDF carrying an older mark is regenerated on its next download and then
+served from the updated cache; see
+[Artifacts and recovery](docs/operating-guide.md#artifacts-and-recovery) for the
+explanation.
+When raising it, update the version in
+[Artifacts and recovery](docs/operating-guide.md#artifacts-and-recovery) and the
+version-history comment above `DISPLAY_MARK`.
+
+The separate `test_existing_pdf_is_served_without_re_rendering` in
+[`tests/test_api_endpoints.py`](tests/test_api_endpoints.py) verifies cache reuse.
+This focused check verifies that an older export is regenerated and the next
+download returns identical bytes:
+
+```bash
+uv run pytest -q tests/test_pdf_for_readers.py::test_a_cached_export_from_before_the_summary_is_drawn_again
+```
+
 ### Optional real-browser smoke
 
 ```bash
