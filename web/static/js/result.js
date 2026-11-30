@@ -2034,10 +2034,9 @@ export async function render(container, runId, progress) {
   const draftOnce = () => (draftRequest ??= api.getArtifact(runId, "draft"));
   // The citations of whichever text this run has: its report, or its draft.
   const indexOnce = () => (indexRequest ??= (draft ? draftOnce() : reportOnce()).then(citationIndex).catch((err) => {
-    if (!draft) {
-      reportRequest = null;
-      indexRequest = null;
-    }
+    if (draft) draftRequest = null;
+    else reportRequest = null;
+    indexRequest = null;
     throw err;
   }));
   const hasSources = artifacts.includes("sources");
@@ -2222,6 +2221,20 @@ export async function render(container, runId, progress) {
           // guard owns the request.
           panel.focus({ preventScroll: true });
           select("report");
+        });
+        panel.append(retry);
+      } else if (id === "draft") {
+        // A temporary artifact failure is not a permanent empty draft. Its
+        // citation index depends on the same bytes, so retry both together
+        // only when the reader asks; until then the rejection remains shared.
+        panel.append(el("p", "empty-note", failureText(err)));
+        const retry = el("button", "btn btn--secondary report__retry draft__retry", t("runs_retry"));
+        retry.type = "button";
+        retry.addEventListener("click", () => {
+          draftRequest = null;
+          indexRequest = null;
+          panel.focus({ preventScroll: true });
+          select("draft");
         });
         panel.append(retry);
       } else {
