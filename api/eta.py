@@ -285,6 +285,17 @@ def estimate(stage: str, timings: list[dict]) -> dict | None:
     }
 
 
+def for_new_run() -> dict | None:
+    """What a run started now would take: every stage, as `estimate` gives it before a run names its first.
+
+    For the button that starts a run (POST /api/plan), which until 2026-11-30
+    said nothing of time: the same range, widening and `few_sample_stages` a
+    running run's page shows, not a second figure. None with no time on
+    record for one of the stages.
+    """
+    return estimate("", [])
+
+
 def typical_minutes() -> dict | None:
     """How long the newest completed runs here took, for a page that states it.
 

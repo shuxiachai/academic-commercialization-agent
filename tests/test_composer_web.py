@@ -139,6 +139,45 @@ def test_the_waiting_preview_does_not_outlive_its_question(kind):
     assert "PASS preview_waiting" in result.stdout
 
 
+@pytest.mark.parametrize("kind", ["cancel", "answer", "unavailable", "limit"])
+def test_the_preview_wait_is_counted_and_can_be_cancelled_past_its_usual_range(kind):
+    """2026-11-27: the preview took 55-60 s and said only "Reading the topic…" all along.
+
+    The waiting line counts the seconds against the usual range, each second;
+    past that range it says the topic is still being read and offers Cancel,
+    which aborts the request and leaves a start without the preview. A reply
+    that comes after all, or a failure, stops the count; a failure says what
+    it said before.
+    """
+    node = shutil.which("node")
+    assert node, "Node is required for the preview-wait seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "preview_wait_clock", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS preview_wait_clock" in result.stdout
+
+
+@pytest.mark.parametrize("kind", ["many", "one", "none", "unread", "own", "uncapped",
+                                  "widened", "near", "no_estimate", "old", "failed", "late_quota"])
+def test_the_start_button_says_how_long_a_run_takes_and_what_it_uses(kind):
+    """Beside the button that starts the run: the run-time range api/eta.py gives a run
+    before its first stage, widened and said so when few runs are behind it, with the
+    limit warning; and one of today's runs, with the server's own count of what is left.
+
+    `many`/`one`/`none`/`unread` are the day's allowance with 9, 1 and 0 left and an
+    unreadable count; `own` an account on its own keys, which counts too; `uncapped`
+    a deployment with no daily allowance. `old` is a reply without the estimate
+    and `failed` a refused preview: no time is said, the allowance still is.
+    `late_quota`: the count comes after the reading, and the note is said again.
+    """
+    node = shutil.which("node")
+    assert node, "Node is required for the start-note seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "preview_start_note", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS preview_start_note" in result.stdout
+
+
 @pytest.mark.parametrize("kind", ["different", "same", "run_again"])
 def test_a_programmatic_topic_choice_keeps_only_its_own_preview(kind):
     """Starters and Run again used to leave another topic's Start visible."""

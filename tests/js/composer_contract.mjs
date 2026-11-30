@@ -21,7 +21,9 @@ const translations = {
   msg_history_unavailable: "accepted; bookmark this URL",
 };
 
-function fixture(receiptStore = new Map(), { starterTopics = [] } = {}) {
+// `clock: true` gives app.js a setInterval and a performance.now that only
+// advance(ms) moves; setTimeout stays inert as it is without it.
+function fixture(receiptStore = new Map(), { starterTopics = [], clock = false } = {}) {
   const elements = new Map();
   class Element {
     constructor() {
@@ -54,9 +56,21 @@ function fixture(receiptStore = new Map(), { starterTopics = [] } = {}) {
   globalThis.fetch = (url, options) => {
     // Access boot deliberately waits; it cannot start history/capacity timers.
     if (url === "/api/access/check") return new Promise(() => {});
-    assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs?limit=200", "/api/runs/running-one?intent=cancel"].includes(url), `Unexpected HTTP: ${url}`);
-    return new Promise((resolve, reject) => requests.push({ url, options, resolve, reject }));
+    assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs?limit=200", "/api/runs/running-one?intent=cancel", "/api/quota"].includes(url), `Unexpected HTTP: ${url}`);
+    return new Promise((resolve, reject) => {
+      requests.push({ url, options, resolve, reject });
+      // A request whose signal aborts ends as fetch ends it.
+      options?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+    });
   };
+  // The intervals app.js sets, due on a clock only advance() moves.
+  const intervals = new Map();
+  let now = 0;
+  let nextInterval = 0;
+  const timing = clock
+    ? { setInterval: (handler, ms) => { intervals.set(++nextInterval, { at: now + ms, every: ms, handler }); return nextInterval; },
+        clearInterval: (id) => { intervals.delete(id); }, performance: { now: () => now } }
+    : { setInterval: () => 1, clearInterval: () => {} };
   const context = vm.createContext({
     createPaidReceipts: () => createPaidReceipts(() => ({
       getItem: key => receiptStore.get(key) ?? null,
@@ -76,7 +90,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [] } = {}) {
     window: { matchMedia: () => ({ matches: false }), addEventListener: (name, fn) => { windowEvents[name] = fn; } },
     localStorage: globalThis.localStorage, history: { pushState: () => {} },
     location: { pathname: "/", reload: () => reloads.push(true) },
-    setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
+    setTimeout: () => 1, clearTimeout: () => {}, ...timing, AbortController,
     confirm: () => true, recordOpen: (id) => opened.push(id),
   });
   vm.runInContext(source, context);
@@ -93,7 +107,32 @@ function fixture(receiptStore = new Map(), { starterTopics = [] } = {}) {
       "Content-Type": "application/json", ...(code ? { "X-Error-Code": code } : {}),
     } }),
   );
-  return { get, run, topic, submit, upload, respond, requests, opened, reloads, windowEvents };
+  // Moves the clock on by `ms`, firing each interval as it falls due and
+  // letting what it started settle before the next.
+  const advance = async (ms) => {
+    const until = now + ms;
+    for (;;) {
+      const due = [...intervals.values()].filter((timer) => timer.at <= until).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      now = due.at;
+      due.at += due.every;
+      due.handler();
+      for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    }
+    now = until;
+  };
+  return { get, run, topic, submit, upload, respond, requests, opened, reloads, windowEvents, advance,
+    intervals: () => intervals.size };
+}
+
+// The node with this id under `node`, searched depth first; null when there is none.
+function byId(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = byId(child, id);
+    if (found) return found;
+  }
+  return null;
 }
 
 function paintResume(f) {
@@ -1443,7 +1482,9 @@ const scenarios = {
     // reading will appear, with nothing to press yet.
     const waiting = f.get('#plan-panel');
     assert.equal(waiting.hidden, false, 'The panel is there as soon as the planner is asked');
-    assert.deepEqual(waiting.children.map((node) => node.textContent), [label('title'), label('previewing')]);
+    // Since 2026-11-30 it also counts the seconds against the usual range (preview_wait_clock).
+    assert.deepEqual(waiting.children.map((node) => node.textContent),
+      [label('title'), label('previewing'), 'Waiting 0 s · usually 10–60 s']);
     // On a phone the panel opens below the fold: the composer fills the
     // screen and the reading, with the button that starts the run, appeared
     // where nobody was looking. It is brought into view, and no further than
@@ -1482,7 +1523,7 @@ const scenarios = {
     const submitted = f.submit();
     const panel = f.get('#plan-panel');
     assert.equal(panel.hidden, false);
-    assert.equal(panel.children.length, 2, 'A title and the waiting line, nothing to press');
+    assert.equal(panel.children.length, 3, 'A title, the waiting line and its count, nothing to press');
     if (kind === 'changed') {
       // A reading of a topic the user has since changed would confirm the wrong one.
       f.topic('something else entirely');
@@ -1504,6 +1545,192 @@ const scenarios = {
       assert.ok(panel.children.length > 2, 'The reason and the buttons replace the waiting line');
       assert.notEqual(panel.children[1].textContent, actualRunView.planLabel('previewing'));
     }
+  },
+  async preview_wait_clock() {
+    // 2026-11-27: "Check the search before starting" took 55-60 s and said
+    // only "Reading the topic…" all that time, with nothing to say how long
+    // it had been, how long it usually takes, or that it could be stopped.
+    const kind = process.argv[3];
+    const f = fixture(new Map(), { clock: true });
+    const label = actualRunView.planLabel;
+    api.setAccessCode('fixture-code');
+    f.run('planPreviewEnabled = true');
+    f.topic('hyperloop');
+    const submitted = f.submit();
+    const panel = f.get('#plan-panel');
+    const wait = () => byId(panel, 'plan-wait');
+    assert.equal(f.requests[0].url, '/api/plan');
+    assert.equal(wait().textContent, 'Waiting 0 s · usually 10–60 s', 'The usual range is said from the start');
+    assert.equal(wait().getAttribute?.('role') ?? 'timer', 'timer');
+    // Each second, on the second.
+    for (const seconds of [1, 2, 3]) {
+      await f.advance(1000);
+      assert.equal(wait().textContent, `Waiting ${seconds} s · usually 10–60 s`);
+    }
+    assert.equal(byId(panel, 'plan-cancel'), null, 'Within the usual range there is nothing to press');
+
+    if (kind === 'unavailable' || kind === 'limit') {
+      // A failure stops the count and says what it said before.
+      await f.advance(4000);
+      if (kind === 'limit') {
+        f.respond(0, { detail: '20 topic previews already used today.' }, 429, 'plan_preview_limit');
+      } else {
+        f.respond(0, { detail: 'The planner is unavailable.' }, 503);
+      }
+      await submitted;
+      assert.equal(f.intervals(), 0, 'The count stops when the reply comes');
+      assert.equal(wait(), null, 'No waiting line is left under the reason');
+      assert.equal(panel.children[1].textContent, kind === 'limit' ? label('limit')
+        : label('unavailable').replace('{reason}', 'The planner is unavailable.'));
+      assert.ok(byId(panel, 'plan-start'), 'The way on is still there');
+      await f.advance(10_000);
+      assert.equal(wait(), null);
+      return;
+    }
+
+    await f.advance(57_000);
+    assert.equal(wait().textContent, 'Waiting 60 s · usually 10–60 s', 'Sixty seconds is still the usual range');
+    assert.equal(byId(panel, 'plan-cancel'), null);
+    await f.advance(1000);
+    assert.equal(wait().textContent,
+      'Waiting 61 s, longer than the usual 10–60 s. The topic is still being read: keep waiting, or cancel.');
+    const cancel = byId(panel, 'plan-cancel');
+    assert.ok(cancel, 'Past the usual range the wait can be cancelled');
+    assert.equal(cancel.textContent, label('cancel'));
+    await f.advance(1000);
+    assert.equal(byId(panel, 'plan-cancel'), cancel, 'The same button stays while the count goes on');
+    assert.match(wait().textContent, /^Waiting 62 s, /);
+
+    if (kind === 'answer') {
+      // A reading that comes after all replaces the wait, as before.
+      f.respond(0, { planned: true, resolved: true, search_topic: 'hyperloop transportation system',
+        aliases: [], components: [] });
+      await submitted;
+      assert.equal(f.intervals(), 0);
+      assert.equal(byId(panel, 'plan-cancel'), null);
+      assert.equal(byId(panel, 'plan-topic').value, 'hyperloop transportation system');
+      return;
+    }
+
+    cancel.listeners.click();
+    // Asked before the reply is awaited: a request that is not aborted is never answered here.
+    assert.equal(f.requests[0].options.signal?.aborted, true, 'The request is aborted, not only hidden');
+    await submitted;
+    assert.equal(f.intervals(), 0, 'The count stops');
+    assert.equal(f.run('previewing'), false, 'The run button is free again');
+    assert.equal(wait(), null);
+    assert.equal(panel.children[1].textContent, label('cancelled'));
+    const start = byId(panel, 'plan-start');
+    assert.equal(start.textContent, label('start_without'), 'The run can still be started without the preview');
+    assert.ok(byId(panel, 'plan-edit'));
+    assert.equal(f.requests.length, 1, 'Cancelling starts nothing and asks nothing more');
+    await f.advance(5000);
+    assert.equal(panel.children[1].textContent, label('cancelled'));
+    // Asked again, the same topic is read again: the cancelled reading was never had.
+    f.submit();
+    assert.equal(f.requests.length, 2);
+    assert.equal(f.requests[1].url, '/api/plan');
+    assert.equal(byId(panel, 'plan-wait').textContent, 'Waiting 0 s · usually 10–60 s', 'The count starts again');
+  },
+  async preview_start_note() {
+    // Under the reading, the button that starts the run said nothing of how
+    // long the run takes or that it uses one of the day's runs.
+    const kind = process.argv[3];
+    const f = fixture();
+    const label = actualRunView.planLabel;
+    const header = actualRunView.headerLabel;
+    // What GET /api/quota says is left; null when it answers with an error.
+    const left = kind === 'unread' ? null : ({ one: 1, none: 0 }[kind] ?? 9);
+    const answered = (remaining) => ({ limit: 10, used: 10 - remaining, remaining, resets_at: '2026-12-01T00:00:00+00:00' });
+    if (kind === 'own') {
+      api.setByok({ provider: 'qwen', llmKey: 'fixture-key', model: 'qwen3.8-27b', search: 'tavily', searchKey: 'fixture-search' });
+      f.run('accountMode = true; byokMode = true; planPreviewEnabled = true; quotaEnabled = true');
+    } else {
+      api.setAccessCode('fixture-code');
+      f.run(`planPreviewEnabled = true; quotaEnabled = ${kind !== 'uncapped'}`);
+    }
+    f.topic('hyperloop');
+    const submitted = f.submit();
+    assert.equal(f.requests[0].url, '/api/plan');
+    const reading = { planned: true, resolved: true, search_topic: 'hyperloop transportation system',
+      aliases: [], components: [] };
+    const eta = { remaining_seconds: 1000, low_seconds: 190, high_seconds: 1990, basis_runs: 19, basis: 'stages',
+      overdue: false, few_sample_stages: [] };
+    if (kind === 'uncapped') {
+      assert.equal(f.requests.length, 1, 'Without a daily allowance none is asked for');
+    } else if (kind === 'late_quota') {
+      // The count is answered after the reading (below).
+      assert.equal(f.requests[1]?.url, '/api/quota');
+    } else {
+      // The day's number is read again as the topic is: another tab may have used one.
+      assert.equal(f.requests[1]?.url, '/api/quota', 'The allowance is asked for when the preview is');
+      if (left === null) f.respond(1, { detail: 'Daily quota is temporarily unavailable.' }, 503);
+      else f.respond(1, answered(left));
+    }
+    const replies = {
+      widened: { ...reading, run_eta: { ...eta, few_sample_stages: ['review'] }, time_limit_seconds: 2400 },
+      near: { ...reading, run_eta: eta, time_limit_seconds: 1800 },
+      no_estimate: { ...reading, run_eta: null, time_limit_seconds: 1800 },
+      // A reply from a server before this field: nothing is said of time.
+      old: reading,
+    };
+    if (kind === 'failed') {
+      f.respond(0, { detail: '20 topic previews already used today.' }, 429, 'plan_preview_limit');
+    } else {
+      f.respond(0, replies[kind] ?? { ...reading, run_eta: eta, time_limit_seconds: 2400 });
+    }
+    await submitted;
+    for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    const panel = f.get('#plan-panel');
+    const start = byId(panel, 'plan-start');
+    assert.ok(start);
+    const note = byId(panel, 'plan-start-note');
+    assert.ok(note, 'The start button has a note beside it');
+    let [time, quota] = ['plan-start-time', 'plan-start-quota'].map((id) => byId(note, id)?.textContent ?? '');
+    if (kind === 'late_quota') {
+      // Painted before the count came: not yet read. When it comes, the line
+      // beside the button is said again, not only the composer's.
+      assert.equal(quota, "Uses 1 of today's runs (how many are left could not be read)");
+      f.respond(1, answered(4));
+      for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(byId(panel, 'plan-start-note'), note, 'The same note, painted again');
+      quota = byId(note, 'plan-start-quota')?.textContent ?? '';
+      assert.equal(quota, "Uses 1 of today's runs (4 left now)");
+      return;
+    }
+
+    const range = 'Takes about 3–34 min';
+    const expectedTime = {
+      widened: `${range} (${header('eta_why_few')})`,
+      near: `${range} · Going by past runs, this run may come close to the 30-minute limit`,
+      no_estimate: label('takes_unknown'),
+      old: '', failed: '',
+    }[kind] ?? range;
+    assert.equal(time, expectedTime);
+    if (kind === 'no_estimate') {
+      assert.equal(time, 'No time estimate yet: some steps have not been finished by any run here');
+      assert.ok(!note.title.includes(header('eta_title').slice(0, 20)), 'No method is described for no estimate');
+    }
+    if (kind === 'many') {
+      // How the range is drawn and how the allowance resets, as the run page and the composer say them.
+      assert.equal(note.title, `${actualRunView.etaTitle(eta)} ${actualRunView.quotaSummary(answered(9)).title}`);
+    }
+
+    const expectedQuota = {
+      one: "Uses today's last run",
+      unread: "Uses 1 of today's runs (how many are left could not be read)",
+      own: "Uses 1 of today's runs (9 left now); runs on your own keys count too",
+      uncapped: '',
+    }[kind] ?? "Uses 1 of today's runs (9 left now)";
+    if (kind === 'none') {
+      // With none left the button was left as it was, and the server refuses; so it stays.
+      assert.match(quota, /^No runs left today \(resets .+\): starting now will be refused$/);
+      assert.equal(start.disabled, false, 'The button is not changed, only what is said beside it');
+    } else {
+      assert.equal(quota, expectedQuota);
+    }
+    // The number is the server's: nothing here counts it down.
+    assert.equal(f.requests.filter((r) => r.url === '/api/runs').length, 0);
   },
   async preview_topic_choice() {
     // Programmatic topic choices must obey the same preview ownership rule as typing.

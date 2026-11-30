@@ -142,7 +142,8 @@ def test_the_page_asks_the_server_and_keeps_nothing():
         "  const show = trialPays() && !accountHasKeys();",
         '  if (accountMode && !accountHasKeys() && !operatorPays() && !(operation === "run" && trialPays())) {',
         '  const onTrial = operation === "run" && !accountHasKeys() && trialPays();',
-        "    const own = accountMode && accountHasKeys();",
+        # The preview's, outside its try since 2026-11-30: a cancelled preview says whose key it was on.
+        "  const own = accountMode && accountHasKeys();",
         "      if (!accountHasKeys() && !operatorPays() && !trialPays()) await showGate(null, { keysOnly: true });",
         "        if (accountHasKeys() || operatorPays() || trialPays()) { finish(); return; }",
     ):

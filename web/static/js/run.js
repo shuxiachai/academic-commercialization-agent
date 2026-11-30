@@ -1105,14 +1105,23 @@ export function needsOperator({ state, error_code, funded_by } = {}) {
   return funded_by !== "own_keys" && FAILURE_NEXT[error_code][1] === null;
 }
 
+/* When the day's allowance resets, in the reader's own clock. */
+function quotaResetTime(quota) {
+  const reset = new Date(quota.resets_at);
+  return Number.isNaN(reset.getTime()) ? "00:00 UTC"
+    : reset.toLocaleTimeString(uiLanguage() === "Simplified Chinese" ? "zh-CN" : "en", { hour: "2-digit", minute: "2-digit" });
+}
+
+function readableQuota(quota) {
+  return Boolean(quota) && Number.isFinite(quota.limit) && Number.isFinite(quota.remaining);
+}
+
 /** Composer line for GET /api/quota; text "" when the deployment has no cap. */
 export function quotaSummary(quota) {
-  if (!quota || !Number.isFinite(quota.limit) || !Number.isFinite(quota.remaining)) {
+  if (!readableQuota(quota)) {
     return { text: "", title: "", exhausted: false };
   }
-  const reset = new Date(quota.resets_at);
-  const time = Number.isNaN(reset.getTime()) ? "00:00 UTC"
-    : reset.toLocaleTimeString(uiLanguage() === "Simplified Chinese" ? "zh-CN" : "en", { hour: "2-digit", minute: "2-digit" });
+  const time = quotaResetTime(quota);
   const exhausted = quota.remaining <= 0;
   const text = headerLabel(exhausted ? "quota_none" : "quota_left")
     .replace("{remaining}", String(quota.remaining)).replace("{limit}", String(quota.limit))
@@ -1146,6 +1155,25 @@ const PLAN_STRINGS = {
     edit: "Change topic",
     start_without: "Start without a preview",
     previewing: "Reading the topic…",
+    // Under "Reading the topic…", each second (planWait).
+    waited: "Waiting {seconds} s · usually {low}–{high} s",
+    waited_long: "Waiting {seconds} s, longer than the usual {low}–{high} s. "
+      + "The topic is still being read: keep waiting, or cancel.",
+    cancel: "Cancel preview",
+    cancelled: "Preview cancelled; it uses none of today's runs. You can start without it "
+      + "(the run will choose its own search terms), or submit the topic again for a new preview.",
+    // An account previewing on its own key: the request it sent goes on at the provider.
+    cancelled_own: "Preview cancelled; it uses none of today's runs. The request already sent may still "
+      + "finish on your model key. You can start without it (the run will choose its own search terms), "
+      + "or submit the topic again for a new preview.",
+    // Beside the button that starts the run (planStartNote).
+    takes: "Takes about {range}",
+    takes_unknown: "No time estimate yet: some steps have not been finished by any run here",
+    quota_uses: "Uses 1 of today's runs ({remaining} left now)",
+    quota_last: "Uses today's last run",
+    quota_out: "No runs left today (resets {time}): starting now will be refused",
+    quota_unread: "Uses 1 of today's runs (how many are left could not be read)",
+    quota_own: "{text}; runs on your own keys count too",
     unresolved: "No technology or research subject could be identified in this description. "
       + "Name the technology, for example “sodium-ion batteries for grid storage”.",
     unavailable: "The search preview is unavailable ({reason}). You can start anyway; the run will choose its own search terms.",
@@ -1170,6 +1198,19 @@ const PLAN_STRINGS = {
     edit: "修改题目",
     start_without: "跳过预览直接开始",
     previewing: "正在理解题目…",
+    waited: "已等待 {seconds} 秒 · 通常需要 {low}–{high} 秒",
+    waited_long: "已等待 {seconds} 秒，比通常的 {low}–{high} 秒久。仍在处理，可以继续等，也可以取消。",
+    cancel: "取消预览",
+    cancelled: "已取消预览，不占今日额度。可以跳过预览直接开始（由系统自动确定检索词），也可以重新提交题目，再预览一次。",
+    cancelled_own: "已取消预览，不占今日额度。已经发出的那次小请求仍可能在你的模型密钥上完成。"
+      + "可以跳过预览直接开始（由系统自动确定检索词），也可以重新提交题目，再预览一次。",
+    takes: "预计用时约 {range}",
+    takes_unknown: "暂时无法估计用时：有的步骤本站还没有运行完成过",
+    quota_uses: "使用 1 次今日额度（当前剩 {remaining} 次）",
+    quota_last: "使用今日最后 1 次额度",
+    quota_out: "今日额度已用完（{time} 重置），现在开始会被拒绝",
+    quota_unread: "使用 1 次今日额度（剩余次数暂时读不到）",
+    quota_own: "{text}；自带 Key 的运行也计入",
     unresolved: "没能从描述中识别出可评估的技术或研究对象。请写明具体技术，例如“钠离子电池用于电网储能”。",
     unavailable: "检索方向预览暂不可用（{reason}）。可以直接开始，由系统自动确定检索词。",
     limit: "今天的检索预览次数已用完。可以直接开始，由系统自动确定检索词。",
@@ -1182,6 +1223,83 @@ const PLAN_STRINGS = {
 
 export function planLabel(key) {
   return (PLAN_STRINGS[uiLanguage()] ?? PLAN_STRINGS.English)[key] ?? PLAN_STRINGS.English[key];
+}
+
+function planSay(key, values = {}) {
+  return Object.entries(values).reduce(
+    (text, [name, value]) => text.replace(`{${name}}`, () => String(value)), planLabel(key));
+}
+
+/* How long a preview usually takes, in seconds. Nothing on the server
+ * records a preview's time (it is one planner call, api/plan_preview.py,
+ * with no stage record like a run's), so this is a fixed range from what
+ * has been seen, stated as such:
+ * - on production, qwen3.8-2.4t-a95b: 55-60 s in the page review of
+ *   2026-11-27, and 14 s the next day for another topic;
+ * - 28-42 s on qwen3.7-max-preview with thinking on (2026-10-23, the comment
+ *   on language._llm_call's timeout).
+ * Its top is also how long the server waits for one planner answer from a
+ * model with thinking off (60 s, language._llm_call). Past it the server is
+ * on a second request (a resend after a refused parameter, or the plain
+ * translation a Chinese topic falls back to) or a thinking model's longer
+ * wait, so the page says the wait is longer than usual and offers Cancel.
+ * Not by model, as the run's estimate is not (api/eta.py). */
+export const PLAN_WAIT_USUAL = Object.freeze({ low: 10, high: 60 });
+
+/** The line under "Reading the topic…" after `seconds`, and whether that is past the usual range. */
+export function planWait(seconds) {
+  const slow = seconds > PLAN_WAIT_USUAL.high;
+  return { text: planSay(slow ? "waited_long" : "waited", { seconds, ...PLAN_WAIT_USUAL }), slow };
+}
+
+/* How long the run takes, from api/eta.py's range for a run with every stage
+ * ahead (POST /api/plan run_eta): "" when the reply carried none (a refused
+ * or cancelled preview, or a server from before the field), the reason
+ * when a stage has no time on record. Widened ranges say so, and a slow end
+ * past the run's limit says that, in the run page's own words. */
+function startTime(eta, limitSeconds) {
+  if (eta === undefined) return "";
+  const low = eta?.low_seconds;
+  const high = eta?.high_seconds;
+  if (!Number.isFinite(low) || !Number.isFinite(high) || low < 0 || high < low) return planLabel("takes_unknown");
+  let text = planSay("takes", { range: minutesRange(low, high) });
+  if (widened(eta)) text = say("eta_with_why", { text, why: headerLabel("eta_why_few") });
+  if (Number.isSafeInteger(limitSeconds) && limitSeconds > 0 && high > limitSeconds) {
+    text = `${text} · ${say("deadline_near", { minutes: Math.round(limitSeconds / 60) })}`;
+  }
+  return text;
+}
+
+/* One of today's runs, with the server's own count of what is left (GET
+ * /api/quota), never counted down here. An account's run counts whether it
+ * runs on its own keys or not (api/runs.py, the account's own cap), which
+ * is said, since a key of one's own suggests otherwise. */
+function startQuota(quota, ownKeys) {
+  let text;
+  if (!readableQuota(quota)) text = planLabel("quota_unread");
+  else if (quota.remaining <= 0) text = planSay("quota_out", { time: quotaResetTime(quota) });
+  else if (quota.remaining === 1) text = planLabel("quota_last");
+  else text = planSay("quota_uses", { remaining: quota.remaining });
+  return ownKeys ? planSay("quota_own", { text }) : text;
+}
+
+/**
+ * What the button that starts the run says beside it: { time, quota, title }.
+ *
+ * `eta` and `limitSeconds` are the preview reply's run_eta and
+ * time_limit_seconds (eta undefined when there was no reply with them);
+ * `quotaApplies` whether this reader has a daily allowance at all (a
+ * visitor on keys alone has none, and gets no preview either); `quota` the
+ * last GET /api/quota answer, null when it could not be read; `ownKeys` an
+ * account on its own keys. `title` is how the range is drawn and when the
+ * allowance resets, as the run page and the composer's line say them.
+ */
+export function planStartNote({ eta, limitSeconds, quota = null, quotaApplies = false, ownKeys = false } = {}) {
+  const time = startTime(eta, limitSeconds);
+  const quotaText = quotaApplies ? startQuota(quota, ownKeys) : "";
+  const title = [time && eta ? etaTitle(eta) : "", quotaText ? quotaSummary(quota).title : ""]
+    .filter(Boolean).join(" ");
+  return { time, quota: quotaText, title };
 }
 
 // The code points language.py's _detect_script reads as Korean, Japanese,

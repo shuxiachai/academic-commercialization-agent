@@ -484,9 +484,12 @@ export const sendFeedback = (runId, answer) => request(`/api/runs/${runId}/feedb
 // quota; not a paid POST, so never receipted. With an access code it runs on
 // the deployment's key. An account sends its own key set, as it does with a
 // run, and the call is made on that set's model key.
-export const planTopic = (topic, { ownKeys = false } = {}) => {
+// `signal` lets the page stop waiting (its Cancel). It ends this request
+// only: the server's model call, a synchronous one in a worker thread, goes
+// on to its answer, which nobody reads.
+export const planTopic = (topic, { ownKeys = false, signal } = {}) => {
   const byok = ownKeys ? getByok() : null;
-  return request("/api/plan", json({ topic, ...(byok ? byokBody(byok) : {}) }));
+  return request("/api/plan", { ...json({ topic, ...(byok ? byokBody(byok) : {}) }), ...(signal ? { signal } : {}) });
 };
 
 export const startRun = ({

@@ -1125,6 +1125,17 @@ def _hard_timeout_seconds(byok: BYOKCredentials | None) -> int:
     return TIMEOUT_SECONDS
 
 
+def time_limit_for(byok: BYOKCredentials | None) -> int:
+    """The limit a run launched now on `byok` (None: the deployment's keys) would be given.
+
+    POST /api/plan says it beside the button that starts the run. The preview
+    has just made its request to the same model, and a refusal of
+    non-thinking mode is learned there, so a thinking-only model met for the
+    first time is already known when this is asked.
+    """
+    return _hard_timeout_seconds(byok)
+
+
 def _start_run_from_spec(
     spec: RunSpec,
     *,

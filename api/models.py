@@ -174,6 +174,17 @@ class PlanPreview(BaseModel):
     search_topic: str = Field(description="English phrase sent to every retrieval backend.")
     aliases: list[str] = Field(description="Equivalent phrasings searched alongside it.")
     components: list[str] = Field(description="Building blocks searched separately for a combined system.")
+    run_eta: RunEta | None = Field(
+        default=None,
+        description="What a run started now would take, stage by stage from recent runs of any model "
+                    "(api/eta.py), as a running run's page states it before its first stage; for the "
+                    "button that starts the run. null when a stage has no time on record or the run "
+                    "history cannot be read.")
+    time_limit_seconds: int | None = Field(
+        default=None, ge=1,
+        description="The time limit a run started now on the same keys would be given: longer for a model "
+                    "known to run only in thinking mode, which this preview's own request may just have "
+                    "shown. Beside run_eta, so the page can say when the range reaches it.")
 
 
 class FeedbackRequest(BaseModel):
