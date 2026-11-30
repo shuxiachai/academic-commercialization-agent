@@ -194,7 +194,12 @@ function runCard(s, letter, onOpen) {
   meta.append(pill, el("span", "compare__when tabular", dateText(s.startedAt)));
   if (s.model) meta.append(el("span", "compare__model tabular", s.model));
   card.append(title, meta);
-  if (!s.finished) card.append(el("p", "empty-note", t("compare_not_finished")));
+  if (!s.finished) {
+    // Unknown means the status read failed, the API could not project it, or
+    // the record had no state. Only a confirmed other state means unfinished.
+    const message = s.state === "unknown" ? t("compare_status_unavailable") : t("compare_not_finished");
+    card.append(el("p", "empty-note", message));
+  }
   return card;
 }
 

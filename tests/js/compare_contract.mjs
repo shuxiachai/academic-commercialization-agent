@@ -83,6 +83,57 @@ const scenarios = {
     const strange = compare.comparison(run(A, "completed", SCORES_A), odd);
     assert.deepEqual(strange.rows.map((r) => r.values[1]), [null, null, null, null, null]);
   },
+  async unreadable_status() {
+    // A scorecard can still be read when its status cannot. It is not a
+    // confirmed result, and the card must not describe the run as unfinished.
+    const seen = [];
+    const response = (status, body) => {
+      const json = typeof body !== "string";
+      return { ok: status < 400, status,
+        headers: { get: (name) => (String(name).toLowerCase() === "content-type"
+          ? (json ? "application/json" : "text/markdown") : null) },
+        json: async () => body, text: async () => (json ? JSON.stringify(body) : body) };
+    };
+    const fetchWithStatus = (status, body) => async (url) => {
+      const path = String(url);
+      seen.push(path);
+      return path.endsWith("/scores") ? response(200, SCORES_A)
+        : path.includes("/report") ? response(200, REPORT)
+        : response(status, body);
+    };
+    globalThis.fetch = fetchWithStatus(503, { detail: "temporarily unavailable" });
+
+    const loaded = await compare.load(A);
+    assert.equal(seen.some((path) => path.endsWith(`/api/runs/${A}`)), true, "the intercepted status read returned 503");
+    assert.deepEqual(loaded.scores, SCORES_A, "the scorecard read still succeeds for the same run");
+    const model = compare.comparison(loaded, run(B, "completed", SCORES_B));
+    assert.equal(model.rows[0].values[0], null, "an unconfirmed score stays unavailable");
+    assert.equal(model.rows[0].values[1], SCORES_B.overall_score, "the confirmed run keeps its score");
+    assert.equal(model.rows[0].delta, null);
+    const container = new Element("div");
+    compare.render(container, model);
+    const unknown = container.find((n) => n.className === "pill pill--unknown");
+    assert.ok(unknown, "an unreadable status keeps the existing unknown-state pill");
+    const notes = container.all((n) => n.className === "empty-note").map((n) => n.textContent);
+    assert.deepEqual(notes, ["This run's status could not be read, so its scores cannot be compared."]);
+
+    globalThis.fetch = fetchWithStatus(200, { state: "unknown", error: "Run status is temporarily unreadable" });
+    const unknownLoaded = await compare.load(A);
+    assert.deepEqual(unknownLoaded.scores, SCORES_A, "the successful scorecard read remains separate from unknown status");
+    const unknownModel = compare.comparison(unknownLoaded, run(B, "completed", SCORES_B));
+    assert.equal(unknownModel.rows[0].values[0], null, "a 200 unknown status cannot confirm its score");
+    assert.equal(unknownModel.rows[0].delta, null);
+    const unknownContainer = new Element("div");
+    compare.render(unknownContainer, unknownModel);
+    assert.deepEqual(unknownContainer.all((n) => n.className === "empty-note").map((n) => n.textContent),
+      ["This run's status could not be read, so its scores cannot be compared."],
+      "a 200 unknown status is unavailable, not confirmed unfinished");
+
+    const unfinished = new Element("div");
+    compare.render(unfinished, compare.comparison(run(A, "failed", SCORES_A), run(B, "completed", SCORES_B)));
+    assert.deepEqual(unfinished.all((n) => n.className === "empty-note").map((n) => n.textContent),
+      ["This run did not finish, so it has no scores to compare."], "a readable unfinished status keeps its explanation");
+  },
   nothing_to_compare() {
     const bare = { id: B, scores: null, markdown: "", status: null };
     const model = compare.comparison(bare, { ...bare, id: A });
