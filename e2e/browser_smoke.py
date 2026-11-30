@@ -1524,13 +1524,104 @@ def _exercise_report_retry(browser, base_url: str, run_id: str) -> dict[str, int
     return {"report_retry_gets": len(report_reads), "report_retry_injected_503s": len(failed)}
 
 
+def _exercise_draft_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
+    """A failed saved-draft read can recover without disturbing another tab."""
+    refused: list[str] = []
+    errors: list[str] = []
+    failed_responses: list[tuple[str, str, int]] = []
+    held_draft: list[Route] = []
+    draft_reads: list[str] = []
+    context = browser.new_context(locale=SMOKE_LOCALE)
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if (parsed.hostname not in {"127.0.0.1", "localhost"}
+                or request.method not in {"GET", "HEAD", "OPTIONS"}):
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        if request.method == "GET" and parsed.path == f"/api/runs/{run_id}/draft":
+            draft_reads.append(request.url)
+            if len(draft_reads) == 1:
+                route.fulfill(
+                    status=503, content_type="application/json",
+                    body='{"detail":"Fixture draft temporarily unavailable"}',
+                )
+                return
+            if len(draft_reads) == 2:
+                held_draft.append(route)
+                return
+        route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on(
+        "response",
+        lambda response: failed_responses.append(
+            (response.request.method, urlsplit(response.url).path, response.status)
+        ) if response.status >= 400 else None,
+    )
+    try:
+        run_url = f"{base_url}/run/{run_id}"
+        response = page.goto(run_url, wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The draft-retry fixture page did not load."
+        draft_panel = page.locator('.panel[data-view="draft"]')
+        expect(draft_panel.locator(".empty-note")).to_have_text("Fixture draft temporarily unavailable")
+        retry = draft_panel.locator("button.draft__retry")
+        expect(retry).to_have_text("Try again")
+        expect(retry).to_have_attribute("type", "button")
+        assert len(draft_reads) == 1, "The failed draft read was not cached for the retry action."
+
+        retry.focus()
+        retry.press("Enter")
+        wait_for_count(page, draft_reads, 2, "retried draft reads")
+        assert len(held_draft) == 1, "The retry did not produce exactly one held draft GET."
+        expect(draft_panel.locator(".skeleton")).to_be_visible()
+        expect(draft_panel).to_be_focused()
+
+        page.locator('button.tab[data-view="sources"]').click()
+        expect(page.locator('.panel[data-view="sources"] .sources')).to_be_visible()
+        page.locator('button.tab[data-view="draft"]').click()
+        expect(draft_panel.locator(".skeleton")).to_be_visible()
+        assert len(draft_reads) == 2, "Reopening Draft bypassed the in-flight GET guard."
+
+        held_draft.pop().continue_()
+        expect(draft_panel.locator(".draft-note")).to_contain_text(
+            "This is a reviewed draft with no score.")
+        draft = draft_panel.locator("article.prose--draft")
+        expect(draft).to_contain_text(DRAFT_SENTINEL)
+        expect(draft_panel.locator("button.draft__retry")).to_have_count(0)
+        assert len(draft_reads) == 2, "Rendering the recovered draft sent another GET."
+
+        draft.locator(".cite").first.click()
+        card = page.locator(".cite-card")
+        expect(card).to_be_visible()
+        expect(card).to_contain_text("Fixture patent. Fixture publisher")
+        expect(card.locator(".cite-card__open")).to_have_attribute("href", "https://example.test/p1")
+        failed = [item for item in failed_responses if item[1] != "/api/access/check"]
+        assert failed == [("GET", f"/api/runs/{run_id}/draft", 503)], failed_responses
+        assert not refused, "Requests outside the draft retry journey: " + "; ".join(refused)
+        assert not errors, "Uncaught page errors in the draft retry journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - keep the reader's visible failure
+        capture_failure(page, {
+            "refused": refused, "page_errors": errors, "failed_responses": failed_responses,
+            "draft_reads": draft_reads,
+        })
+        raise
+    finally:
+        context.close()
+    return {"draft_retry_gets": len(draft_reads), "draft_retry_injected_503s": len(failed)}
+
+
 def _exercise_browser(
     base_url: str, run_id: str, fault_ids: tuple[str, str, str],
     runtime_ids: tuple[str, str, str], cap_run_id: str, foreign_run_id: str,
     decision_run_id: str, chinese_run_id: str, resumed_pair: tuple[str, str],
     owned_pair: tuple[str, str], account_pair: tuple[str, str],
     failed_decision_ids: tuple[str, str, str, str], near_deadline_id: str,
-    retry_run_id: str, focus_run_id: str,
+    retry_run_id: str, draft_retry_run_id: str, focus_run_id: str,
 ) -> dict[str, int]:
     external_requests: list[str] = []
     mutation_attempts: list[str] = []
@@ -2468,6 +2559,7 @@ def _exercise_browser(
             reader_audit = _exercise_shared_link_reader(browser, base_url, owned_pair, account_pair)
             pdf_audit = _exercise_pdf_downloads(browser, base_url, run_id)
             retry_audit = _exercise_report_retry(browser, base_url, retry_run_id)
+            retry_audit.update(_exercise_draft_retry(browser, base_url, draft_retry_run_id))
 
             # A page file the server refused is a page that may never boot:
             # the first failure JSON showed two modules answered 429 by the
@@ -2797,6 +2889,12 @@ def main() -> None:
         resumed_pair = _write_resumed_pair(
             output_root, access.owner_id("another-visitors-code"), output_language="French",
         )
+        draft_retry_pair = _write_resumed_pair(
+            output_root, access.owner_id("draft-retry-reader"), output_language="English",
+        )
+        save_source_collection(
+            json.dumps(_saved_source_fixture(), ensure_ascii=False), draft_retry_pair[0], output_root,
+        )
         # The same shape on a model with no price on record: the code holder's
         # own, and an account's (a run on the account's own keys), each read
         # by its owner and by someone who was sent the link.
@@ -2934,7 +3032,7 @@ def main() -> None:
                 base_url, run_id, (damaged_status_id, damaged_terminal_id, damaged_audit_id),
                 runtime_ids, cap_run_id, foreign_run_id, decision_run_id, chinese_run_id,
                 resumed_pair, owned_pair, account_pair, failed_decision_ids, near_deadline_id,
-                retry_run_id, focus_run_id,
+                retry_run_id, draft_retry_pair[0], focus_run_id,
             )
             # Create these only after the other journeys have counted the owner's history.
             history_saved = (
