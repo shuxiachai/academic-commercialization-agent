@@ -462,3 +462,23 @@ def test_contract_assertions_kill_in_memory_production_mutations(mutation):
         _assert_exact_excerpt(healthy["states"][0]["rows"][0], EXACT_TEXT)
         with pytest.raises(AssertionError, match="Saved excerpt"):
             _assert_exact_excerpt(mutant["states"][0]["rows"][0], EXACT_TEXT)
+
+
+@pytest.mark.parametrize("language,expected", [
+    ("English", ["high", "medium", "low", "unrated"]),
+    ("Simplified Chinese", ["高", "中", "低", "unrated"]),
+])
+def test_saved_source_credibility_labels_are_localized(language, expected):
+    result = _render(_collection(
+        _source("A1", credibility_tier="high"),
+        _source("A2", credibility_tier="medium"),
+        _source("A3", credibility_tier="low"),
+        _source("A4", credibility_tier="unrated"),
+    ), language=language)
+
+    rows = result["states"][0]["rows"]
+    assert len(rows) == 4
+    assert _ids(result["states"][0]) == ["A1", "A2", "A3", "A4"]
+
+    for row, label in zip(rows, expected, strict=True):
+        assert row["meta"] == [f"Synthetic publisher · 2026{label}"]

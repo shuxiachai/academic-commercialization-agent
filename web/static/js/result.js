@@ -2785,6 +2785,7 @@ function renderSavedSource(source, titleObserver = null, titleControls = new Wea
     const tier = el("span", "tier", source.credibility_tier.text);
     if (["high", "medium", "low"].includes(source.credibility_tier.text)) {
       tier.dataset.tier = source.credibility_tier.text;
+      tier.textContent = t("tier_" + source.credibility_tier.text);
     }
     meta.append(tier);
   }
