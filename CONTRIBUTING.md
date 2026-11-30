@@ -20,8 +20,10 @@ You can hold up to five at a time, counting the ones whose pull request is
 still open. If three days pass after your claim without a pull request, or
 after a review that asks for changes without a reply or a push, the issue
 goes back to the pool; a maintainer may also finish an open pull request on
-its branch, keeping you as its author. You need no API keys: the test suite
-and the browser smokes make no paid requests.
+its branch, keeping you as its author. Another workflow returns such issues
+to the pool every hour: a review that asks for changes adds the label
+`awaiting-contributor`, and your own push or comment takes it off. You need
+no API keys: the test suite and the browser smokes make no paid requests.
 
 | | Where |
 |---|---|
