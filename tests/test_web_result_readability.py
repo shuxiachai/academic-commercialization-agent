@@ -746,6 +746,25 @@ class MarketEstimatesTests(unittest.TestCase):
                                             ("Perovskite Solar Cell Market", "USD 9 billion in 2030", "B")))["estimates"]
         self.assertIsNone(alone["ratio"])
 
+    def test_canadian_dollars_are_not_compared_with_us_dollars(self):
+        found = self._run(estimates=_market(
+            ("Perovskite Solar Cell Market", "C$ 2 billion in 2025", "A"),
+            ("Perovskite Solar Cell Market", "US$ 4 billion in 2025", "B"),
+        ))["estimates"]
+        self.assertEqual([(row["figure"], row["currency"]) for row in found["rows"]], [
+            ("C$ 2 billion", "CAD"),
+            ("US$ 4 billion", "USD"),
+        ])
+        self.assertIsNone(found["ratio"])
+
+    def test_two_canadian_dollar_figures_can_be_compared(self):
+        found = self._run(estimates=_market(
+            ("Perovskite Solar Cell Market", "C$ 2 billion in 2025", "A"),
+            ("Perovskite Solar Cell Market", "C$ 4 billion in 2025", "B"),
+        ))["estimates"]
+        self.assertEqual([row["currency"] for row in found["rows"]], ["CAD", "CAD"])
+        self.assertEqual(found["ratio"], 2.0)
+
     def test_the_scorecard_explains_the_same_currency_rule_in_both_languages(self):
         scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
         cases = (
