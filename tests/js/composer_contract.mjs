@@ -645,6 +645,71 @@ const scenarios = {
     assert.equal(JSON.parse(f.requests[1].options.body).paper_id, null);
     f.respond(1, { detail: "fixture rejection" }, 422); await sent;
   },
+  // A 413 for a replacement PDF removed the attached paper, so the reader had to attach it again.
+  async replacement_pdf_too_large() {
+    const paperA = {paper_id: "paper-A", title: "Paper A",
+      commercialization_topic: "Suggested by paper A"};
+    const paperC = {paper_id: "paper-C", title: "Paper C",
+      commercialization_topic: "Suggested by paper C"};
+    const attachA = async (f) => {
+      const first = f.upload();
+      f.respond(0, paperA); await first;
+      assert.equal(f.run("attachedPaper?.paper_id"), "paper-A");
+    };
+
+    const f = fixture();
+    await attachA(f);
+    f.topic("");
+    f.get("#pdf-input").value = "C:\\fakepath\\large.pdf";
+    const refused = f.upload();
+    f.respond(1, {detail: "too large"}, 413); await refused;
+    assert.equal(f.get("#pdf-input").value, "", "Re-picking the refused file still fires change");
+    assert.equal(f.run("attachedPaper?.paper_id"), "paper-A");
+    assert.equal(f.get("#attachment").hidden, false);
+    assert.equal(f.get("#attachment").children[0].textContent, "Paper A");
+    assert.equal(f.get("#attachment").children.length, 3,
+      "The restored row includes its title, remove button, and usage line");
+    assert.equal(f.get("#attach-btn").dataset.active, "true");
+    assert.equal(f.get("#topic").value, "", "Restoring A must not repeat its topic suggestion");
+    assert.equal(f.get("#toasts").children.at(-1).textContent, "msg_too_large");
+    assert.equal(f.requests.length, 2, "A size refusal sends no follow-up upload");
+    f.topic("User topic after refusal");
+    const sent = f.submit();
+    assert.equal(JSON.parse(f.requests[2].options.body).paper_id, "paper-A");
+    f.respond(2, {detail: "fixture rejection"}, 422); await sent;
+
+    const later = fixture();
+    await attachA(later);
+    const tooLarge = later.upload();
+    later.respond(1, {detail: "too large"}, 413); await tooLarge;
+    const replacement = later.upload();
+    later.respond(2, paperC); await replacement;
+    assert.equal(later.run("attachedPaper?.paper_id"), "paper-C");
+    assert.equal(later.get("#attachment").children[0].textContent, "Paper C");
+
+    const removed = fixture();
+    await attachA(removed);
+    const lateRefusal = removed.upload();
+    removed.run("clearAttachment()");
+    removed.respond(1, {detail: "too large"}, 413); await lateRefusal;
+    assert.equal(removed.run("attachedPaper"), null);
+    assert.equal(removed.get("#attachment").hidden, true,
+      "Explicit removal wins over the late refusal");
+
+    const firstRefused = fixture();
+    const firstAttempt = firstRefused.upload();
+    firstRefused.respond(0, {detail: "too large"}, 413); await firstAttempt;
+    assert.equal(firstRefused.run("attachedPaper"), null);
+    assert.equal(firstRefused.get("#attachment").hidden, true);
+
+    const otherError = fixture();
+    await attachA(otherError);
+    const rejected = otherError.upload();
+    otherError.respond(1, {detail: "not usable"}, 422); await rejected;
+    assert.equal(otherError.run("attachedPaper"), null);
+    assert.equal(otherError.get("#attachment").hidden, true,
+      "Non-size replacement errors retain the existing clear behavior");
+  },
   // "Selected PDF text is sent to the configured model provider…" stood
   // under the composer of every visitor, PDF or not (2026-11-20). Choosing a
   // file starts its extraction at once, so the notice cannot wait for the

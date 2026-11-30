@@ -1554,8 +1554,9 @@ $("#run-search").addEventListener("input", (event) => {
 /* ── Composer ──────────────────────────────────────────────────────── */
 
 /* True only while an extraction is in flight. Submission is blocked for that
- * window: attachedPaper is null until the response arrives, so a run started
- * mid-extraction would quietly go out without the paper the user attached.
+ * window: attachedPaper is null, or still the previous paper for a replacement,
+ * until the response arrives, so a run started mid-extraction would quietly go
+ * out without the paper the user just chose.
  *
  * Declared here rather than beside the upload handler because syncComposer
  * reads it and runs first — a `let` further down is a temporal dead zone, and
@@ -2083,7 +2084,7 @@ function clearAttachment() {
   syncComposer();
 }
 
-function paintAttachment(paper) {
+function paintAttachment(paper, { suggestTopic = true } = {}) {
   attachment.hidden = false;
   attachment.removeAttribute("data-loading");
   attachment.innerHTML = "";
@@ -2115,7 +2116,7 @@ function paintAttachment(paper) {
 
   // Suggest a topic only for an empty composer. The user's existing topic
   // remains authoritative; a model's reading is a proposal, not a verdict.
-  if (paper.commercialization_topic && !topic.value.trim()) {
+  if (suggestTopic && paper.commercialization_topic && !topic.value.trim()) {
     topic.value = paper.commercialization_topic;
     syncComposer();
   }
@@ -2159,12 +2160,19 @@ async function uploadPaper(file) {
     }, "paper");
   } catch (err) {
     if (generation !== uploadGeneration) return;
-    clearAttachment();
-    if (err.auxiliary_usage != null) {
-      attachment.hidden = false;
-      const observation = document.createElement("span");
-      observation.textContent = runView.auxiliarySummary(err.auxiliary_usage);
-      attachment.append(observation);
+    if (err.status === 413 && attachedPaper) {
+      // A refused replacement keeps the paper that is still attached. Its
+      // topic suggestion was offered once already, so don't repeat it.
+      paintAttachment(attachedPaper, { suggestTopic: false });
+      pdfInput.value = "";
+    } else {
+      clearAttachment();
+      if (err.auxiliary_usage != null) {
+        attachment.hidden = false;
+        const observation = document.createElement("span");
+        observation.textContent = runView.auxiliarySummary(err.auxiliary_usage);
+        attachment.append(observation);
+      }
     }
     toast(err.status === 413
       ? t("msg_too_large")
