@@ -106,6 +106,7 @@ export function stageStates(stage, state, timings = [], recovery = null, expecte
   const current = stageIndex(stage);
   const seconds = stageSeconds(timings, recovery);
   const running = state === "running";
+  const cancelled = state === "cancelled";
   // While the API still sends an expectation, the worker has not said where
   // it starts: its own record then names at most the retrieval it has
   // checked (written while its stage is still the first one), and taken
@@ -116,19 +117,23 @@ export function stageStates(stage, state, timings = [], recovery = null, expecte
 
   const stateOf = (i) => {
     if (state === "unknown") return "pending";
-    // A stage a running resume takes from the earlier run is that run's
-    // wherever the worker's stage line is: it is not run here, so it is
-    // neither this run's current step nor one still to come.
-    if (running && reused.has(STAGES[i].id)) return "reused";
+    // A stage a running or cancelled resume takes from the earlier run is
+    // that run's wherever the worker's stage line is: it is not run here, so
+    // it is neither this run's current step nor one still to come. A
+    // cancelled resume keeps those markers: cancelling did not undo the
+    // earlier run's work, and the row it stopped in is the first one it ran.
+    if ((running || cancelled) && reused.has(STAGES[i].id)) return "reused";
     // A finished stage this run did not run itself is said to be the earlier
     // run's: "done" with a time beside it would claim work that was not done
-    // here. Only a finished row: the stage a run is in, or stopped in, is its own.
+    // here. Only a finished row: past the reused rows above, the stage a run
+    // is in, or stopped in, is its own.
     const finished = reused.has(STAGES[i].id) ? "reused" : "done";
     if (done) return finished;
     if (current === -1) return "pending";
     if (i < current) return finished;
     if (i > current) return "pending";
-    return failed ? "failed" : "active";
+    if (failed) return "failed";
+    return cancelled ? "stopped" : "active";
   };
   // A pending row shows no time, even when an unverifiable outcome has
   // repainted stages the worker did record as finished. Nor does a reused
@@ -1616,6 +1621,7 @@ export function terminalTitle(terminal, state = "") {
 const STAGE_STATE_KEYS = {
   done: "stage_state_done",
   active: "stage_state_active",
+  stopped: "stage_state_stopped",
   pending: "stage_state_pending",
   failed: "stage_state_failed",
 };

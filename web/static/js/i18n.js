@@ -344,6 +344,7 @@ const STRINGS = {
     stage_scoring: "Scoring commercialization readiness",
     stage_state_done: "Completed",
     stage_state_active: "Current stage",
+    stage_state_stopped: "Stopped",
     stage_state_pending: "Pending",
     stage_state_failed: "Failed",
 
@@ -1268,6 +1269,7 @@ const STRINGS = {
     stage_scoring: "评估商业化就绪度",
     stage_state_done: "已完成",
     stage_state_active: "当前阶段",
+    stage_state_stopped: "已停止",
     stage_state_pending: "待进行",
     stage_state_failed: "失败",
 
