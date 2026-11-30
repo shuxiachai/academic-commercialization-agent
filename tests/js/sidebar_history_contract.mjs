@@ -430,6 +430,93 @@ const scenarios = {
     await m.refresh(fresh, { ...options, isCurrent: () => false });
     assert.equal(fresh.dataset.state, "loading");
   },
+  // A failed search must not leave the result of a different query under the
+  // new words in the box. Unchanged and superseded reads still preserve the
+  // list already on screen.
+  async search_read_fails() {
+    const history = many(9);
+    history[4] = run(4, "beta battery study");
+    const requests = [];
+    let fail = false;
+    let pendingFailure = null;
+    const m = build({ listRuns: async (...args) => {
+      requests.push(args);
+      const [limit = 50, offset = 0] = args;
+      if (pendingFailure) return new Promise((_resolve, reject) => { pendingFailure = reject; });
+      if (fail) throw Object.assign(new Error("Service Unavailable"), { status: 503 });
+      return { runs: history.slice(offset, offset + limit), total: history.length };
+    } });
+    const list = new Element();
+    let retried = null;
+    const options = { onSelect() {}, onChange: () => { retried = m.refresh(list, options); } };
+
+    m.setQuery("alpha");
+    await m.refresh(list, options);
+    assert.equal(list.children[0].textContent, "runs_no_match");
+
+    m.setQuery("beta");
+    fail = true;
+    requests.length = 0;
+    assert.equal(await m.refresh(list, options), null);
+    assert.equal(list.dataset.state, "failed");
+    assert.equal(list.children.length, 1);
+    const note = list.children[0];
+    assert.equal(note.className, "runlist__empty runlist__failed");
+    assert.equal(note.attributes?.role, "status");
+    assert.equal(note.children[0].textContent, "runs_read_failed");
+    assert.equal(note.children[1].textContent, "runs_retry");
+    assert.ok(!flat(list).some((node) => node.textContent === "runs_no_match"));
+
+    fail = false;
+    requests.length = 0;
+    note.children[1].listeners.click();
+    await retried;
+    assert.deepEqual(requests, [[200]]);
+    assert.deepEqual(list.children.filter((node) => node.className === "runitem-row")
+      .map((row) => row.children[0].dataset.runId), ["run-0004"]);
+    assert.ok(!JSON.stringify(requests).includes("alpha"));
+    assert.ok(!JSON.stringify(requests).includes("beta"));
+
+    // Case-only query edits use the same normalized filter and keep its rows.
+    fail = true;
+    m.setQuery("Beta");
+    await m.refresh(list, options);
+    assert.equal(list.dataset.state, "shown");
+    assert.deepEqual(list.children.filter((node) => node.className === "runitem-row")
+      .map((row) => row.children[0].dataset.runId), ["run-0004"]);
+
+    // Direct render is the BYOK path and represents an unfiltered list.
+    m.setQuery("");
+    const direct = new Element();
+    m.render(direct, [run(7)], { onSelect() {} });
+    await m.refresh(direct, { onSelect() {} });
+    assert.equal(direct.dataset.state, "shown");
+    assert.deepEqual(direct.children.filter((node) => node.className === "runitem-row")
+      .map((row) => row.children[0].dataset.runId), ["run-0007"]);
+
+    // app.js can mark an empty BYOK history shown without calling render.
+    const emptyByok = new Element();
+    emptyByok.dataset.state = "shown";
+    await m.refresh(emptyByok, { onSelect() {} });
+    assert.equal(emptyByok.dataset.state, "shown");
+    assert.equal(emptyByok.children.length, 0);
+
+    // A failure from an older search cannot replace the current result, even
+    // when its caller uses the default isCurrent callback.
+    fail = false;
+    m.setQuery("alpha");
+    pendingFailure = true;
+    const stale = m.refresh(list, options);
+    await tick();
+    const rejectStale = pendingFailure;
+    pendingFailure = null;
+    m.setQuery("beta");
+    await m.refresh(list, options);
+    rejectStale(Object.assign(new Error("Service Unavailable"), { status: 503 }));
+    await stale;
+    assert.deepEqual(list.children.filter((node) => node.className === "runitem-row")
+      .map((row) => row.children[0].dataset.runId), ["run-0004"]);
+  },
   // Asked while the boot's access check is still out (app.js startBootReads),
   // and used by the first refresh only for the identity it was asked with.
   async prefetched_first_page() {
@@ -495,9 +582,10 @@ function build(api) {
   box.hidden = true;
   const document = { createElement: () => new Element(), querySelector: (selector) => (selector === "#run-search" ? box : null) };
   const names = ["render", "refresh", "setQuery", "resetView", "loading", "prefetch", "forgetPrefetch"];
-  return new Function("api", "t", "document",
+  const module = new Function("api", "t", "document",
     `${source}; return { ${names.map((name) => `${name}: typeof ${name} === "function" ? ${name} : undefined`).join(", ")} };`,
   )({ getSessionToken: () => null, getAccessCode: () => null, ...api }, (key) => key, document);
+  return module;
 }
 function flat(node) { return [node, ...(node.children ?? []).flatMap(flat)]; }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
