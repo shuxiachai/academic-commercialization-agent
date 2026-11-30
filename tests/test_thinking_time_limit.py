@@ -171,11 +171,12 @@ class ThinkingTimeLimitTests(unittest.TestCase):
         run_id, _command, _ = self._launch()
         handle = runs._registry[run_id]
 
-        handle.started -= runs.TIMEOUT_SECONDS + 1
+        # Leave room for the watchdog's integer-second elapsed clock on Windows.
+        handle.started = time.monotonic() - runs.TIMEOUT_SECONDS - 10
         self.assertEqual(runs.reap_timeouts(), [])
         self.assertEqual(self.client.get(f"/api/runs/{run_id}").json()["state"], "running")
 
-        handle.started -= runs.THINKING_TIMEOUT_SECONDS - runs.TIMEOUT_SECONDS
+        handle.started = time.monotonic() - runs.THINKING_TIMEOUT_SECONDS - 10
         self.assertEqual(runs.reap_timeouts(), [run_id])
         status = self.client.get(f"/api/runs/{run_id}").json()
         self.assertEqual(status["state"], "timeout")
