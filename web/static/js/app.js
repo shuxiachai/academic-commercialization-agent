@@ -4350,6 +4350,7 @@ langSelect.addEventListener("change", () => {
   i18n.setLanguage(langSelect.value);
   document.title = baseTitle();
   paintAccountIdentity();
+  paintVerifyNotice();
   paintRunTimes();
   paintActiveRun();
   drawLandingInLanguage();

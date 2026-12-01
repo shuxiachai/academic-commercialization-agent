@@ -194,3 +194,13 @@ def test_every_smoke_that_opens_the_main_pages_says_which_browser_language():
             assert any(keyword.arg == "locale" for keyword in call.keywords), f"{path.name}:{call.lineno}"
             checked += 1
     assert checked >= 13, checked
+
+
+def test_language_change_repaints_verify_notice():
+    app_js = (_ROOT / "web/static/js/app.js").read_text(encoding="utf-8")
+    marker = 'langSelect.addEventListener("change", () => {'
+    start = app_js.index(marker)
+    end = app_js.index("});", start)
+    handler_body = app_js[start:end]
+    assert "paintVerifyNotice();" in handler_body
+
