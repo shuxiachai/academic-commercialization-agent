@@ -75,7 +75,22 @@ class CollectLinksTests(unittest.TestCase):
         # A URL carried by two documents is requested once, and both are named.
         self.assertEqual(by_url["https://example.com/guide"], ("a.md", "b.md"))
         self.assertEqual(by_url["https://example.com/angle"], ("b.md",))
-
+    def test_collects_autolinks_and_deduplicates_inline_links(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "guide.md").write_text(
+                "<https://app.tavily.com/home>\n"
+                "<https://serper.dev/>\n"
+                "[Tavily](https://app.tavily.com/home)\n"
+                "<docs/other.md>\n"
+                "<mailto:test@example.com>\n",
+                encoding="utf-8",
+            )
+            links = collect_links(root, ("guide.md",))
+            expected = ["https://app.tavily.com/home", "https://serper.dev/"]
+            self.assertEqual([link.url for link in links], expected)
+            self.assertTrue(all(link.documents == ("guide.md",) for link in links))
+            
     def test_the_script_reads_the_documents_the_public_docs_test_checks(self):
         self.assertEqual(DOCUMENTS, _documents_pinned_by_the_public_docs_test())
 
