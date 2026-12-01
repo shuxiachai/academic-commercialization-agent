@@ -2303,7 +2303,7 @@ document.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
   if (e.key === "n" && !typing && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
-    showCompose();
+    $("#new-run-btn").click();
   }
 });
 

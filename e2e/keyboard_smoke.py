@@ -1,7 +1,7 @@
 """Keyboard-only journeys in real Chromium: no mouse, no element.click().
 
 Every move between controls and every activation is a key press from
-``KEYS`` (Tab, Shift+Tab, Enter, Space, Escape); text goes into fields with
+``KEYS`` (Tab, Shift+Tab, Enter, Space, Escape, n); other text goes into fields with
 ``keyboard.type``. tests/test_keyboard_smoke.py rejects any other way of
 driving the page from this file. As in composer_smoke, the server has static
 files only and the browser answers every API request, so no paid work can run.
@@ -14,7 +14,7 @@ Two journeys, each in the light and the dark scheme:
 - Phone width: signed in with a code, the closed menu's controls are out of the
   Tab order; opening the menu moves focus into it and keeps it there; Escape
   closes it and focus returns to the menu button, and "New analysis" in it
-  closes it and focuses the topic.
+  closes it and focuses the topic when activated with Enter or the n shortcut.
 
 At every stop the focused control must be on screen and not covered, and its
 focus indicator must be visible: between the unfocused and the focused state,
@@ -43,7 +43,7 @@ from e2e.browser_smoke import PROJECT_ROOT, _serve
 from e2e.landing_reads import answer_landing_read
 from e2e.smoke_report import capture_failure
 
-KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape"})
+KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape", "n"})
 RING_MINIMUM = 0.75
 WIDE = {"width": 1280, "height": 900}
 PHONE = {"width": 390, "height": 844}
@@ -388,7 +388,21 @@ def _phone_menu_journey(browser, scratch: Page, base: str, scheme: str, log: dic
         audit.tab_to("#new-run-btn")
         keys.press("Enter")
         expect(workbench).to_have_attribute("data-sidebar-open", "false")
-        expect(page.locator("#topic")).to_be_focused()
+        topic = page.locator("#topic")
+        expect(topic).to_be_focused()
+
+        # The same key inserts a character in the topic field, but acts as a
+        # shortcut on a drawer control and hands focus back to the composer.
+        keys.press("n")
+        expect(topic).to_have_value("n")
+        audit.tab_to("#mobile-menu")
+        keys.press("Enter")
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        _slid(page)
+        audit.tab_to("#collapse-btn")
+        keys.press("n")
+        expect(workbench).to_have_attribute("data-sidebar-open", "false")
+        expect(topic).to_be_focused()
         return {"closed_stops": len(closed_stops), "open_stops": len(open_stops),
                 "rings": audit.rings, "presses": dict(keys.presses)}
     except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
