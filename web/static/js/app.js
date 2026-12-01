@@ -2692,7 +2692,18 @@ function showAccountSettings() {
   // password, and a cursor in "Current password" said it was.
   $("#account-settings-title").focus();
 
-  const close = () => { panel.hidden = true; gate.hidden = true; };
+  const close = () => {
+    panel.hidden = true;
+    gate.hidden = true;
+    // The gate's observer removes inert before focus can return to the workbench.
+    Promise.resolve().then(() => {
+      if (!gate.hidden) return;
+      for (const control of [accountMenuButton, $("#mobile-menu"), $("#collapse-btn")]) {
+        control.focus();
+        if (document.activeElement === control) break;
+      }
+    });
+  };
   const message = (err) => {
     const key = {
       invalid_credentials: "account_error_current", weak_password: "account_error_same",
