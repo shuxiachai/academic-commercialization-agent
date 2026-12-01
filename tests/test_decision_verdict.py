@@ -42,6 +42,23 @@ _STRINGS = (_ROOT / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf
 _DEFER = ("In sum, the actor-specific conclusion is DEFER because module-scale validation, "
           "reliability evidence, and patent/legal clarity remain insufficient [A2][P1].")
 
+# Production run 20261130T232558Z-8246… (2026-11-30, deepseek-v4.1-flash, the
+# first decision-support report from that model) was asked "企业研发负责人 /
+# 是否启动试点" and stated DEFER twice, in these words. The card said the
+# report states no conclusion. The first line's label carries an aside before
+# its colon, "（决策支持模式）"; in both, the "是否" of the quoted decision was
+# read as the writer's own "whether", which unsays what follows it.
+_PILOT_KEY = ('关键结论（决策支持模式）：对"是否启动试点"这一决策，本报告给出 **DEFER（暂缓）** 结论——'
+              "原因并非机会不存在，而是当前已验证证据中缺少冷链专用 PCM 保温箱在冷藏/冷冻温区的实测数据、"
+              "成本与周期信息，以及可支撑试点的产品级验证结果。")
+_PILOT_LINE = '**决策适用性结论：** 对"是否启动试点"，本报告给出 **DEFER（暂缓）**。'
+_PILOT_CONDITIONS = ("支撑该结论的证据条件是：（1）注册库中没有任何冷链保温箱整机的冷藏/冷冻温区实测数据 [A1, A2, A3, A4, A5]；"
+                     "（2）最接近的整机级指标来自单一研究机构的一手披露，未经独立核实，且其 AD Ports 关系非已披露采购合同 [M3]；"
+                     "（3）复合 PCM 的循环与泄漏数据稀疏且方法不一致 [A1]；（4）成本、时间与法规符合性在已验证证据中均为未确立。")
+_PILOT_THRESHOLD = ('分析师建议将启动试点的证据门槛设为"取得冷链温区整机实测数据 + 统一协议的循环/泄漏数据 + 经负责人确认的试点判据"'
+                    "（该门槛为分析师提案，需负责人确认后方可作为门槛）；在该门槛满足前，GO 不成立，NO_GO 亦不成立"
+                    "（因机会信号存在且未被否定 [M3, M4]）。")
+
 
 def _report(*paragraphs: str, section: str = "Executive Summary") -> str:
     return f"# Report\n\n## {section}\n\n" + "\n\n".join(paragraphs) + "\n"
@@ -83,6 +100,27 @@ def _one(sentence: str) -> dict:
     ("defer", "针对技术转移办公室的决策结论为暂缓许可，原因是可靠性证据不足 [A2]。"),
     ("conditional_go", "决策结论：有条件通过，前提是完成自由实施分析 [P1]。"),
     ("no_go", "结论为 NO_GO。"),
+    # The two sentences of production run 20261130T232558Z-8246… (see _PILOT_KEY below).
+    ("defer", _PILOT_KEY),
+    ("defer", _PILOT_LINE),
+    # The report itself giving it, with no label in front.
+    ("defer", '对"是否启动试点"这一决策，本报告给出 **DEFER（暂缓）** 结论。'),
+    ("no_go", "我们最终作出 NO_GO 决定：自由实施风险无法排除 [P3]。"),
+    # The decision's own name, quoted, is not the writer's "whether", and
+    # counts as its marks for the reach: a reader may type a long one.
+    ("defer", "The conclusion for “whether to license the technology” is DEFER [A2]."),
+    ("defer", "**决策结论：** 对「是否启动试点」，本报告给出 DEFER。"),
+    ("defer", "**决策结论：** 对“是否在 2027 年前为医药与生鲜冷链客户启动可循环相变保温箱中试线，"
+              "并完成首批三家客户的现场验证”这一决策，DEFER（暂缓）。"),
+    # A label with an aside before its colon.
+    ("defer", "**Key conclusion (decision-support mode):** DEFER until module data exist [A2]."),
+    # What a condition is not: "once again", "若干", a "when" inside the
+    # reason, a condition in a clause of its own before a semicolon.
+    ("defer", "Once again, the conclusion is DEFER [A2]."),
+    ("defer", "Given that efficiency drops when modules heat up, the conclusion is DEFER [A2]."),
+    ("defer", "若干证据表明，决策结论为暂缓 [A1]。"),
+    ("defer", "若阶段 2 通过则进入阶段 3；当前决策结论为 DEFER [A1]。"),
+    ("defer", "If the pilot passes, the office may revisit; the conclusion is DEFER for now [A2]."),
 ])
 def test_a_sentence_that_ties_a_verdict_word_to_the_conclusion_states_it(verdict, sentence):
     found = _one(sentence)
@@ -144,6 +182,32 @@ def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     "The decision owner is the technology transfer office.",
     # An argument for waiting that never says the word is not read as one.
     "The evidence does not yet support licensing; the office should wait for module data [A2].",
+    # The production report's own sentence after its conclusion: neither, for now.
+    "在该门槛满足前，GO 不成立，NO_GO 亦不成立（因机会信号存在且未被否定 [M3, M4]）。",
+    # A negation or a question inside the tie itself (read as GO and DEFER until 2026-12-01).
+    "本报告的结论不是 GO。",
+    "该决策结论不会是 NO_GO。",
+    "本报告给出的结论是否为 DEFER，取决于负责人确认的门槛。",
+    "结论是否 DEFER 仍待负责人确认。",
+    "本报告给出的并非 DEFER，而是一组待确认的门槛。",
+    # A condition that opens the clause makes what follows a gate (read as GO until 2026-12-01).
+    "If the pilot passes, the conclusion is GO.",
+    "However, when module data arrive, the recommendation is GO.",
+    "Should the freedom-to-operate opinion be adverse, the recommendation is NO_GO [P1].",
+    "如果证据满足，结论为 GO。",
+    "一旦试点通过，决策建议为 GO。",
+    "若阶段 2 通过，决策建议为 GO。",
+    "若门槛未满足，本报告给出 DEFER 结论。",
+    # The report may give one; it has not.
+    "门槛满足后，本报告可给出 NO_GO 结论。",
+    "本报告给出 NO_GO 的情形包括：自由实施意见为否定 [P1]。",
+    "决策结论为 NO_GO（否决）的触发条件：整机控温时长不优于对照方案。",
+    # An aside that is a condition.
+    "**Key conclusion (if the pilot is funded):** GO.",
+    "关键结论（若试点获批）：GO。",
+    # A word inside a quotation is quoted, not concluded: only a quotation
+    # closed before the word is set aside.
+    "结论：“不建议 DEFER”的说法证据不足。",
 ])
 def test_a_verdict_word_anywhere_else_is_not_a_conclusion(sentence):
     found = _one(sentence)
@@ -242,6 +306,41 @@ def test_a_conclusion_repeated_is_one_conclusion_and_its_own_line_is_the_one_quo
     # The word alone at the head of a paragraph is such a line too.
     headed = find_verdict(_report(_DEFER) + "\n## 5. Recommendations\n\n**DEFER.** Module data are missing [A2].\n")
     assert (headed["section"], headed["statement"]) == ("5. Recommendations", "DEFER.")
+
+
+def _pilot_report() -> str:
+    """The shape of production run 20261130T232558Z-8246…: the conclusion in
+    the executive summary and again, with its conditions, at the end of the
+    recommendations, under a gated plan. Its two statements and the two
+    sentences after the second are the report's own; the rest is shortened."""
+    return ("# 学术成果商业化评估：冷链物流保温箱用相变储能材料\n\n## 执行摘要\n\n"
+            "本报告基于三项已验证的证据报告对相变储能材料进行商业化评估 [A1][P1][M1]。\n\n"
+            f"{_PILOT_KEY}\n\n## 1. 技术概述与成熟度\n\n相变储能材料通过相变吸收或释放潜热 [M5]。\n\n"
+            "## 5. 商业化机遇与建议\n\n"
+            "- **阶段 3——商业化准备（仅在阶段 2 通过后）：**\n"
+            "  - 停止条件：整机控温时长不优于对照方案。\n\n"
+            f"{_PILOT_LINE}{_PILOT_CONDITIONS}{_PILOT_THRESHOLD}\n\n"
+            "专利分析为初步研究，不构成法律意见或自由实施（Freedom-to-Operate）意见。\n")
+
+
+def test_the_first_deepseek_decision_report_states_its_conclusion_twice_and_one_is_quoted():
+    found = find_verdict(_pilot_report())
+    assert (found["status"], found["verdict"]) == ("stated", "defer"), found
+    # Both are lines of their own (a label); the first is quoted, as for any report.
+    assert [(item["verdict"], item["section"]) for item in found["statements"]] == [
+        ("defer", "执行摘要"), ("defer", "5. 商业化机遇与建议")]
+    assert found["statement"] == _PILOT_KEY.replace("**", "")
+    assert (found["section"], found["follows"], found["bare"]) == ("执行摘要", [], False)
+    assert found["needle"] and found["needle"] in found["statement"]
+    # The second carries its conditions, and "GO 不成立，NO_GO 亦不成立" after
+    # them is neither a statement nor a disagreement.
+    second = found["statements"][1]
+    assert second["statement"] == _PILOT_LINE.replace("**", "")
+    assert second["follows"] == [_PILOT_CONDITIONS, _PILOT_THRESHOLD]
+    card = card_text({"decision_owner": "企业研发负责人", "decision_type": "是否启动试点"}, found, "Simplified Chinese")
+    assert (card["tone"], card["headline"]) == ("defer", "暂缓")
+    assert card["quotes"] == [("报告原文：", _PILOT_KEY.replace("**", ""))]
+    assert card["where"] == "出自报告“执行摘要”一节。"
 
 
 _ALONE = "**Conclusion:** **DEFER**"
@@ -664,6 +763,29 @@ def test_the_pdf_card_carries_the_list_its_passage_introduces(run):
     assert "based on four evidence conditions [A1][A3]:”" in card
     assert "1. The asset's certified performance is not in the validated evidence [A1]." in card
     assert "4. The market estimates diverge widely [M3][M8]." in card
+
+
+_PILOT_CONTEXT = DecisionContext(
+    asset_description="冷链物流保温箱用相变储能材料", target_application="医药与生鲜冷链运输中的可循环保温箱",
+    decision_owner="企业研发负责人", decision_type="是否启动试点",
+)
+
+
+def test_the_page_the_comparison_and_the_pdf_of_the_deepseek_run_all_say_defer(run):
+    """The page and the comparison read GET /decision (result.js, compare.js);
+    the PDF draws the card from the same answer. Production served
+    "not_stated" for this report to all three."""
+    run_id, directory = run(_pilot_report(), context=_PILOT_CONTEXT, language="Simplified Chinese")
+    client = TestClient(main.app)
+    body = client.get(f"/api/runs/{run_id}/decision").json()
+    assert body["question"] == {"decision_owner": "企业研发负责人", "decision_type": "是否启动试点"}
+    assert (body["conclusion"]["status"], body["conclusion"]["verdict"]) == ("stated", "defer")
+    assert "本报告给出 DEFER（暂缓） 结论" in body["conclusion"]["statement"]
+    assert client.get(f"/api/runs/{run_id}/report.pdf").status_code == 200
+    text = _pdf_text(directory / "commercialization_report.pdf")
+    card = text[text.index("决策结论"):text.index("出自报告")]
+    assert "报告没有给出明确结论" not in text
+    assert "暂缓" in card and "本报告给出 DEFER（暂缓） 结论" in card.replace("　", " ")
 
 
 def test_the_pdf_says_when_the_report_states_no_conclusion(run):
