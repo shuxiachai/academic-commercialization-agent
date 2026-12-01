@@ -20,6 +20,8 @@ What is held, each measured on the public site on 2026-11-21 first:
   beside the pitch and the first answer under "How long is my data kept?";
   both stayed in the old language until a reload. The screenshot further
   down follows the language too.
+- The desktop workbench keeps a translated name for New analysis when its
+  collapsed sidebar hides the visible label.
 - The Chinese title breaks only between its phrases, at desktop and phone
   widths, and never spills out of its column. At 1280 px it broke as
   "输入一篇论文，得到一份带 / 引用的商业化初筛报告。".
@@ -341,11 +343,50 @@ def _title_lines(browser, base: str, log: dict) -> dict:
     return seen
 
 
+def _new_analysis_name(browser, base: str, log: dict) -> dict:
+    """The icon-only rail action keeps its name after a language switch."""
+    context, page = _context(browser, base, log, locale="en-US", access="open")
+    try:
+        page.goto(base + "/")
+        expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+        workbench = page.locator("#workbench")
+        collapse = page.locator("#collapse-btn")
+        button = page.locator("#new-run-btn")
+        visible_label = button.locator('[data-i18n="new_analysis"]')
+        names = {}
+        for language in ("English", "Simplified Chinese", "English"):
+            page.locator("#ui-lang").select_option(language)
+            name = page.evaluate(_SAID, "new_analysis")
+            expect(visible_label).to_be_visible()
+            expect(visible_label).to_have_text(name)
+
+            collapse.press("Enter")
+            expect(workbench).to_have_attribute("data-collapsed", "true")
+            expect(visible_label).to_be_hidden()
+            expect(button).to_be_visible()
+            expect(button).to_have_accessible_name(name)
+            names[language] = name
+
+            collapse.press("Enter")
+            expect(workbench).to_have_attribute("data-collapsed", "false")
+            expect(visible_label).to_be_visible()
+            button.press("Enter")
+            expect(page.locator("#topic")).to_be_focused()
+
+        return names
+    except Exception:
+        capture_failure(page, {"journey": "new analysis accessible name"})
+        raise
+    finally:
+        context.close()
+
+
 JOURNEYS = {
     "first_visits": _first_visits,
     "choices_kept": _choices_kept,
     "switches": _switches,
     "title_lines": _title_lines,
+    "new_analysis_name": _new_analysis_name,
 }
 
 
@@ -374,7 +415,7 @@ def main() -> None:
     def privacy_page():
         return FileResponse(PROJECT_ROOT / "web/privacy.html")
 
-    # All four by default, as CI runs it; naming some runs only those.
+    # All journeys by default, as CI runs it; naming some runs only those.
     names = sys.argv[1:] or list(JOURNEYS)
     unknown = set(names) - set(JOURNEYS)
     assert not unknown, f"No such journey: {sorted(unknown)}; choose from {list(JOURNEYS)}"
