@@ -49,7 +49,10 @@ class CollectLinksTests(unittest.TestCase):
             root = Path(directory)
             (root / "a.md").write_text(
                 "[guide](https://example.com/guide)\n"
+                "<https://example.com/guide>\n"
+                "<https://example.com/autolink?ref=guide#links>\n"
                 "[local](docs/other.md)\n"
+                "<docs/other.md>\n"
                 "![badge](https://img.example.com/badge.svg)\n"
                 "[again](https://example.com/guide)\n"
                 "[mail](mailto:someone@example.com)\n",
@@ -67,6 +70,7 @@ class CollectLinksTests(unittest.TestCase):
             [link.url for link in links],
             [
                 "https://example.com/angle",
+                "https://example.com/autolink?ref=guide#links",
                 "https://example.com/guide",
                 "https://img.example.com/badge.svg",
             ],
@@ -75,6 +79,7 @@ class CollectLinksTests(unittest.TestCase):
         # A URL carried by two documents is requested once, and both are named.
         self.assertEqual(by_url["https://example.com/guide"], ("a.md", "b.md"))
         self.assertEqual(by_url["https://example.com/angle"], ("b.md",))
+        self.assertEqual(by_url["https://example.com/autolink?ref=guide#links"], ("a.md",))
 
     def test_the_script_reads_the_documents_the_public_docs_test_checks(self):
         self.assertEqual(DOCUMENTS, _documents_pinned_by_the_public_docs_test())
