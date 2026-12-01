@@ -3067,9 +3067,18 @@ function renderSources(collection) {
   };
   search.addEventListener("input", filter);
   clear.addEventListener("click", () => { search.value = ""; filter(); search.focus(); });
-  previous.addEventListener("click", () => { if (page > 0) { page--; paint(); } });
+  const changePage = (targetPage) => {
+    page = targetPage;
+    paint();
+    const heading = results.children[0];
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+  };
+  previous.addEventListener("click", () => { if (page > 0) changePage(page - 1); });
   next.addEventListener("click", () => {
-    if ((page + 1) * SOURCE_PAGE_SIZE < matches.length) { page++; paint(); }
+    if ((page + 1) * SOURCE_PAGE_SIZE < matches.length) changePage(page + 1);
   });
   paint();
   return wrap;
