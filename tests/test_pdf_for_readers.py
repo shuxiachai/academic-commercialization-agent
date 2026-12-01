@@ -542,6 +542,15 @@ def test_a_cached_v4_export_is_regenerated_with_numbered_conditions(root):
     assert "4. The market evidence consists of medium-credibility estimates that diverge widely [M3][M6][M8]." in everything
 
 
+def test_a_cached_v5_export_is_regenerated_with_deep_headings(root):
+    """Cached report-display:v5 exports were served without deep headings."""
+    run_dir = _english(root)
+    stale = b"%PDF-1.4 /Keywords (report-display:v5 decision-card:v1) old pages\n%%EOF"
+    (run_dir / "commercialization_report.pdf").write_bytes(stale)
+    reply = _get(_EN_RUN)
+    assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
+
+
 @pytest.mark.parametrize("url", [
     "https://patents.google.com/patent/US20250248296A1/en?oq=18%2F833670",
     "https://www.example.com/energy/articles/perovskite-solar-cell-market-reach-181100005-and-a-long-tail.html",

@@ -190,6 +190,60 @@ class StoryStructureTests(unittest.TestCase):
         self.assertIn("Sub", _texts(story))
         self.assertFalse(any(isinstance(f, HRFlowable) for f in story))
 
+    def test_h4_through_h6_keep_text_inline_formatting_and_h3_style(self):
+        """Level-four to level-six headings were left out of the PDF body."""
+        styles = _build_styles(_FALLBACK_FONT)
+        story = markdown_to_story(
+            "#### **Level four** *italic* `code` [link](https://example.test)\n\n"
+            "##### Level five\n\n"
+            "###### Level six\n",
+            styles,
+        )
+        paragraphs = [flowable for flowable in story if isinstance(flowable, Paragraph)]
+
+        self.assertEqual(
+            [paragraph.text for paragraph in paragraphs],
+            [
+                "<b>Level four</b> <i>italic</i> "
+                "<font face='Courier' size='8'>code</font> "
+                '<a href="https://example.test" color="#1d4ed8">link</a>',
+                "Level five",
+                "Level six",
+            ],
+        )
+        self.assertTrue(all(paragraph.style is styles["H3"] for paragraph in paragraphs))
+
+    def test_h4_in_list_item_keeps_source_order(self):
+        """A level-four heading inside a list item stays in the item, in source order."""
+        story = _story("- Intro item\n\n    #### Head in item\n\n    body")
+
+        self.assertEqual(_texts(story), ["• Intro item Head in item <br/>body"])
+
+    def test_h4_in_open_paragraph_keeps_the_paragraph_text(self):
+        """A level-four heading inside a paragraph stays in that one body paragraph."""
+        styles = _build_styles(_FALLBACK_FONT)
+        parser = _make_story_parser(styles)
+        parser.feed("<p>para <h4>x</h4></p>")
+
+        self.assertEqual(_texts(parser.story), ["para x"])
+        self.assertIs(parser.story[0].style, styles["Body"])
+
+    def test_h4_in_table_cells_stays_in_the_table(self):
+        """Level-four headings inside table cells stay in their cells."""
+        parser = _make_story_parser(_build_styles(_FALLBACK_FONT))
+        parser.feed("<table><tr><th><h4>Head</h4></th><td><h4>Cell</h4></td></tr></table>")
+
+        table = next(flowable for flowable in parser.story if isinstance(flowable, Table))
+        self.assertEqual([cell.text for cell in table._cellvalues[0]], ["Head", "Cell"])
+        self.assertFalse(any(isinstance(flowable, Paragraph) for flowable in parser.story))
+
+    def test_empty_h5_flushes_safely(self):
+        """An empty level-five heading must not create or discard PDF body text."""
+        parser = _make_story_parser(_build_styles(_FALLBACK_FONT))
+        parser.feed("<h5></h5><p>After empty heading</p>")
+
+        self.assertEqual(_texts(parser.story), ["After empty heading"])
+
     def test_paragraph_text_preserved(self):
         self.assertIn("Plain body text.", _texts(_story("Plain body text.")))
 
@@ -290,6 +344,47 @@ class StoryStructureTests(unittest.TestCase):
         pos_two = text.index("2. Second numbered condition")
         self.assertLess(pos_one, pos_two)
         self.assertIn("• Separate bullet item", text)
+
+    def test_generated_pdf_preserves_h4_through_h6_without_new_bookmarks(self):
+        """Text extraction found no level-four to level-six headings in an exported PDF."""
+        import pypdfium2 as pdfium
+
+        md = (
+            "## Existing section\n\n"
+            "Section paragraph.\n\n"
+            "### Existing subsection\n\n"
+            "Subsection paragraph.\n\n"
+            "#### Level four\n\n"
+            "Fourth paragraph.\n\n"
+            "##### Level five\n\n"
+            "Fifth paragraph.\n\n"
+            "###### Level six\n\n"
+            "Sixth paragraph.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _generate_pdf(md, Path(tmp))
+            self.assertTrue(path.exists())
+            doc = pdfium.PdfDocument(path)
+            try:
+                text = " ".join(
+                    doc[index].get_textpage().get_text_range()
+                    for index in range(len(doc))
+                )
+                outline = [bookmark.get_title() for bookmark in doc.get_toc()]
+            finally:
+                doc.close()
+
+        ordered_text = [
+            "Level four",
+            "Fourth paragraph.",
+            "Level five",
+            "Fifth paragraph.",
+            "Level six",
+            "Sixth paragraph.",
+        ]
+        positions = [text.index(item) for item in ordered_text]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(outline, ["Existing section"])
 
     def test_empty_markdown_yields_empty_story(self):
         self.assertEqual(_story(""), [])

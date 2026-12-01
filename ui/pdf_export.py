@@ -66,7 +66,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: score ("Technology readiness · TRL 7", with where 7.3 comes from).
 #: v5 (2026-11-29): ordered lists keep their numbers in the PDF body and nested
 #: lists indent per depth.
-DISPLAY_MARK = "report-display:v5"
+#: v6 (2026-11-30): h4-h6 headings keep their text and inline formatting in
+#: the PDF body and are drawn in the level-three style.
+DISPLAY_MARK = "report-display:v6"
 
 # The marks live in the document information's Keywords. Until v3 they were
 # its Subject, which a reader's document properties show as the PDF's subject:
@@ -363,13 +365,13 @@ def _make_story_parser(styles: dict):
         (block paragraph, list item, or table cell).
         """
 
-        _SEMANTIC = {"h1", "h2", "h3", "p", "li", "td", "th", "pre"}
+        _SEMANTIC = {"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "td", "th", "pre"}
 
         def __init__(self):
             super().__init__()
             self.story: list = []
             self._stk: list[str] = []
-            self._block_buf: str = ""       # h1 / h2 / h3 / p
+            self._block_buf: str = ""       # h1 / h2 / h3 / h4 / h5 / h6 / p
             self._list_stk: list[list] = []  # [tag, next_number] for ul / ol
             self._li_stk: list[list] = []  # [prefix, text, depth] (stack for nested lists)
             self._cell_buf: str = ""        # td / th
@@ -387,8 +389,13 @@ def _make_story_parser(styles: dict):
         def _ctx(self) -> str:
             """Innermost semantic block tag on the stack."""
             in_li = "li" in self._stk
-            for t in reversed(self._stk):
+            for index in range(len(self._stk) - 1, -1, -1):
+                t = self._stk[index]
                 if t == "p" and in_li:
+                    continue
+                if t in ("h4", "h5", "h6") and any(
+                    outer in self._SEMANTIC for outer in self._stk[:index]
+                ):
                     continue
                 if t in self._SEMANTIC:
                     return t
@@ -448,8 +455,11 @@ def _make_story_parser(styles: dict):
 
         def handle_starttag(self, tag, attrs):
             in_li = "li" in self._stk
+            nested_deep_heading = tag in ("h4", "h5", "h6") and bool(self._ctx())
             self._stk.append(tag)
-            if tag in ("h1", "h2", "h3") or (tag == "p" and not in_li):
+            if tag in ("h1", "h2", "h3") or (
+                tag in ("h4", "h5", "h6") and not nested_deep_heading
+            ) or (tag == "p" and not in_li):
                 self._block_buf = ""
             elif tag == "p" and in_li and self._li_stk and self._li_stk[-1][1].strip():
                 self._li_stk[-1][1] += "<br/>"
@@ -517,7 +527,7 @@ def _make_story_parser(styles: dict):
                 self.story.append(
                     HRFlowable(width="100%", thickness=0.5,
                                color=styles["GRID"], spaceAfter=4))
-            elif tag == "h3":
+            elif tag == "h3" or (tag in ("h4", "h5", "h6") and not self._ctx()):
                 self._flush_block(styles["H3"])
             elif tag == "p":
                 if not in_li:
