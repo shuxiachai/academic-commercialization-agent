@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import math
 import re
 import sys
 import time
@@ -191,10 +192,32 @@ def resolve_documents(only: Sequence[str] | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys(only))
 
 
+def _positive_finite(value: str) -> float:
+    """Parse a strictly positive finite number for --timeout."""
+    try:
+        number = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected a positive finite number, got {value!r}") from exc
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError(f"expected a positive finite number, got {value!r}")
+    return number
+
+
+def _nonnegative_finite(value: str) -> float:
+    """Parse a nonnegative finite number for --delay."""
+    try:
+        number = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected a nonnegative finite number, got {value!r}") from exc
+    if not math.isfinite(number) or number < 0:
+        raise argparse.ArgumentTypeError(f"expected a nonnegative finite number, got {value!r}")
+    return number
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
-    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds per request")
-    parser.add_argument("--delay", type=float, default=DEFAULT_DELAY, help="seconds between requests to one host")
+    parser.add_argument("--timeout", type=_positive_finite, default=DEFAULT_TIMEOUT, help="seconds per request")
+    parser.add_argument("--delay", type=_nonnegative_finite, default=DEFAULT_DELAY, help="seconds between requests to one host")
     parser.add_argument(
         "--only",
         action="append",
