@@ -43,6 +43,14 @@ const run = (id, state, scores, markdown = REPORT, extra = {}) => ({
 const A = "20261021T022241Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B = "20261105T090000Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+const response = (status, body) => {
+  const json = typeof body !== "string";
+  return { ok: status < 400, status,
+    headers: { get: (name) => (String(name).toLowerCase() === "content-type"
+      ? (json ? "application/json" : "text/markdown") : null) },
+    json: async () => body, text: async () => (json ? JSON.stringify(body) : body) };
+};
+
 const scenarios = {
   rows() {
     const model = compare.comparison(run(A, "completed", SCORES_A), run(B, "completed", SCORES_B));
@@ -87,13 +95,6 @@ const scenarios = {
     // A scorecard can still be read when its status cannot. It is not a
     // confirmed result, and the card must not describe the run as unfinished.
     const seen = [];
-    const response = (status, body) => {
-      const json = typeof body !== "string";
-      return { ok: status < 400, status,
-        headers: { get: (name) => (String(name).toLowerCase() === "content-type"
-          ? (json ? "application/json" : "text/markdown") : null) },
-        json: async () => body, text: async () => (json ? JSON.stringify(body) : body) };
-    };
     const fetchWithStatus = (status, body) => async (url) => {
       const path = String(url);
       seen.push(path);
@@ -133,6 +134,35 @@ const scenarios = {
     compare.render(unfinished, compare.comparison(run(A, "failed", SCORES_A), run(B, "completed", SCORES_B)));
     assert.deepEqual(unfinished.all((n) => n.className === "empty-note").map((n) => n.textContent),
       ["This run did not finish, so it has no scores to compare."], "a readable unfinished status keeps its explanation");
+  },
+  async unreadable_scorecard() {
+    for (const failedSide of ["a", "b"]) {
+      globalThis.fetch = async (url) => {
+        const path = String(url);
+        const side = path.includes(A) ? "a" : "b";
+        if (path.endsWith("/scores")) {
+          return side === failedSide ? response(503, { detail: "temporarily unavailable" })
+            : response(200, side === "a" ? SCORES_A : SCORES_B);
+        }
+        if (path.includes("/report?")) return response(200, REPORT);
+        return response(200, { state: "completed", topic: "Same topic" });
+      };
+
+      const [left, right] = await Promise.all([compare.load(A), compare.load(B)]);
+      const container = new Element("div");
+      compare.render(container, compare.comparison(left, right));
+
+      const cells = container.all((n) => n.tag === "td").slice(0, 3).map((n) => n.textContent);
+      assert.deepEqual(cells, failedSide === "a" ? ["—", "61.2", "—"] : ["48.6", "—", "—"],
+        "the readable score stays visible and the delta is unavailable");
+      const cards = container.all((n) => n.className === "compare__run");
+      assert.deepEqual(cards.map((card) => [
+        card.dataset.side,
+        card.all((n) => n.className === "empty-note").map((n) => n.textContent),
+      ]), ["a", "b"].map((side) => [
+        side, side === failedSide ? ["This run's scorecard could not be read."] : [],
+      ]), "only the affected completed run explains the failed scorecard read");
+    }
   },
   nothing_to_compare() {
     const bare = { id: B, scores: null, markdown: "", status: null };
