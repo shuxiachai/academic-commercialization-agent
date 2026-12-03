@@ -19,7 +19,7 @@ const {repo, issues, pulls, issueNumber, comment} = scenario;
 const pullAsIssue = pull => ({...pull, pull_request: {url: `pulls/${pull.number}`}});
 const everything = () => [...issues, ...pulls.map(pullAsIssue)];
 const shape = item => ({
-  number: item.number, state: item.state, user: item.user, assignees: item.assignees,
+  number: item.number, state: item.state, user: item.user, assignees: item.assignees, labels: item.labels ?? [],
   comments: item.comments.length, ...(item.pull_request ? {pull_request: item.pull_request} : {}),
 });
 function find(number) {

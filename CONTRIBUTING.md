@@ -12,12 +12,15 @@ changing pipeline, scoring or experiment code.
 Look for issues labelled
 [`good first issue`](https://github.com/shuxiachai/academic-commercialization-agent/labels/good%20first%20issue)
 or [`help wanted`](https://github.com/shuxiachai/academic-commercialization-agent/labels/help%20wanted).
-Comment on one before you start, so two people don't take the same issue.
-On an issue the maintainer opened, a workflow answers a claim such as "I'd
-like to take this one" with "it's yours" when nobody holds the issue and you
-hold fewer than five; any other comment waits for the maintainer.
-You can hold up to five at a time, counting the ones whose pull request is
-still open. If three days pass after your claim without a pull request, or
+Comment on one and wait for the confirmation before you start, so two people
+don't take the same issue. You can hold up to five at a time, counting the
+ones whose pull request is still open, and at most two of them labelled
+`good first issue`. Those are kept for people new to the project: once five
+of your pull requests have been merged here, take `help wanted` issues
+instead. On an issue the maintainer opened, a workflow answers a claim such
+as "I'd like to take this one" within a minute or so: "it's yours" when the
+issue is free and these limits allow it, or a short reply saying why not;
+any other comment waits for the maintainer. If three days pass after your claim without a pull request, or
 after a review that asks for changes without a reply or a push, the issue
 goes back to the pool; a maintainer may also finish an open pull request on
 its branch, keeping you as its author. Another workflow returns such issues
@@ -354,7 +357,9 @@ a review, amend that commit (`git commit --amend`) and push with
 falls behind `main`, leave it; the maintainer brings it up to date before
 merging. A pull request that arrives with several commits is squashed when
 it is merged. Commit messages are deliberately substantive and in English;
-do not add Co-Authored-By or tool-signature lines. Preserve unrelated
+end the message with `Fixes #<issue number>` when the pull request resolves
+an issue, so the issue closes when it is merged, and do not add
+Co-Authored-By or tool-signature lines. Preserve unrelated
 worktree changes and raw reviewer files.
 
 The project is licensed under the [MIT License](LICENSE). By submitting a
