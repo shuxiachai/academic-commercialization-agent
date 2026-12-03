@@ -17,16 +17,21 @@ don't take the same issue. You can hold up to five at a time, counting the
 ones whose pull request is still open, and at most two of them labelled
 `good first issue`. Those are kept for people new to the project: once five
 of your pull requests have been merged here, take `help wanted` issues
-instead. On an issue the maintainer opened, a workflow answers a claim such
-as "I'd like to take this one" within a minute or so: "it's yours" when the
-issue is free and these limits allow it, or a short reply saying why not;
-any other comment waits for the maintainer. If three days pass after your claim without a pull request, or
-after a review that asks for changes without a reply or a push, the issue
-goes back to the pool; a maintainer may also finish an open pull request on
-its branch, keeping you as its author. Another workflow returns such issues
-to the pool every hour: a review that asks for changes adds the label
-`awaiting-contributor`, and your own push or comment takes it off. You need
-no API keys: the test suite and the browser smokes make no paid requests.
+instead. On an issue the maintainer opened with one of these labels, a
+workflow answers a claim such as "I'd like to take this one" within a
+minute or so: "it's yours" when the issue is free and these limits allow
+it, or a short reply saying why not. Any other comment waits for the
+maintainer, and only the maintainer or that workflow can confirm a claim.
+If three days pass after your claim without an open pull request, or after
+a review that asks for changes without a reply or a push, the issue goes
+back to the pool; a maintainer may also finish an open pull request on its
+branch, keeping you as its author. A pull request closed without being
+merged no longer holds the issue, so the three days start again when it
+closes. Another workflow checks these deadlines on a schedule, which GitHub
+may run hours late: a review that asks for changes adds the label
+`awaiting-contributor`, and your own comment, push or review answers it.
+You need no API keys: the test suite and the browser smokes make no paid
+requests.
 
 | | Where |
 |---|---|
