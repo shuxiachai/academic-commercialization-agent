@@ -283,7 +283,9 @@ read-only guard or contact any model/search provider.
 The keyboard journey uses the same kind of server and presses only Tab,
 Shift+Tab, Enter, Space and Escape, in the light and the dark scheme. At
 desktop width it opens BYOK from the access gate, types the keys and submits
-a run; at phone width it opens and closes the menu. Focus must stay inside the
+a run; at phone width it opens and closes the menu; and a rail collapsed at
+desktop width is narrowed to 480 px, where the page and the full menu must
+show, then widened back to the collapsed rail. Focus must stay inside the
 gate and the open menu, never land on a control that is off screen or covered,
 and every focused control must show a ring that changes at 3:1 contrast. When
 you add a control to these screens, run it: a ring that is too faint, or a

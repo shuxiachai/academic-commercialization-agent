@@ -6,7 +6,7 @@ Every move between controls and every activation is a key press from
 driving the page from this file. As in composer_smoke, the server has static
 files only and the browser answers every API request, so no paid work can run.
 
-Two journeys, each in the light and the dark scheme:
+Journeys, each in the light and the dark scheme:
 
 - Desktop: the access gate keeps focus inside itself, "No code? Use your own
   API keys instead" opens BYOK, the keys are typed in, and a run is submitted
@@ -15,6 +15,9 @@ Two journeys, each in the light and the dark scheme:
   Tab order; opening the menu moves focus into it and keeps it there; Escape
   closes it and focus returns to the menu button, and "New analysis" in it
   closes it and focuses the topic.
+- Collapsed rail resize: signed in at desktop width, the rail is collapsed and
+  the page is resized to 480 px; the phone menu remains complete and resizing
+  back preserves the collapsed desktop rail.
 
 At every stop the focused control must be on screen and not covered, and its
 focus indicator must be visible: between the unfocused and the focused state,
@@ -47,6 +50,7 @@ KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape"})
 RING_MINIMUM = 0.75
 WIDE = {"width": 1280, "height": 900}
 PHONE = {"width": 390, "height": 844}
+NARROW_RESIZE = {"width": 480, "height": 844}
 CODE = "fixture-keyboard-code"
 RUN_ID = "20261104T000000Z-ffffffffffffffffffffffffffffffff"
 TOPIC = "keyboard-only fixture topic"
@@ -133,6 +137,11 @@ def _settle(page: Page) -> None:
 def _slid(page: Page) -> None:
     """Wait for the phone sidebar's slide (a CSS transform transition) to end."""
     page.locator("#sidebar").evaluate("el => Promise.all(el.getAnimations().map(a => a.finished))")
+
+
+def _grid_settled(page: Page) -> None:
+    """Wait for the workbench columns to finish changing after a toggle or resize."""
+    page.locator("#workbench").evaluate("el => Promise.all(el.getAnimations().map(a => a.finished))")
 
 
 def _focused(page: Page) -> str | None:
@@ -398,6 +407,66 @@ def _phone_menu_journey(browser, scratch: Page, base: str, scheme: str, log: dic
         context.close()
 
 
+def _collapsed_rail_resize_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
+    """A desktop collapse carried to 480 px put the main pane in the 52 px rail column and hid the menu's run list and language switch (#636)."""
+    context, page = _context(browser, base, scheme, WIDE, log)
+    keys = Keyboard(page)
+    audit = Audit(page, scratch, keys, f"resize/{scheme}")
+    menu = page.locator("#mobile-menu")
+    workbench = page.locator("#workbench")
+    try:
+        page.goto(base)
+        expect(page.locator("#gate-input")).to_be_focused()
+        keys.type(CODE)
+        keys.press("Enter")
+        expect(page.locator("#gate")).to_be_hidden()
+        expect(page.locator("#topic")).to_be_focused()
+
+        audit.tab_to("#collapse-btn")
+        keys.press("Enter")
+        expect(workbench).to_have_attribute("data-collapsed", "true")
+        _grid_settled(page)
+        assert abs(page.locator("#sidebar").bounding_box()["width"] - 52) <= 1, (
+            f"resize/{scheme}: the desktop collapse button did not leave a 52 px rail")
+        audit.tab_to("#topic")
+
+        page.set_viewport_size(NARROW_RESIZE)
+        _grid_settled(page)
+        main_box = page.locator("#main").bounding_box()
+        assert abs(main_box["x"]) <= 1 and abs(main_box["width"] - NARROW_RESIZE["width"]) <= 1, (
+            f"resize/{scheme}: the {main_box['width']} px main pane did not fill "
+            f"the {NARROW_RESIZE['width']} px viewport after a desktop collapse")
+
+        audit.tab_to("#mobile-menu")
+        keys.press("Enter")
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        _slid(page)
+        expect(menu).to_have_attribute("aria-expanded", "true")
+        expect(page.locator("#runlist")).to_be_visible()
+        expect(page.locator("#ui-lang")).to_be_visible()
+        assert page.evaluate("() => document.activeElement.closest('#sidebar') !== null"), (
+            f"resize/{scheme}: opening the menu left focus on {_focused(page) or 'the page itself'}")
+        open_stops = audit.cycle(inside="#sidebar")
+
+        keys.press("Escape")
+        expect(workbench).to_have_attribute("data-sidebar-open", "false")
+        expect(menu).to_have_attribute("aria-expanded", "false")
+        expect(menu).to_be_focused()
+        audit.inspect()
+
+        page.set_viewport_size(WIDE)
+        _grid_settled(page)
+        expect(workbench).to_have_attribute("data-collapsed", "true")
+        assert abs(page.locator("#sidebar").bounding_box()["width"] - 52) <= 1, (
+            f"resize/{scheme}: resizing back did not restore the collapsed 52 px rail")
+        return {"open_stops": len(open_stops), "rings": audit.rings, "presses": dict(keys.presses)}
+    except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
+        capture_failure(page)
+        raise
+    finally:
+        context.close()
+
+
 def _told_to_wait_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
     """A boot the request limiter told to wait: the notice alone, and Enter loads the page again."""
     context, page = _context(browser, base, scheme, WIDE, log)
@@ -457,6 +526,8 @@ def main() -> None:
             for scheme in ("light", "dark"):
                 results[f"desktop_{scheme}"] = _byok_journey(browser, scratch, base, scheme, log)
                 results[f"phone_{scheme}"] = _phone_menu_journey(browser, scratch, base, scheme, log)
+                results[f"resize_{scheme}"] = _collapsed_rail_resize_journey(
+                    browser, scratch, base, scheme, log)
                 results[f"waiting_{scheme}"] = _told_to_wait_journey(browser, scratch, base, scheme, log)
         finally:
             scratch_context.close()
