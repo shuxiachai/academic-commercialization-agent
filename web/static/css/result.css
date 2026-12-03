@@ -124,6 +124,10 @@
      rather than as a slow render. */
   transition: width var(--duration-slow) var(--ease-out);
 }
+@media (forced-colors: active) {
+  .dim__bar { border: 1px solid CanvasText; }
+  .dim__fill { background: Highlight; }
+}
 .dim__value {
   font-size: var(--text-sm);
   font-weight: 600;

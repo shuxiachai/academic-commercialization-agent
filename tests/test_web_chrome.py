@@ -316,3 +316,27 @@ def test_toasts_never_take_a_click():
     assert "pointer-events: none;" in rule
     assert "<button" not in (ROOT / "web/static/js/app.js").read_text(encoding="utf-8").split(
         "function toast(", 1)[1].split("\n}\n", 1)[0]
+
+
+def test_forced_colours_keep_scores_and_selection_visible():
+    """Forced colours can remove the only visible cues for a score, state or selection."""
+    for sheet, rules in {
+        "result": {
+            ".dim__bar": r"border:\s*1px solid CanvasText;",
+            ".dim__fill": r"background:\s*Highlight;",
+        },
+        "workbench": {
+            ".runitem__state": r"forced-color-adjust:\s*none;",
+            '.runitem[aria-current="true"]': r"border:\s*2px solid Highlight;",
+        },
+        "samples": {
+            '.sample-card[aria-current="page"]': r"border:\s*2px solid Highlight;",
+        },
+    }.items():
+        css = (ROOT / f"web/static/css/{sheet}.css").read_text(encoding="utf-8")
+        forced = "\n".join(re.findall(
+            r"@media\s*\(forced-colors:\s*active\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}", css,
+        ))
+        for selector, declaration in rules.items():
+            rule = re.search(rf"{re.escape(selector)}\s*\{{([^{{}}]*)\}}", forced)
+            assert rule and re.search(declaration, rule[1]), f"{selector} in {sheet}.css"
