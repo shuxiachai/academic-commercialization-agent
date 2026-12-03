@@ -245,7 +245,13 @@ if (input.score_line) {
   out.score_line = node ? flat(node).find(n => n.className === "report-score__text")?.textContent : null;
 }
 if (input.passage) {
-  out.passage = mod.passageIn(input.passage.blocks, input.passage.needle, input.passage.section);
+  const specs = input.passage.blocks;
+  const blocks = specs.map(({ descendants, ...block }) => block);
+  blocks.forEach((block, index) => {
+    const descendants = specs[index].descendants ?? [];
+    block.contains = (candidate) => descendants.some(at => blocks[at] === candidate);
+  });
+  out.passage = mod.passageIn(blocks, input.passage.needle, input.passage.section);
 }
 if (input.scores) {
   const nodes = flat(mod._testRenderScorecard(input.scores, input.sources_for_scorecard ?? null));
@@ -484,10 +490,10 @@ class ResultReadabilityTests(unittest.TestCase):
             html,
             '<p>Market momentum changed 2025. The market summary remains one paragraph.</p>\n'
             '<p><strong>Gated Action Plan</strong>:</p>\n'
-            '<p>1. <strong>Gate 1: Validate target</strong></p>\n'
-            '<ul><li><em>Action</em>: Validate the target.</li></ul>\n'
-            '<p>2. <strong>Gate 2: Confirm the path</strong></p>\n'
-            '<ul><li><em>Action</em>: Confirm the path.</li></ul>',
+            '<ol><li><strong>Gate 1: Validate target</strong>'
+            '<ul><li><em>Action</em>: Validate the target.</li></ul></li>'
+            '<li><strong>Gate 2: Confirm the path</strong>'
+            '<ul><li><em>Action</em>: Confirm the path.</li></ul></li></ol>',
         )
 
     def test_the_reference_list_of_a_delivered_report_is_the_card_index(self):
@@ -2820,6 +2826,19 @@ class DecisionConclusionTests(unittest.TestCase):
         # A heading that happens to contain the words is not the passage.
         self.assertEqual(find("Executive Summary", None), -1)
         self.assertEqual(find(None, None), -1)
+
+    def test_the_passage_prefers_the_matching_nested_item_to_its_parent(self):
+        blocks = [
+            {"tagName": "LI", "textContent": "Gate 1 Evidence: Validate outdoors.", "descendants": [1]},
+            {"tagName": "LI", "textContent": "Evidence: Validate outdoors."},
+            {"tagName": "LI", "textContent": "Another item."},
+        ]
+        found = ResultReadabilityTests._run(self, passage={
+            "blocks": blocks,
+            "needle": "Evidence: Validate outdoors.",
+            "section": None,
+        })["passage"]
+        self.assertEqual(found, 1)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")

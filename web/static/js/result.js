@@ -233,22 +233,17 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   }));
 }
 
+const MAX_LIST_DEPTH = 16;
+
 function renderBlocks(lines) {
   const out = [];
   let paragraph = [];
-  let list = null;
   let table = null;
 
   const flushParagraph = () => {
     if (paragraph.length) {
       out.push(`<p>${inline(paragraph.join(" "))}</p>`);
       paragraph = [];
-    }
-  };
-  const flushList = () => {
-    if (list) {
-      out.push(`<${list.tag}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`);
-      list = null;
     }
   };
   const flushTable = () => {
@@ -261,7 +256,101 @@ function renderBlocks(lines) {
     }
     table = null;
   };
-  const flushAll = () => { flushParagraph(); flushList(); flushTable(); };
+  const flushAll = () => { flushParagraph(); flushTable(); };
+
+  const listLine = (raw) => {
+    const match = raw.match(/^([^\S\r\n]*)(?:([-*])|(\d+)\.)\s+(.*)$/);
+    if (!match) return null;
+    const indent = [...match[1]].reduce((columns, character) => columns + (character === "\t" ? 4 : 1), 0);
+    return {
+      indent,
+      tag: match[2] ? "ul" : "ol",
+      number: match[3] ? Number(match[3]) : null,
+      text: match[4],
+    };
+  };
+  const listHtml = (block) => `<${block.tag}>${block.items.map((item) =>
+    `<li>${inline(item.text)}${item.children.map(listHtml).join("")}</li>`).join("")}</${block.tag}>`;
+
+  // Parse a list as an indentation tree. A blank line remains a block break,
+  // except between consecutive root ordered items: reports put each numbered
+  // gate and its indented evidence in a paragraph-sized group. Tabs count as
+  // four columns, matching the renderer's otherwise plain indentation rules.
+  const listAt = (start) => {
+    const first = listLine(lines[start].trimEnd());
+    if (!first) return null;
+    // Reject prose years and later numbered steps before looking through the
+    // following run; otherwise every rejected line scans the same suffix.
+    if (first.tag === "ol" && first.number !== 1) return null;
+    const root = {
+      tag: first.tag, indent: first.indent, items: [],
+      nextNumber: first.number,
+    };
+    const stack = [root];
+    let index = start;
+    let blank = false;
+
+    while (index < lines.length) {
+      const raw = lines[index];
+      if (!raw.trim()) { blank = true; index += 1; continue; }
+      const token = listLine(raw.trimEnd());
+      if (!token) break;
+
+      if (blank) {
+        const continuesOrderedRoot = root.tag === "ol" && token.tag === "ol"
+          && token.indent === root.indent && token.number === root.nextNumber;
+        const attachesToRootItem = root.items.length && token.indent >= root.indent + 2;
+        if (!continuesOrderedRoot && !attachesToRootItem) break;
+        if (continuesOrderedRoot) stack.splice(1);
+        blank = false;
+      }
+
+      if (token.indent < root.indent) {
+        if (token.tag !== root.tag) break;
+        root.indent = token.indent;
+        stack.splice(1);
+      }
+
+      // A dedent between two open levels joins the nearer one; a tie stays
+      // deeper. It may remain nested only at least two columns past its parent.
+      while (stack.length > 1 && token.indent < stack.at(-1).indent) {
+        const deeper = stack.at(-1);
+        const parent = stack.at(-2);
+        const staysDeeper = token.indent >= parent.indent + 2
+          && token.indent - parent.indent >= deeper.indent - token.indent;
+        if (staysDeeper) break;
+        stack.pop();
+      }
+      let current = stack.at(-1);
+      // Past MAX_LIST_DEPTH levels a deeper item stays a sibling, which keeps
+      // its text and bounds the recursion in listHtml().
+      if (token.indent >= current.indent + 2 && stack.length < MAX_LIST_DEPTH) {
+        const parentItem = current.items.at(-1);
+        if (!parentItem) break;
+        if (token.tag === "ol" && token.number !== 1) break;
+        current = { tag: token.tag, indent: token.indent, items: [], nextNumber: token.number };
+        parentItem.children.push(current);
+        stack.push(current);
+      } else if (token.tag !== current.tag) {
+        if (stack.length === 1 || (token.tag === "ol" && token.number !== 1)) break;
+        stack.pop();
+        const parentItem = stack.at(-1).items.at(-1);
+        current = { tag: token.tag, indent: token.indent, items: [], nextNumber: token.number };
+        parentItem.children.push(current);
+        stack.push(current);
+      }
+
+      if (current.tag === "ol" && token.number !== current.nextNumber) break;
+      current.items.push({ text: token.text, children: [] });
+      if (current.tag === "ol") current.nextNumber += 1;
+      index += 1;
+    }
+
+    // Keep the earlier safeguards: prose beginning "1." becomes a list only
+    // when a second consecutive step or an indented list proves the structure.
+    if (root.tag === "ol" && root.items.length === 1 && !root.items[0].children.length) return null;
+    return { html: listHtml(root), next: index };
+  };
 
   for (let index = 0; index < lines.length; index += 1) {
     const raw = lines[index];
@@ -286,38 +375,20 @@ function renderBlocks(lines) {
       // rest of the row under a column with no header.
       const cells = line.slice(1, -1).split(/(?<!\\)\|/)
         .map((c) => c.trim().replace(/\\\|/g, "|"));
-      flushParagraph(); flushList();
+      flushParagraph();
       if (!table) table = { head: cells, rows: [] };
       else table.rows.push(cells);
       continue;
     }
     flushTable();
 
-    const item = line.match(/^\s*[-*]\s+(.*)$/);
-    if (item) {
+    const parsedList = listAt(index);
+    if (parsedList) {
       flushParagraph();
-      if (list?.tag !== "ul") flushList();
-      (list ??= { tag: "ul", items: [] }).items.push(item[1]);
+      out.push(parsedList.html);
+      index = parsedList.next - 1;
       continue;
     }
-
-    // Reports use consecutive, top-level 1., 2., ... items for next steps.
-    const numbered = line.match(/^(\d+)\.\s+(.*)$/);
-    if (numbered) {
-      const number = Number(numbered[1]);
-      if (list?.tag === "ol" && number === list.nextNumber) {
-        list.items.push(numbered[2]);
-        list.nextNumber += 1;
-        continue;
-      }
-      if (number === 1 && /^2\.\s+/.test(lines[index + 1] ?? "")) {
-        flushParagraph();
-        flushList();
-        list = { tag: "ol", items: [numbered[2]], nextNumber: 2 };
-        continue;
-      }
-    }
-    flushList();
 
     paragraph.push(line.trim());
   }
@@ -1116,13 +1187,15 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = 
 const sameSpace = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
 /** Which of `blocks` (elements of the rendered report, in order) holds the
- * passage: the first whose text contains the needle, else the heading that
- * reads as `section`, else none. Text is compared with its spaces collapsed;
- * the needle carries no citation, which a page draws as a button. */
+ * passage: the innermost (most specific) matching block, else the heading
+ * that reads as `section`, else none. Text is compared with its spaces
+ * collapsed; the needle carries no citation, which a page draws as a button. */
 export function passageIn(blocks, needle, section) {
   const wanted = sameSpace(needle);
   if (wanted) {
-    const at = blocks.findIndex(block => !/^H\d$/.test(block.tagName ?? "") && sameSpace(block.textContent).includes(wanted));
+    const matches = (block) => !/^H\d$/.test(block.tagName ?? "") && sameSpace(block.textContent).includes(wanted);
+    const at = blocks.findIndex((block) => matches(block)
+      && !blocks.some(candidate => candidate !== block && block.contains?.(candidate) && matches(candidate)));
     if (at >= 0) return at;
   }
   const heading = sameSpace(section);
