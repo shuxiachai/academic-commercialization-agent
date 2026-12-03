@@ -68,11 +68,15 @@ def claimed(hours, *, number=ISSUE, claimant="bob", confirmer=MAINTAINER, extra=
 
 
 def pull(number, author, body, *, title="Keep the reader's place", state="open", labels=(), head=HEAD,
-         comments=(), reviews=(), review_comments=(), commits=(), timeline=()):
+         comments=(), reviews=(), review_comments=(), commits=(), timeline=(), closed=None, merged=None):
+    """`closed` and `merged` are hours ago; a merged pull request is closed as well."""
+    if merged is not None:
+        state, closed = "closed", merged if closed is None else closed
     return {"number": number, "title": title, "body": body, "user": user(author), "state": state,
             "labels": list(labels), "assignees": [], "head": head, "comments": list(comments),
             "reviews": list(reviews), "review_comments": list(review_comments), "commits": list(commits),
-            "timeline": list(timeline)}
+            "timeline": list(timeline), "closed_at": None if closed is None else ago(closed),
+            "merged_at": None if merged is None else ago(merged)}
 
 
 def labeled(hours, actor=MAINTAINER, name=WAITING):
@@ -105,7 +109,7 @@ def _script(job, name):
 
 DECIDE = ("expire", "Decide, and back up every comment it would delete")
 ACT = ("expire", "Act on the plan")
-UNLABEL = ("unlabel", "Remove the label after the author's push or comment")
+UNLABEL = ("unlabel", "Remove the label after the author's comment")
 
 
 def _run(script, *, issues=(), pulls=(), mode="", files=None, event="schedule", payload=None):
@@ -157,7 +161,7 @@ def test_a_claim_expires_at_exactly_72_hours():
     assert (item["issue"], item["claimant"], item["since"], item["unassign"]) == (ISSUE, "bob", ago(72), [])
     assert [comment["id"] for comment in item["comments"]] == [101, 102]
     assert section(result["summary"], "Would do") == (
-        f"- #12: @bob's claim, no pull request and no comment from them or @{MAINTAINER} for 72 hours since "
+        f"- #12: @bob's claim, no open pull request and no comment from them or @{MAINTAINER} for 72 hours since "
         f"{ago(72)}, so delete the 2 comments on #12.")
 
 
@@ -194,25 +198,77 @@ def test_a_confirmation_written_by_anyone_else_is_no_claim(confirmer):
     assert result["plan"] == [] and "#12" not in result["summary"]
 
 
-@pytest.mark.parametrize(("state", "title", "body"), [
-    ("open", "Keep the reader's place", "Closes #12."),
-    ("closed", "Keep the reader's place", "Fixes https://github.com/shuxiachai/academic-commercialization-agent/issues/12"),
-    ("open", "Keep the reader's place (#12)", ""),
+@pytest.mark.parametrize(("title", "body"), [
+    ("Keep the reader's place", "Closes #12."),
+    ("Keep the reader's place", "Fixes https://github.com/shuxiachai/academic-commercialization-agent/issues/12"),
+    ("Keep the reader's place (#12)", ""),
 ])
-def test_a_pull_request_by_the_claimant_keeps_the_claim(state, title, body):
-    """Open or closed: a claim followed by a pull request is no longer a claim with no pull request."""
-    result = decide(issues=[claimed(200)], pulls=[pull(PULL, "bob", body, title=title, state=state)])
+def test_an_open_pull_request_by_the_claimant_keeps_the_claim(title, body):
+    """A claim followed by an open pull request is no longer a claim with no pull request."""
+    result = decide(issues=[claimed(200)], pulls=[pull(PULL, "bob", body, title=title)])
     assert result["plan"] == []
     assert section(result["summary"], "Left alone") == (
         "- #12: @bob's pull request #700 refers to it, so the claim stands")
 
 
+def _crossed(number, author, *, state="open", closed=None, merged=None):
+    """The cross-referenced event a pull request leaves on the issue it mentions in a commit or comment."""
+    source = {"number": number, "user": user(author), "state": state,
+              "closed_at": None if closed is None else ago(closed),
+              "pull_request": {"merged_at": None if merged is None else ago(merged)}}
+    return {"event": "cross-referenced", "created_at": ago(100), "actor": user(author),
+            "source": {"type": "issue", "issue": source}}
+
+
 def test_a_pull_request_that_mentions_the_issue_elsewhere_keeps_the_claim():
     """Mentioned in a commit or a comment only: the issue's timeline holds the cross-reference."""
-    cross = {"event": "cross-referenced", "created_at": ago(100), "actor": user("bob"),
-             "source": {"type": "issue", "issue": {"number": PULL, "user": user("bob"), "pull_request": {}}}}
-    result = decide(issues=[claimed(200, timeline=[cross])], pulls=[pull(PULL, "bob", "A first pass.")])
+    result = decide(issues=[claimed(200, timeline=[_crossed(PULL, "bob")])], pulls=[pull(PULL, "bob", "A first pass.")])
     assert result["plan"] == []
+    assert section(result["summary"], "Left alone") == (
+        "- #12: @bob's pull request #700 refers to it, so the claim stands")
+
+
+# A pull request closed without merging keeps nothing: the three days run from its closing. Before this,
+# a closed one kept the claim for good, so an issue whose pull request was closed by hand never came back.
+
+def test_a_claim_whose_pull_request_was_closed_unmerged_lapses_three_days_after_the_closing():
+    closed = pull(PULL, "bob", "Closes #12.", state="closed", closed=72)
+    result = decide(issues=[claimed(500)], pulls=[closed])
+    assert kinds(result) == ["claim"] and result["plan"][0]["since"] == ago(72)
+
+
+def test_a_pull_request_closed_unmerged_less_than_three_days_ago_leaves_the_claim_waiting():
+    closed = pull(PULL, "bob", "Closes #12.", state="closed", closed=10)
+    result = decide(issues=[claimed(500)], pulls=[closed])
+    assert result["plan"] == []
+    assert section(result["summary"], "Left alone") == f"- #12: @bob's claim, last active {ago(10)}, due {ago(-62)}"
+
+
+def test_a_closed_pull_request_beside_an_open_one_does_not_cost_the_claim():
+    pulls = [pull(701, "bob", "Closes #12.", state="closed", closed=300), pull(PULL, "bob", "Fixes #12.")]
+    result = decide(issues=[claimed(500)], pulls=pulls)
+    assert section(result["summary"], "Left alone") == (
+        "- #12: @bob's pull request #700 refers to it, so the claim stands")
+
+
+@pytest.mark.parametrize("where", ["listed", "timeline"])
+def test_a_merged_pull_request_whose_issue_stayed_open_is_left_to_the_maintainer(where):
+    if where == "listed":
+        issues, pulls = [claimed(500)], [pull(PULL, "bob", "Closes #12.", merged=200)]
+    else:
+        issues = [claimed(500, timeline=[_crossed(PULL, "bob", state="closed", closed=200, merged=200)])]
+        pulls = [pull(PULL, "bob", "A first pass.", merged=200)]
+    result = decide(issues=issues, pulls=pulls)
+    assert result["plan"] == []
+    assert section(result["summary"], "Skipped: for the maintainer to decide") == (
+        "- #12: @bob's pull request #700 was merged, but the issue is still open")
+
+
+def test_a_cross_referenced_pull_request_closed_unmerged_restarts_the_three_days():
+    issues = [claimed(500, timeline=[_crossed(PULL, "bob", state="closed", closed=30)])]
+    result = decide(issues=issues, pulls=[pull(PULL, "bob", "A first pass.", state="closed", closed=30)])
+    assert result["plan"] == []
+    assert section(result["summary"], "Left alone") == f"- #12: @bob's claim, last active {ago(30)}, due {ago(-42)}"
 
 
 @pytest.mark.parametrize("pointer", [
@@ -248,8 +304,7 @@ def test_a_claim_with_its_pull_request_is_reported_as_standing_before_it_is_due(
 
 
 def test_someone_elses_pull_request_does_not_keep_the_claim():
-    cross = {"event": "cross-referenced", "created_at": ago(50), "actor": user("carol"),
-             "source": {"type": "issue", "issue": {"number": 703, "user": user("carol"), "pull_request": {}}}}
+    cross = _crossed(703, "carol")
     pulls = [pull(PULL, "carol", "Closes #12."), pull(701, "bob", "Closes #120 and issues/123."),
              pull(703, "carol", "Mentions it in a commit.")]
     assert kinds(decide(issues=[claimed(72, timeline=[cross])], pulls=pulls)) == ["claim"]
@@ -548,41 +603,37 @@ def test_a_quiet_run_says_what_it_checked():
         assert section(result["summary"], title) == "None."
 
 
-# The unlabel job: the author's push or comment takes the label off as it happens.
+# The unlabel job: the author's comment takes the label off as it happens. Their push is read by the
+# scheduled run (test_an_answer_after_the_label_removes_it_instead_of_closing).
 
 def _pull_payload(author, labels):
     return {"number": PULL, "user": user(author), "labels": [{"name": name} for name in labels]}
 
 
-def unlabel(event, actor, *, mode="act", author="alice", labels=(WAITING,), on_pull=True):
-    if event == "pull_request_target":
-        payload = {"pull_request": _pull_payload(author, labels), "sender": user(actor)}
-    else:
-        thread = _pull_payload(author, labels)
-        if on_pull:
-            thread["pull_request"] = {"url": f"pulls/{PULL}"}
-        payload = {"issue": thread, "comment": {"user": user(actor), "body": "Done."}}
-    pulls = [pull(PULL, author, "Closes #12.", labels=list(labels))]
-    result = _run(UNLABEL, pulls=pulls, mode=mode, event=event, payload=payload)
+def unlabel(actor, *, mode="act", author="alice", labels=(WAITING,), on_pull=True, pull_labels=None):
+    thread = _pull_payload(author, labels)
+    if on_pull:
+        thread["pull_request"] = {"url": f"pulls/{PULL}"}
+    payload = {"issue": thread, "comment": {"user": user(actor), "body": "Done."}}
+    pulls = [pull(PULL, author, "Closes #12.", labels=list(labels if pull_labels is None else pull_labels))]
+    result = _run(UNLABEL, pulls=pulls, mode=mode, event="issue_comment", payload=payload)
     assert result["error"] is None, result["error"]
     return result
 
 
-@pytest.mark.parametrize(("event", "did"), [("pull_request_target", "pushed"), ("issue_comment", "commented")])
-def test_the_authors_push_or_comment_removes_the_label(event, did):
-    result = unlabel(event, "Alice")
+def test_the_authors_comment_removes_the_label():
+    result = unlabel("Alice")
     assert result["calls"] == [{"method": "issues.removeLabel", "issue_number": PULL, "name": WAITING}]
-    assert result["summary"] == f"Pull request #700: @alice {did}, so `{WAITING}` was removed.\n"
+    assert result["summary"] == f"Pull request #700: @alice commented, so `{WAITING}` was removed.\n"
 
 
-@pytest.mark.parametrize(("event", "actor", "reason"), [
-    ("pull_request_target", MAINTAINER, f"@{MAINTAINER} pushed, and only the author, @alice, answers a change request"),
-    ("issue_comment", MAINTAINER, f"@{MAINTAINER} commented, and only the author, @alice, answers a change request"),
-    ("issue_comment", "carol", "@carol commented, and only the author, @alice, answers a change request"),
+@pytest.mark.parametrize(("actor", "reason"), [
+    (MAINTAINER, f"@{MAINTAINER} commented, and only the author, @alice, answers a change request"),
+    ("carol", "@carol commented, and only the author, @alice, answers a change request"),
 ])
-def test_anyone_elses_push_or_comment_leaves_the_label(event, actor, reason):
-    """The maintainer updating a stalled branch is not the contributor answering."""
-    result = unlabel(event, actor)
+def test_anyone_elses_comment_leaves_the_label(actor, reason):
+    """The maintainer following up on a stalled pull request is not the contributor answering."""
+    result = unlabel(actor)
     assert result["calls"] == []
     assert result["summary"] == f"Pull request #700: left `{WAITING}` alone, because {reason}.\n"
 
@@ -593,13 +644,13 @@ def test_anyone_elses_push_or_comment_leaves_the_label(event, actor, reason):
 ])
 def test_the_script_checks_what_the_job_condition_already_filters(labels, on_pull, reason):
     """The job's `if` keeps these out; the script holds the same line if that condition is ever loosened."""
-    result = unlabel("issue_comment", "alice", labels=labels, on_pull=on_pull)
+    result = unlabel("alice", labels=labels, on_pull=on_pull)
     assert result["calls"] == []
     assert result["summary"] == f"Pull request #700: left `{WAITING}` alone, because {reason}.\n"
 
 
 def test_in_report_only_mode_the_label_stays_on():
-    result = unlabel("issue_comment", "alice", mode="")
+    result = unlabel("alice", mode="")
     assert result["calls"] == []
     assert result["summary"] == (
         f"Pull request #700: @alice commented, so this would remove `{WAITING}`. Report only: nothing was changed "
@@ -607,10 +658,7 @@ def test_in_report_only_mode_the_label_stays_on():
 
 
 def test_a_label_already_gone_is_not_an_error():
-    payload = {"pull_request": _pull_payload("alice", [WAITING]), "sender": user("alice")}
-    result = _run(UNLABEL, pulls=[pull(PULL, "alice", "Closes #12.")], mode="act",
-                  event="pull_request_target", payload=payload)
-    assert result["error"] is None
+    result = unlabel("alice", pull_labels=())
     assert result["calls"] == [{"method": "issues.removeLabel", "issue_number": PULL, "name": WAITING}]
 
 
@@ -618,9 +666,9 @@ def test_a_label_already_gone_is_not_an_error():
 
 def test_the_workflow_runs_hourly_and_on_the_authors_answer_only():
     workflow = _workflow()
-    # YAML 1.1 reads the bare key `on` as True.
+    # YAML 1.1 reads the bare key `on` as True. No pull_request_target: since 2026-12-03 GitHub refuses it
+    # on public repositories unless an Actions policy allows it, and every such run failed to start.
     assert workflow[True] == {"schedule": [{"cron": "41 * * * *"}], "workflow_dispatch": None,
-                              "pull_request_target": {"types": ["synchronize"]},
                               "issue_comment": {"types": ["created"]}}
     assert workflow["permissions"] == {"contents": "read", "issues": "write", "pull-requests": "write"}
     # One expiry run at a time per repository; each label run in a group of
@@ -637,10 +685,8 @@ def test_the_workflow_runs_hourly_and_on_the_authors_answer_only():
         "&& (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')")
     assert " ".join(jobs["unlabel"]["if"].split()) == (
         "github.repository == 'shuxiachai/academic-commercialization-agent' "
-        "&& ((github.event_name == 'pull_request_target' "
-        "&& contains(github.event.pull_request.labels.*.name, 'awaiting-contributor')) "
-        "|| (github.event_name == 'issue_comment' && github.event.issue.pull_request "
-        "&& contains(github.event.issue.labels.*.name, 'awaiting-contributor')))")
+        "&& github.event_name == 'issue_comment' && github.event.issue.pull_request "
+        "&& contains(github.event.issue.labels.*.name, 'awaiting-contributor')")
 
 
 def test_the_deleting_step_runs_only_in_act_mode_and_only_after_the_backup_is_uploaded():
@@ -679,8 +725,10 @@ def test_the_workflow_runs_no_repository_code_and_holds_no_secret():
                 assert re.findall(r"require\('([^']+)'\)", step["with"]["script"]) in ([], ["fs"])
 
 
-def test_the_confirmation_pattern_is_the_one_claim_confirm_posts_with():
-    def pattern(text):
-        (line,) = [line.strip() for line in text.splitlines() if line.strip().startswith("const CONFIRMATION = ")]
-        return line
-    assert pattern(_script(*DECIDE)) == pattern(CONFIRM_WORKFLOW.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("name", ["CONFIRMATION", "CONFIRMERS"])
+def test_both_workflows_read_a_confirmation_alike(name):
+    """The pattern and who may write it: a claim one workflow counts as held, the other can release."""
+    def line(text):
+        (found,) = [line.strip() for line in text.splitlines() if line.strip().startswith(f"const {name} = ")]
+        return found
+    assert line(_script(*DECIDE)) == line(CONFIRM_WORKFLOW.read_text(encoding="utf-8"))

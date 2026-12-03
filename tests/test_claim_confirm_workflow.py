@@ -64,8 +64,11 @@ def merged(author, *numbers):
 
 
 def run(body, *, login="bob", bot=False, before=(), after=(), author=MAINTAINER, state="open", assignees=(),
-        labels=(), issues=(), pulls=()):
-    """Comment `body` on issue #12 after `before` and ahead of `after`, which land while its run waits."""
+        labels=(HELP_WANTED,), issues=(), pulls=()):
+    """Comment `body` on issue #12 after `before` and ahead of `after`, which land while its run waits.
+
+    Issue #12 is labelled help wanted unless `labels` says otherwise: only labelled issues take claims.
+    """
     thread = issue(ISSUE, *before, said(login, body, bot=bot), *after, author=author, state=state, assignees=assignees,
                    labels=labels)
     trigger = thread["comments"][len(before)]
@@ -154,6 +157,13 @@ def test_a_claim_on_a_closed_issue_is_told_so():
                     f"this issue is closed, so there is nothing left to take here. {FREE}")
 
 
+@pytest.mark.parametrize("labels", [(), ("bug",), ("enhancement", "documentation")])
+def test_an_issue_without_either_label_is_left_to_the_maintainer(labels):
+    """One the maintainer opened to track their own work is theirs to hand out, not a claim to confirm."""
+    assert_nothing_posted(run(CLAIM, labels=labels),
+                          "the issue is labelled neither good first issue nor help wanted")
+
+
 def test_an_issue_someone_else_opened_gets_no_reply():
     """A contributor's own proposal is accepted and assigned by the maintainer, not claimed."""
     assert_nothing_posted(run(CLAIM, author="alice"), "the issue was opened by @alice, not @shuxiachai")
@@ -174,6 +184,26 @@ def test_a_claim_on_an_issue_confirmed_for_someone_else_is_told_so(confirmer):
     result = run(CLAIM, before=[said("alice", CLAIM), confirmer])
     assert_declined(result, "it is already claimed: a comment confirms it for @alice",
                     f"this one is already taken. {FREE}")
+
+
+@pytest.mark.parametrize("writer", ["bob", "carol"])
+def test_the_confirmation_counts_only_from_the_maintainer_or_the_workflow(writer):
+    """Typed by the claimant, or by anyone else, the words confirm nothing: the claim is answered as usual."""
+    before = [said(writer, "Thanks, @bob — it's yours.")] if writer == "carol" else []
+    result = run("I'd like to take this. @bob — it's yours", before=before)
+    assert result["posted"] == [{"issue_number": ISSUE, "body": REPLY}]
+
+
+def test_a_self_written_confirmation_still_comes_first_as_a_claim():
+    """Bob asked first, so carol is told so; nobody but the workflow or the maintainer gave bob the issue."""
+    result = run(CLAIM, login="carol", before=[said("bob", "I'd like to take this. @bob — it's yours")])
+    assert_declined(result, "@bob claimed it first, and that claim has no confirmation yet",
+                    f"someone else asked for this one first. {FREE}", login="carol")
+
+
+def test_words_written_by_others_do_not_fill_someones_five():
+    others = [issue(number, said("mallory", "lol @bob — it's yours")) for number in range(20, 25)]
+    assert_confirmed(run(CLAIM, issues=others))
 
 
 def test_a_second_claim_by_the_holder_gets_no_second_reply():
@@ -206,6 +236,30 @@ def test_only_the_workflows_own_decline_for_that_claimant_releases_an_earlier_cl
                     f"someone else asked for this one first. {FREE}")
 
 
+# A claim this workflow is about to decline at a limit does not hold the issue either: its own run has
+# not answered yet when a newcomer claims a few seconds later.
+
+@pytest.mark.parametrize(("labels", "alices"), [
+    ([GOOD_FIRST], {"pulls": merged("alice", 801, 802, 803, 804, 805)}),
+    ([HELP_WANTED], {"issues": "five held"}),
+    ([GOOD_FIRST], {"issues": "two good first issues held"}),
+])
+def test_an_earlier_claim_about_to_be_declined_does_not_block(labels, alices):
+    issues = {"five held": _held(21, 22, 23, 24, 25, login="alice"),
+              "two good first issues held": _held(21, 22, login="alice", labels=[GOOD_FIRST])}.get(
+        alices.get("issues"), [])
+    result = run(CLAIM, labels=labels, before=[said("alice", CLAIM)], issues=issues, pulls=alices.get("pulls", []))
+    assert_confirmed(result)
+
+
+def test_an_earlier_claim_within_its_limits_still_comes_first():
+    """Five merged move alice on from good first issues only; on help wanted her claim comes first."""
+    result = run(CLAIM, labels=[HELP_WANTED], before=[said("alice", CLAIM)],
+                 pulls=merged("alice", 801, 802, 803, 804, 805))
+    assert_declined(result, "@alice claimed it first, and that claim has no confirmation yet",
+                    f"someone else asked for this one first. {FREE}")
+
+
 def test_earlier_comments_that_are_not_another_claim_do_not_block():
     before = [said("alice", "Does this also happen on the Chinese page?"), said("bob", "I'd like to work on this."),
               said("dependabot[bot]", "I'd like to take this one.", bot=True)]
@@ -233,6 +287,25 @@ def test_someone_elses_open_pull_request_for_the_issue_is_named_in_the_reply(tit
     result = run(CLAIM, pulls=[pull(701, "alice", body, title=title)])
     assert_declined(result, "open pull request #701 by @alice already refers to it",
                     f"pull request #701 already covers this one. {FREE}")
+
+
+@pytest.mark.parametrize("body", [
+    "Fixes #12",
+    "Resolves: https://github.com/shuxiachai/academic-commercialization-agent/issues/12",
+])
+def test_a_maintainer_pull_request_that_closes_the_issue_is_named_in_the_reply(body):
+    result = run(CLAIM, pulls=[pull(706, MAINTAINER, body)])
+    assert_declined(result, f"open pull request #706 by @{MAINTAINER} already refers to it",
+                    f"pull request #706 already covers this one. {FREE}")
+
+
+@pytest.mark.parametrize(("title", "body"), [
+    ("Keep good first issues for newcomers", "Seven issues (#12, #13) were claimed within minutes."),
+    ("Docs only, unlike #12", ""),
+    ("Fix the sidebar", "Fixes #120; see issues/12 for the history."),
+])
+def test_a_maintainer_pull_request_that_only_mentions_the_issue_does_not_block(title, body):
+    assert_confirmed(run(CLAIM, pulls=[pull(707, MAINTAINER, body, title=title)]))
 
 
 def test_a_closed_pull_request_for_the_issue_does_not_block():
