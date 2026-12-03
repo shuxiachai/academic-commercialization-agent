@@ -1,7 +1,7 @@
 /* Sidebar run list. */
 
 import * as api from "./api.js";
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 
 /* Runs are grouped by recency rather than shown as a flat list: with a few
  * dozen entries, "which of these did I run this morning" is the question
@@ -22,6 +22,16 @@ function groupOf(startedAt) {
 }
 
 const GROUP_ORDER = ["Today", "Yesterday", "Earlier"];
+
+function startedText(startedAt, group) {
+  const started = new Date(startedAt);
+  if (Number.isNaN(started.getTime())) return "";
+  const options = { hour: "2-digit", minute: "2-digit" };
+  const time = started.toLocaleTimeString(locale(), options);
+  if (group !== "Earlier") return time;
+  const day = started.toLocaleDateString(locale(), { year: "numeric", month: "short", day: "numeric" });
+  return `${day} · ${time}`;
+}
 
 // A run still in progress has no delete affordance in the list — DELETE on
 // a live run stops it rather than removing it (see api/main.py delete_run),
@@ -152,14 +162,27 @@ export function render(container, runs, {
     return;
   }
 
-  // A chain is listed where its newest run belongs.
+  // A chain is listed where its newest run belongs. Folded attempts do not
+  // make the surviving row a duplicate: that attempt is already named by how
+  // it ended, and the existing one-row chain stays compact.
+  const entries = grouped(runs);
+  const topicKey = (run) => typeof run.topic === "string" ? run.topic.trim().toLocaleLowerCase() : "";
+  const topicCounts = new Map();
+  for (const { run } of entries) {
+    const key = topicKey(run);
+    if (key) topicCounts.set(key, (topicCounts.get(key) ?? 0) + 1);
+  }
   const groups = new Map(GROUP_ORDER.map((name) => [name, []]));
-  for (const entry of grouped(runs)) groups.get(groupOf(entry.run.started_at)).push(entry);
+  for (const entry of entries) groups.get(groupOf(entry.run.started_at)).push(entry);
 
   /* One row. `earlier` marks a run folded under the run that continued it:
    * its topic is the row above's, so it is named by how it ended and how
    * long it had run. */
-  const rowFor = (run, { earlier = false } = {}) => {
+  const rowFor = (run, { earlier = false, group = "Earlier" } = {}) => {
+    // A topic shared with another loaded run is told apart by its start time.
+    const sharedTopic = !earlier && (topicCounts.get(topicKey(run)) ?? 0) > 1;
+    const started = sharedTopic ? startedText(run.started_at, group) : "";
+    const subject = started ? `${run.topic || run.run_id} · ${started}` : (run.topic || run.run_id);
     const row = document.createElement("div");
     row.className = earlier ? "runitem-row runitem-row--earlier" : "runitem-row";
 
@@ -178,7 +201,7 @@ export function render(container, runs, {
     let spoken = null;
     if (run.state === "unknown") {
       dot.title = t("run_state_unknown");
-      item.setAttribute("aria-label", `${run.topic || run.run_id} — ${t("run_state_unknown")}`);
+      item.setAttribute("aria-label", `${subject} — ${t("run_state_unknown")}`);
     } else if (STATE_WORDS.has(run.state)) {
       dot.title = t(`run_state_${run.state}`);
       if (!earlier) {
@@ -195,22 +218,41 @@ export function render(container, runs, {
     label.textContent = !earlier ? (run.topic || run.run_id)
       : lasted ? t("run_earlier_row").replace("{state}", stateWord).replace("{duration}", lasted) : stateWord;
     // The rail truncates aggressively, so the full topic lives in the title.
-    item.title = run.topic || run.run_id;
+    item.title = subject;
 
     // Only ever present for an admin request (api/access.py owner_label) —
     // an unlabelled merge of every code's history answers "what ran", not
     // "who ran it", which is the entire reason to hold that code rather
     // than just leaving the gate unfiltered for everyone.
+    let owner = null;
     if (run.owner_label && !earlier) {
-      const owner = document.createElement("span");
+      owner = document.createElement("span");
       owner.className = "runitem__owner";
       owner.textContent = run.owner_label;
       item.title = `${run.owner_label} · ${item.title}`;
+    }
+    let time = null;
+    if (started) {
+      time = document.createElement("span");
+      time.className = "runitem__time";
+      time.textContent = started;
+    }
+    if (owner || time) {
       // Under the topic rather than beside it: beside it, the badge and the
       // delete button left the topic about a dozen characters of the rail.
       const text = document.createElement("span");
       text.className = "runitem__text";
-      text.append(label, owner);
+      text.append(label);
+      if (owner && time) {
+        // One second line for both, so an admin's shared-topic row stays two lines.
+        const meta = document.createElement("span");
+        const separator = document.createElement("span");
+        separator.textContent = " · ";
+        meta.append(owner, separator, time);
+        text.append(meta);
+      } else {
+        text.append(owner || time);
+      }
       item.className = "runitem runitem--owned";
       item.append(dot, text);
     } else {
@@ -232,13 +274,14 @@ export function render(container, runs, {
       // above it and is told apart by how it ended.
       const topic = run.topic || run.run_id;
       const short = topic.length > DELETE_NAME_LIMIT ? `${topic.slice(0, DELETE_NAME_LIMIT - 1).trimEnd()}…` : topic;
-      const named = t("delete_run_named").replace("{topic}", earlier ? `${short} — ${label.textContent}` : short);
+      const namedTopic = earlier ? `${short} — ${label.textContent}` : started ? `${short} · ${started}` : short;
+      const named = t("delete_run_named").replace("{topic}", namedTopic);
       del.setAttribute("aria-label", named);
       del.title = named;
       del.innerHTML = TRASH_ICON;
       del.addEventListener("click", (e) => {
         e.stopPropagation();
-        onDelete(run.run_id, run.topic || run.run_id);
+        onDelete(run.run_id, subject);
       });
       row.append(del);
     }
@@ -255,7 +298,7 @@ export function render(container, runs, {
     container.append(heading);
 
     for (const { run, earlier } of entries) {
-      container.append(rowFor(run));
+      container.append(rowFor(run, { group: name }));
       if (!earlier.length) continue;
       // Folded by default: the newest run is the one to open. Open when the
       // run on screen is one of the folded ones, so the row that is current

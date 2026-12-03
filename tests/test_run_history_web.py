@@ -23,8 +23,8 @@ _SCRIPT = Path(__file__).with_name("js") / "sidebar_history_contract.mjs"
     "search_shrinking", "search_shrinking_incomplete", "reset", "states",
     # A resumed run and the run it continues, shown as one piece of work (sidebar.js grouped).
     "resumed", "chains",
-    # Each delete button names the run it removes.
-    "delete_names",
+    # Each delete button names the run it removes; repeated topics add their start time.
+    "delete_names", "same_topic",
     # Before the history answers: loading, never "No runs yet"; a failed read
     # says so with a way to ask again; the boot's early read is used once,
     # for the identity it was asked with (tests/test_boot_loading.py).

@@ -7,6 +7,8 @@ import vm from "node:vm";
 import { createPaidReceipts } from "../../web/static/js/paid_receipts.js";
 import { modelKind } from "../../web/static/js/model_kind.js";
 
+process.env.TZ = "UTC";
+
 globalThis.localStorage = { getItem: () => null, removeItem: () => {} };
 globalThis.sessionStorage = { getItem: () => null };
 const api = await import("../../web/static/js/api.js");
@@ -279,7 +281,7 @@ const scenarios = {
         accessCodeClearConflict:()=>false};`);
     const actualSidebar = fs.readFileSync(new URL('../../web/static/js/sidebar.js', import.meta.url),'utf8')
       .replace(/^import .*;\r?\n/gm,'').replace(/export /g,'');
-    f.run(`sidebar=(()=>{${actualSidebar};return {render,refresh,loading,prefetch,forgetPrefetch};})()`);
+    f.run(`sidebar=(()=>{const locale=i18n.locale;${actualSidebar};return {render,refresh,loading,prefetch,forgetPrefetch};})()`);
     if (mode === 'byok') f.run('byokMode=true');
     const old = f.run('refreshSidebar()');
     const rows = () => f.get('#runlist').children.filter(el=>el.className==='runitem-row')
@@ -2127,8 +2129,8 @@ const scenarios = {
     f.respond(1, { total: 4, runs: [
       { run_id: '20261105T000000Z-other', state: 'completed', topic: 'the other' },
       { run_id: '20261104T000000Z-broken', state: 'failed', topic: 'hyperloop for freight' },
-      { run_id: '20261103T000000Z-older', state: 'completed', topic: 'hyperloop for freight.', owner_label: 'ceshi' },
-      { run_id: '20261102T000000Z-oldest', state: 'completed', topic: 'HYPERLOOP for freight' },
+      { run_id: '20261103T040500Z-older', state: 'completed', topic: 'hyperloop for freight.', owner_label: 'ceshi' },
+      { run_id: '20261103T011000Z-oldest', state: 'completed', topic: 'HYPERLOOP for freight' },
     ] });
     await again;
     const listed = f.get('#compare-choices').children.map((item) => item.children[0]);
@@ -2136,8 +2138,15 @@ const scenarios = {
       [['-older', 'true'], ['oldest', 'true'], ['-other', null]],
       'The same topic first, newest first within it; the unfinished run of that topic is still not offered');
     const said = listed.map((choice) => choice.children[1].textContent);
-    assert.ok(said[0].startsWith('compare_pick_same · ') && said[0].endsWith(' · ceshi'), said[0]);
-    assert.ok(said[1].startsWith('compare_pick_same · '));
+    const day = new Date('2026-11-03T00:00:00Z').toLocaleDateString('en-GB', {
+      year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC',
+    });
+    const at = (stamp) => new Date(stamp).toLocaleTimeString('en-GB', {
+      hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+    });
+    assert.equal(said[0], `compare_pick_same · ${day} · ${at('2026-11-03T04:05:00Z')} · ceshi`);
+    assert.equal(said[1], `compare_pick_same · ${day} · ${at('2026-11-03T01:10:00Z')}`);
+    assert.notEqual(said[0], said[1], 'Same-day runs on one topic are told apart by time');
     assert.ok(!said[2].includes('compare_pick_same'), 'A run on another topic is not marked');
     // A title that is still the placeholder names no topic: the list as it came.
     f.get('#run-title').textContent = '—';
