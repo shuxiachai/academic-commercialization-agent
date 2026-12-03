@@ -811,6 +811,25 @@ class MarketEstimatesTests(unittest.TestCase):
                                             ("Perovskite Solar Cell Market", "USD 9 billion in 2030", "B")))["estimates"]
         self.assertIsNone(alone["ratio"])
 
+    def test_canadian_dollars_are_compared_only_with_canadian_dollars(self):
+        """"C$ 2 billion" was read from its "$" on, as USD, and compared with "US$ 4 billion" as a 2x spread."""
+        scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
+        cases = (
+            ("US$ 4 billion", "USD", None, "No two figures share a market, year and currency, so none are compared."),
+            ("USD 4 billion", "USD", None, "No two figures share a market, year and currency, so none are compared."),
+            ("C$ 4 billion", "CAD", 2.0, "For the same market, year and currency, the figures differ by up to 2.0×."),
+        )
+        for figure, currency, ratio, caption in cases:
+            with self.subTest(figure=figure):
+                sources = _market(("Perovskite Solar Cell Market", "C$ 2 billion in 2025", "A"),
+                                  ("Perovskite Solar Cell Market", f"{figure} in 2025", "B"))
+                out = self._run(estimates=sources, scores=scores, sources_for_scorecard=sources)
+                found = out["estimates"]
+                self.assertEqual([(r["figure"], r["currency"]) for r in found["rows"]],
+                                 [("C$ 2 billion", "CAD"), (figure, currency)])
+                self.assertEqual(found["ratio"], ratio)
+                self.assertTrue(out["market_block"]["lede"].endswith(caption), out["market_block"]["lede"])
+
     def test_the_scorecard_explains_the_same_currency_rule_in_both_languages(self):
         scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
         cases = (
