@@ -249,8 +249,9 @@
   text-overflow: ellipsis;
 }
 
-/* Admin view: the owner badge sits on a second line under the topic, so the
-   topic keeps the rail's full width (sidebar.js render()). */
+/* Second line under the topic: the admin view's owner badge, and the start
+   time of a run whose topic another listed run shares, so the topic keeps
+   the rail's full width (sidebar.js render()). */
 .runitem--owned { align-items: flex-start; }
 .runitem--owned .runitem__state { margin-top: 0.55em; }
 .runitem__text {
@@ -262,6 +263,7 @@
   gap: 3px;
 }
 .runitem__text .runitem__label { flex: none; width: 100%; }
+.runitem__time { color: var(--text-tertiary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 
 /* Only ever rendered for an admin request (RunSummary.owner_label) — which
    code ran this, so a merged multi-code history stays legible instead of

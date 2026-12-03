@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
+process.env.TZ = "UTC";
+
 const source = fs.readFileSync(new URL("../../web/static/js/sidebar.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
 
@@ -31,8 +33,8 @@ function harness(history, words = null) {
   } };
   const document = { createElement: () => new Element(), querySelector: (selector) => (selector === "#run-search" ? box : null) };
   const t = (key) => (words && Object.hasOwn(words, key) ? words[key] : key);
-  const module = new Function("api", "t", "document",
-    `${source}; return { render, refresh, setQuery, showMore, resetView, matches, grouped };`)(api, t, document);
+  const module = new Function("api", "t", "locale", "document",
+    `${source}; return { render, refresh, setQuery, showMore, resetView, matches, grouped };`)(api, t, () => "en-GB", document);
   const list = new Element();
   const shown = () => list.children.filter((node) => node.className === "runitem-row")
     .map((row) => row.children[0].dataset.runId);
@@ -167,7 +169,7 @@ const scenarios = {
       return { runs: history.slice(offset, offset + limit), total: history.length };
     } };
     const document = { createElement: () => new Element(), querySelector: () => null };
-    const module = new Function("api", "t", "document", `${source}; return { refresh, showMore };`)(api, (key) => key, document);
+    const module = new Function("api", "t", "locale", "document", `${source}; return { refresh, showMore };`)(api, (key) => key, () => "en-GB", document);
     for (let i = 0; i < 5; i++) module.showMore();
     await module.refresh(h.list, { onSelect() {} });
     const ids = h.shown();
@@ -358,6 +360,81 @@ const scenarios = {
     ], "the topic says which run; an earlier attempt also says how it ended; a long topic is cut");
     assert.equal(new Set(names).size, names.length, "no two buttons share a name");
     assert.deepEqual(buttons.map((node) => node.title), names);
+  },
+  async same_topic() {
+    const words = { delete_run_named: "Delete: {topic}", run_state_failed: "Failed",
+                    run_earlier_row: "{state} after {duration}", run_lasted_minutes: "{m}m {ss}s" };
+    const start = new Date();
+    start.setUTCHours(0, 0, 0, 0);
+    const at = (daysAgo, hours, minutes) => new Date(start.getTime() - daysAgo * 86_400_000
+      + hours * 3_600_000 + minutes * 60_000).toISOString();
+    const time = (stamp) => new Date(stamp).toLocaleTimeString("en-GB", {
+      hour: "2-digit", minute: "2-digit", timeZone: "UTC",
+    });
+    const dateTime = (stamp) => `${new Date(stamp).toLocaleDateString("en-GB", {
+      year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
+    })} · ${time(stamp)}`;
+    const todayEarly = { ...run(10, " Perovskite tandem solar cells "), started_at: at(0, 1, 10) };
+    const todayLate = { ...run(11, "perovskite TANDEM solar cells"), started_at: at(0, 4, 5), owner_label: "team" };
+    const yesterdayEarly = { ...run(12, "Sodium storage"), started_at: at(1, 2, 20) };
+    const yesterdayLate = { ...run(13, " sodium STORAGE "), started_at: at(1, 5, 45) };
+    const earlierEarly = { ...run(14, "Carbon capture"), started_at: at(3, 6, 15) };
+    const earlierLate = { ...run(15, "carbon capture"), started_at: at(2, 8, 35) };
+    const single = { ...run(16, "Only once"), started_at: at(0, 9, 0) };
+    const invalid = { ...run(19, "Invalid date"), started_at: "not-a-date" };
+    const validPeer = { ...run(20, "invalid DATE"), started_at: at(4, 7, 25) };
+    const parent = { ...run(17, "Resumed topic"), state: "failed", duration: "25m 31s", started_at: at(0, 10, 0) };
+    const child = { ...run(18, "resumed topic"), resumed_from: parent.run_id, started_at: at(0, 11, 0) };
+    const unknownEarly = { ...run(21, "Unread status"), state: "unknown", started_at: at(0, 2, 30) };
+    const unknownLate = { ...run(22, "unread status"), state: "unknown", started_at: at(0, 3, 40) };
+    const deleted = [];
+    const history = [child, single, todayLate, todayEarly, yesterdayLate, yesterdayEarly,
+      earlierLate, earlierEarly, invalid, validPeer, parent, unknownLate, unknownEarly];
+    const h = harness(history, words);
+    await h.refresh({ onDelete: (...args) => deleted.push(args) });
+    const rows = new Map(flat(h.list).filter((node) => node.className?.startsWith("runitem-row"))
+      .map((row) => [row.children[0].dataset.runId, row]));
+    const part = (id, name) => flat(rows.get(id).children[0]).find((node) => node.className === name);
+
+    assert.equal(part(todayEarly.run_id, "runitem__time").textContent, time(todayEarly.started_at));
+    assert.equal(part(todayLate.run_id, "runitem__time").textContent, time(todayLate.started_at));
+    assert.equal(part(todayLate.run_id, "runitem__owner").textContent, "team", "The admin badge stays");
+    assert.equal(part(yesterdayEarly.run_id, "runitem__time").textContent, time(yesterdayEarly.started_at));
+    assert.equal(part(yesterdayLate.run_id, "runitem__time").textContent, time(yesterdayLate.started_at));
+    assert.equal(part(earlierEarly.run_id, "runitem__time").textContent, dateTime(earlierEarly.started_at));
+    assert.equal(part(earlierLate.run_id, "runitem__time").textContent, dateTime(earlierLate.started_at));
+    assert.equal(part(invalid.run_id, "runitem__time"), undefined, "An unreadable start does not invent a time");
+    assert.equal(part(validPeer.run_id, "runitem__time").textContent, dateTime(validPeer.started_at));
+    assert.equal(part(single.run_id, "runitem__time"), undefined, "A topic appearing once keeps its one-line row");
+    assert.equal(part(child.run_id, "runitem__time"), undefined, "A folded parent does not make the surviving row shared");
+    assert.equal(part(parent.run_id, "runitem__time"), undefined, "The folded earlier attempt stays named by its ending");
+    assert.equal(part(parent.run_id, "runitem__label").textContent, "Failed after 25m 31s");
+
+    // A row whose status could not be read is announced by its aria-label, so the time goes there too.
+    assert.equal(rows.get(unknownEarly.run_id).children[0].attributes["aria-label"],
+      `${unknownEarly.topic} · ${time(unknownEarly.started_at)} — run_state_unknown`);
+    assert.equal(rows.get(unknownLate.run_id).children[0].attributes["aria-label"],
+      `${unknownLate.topic} · ${time(unknownLate.started_at)} — run_state_unknown`);
+    // An admin's shared-topic row keeps two lines: the badge and the time share the second.
+    const text = part(todayLate.run_id, "runitem__text");
+    assert.equal(text.children.length, 2, "topic, then one line holding badge and time");
+    const [badge, separator, clock] = text.children[1].children;
+    assert.equal(badge.className, "runitem__owner");
+    assert.equal(separator.textContent, " · ");
+    assert.equal(clock.className, "runitem__time");
+
+    const earlyDelete = rows.get(todayEarly.run_id).children[1];
+    const lateDelete = rows.get(todayLate.run_id).children[1];
+    const earlySubject = `${todayEarly.topic} · ${time(todayEarly.started_at)}`;
+    const lateSubject = `${todayLate.topic} · ${time(todayLate.started_at)}`;
+    assert.equal(earlyDelete.attributes["aria-label"], `Delete: ${earlySubject}`);
+    assert.equal(lateDelete.attributes["aria-label"], `Delete: ${lateSubject}`);
+    assert.equal(earlyDelete.title, earlyDelete.attributes["aria-label"]);
+    assert.equal(lateDelete.title, lateDelete.attributes["aria-label"]);
+    earlyDelete.listeners.click({ stopPropagation() {} });
+    lateDelete.listeners.click({ stopPropagation() {} });
+    assert.deepEqual(deleted, [[todayEarly.run_id, earlySubject], [todayLate.run_id, lateSubject]],
+      "The confirmation receives the same topic-and-time name as its row");
   },
 
   // ── Before the history has answered ────────────────────────────────
@@ -679,9 +756,9 @@ function build(api) {
     get activeElement() { return page.activeElement; },
   };
   const names = ["render", "refresh", "setQuery", "resetView", "loading", "prefetch", "forgetPrefetch"];
-  const module = new Function("api", "t", "document",
+  const module = new Function("api", "t", "locale", "document",
     `${source}; return { ${names.map((name) => `${name}: typeof ${name} === "function" ? ${name} : undefined`).join(", ")} };`,
-  )({ getSessionToken: () => null, getAccessCode: () => null, ...api }, (key) => key, document);
+  )({ getSessionToken: () => null, getAccessCode: () => null, ...api }, (key) => key, () => "en-GB", document);
   return module;
 }
 function flat(node) { return [node, ...(node.children ?? []).flatMap(flat)]; }

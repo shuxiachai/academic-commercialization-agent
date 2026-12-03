@@ -140,7 +140,7 @@ class Element {
   setAttribute(k, v) { (this.attributes ??= {})[k] = String(v); } addEventListener() {}
 }
 const document = { createElement: () => new Element(), querySelector: () => null };
-const mod = new Function("api", "t", "document", `${source}; return { render };`)({}, i18n.t, document);
+const mod = new Function("api", "t", "locale", "document", `${source}; return { render };`)({}, i18n.t, i18n.locale, document);
 const run = (n, extra) => ({ run_id: `20261120T13124${n}Z-${"a".repeat(32)}`, topic: "sodium-ion storage",
   started_at: "2026-11-20T13:12:47Z", ...extra });
 const durations = JSON.parse(process.argv[5]);

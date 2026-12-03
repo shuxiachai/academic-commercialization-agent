@@ -4156,7 +4156,8 @@ function renderComparisonChoices(page, focusFrom = null) {
     meta.className = "picker__meta tabular";
     // In the interface's language, as the keys panel dates are; not the browser's.
     const day = when ? when.toLocaleDateString(i18n.locale(), { year: "numeric", month: "short", day: "numeric" }) : null;
-    meta.textContent = [same ? t("compare_pick_same") : null, day, run.owner_label || null]
+    const time = when ? when.toLocaleTimeString(i18n.locale(), { hour: "2-digit", minute: "2-digit" }) : null;
+    meta.textContent = [same ? t("compare_pick_same") : null, day, time, run.owner_label || null]
       .filter(Boolean).join(" · ");
     choose.append(label, meta);
     choose.addEventListener("click", () => {
