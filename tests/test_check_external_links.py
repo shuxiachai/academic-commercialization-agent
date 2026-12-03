@@ -233,6 +233,61 @@ class ReportTests(unittest.TestCase):
                 )
 
 
+
+class NumericOptionTests(unittest.TestCase):
+    def test_invalid_timeout_is_rejected_before_links_are_checked(self):
+        for value in ("0", "-1", "nan", "inf", "-inf"):
+            with self.subTest(value=value):
+                stderr = io.StringIO()
+                with (
+                    patch("scripts.check_external_links.check_links") as check,
+                    patch("sys.stderr", stderr),
+                ):
+                    with self.assertRaises(SystemExit) as ctx:
+                        check_links_main(["--timeout", value])
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("--timeout", stderr.getvalue())
+                check.assert_not_called()
+
+    def test_invalid_delay_is_rejected_before_links_are_checked(self):
+        for value in ("-0.1", "-1", "nan", "inf", "-inf"):
+            with self.subTest(value=value):
+                stderr = io.StringIO()
+                with (
+                    patch("scripts.check_external_links.check_links") as check,
+                    patch("sys.stderr", stderr),
+                ):
+                    with self.assertRaises(SystemExit) as ctx:
+                        check_links_main(["--delay", value])
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("--delay", stderr.getvalue())
+                check.assert_not_called()
+
+    def test_valid_timeout_and_zero_delay_are_passed_to_check_links(self):
+        with (
+            patch("scripts.check_external_links.collect_links", return_value=[]),
+            patch("scripts.check_external_links.check_links", return_value=[]) as check,
+            patch("scripts.check_external_links.report", return_value=0),
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            code = check_links_main(["--timeout", "2.5", "--delay", "0"])
+
+        self.assertEqual(code, 0)
+        check.assert_called_once_with([], timeout=2.5, delay=0.0)
+
+    def test_defaults_are_preserved(self):
+        with (
+            patch("scripts.check_external_links.collect_links", return_value=[]),
+            patch("scripts.check_external_links.check_links", return_value=[]) as check,
+            patch("scripts.check_external_links.report", return_value=0),
+            patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            code = check_links_main([])
+
+        self.assertEqual(code, 0)
+        check.assert_called_once_with([], timeout=10.0, delay=0.5)
+
+
 class OnlyOptionTests(unittest.TestCase):
     def test_only_one_guide_requests_only_that_guides_links(self):
         expected = {link.url for link in collect_links(ROOT, ("README.md",))}
