@@ -208,9 +208,12 @@ passage in the report tab. The conclusion is read from the saved report by
 `decision_verdict.py` and served by `GET /api/runs/{id}/decision`; the page,
 the comparison and the PDF all use that one answer. It is taken only from a
 sentence that ties one of those words to the conclusion ("the conclusion is
-DEFER", "Decision: NO_GO", "we recommend a conditional GO"), never from a
-statement of what may be concluded, a criterion ("NO_GO if…") or the words in
-another sense (graphene oxide is "GO"). A report with no such sentence gets a
+DEFER", "Decision: NO_GO", "we recommend a conditional GO", "本报告给出 DEFER
+（暂缓）结论"), never from a statement of what may be concluded, a criterion
+("NO_GO if…", "If the pilot passes, the conclusion is GO") or the words in
+another sense (graphene oxide is "GO"). A decision name the report quotes
+("对“是否启动试点”这一决策") is read as a name, so its "whether" does not unsay
+the conclusion. A report with no such sentence gets a
 card saying the report states no clear conclusion; statements that disagree
 are each quoted and none is chosen; a read that failed says so. Nothing is
 inferred, no score changes, and the code-owned applicability paragraph is

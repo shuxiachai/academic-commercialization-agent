@@ -12,14 +12,18 @@ This module finds that sentence. It reads; it does not judge:
 - Nothing is inferred. A report that argues its way to "wait" without one of
   the words is reported as stating no conclusion, and the page says so.
 - Precision over recall. A conclusion is taken only from a sentence that ties
-  a verdict word to the conclusion itself: a label ("Decision: DEFER"), a
-  statement ("the conclusion is DEFER", "we recommend a NO_GO"), or DEFER or
-  NO_GO standing alone at the head of a paragraph. A verdict word anywhere
-  else is not one. Measured on the 1,797 reports saved on the maintainer's
-  machine (2026-11-18, none of them in decision-support mode): 400 lines
-  use GO, NO_GO or DEFER and none states a conclusion. They say, in English
-  or Chinese, that no GO/NO_GO is assessed; or they name graphene oxide
-  ("GO") or a product ("Carbyon GO"). The rule finds a conclusion in none.
+  a verdict word to the conclusion itself: a label ("Decision: DEFER",
+  "关键结论（决策支持模式）：…DEFER"), a statement ("the conclusion is DEFER",
+  "we recommend a NO_GO", "本报告给出 DEFER（暂缓）结论"), or DEFER or NO_GO
+  standing alone at the head of a paragraph. A verdict word anywhere else is
+  not one, nor is one in a clause that opens with a condition ("If the pilot
+  passes, the conclusion is GO" is a gate). Measured on the 1,797 reports
+  saved on the maintainer's machine (2026-11-18, none of them in
+  decision-support mode): 400 lines use GO, NO_GO or DEFER and none states a
+  conclusion. They say, in English or Chinese, that no GO/NO_GO is assessed;
+  or they name graphene oxide ("GO") or a product ("Carbyon GO"). The rule
+  finds a conclusion in none. Recall is read on the few decision-support
+  reports there are, not measured (docs/results-2026-12-01-decision-conclusion-chinese-forms.md).
 - Statements that disagree are reported as disagreeing, with each of them;
   the module does not pick one.
 
@@ -109,13 +113,20 @@ _CONCLUSION_NOUN = (
     r"(?:conclusion|recommendation|verdict|decision|determination|outcome|ruling"
     r"|GO\s*/\s*NO[ _-]?GO(?:\s*/\s*DEFER)?(?:\s+(?:status|conclusion|decision|determination|recommendation|outcome))?)"
 )
+# A label may carry an aside before its colon, naming the mode or the reader:
+# "关键结论（决策支持模式）：", "Key conclusion (decision-support mode):". The
+# first decision-support report from deepseek-v4.1-flash (production,
+# 2026-11-30) opened its summary's conclusion that way and was read as stating
+# none. An aside that is a condition makes the label a gate's (_CONDITIONED_LABEL).
+_ASIDE = r"(?:\s*[（(][^（）()：:]{1,40}[）)])?"
 _LABEL = re.compile(
     rf"^(?:(?:the|our|this)\s+)?(?:[\w'’-]+\s+){{0,3}}{_CONCLUSION_NOUN}"
-    r"(?:\s+(?:for|on|to)\s+[^:：]{1,80})?\s*[:：]\s*(?P<rest>.+)$",
+    rf"(?:\s+(?:for|on|to)\s+[^:：]{{1,80}})?{_ASIDE}\s*[:：]\s*(?P<rest>.+)$",
     re.IGNORECASE,
 )
 _CHINESE_LABEL = re.compile(
-    r"^(?:[一-鿿]{0,8})?(?:结论|决策结论|决策建议|最终建议|建议结论|判定|裁定)(?:为|是)?\s*[:：]\s*(?P<rest>.+)$"
+    r"^(?:[一-鿿]{0,8})?(?:结论|决策结论|决策建议|最终建议|建议结论|判定|裁定)(?:为|是)?"
+    rf"{_ASIDE}\s*[:：]\s*(?P<rest>.+)$"
 )
 _STATEMENT = re.compile(
     rf"\b{_CONCLUSION_NOUN}\b(?P<between>[^.;:!?。；：]{{0,80}}?)"
@@ -123,25 +134,60 @@ _STATEMENT = re.compile(
     re.IGNORECASE,
 )
 _TIE_NOUN = re.compile(rf"\b{_CONCLUSION_NOUN}\b", re.IGNORECASE)
-# The two below match the tie alone; what follows it is read by the caller.
+# The three below match the tie alone; what follows it is read by the caller.
 _VERB = re.compile(r"\b(?:conclud(?:e|es|ed)|recommend(?:s|ed)?|advis(?:e|es|ed))\b", re.IGNORECASE)
-_CHINESE_STATEMENT = re.compile(r"(?:结论|建议|判定|裁定|决策)(?:[一-鿿]{0,6})?(?:为|是)")
+# "是" that begins "是否" asks; it does not state ("结论是否为 DEFER").
+_CHINESE_STATEMENT = re.compile(r"(?:结论|建议|判定|裁定|决策)(?:[一-鿿]{0,6})?(?:为|是(?!否))")
+# The report giving it: "本报告给出 DEFER（暂缓）结论", "我们最终作出 NO_GO 决定".
+# Only the report or its writers as the subject, with at most an adverb before
+# the verb: "本报告可给出 GO" says what it may give, not what it gives, and
+# "不给出", "未给出" and "允许给出" are refused before any tie is tried
+# (_NOT_A_CONCLUSION).
+_CHINESE_GIVES = re.compile(
+    r"(?:本报告|本评估|本文|我们)(?:最终|明确|据此|因此|在此)?(?:给出|作出|做出|得出)"
+    r"(?:的)?(?:结论|建议|判定|决定)?(?:为|是(?!否))?"
+)
 # How far past the tie the word may stand: "is a clear, evidence-conditioned DEFER".
 _REACH = 48
-# Between the tie and the word, any of these means the sentence says something else.
+# Between the tie and the word, any of these means the sentence says something
+# else. Within a tie too: "结论不是 GO", "结论不会是 NO_GO".
 _UNSAID = re.compile(
     r"\b(?:not|no|never|neither|nor|cannot|can't|without|whether|if|unless|either|would|could|might|may|should a)\b"
-    r"|未|不(?!通过|予)|无法|是否|若|如果|除非",
+    r"|未|不(?!通过|予)|无法|是否|若|如果|除非|并非|绝非",
     re.IGNORECASE,
 )
+# A quotation closed before the verdict word: the decision's own name as the
+# reader typed it ('对"是否启动试点"这一决策', 'the conclusion for "whether to
+# license"'), or a term the writer cites. Its words are mentioned, not said: the
+# "是否" of the decision's name is not the writer asking whether. A quotation
+# still open at the word holds the word itself, and is read as it stands.
+_QUOTED = re.compile(r'"[^"\n]{1,120}"|“[^“”\n]{1,120}”|「[^「」\n]{1,120}」|『[^『』\n]{1,120}』')
+# A condition makes what it governs a gate of the action plan, not the
+# conclusion: "If the pilot passes, the conclusion is GO", "若阶段 2 通过，决策
+# 建议为 GO". The mirror of _CRITERION_AFTER, which holds the word followed by
+# its trigger. "Unless" and "until" are not conditions here, as there: "Unless
+# freedom to operate is confirmed, the recommendation is NO_GO" concludes now.
+_CONDITION_WORD = r"(?:if|when|whenever|once(?!\s+again)|should|in case|in the event)\b"
+_CHINESE_CONDITION = r"如果|假如|倘若|若(?!干)|一旦|只要"
+# In a label's head, wherever it stands: "Key conclusion (if the pilot is funded):".
+_CONDITIONED_LABEL = re.compile(rf"\b{_CONDITION_WORD}|{_CHINESE_CONDITION}", re.IGNORECASE)
+# Before a tie, in its clause (after the last semicolon): a Chinese condition
+# anywhere, an English one where it opens the clause or follows a comma or a
+# bracket. Not "Given that efficiency drops when modules heat up, the
+# conclusion is DEFER", where "when" is inside the reason.
+_CONDITIONED_CLAUSE = re.compile(
+    rf"(?:^|[,，(（]\s*)[^\w]*{_CONDITION_WORD}|{_CHINESE_CONDITION}", re.IGNORECASE)
 # A verdict word followed by its trigger is a criterion, not a conclusion. The
 # writer's contract asks every report for a gated action plan with pass
 # thresholds and stop criteria, so "Gate 2 decision: NO_GO if outdoor loss
 # exceeds 3% a year" is a line to expect beside the real conclusion, and read
 # as one it would turn a DEFER into a disagreement. "Until", "unless" and
-# "because" are not here: "DEFER until module data exist" concludes now.
+# "because" are not here: "DEFER until module data exist" concludes now. Nor
+# is the Chinese for "the conditions of": "NO_GO（否决）的触发条件：…" names the
+# gate, where "DEFER 的理由" gives the conclusion's reasons.
 _CRITERION_AFTER = re.compile(
-    r"\s*[,;(（]?\s*(?:(?:only\s+)?(?:if|when|whenever|where|should|in case|in the event|otherwise)\b|如果|若|当)",
+    r"\s*[,;(（]?\s*(?:(?:only\s+)?(?:if|when|whenever|where|should|in case|in the event|otherwise)\b|如果|若|当)"
+    r"|\s*(?:[（(][^）)]{1,12}[）)])?\s*的[一-鿿]{0,2}(?:条件|情形|情况|门槛|判据|标准|前提)",
     re.IGNORECASE,
 )
 # Said of the report's mode or of a criterion, wherever the word stands.
@@ -214,6 +260,16 @@ def _first_token(text: str, pattern: re.Pattern[str]) -> tuple[str, re.Match[str
     return _CODES[match.lastgroup or ""], match
 
 
+def _unquoted(text: str) -> str:
+    """The text with each closed quotation reduced to its marks (see _QUOTED)."""
+    return _QUOTED.sub('""', text)
+
+
+def _conditioned(before: str) -> bool:
+    """Whether the clause a tie stands in, up to the tie, is a condition's."""
+    return bool(_CONDITIONED_CLAUSE.search(re.split(r"[;；]", _unquoted(before))[-1]))
+
+
 def _bound_verdict(rest: str, *, labelled: bool) -> str | None:
     """The verdict word the tie reaches in `rest`, or None."""
     found = _first_token(rest, _LABELLED_TOKEN if labelled else _TOKEN)
@@ -223,7 +279,9 @@ def _bound_verdict(rest: str, *, labelled: bool) -> str | None:
     if found is None:
         return None
     code, match = found
-    if match.start() > _REACH or _UNSAID.search(rest[:match.start()]):
+    # A quoted name counts as its marks, for the reach as for what unsays it.
+    before = _unquoted(rest[:match.start()])
+    if len(before) > _REACH or _UNSAID.search(before):
         return None
     if _CRITERION_AFTER.match(rest[match.end():]):
         return None
@@ -244,7 +302,7 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
         return None
     for label in (_LABEL, _CHINESE_LABEL):
         match = label.match(plain)
-        if match:
+        if match and not _CONDITIONED_LABEL.search(plain[:match.start("rest")]):
             code = _bound_verdict(match["rest"], labelled=True)
             if code:
                 return code, True
@@ -256,13 +314,16 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
     for noun in _TIE_NOUN.finditer(plain):
         statement = _STATEMENT.match(plain, noun.start())
         # "The conclusion is that GO inks are closer to market" goes on to a clause.
-        if (statement and not _UNSAID.search(statement["between"])
+        if (statement and not _UNSAID.search(_unquoted(statement["between"]))
+                and not _conditioned(plain[:noun.start()])
                 and not re.match(r"that\b", statement["rest"], re.IGNORECASE)):
             code = _bound_verdict(statement["rest"], labelled=False)
             if code:
                 return code, False
-    for tie in (_VERB, _CHINESE_STATEMENT):
+    for tie in (_VERB, _CHINESE_STATEMENT, _CHINESE_GIVES):
         for match in tie.finditer(plain):
+            if _UNSAID.search(match.group()) or _conditioned(plain[:match.start()]):
+                continue
             code = _bound_verdict(plain[match.end():], labelled=False)
             if code:
                 return code, False
