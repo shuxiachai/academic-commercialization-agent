@@ -47,6 +47,7 @@ at 2-3 and read that number before going higher.
 
 import argparse
 import json
+import math
 import os
 import random
 import sys
@@ -751,6 +752,8 @@ def main() -> None:
         parser.error("--concurrency must be at least 1")
     if args.repeat < 1:
         parser.error("--repeat must be at least 1")
+    if not math.isfinite(args.stagger) or args.stagger < 0:
+        parser.error("--stagger must be a finite number of seconds, 0 or more")
 
     # Empty entries (a stray comma) are ignored; any other ID must name a case.
     def _ids(value: str | None) -> list[str]:

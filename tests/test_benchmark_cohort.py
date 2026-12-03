@@ -190,6 +190,16 @@ class CohortCliTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIn("--only names no case ID", self._usage_error("--only", value))
 
+    def test_invalid_stagger_is_rejected_before_work(self):
+        """--stagger=-1 with -c 2 ran the first topic, then died in time.sleep before the second."""
+        with patch.object(benchmark, "_run_concurrent") as concurrent:
+            for value in ("-1", "nan", "inf"):
+                for extra in ((), ("-c", "2")):
+                    with self.subTest(value=value, extra=extra):
+                        stderr = self._usage_error(f"--stagger={value}", *extra)
+                        self.assertIn("error: --stagger must be", stderr)
+        concurrent.assert_not_called()
+
     def test_without_cohort_the_advertised_topics_are_unchanged(self):
         captured: list[list[tuple]] = []
         with patch.object(sys, "argv", ["benchmark.py", "--dry-run"]), \
