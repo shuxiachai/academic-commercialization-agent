@@ -398,6 +398,31 @@ if (input.run_article) {
   const article = flat(root).find(n => n.tagName === "ARTICLE");
   out.run_article = article ? { classes: article.className, lang: article.lang ?? null } : null;
 }
+if (input.render_tabs) {
+  const progress = {
+    run_id: "tab-restore", state: "failed", viewer_can_modify: false,
+    artifacts: ["report", "sources"], output_language: "English",
+  };
+  globalThis.__stubApi = {
+    getArtifact: async (_runId, artifact) => {
+      if (artifact === "sources") return [];
+      throw new Error(`unexpected artifact ${artifact}`);
+    },
+    getReport: async () => "# Report\n\nCompleted report.",
+    getDecision: async () => undefined,
+  };
+  out.render_tabs = [];
+  for (const view of input.render_tabs) {
+    const root = new Node("div");
+    await mod.render(root, progress.run_id, progress, view === null ? undefined : { view });
+    await new Promise(r => setTimeout(r, 0));
+    const nodes = flat(root);
+    out.render_tabs.push({
+      selected: nodes.filter(n => n.attributes?.role === "tab" && n.attributes["aria-selected"] === "true").map(n => n.dataset.view),
+      shown: nodes.filter(n => n.attributes?.role === "tabpanel" && !n.hidden).map(n => n.dataset.view),
+    });
+  }
+}
 if (input.nested_article_language) {
   const summary = {};
   const article = { querySelectorAll: () => [summary] };
@@ -444,6 +469,16 @@ class ResultReadabilityTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr[:800])
         return json.loads(result.stdout)
+
+    def test_a_redraw_keeps_the_requested_tab_and_falls_back_to_the_first(self):
+        # #589: a language switch redraws the same run with the tab the reader had
+        # open; a fresh view, or a tab this run does not have, opens the first tab.
+        found = self._run(render_tabs=[None, "sources", "score"])["render_tabs"]
+        self.assertEqual(found, [
+            {"selected": ["report"], "shown": ["report"]},
+            {"selected": ["sources"], "shown": ["sources"]},
+            {"selected": ["report"], "shown": ["report"]},
+        ])
 
     def test_the_reference_list_of_a_delivered_report_is_the_card_index(self):
         markdown = (_REPO / "examples" / "hyperloop.md").read_text(encoding="utf-8")

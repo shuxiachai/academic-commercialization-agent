@@ -1979,7 +1979,7 @@ export function tabsOverflow({ scrollLeft, clientWidth, scrollWidth }) {
 // Two assessments can be on one page (the comparison view), so ids are per render.
 let tabSets = 0;
 
-export async function render(container, runId, progress) {
+export async function render(container, runId, progress, { view: restoreView } = {}) {
   container.innerHTML = "";
   const artifacts = progress.artifacts ?? [];
 
@@ -2205,7 +2205,9 @@ export async function render(container, runId, progress) {
    * it into view also scrolls the page, and on a phone, where the pane is
    * one scroll, a run whose tabs start below the fold (a stopped run, under
    * its reason, its run ID and its draft notice) opened part-way down, past
-   * its own header. The first tab is at the strip's start anyway. */
+   * its own header. The first tab is at the strip's start anyway; a tab a
+   * language switch restores is not revealed either, so on a narrow strip it
+   * can sit out of view. */
   async function select(id, { reveal = true } = {}) {
     for (const tab of tabs.children) {
       const selected = tab.dataset.view === id;
@@ -2326,7 +2328,8 @@ export async function render(container, runId, progress) {
     }
   }
 
-  select(views[0].id, { reveal: false });
+  // A language switch redraws the same run: keep the reader's tab while it exists.
+  select(views.some((v) => v.id === restoreView) ? restoreView : views[0].id, { reveal: false });
 }
 
 /* ── Citation check ────────────────────────────────────────────────────

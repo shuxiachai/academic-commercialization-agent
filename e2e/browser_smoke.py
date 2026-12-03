@@ -2014,9 +2014,10 @@ def _exercise_browser(
             assert (recorded["recorded"], recorded["changed_view"], recorded["part"]) == (True, "yes", "report")
 
             # Disk -> real HTTP JSON -> actual Chromium textContent, with one
-            # source GET per render. A render opens the score tab, which reads
-            # the sources once for its market figures and shares them with the
-            # sources tab. Language switching intentionally re-renders;
+            # source GET per render. The first render opens the score tab, which
+            # reads the sources once for its market figures and shares them with
+            # the sources tab; the Chinese redraw reopens Sources, which reads
+            # them once itself (#589). Language switching intentionally re-renders;
             # searching, expanding, paging and revisiting tabs must not re-fetch.
             for chinese in (False, True):
                 if chinese:
@@ -2026,6 +2027,9 @@ def _exercise_browser(
                         page.locator("#ui-lang").select_option("Simplified Chinese")
                     assert source_read.value.status == 200 and source_read.value.request.method == "GET"
                     expect(page.locator('button.tab[data-view="sources"]')).to_have_text("来源")
+                    # Sources was open before the switch, and it stays open (#589).
+                    expect(page.locator('button.tab[data-view="sources"]')).to_have_attribute("aria-selected", "true")
+                    expect(page.locator('.panel[data-view="sources"]')).to_be_visible()
                     # The deployment's slots are an administrator's to watch: a code
                     # holder is shown the line only when every slot is taken.
                     expect(page.locator("#capacity")).to_be_hidden()
@@ -2046,10 +2050,14 @@ def _exercise_browser(
                 expect(page.locator(".source__id")).to_have_count(50)
                 assert source_requests == before_sources, (
                     "Opening, searching, paging and revisiting the sources tab must not re-fetch: "
-                    "the render's one GET, made for the score tab, is shared.")
+                    "the render's one GET, made for the tab it opened, is shared.")
             assert source_requests == 2, "Two language renders must produce exactly two source GETs."
+            # Another tab that is not the first one survives the switch back too.
+            page.locator('button.tab[data-view="report"]').click()
             page.locator("#ui-lang").select_option("English")
             expect(page.locator('button.tab[data-view="sources"]')).to_have_text("Sources")
+            expect(page.locator('button.tab[data-view="report"]')).to_have_attribute("aria-selected", "true")
+            expect(page.locator('.panel[data-view="report"]')).to_be_visible()
             expect(page.locator("#capacity")).to_be_hidden()
             expect(page.locator("#starters .starter").first).to_have_attribute(
                 "data-topic", "solid-state batteries for electric vehicles")
