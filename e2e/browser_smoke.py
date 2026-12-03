@@ -185,8 +185,15 @@ def _write_retrieval_failed_run(
 
 
 def _browser_source_fixture() -> dict:
-    """Add duplicate readable rows only to the citation-handoff browser run."""
+    """Include three pages and duplicate readable rows in the browser fixture."""
     collection = _saved_source_fixture()
+    academic = collection["academic_sources"]
+    # Extend this run to 101 rows so the pager has a middle and a last page.
+    academic.extend(
+        {**academic[1], "source_id": f"A{index}", "title": f"Fixture title A{index}",
+         "url": f"https://example.test/a{index}", "evidence_summary": f"Saved fixture excerpt A{index}."}
+        for index in range(55, 98)
+    )
     market = collection["market_sources"][0]
     collection["market_sources"].extend((
         {**market, "source_id": "M2", "title": "First duplicate market fixture",
@@ -310,20 +317,34 @@ def _exercise_sources_panel(page: Page, collection: dict, *, chinese: bool) -> N
     expect(search).to_have_value("")
     expect(search).to_be_focused()
     expect(panel.locator(".source__id")).to_have_text(all_ids[:50])
-    panel.locator(".sources__next").click()
-    expect(panel.locator(".source__id")).to_have_text(all_ids[50:])
-    expect(panel.locator(".sources__next")).to_be_disabled()
-    expect(panel.locator(".sources__status")).to_contain_text(f"51–{len(all_ids)}")
+    previous, next_page = panel.locator(".sources__prev"), panel.locator(".sources__next")
+    heading = panel.locator(".sources__title").first
+    for control, start, end in (
+        (next_page, 50, 100), (next_page, 100, 101), (previous, 50, 100), (previous, 0, 50),
+    ):
+        control.press("Enter")
+        expect(panel.locator(".source__id")).to_have_text(all_ids[start:end])
+        expect(panel.locator(".sources__status")).to_contain_text(f"{start + 1}–{end}")
+        expect(heading).to_be_focused()
+        page.keyboard.press("Tab")
+        expect(panel.locator(".source__link").first).to_be_focused()
+        if start == 0:
+            expect(previous).to_be_disabled()
+        elif end == len(all_ids):
+            expect(next_page).to_be_disabled()
     # Filtering from page 2 resets the page; all admitted pages are searched.
+    next_page.press("Enter")
+    search.focus()
     search.fill("[A1]")
     expect(panel.locator(".source__id")).to_have_text(["A1"])
+    expect(search).to_be_focused()
     expect(panel.locator(".sources__prev")).to_be_disabled()
     # A one-row typed search remains a plain filter; only a citation handoff opens evidence.
     expect(panel.locator(".source__excerpt")).not_to_have_attribute("open", "")
     expect(panel.locator(".source__text")).to_be_hidden()
     panel.locator(".sources__clear").click()
-    panel.locator(".sources__next").click()
-    panel.locator(".sources__prev").click()
+    next_page.click()
+    previous.click()
     expect(panel.locator(".source__id")).to_have_text(all_ids[:50])
     page.set_viewport_size({"width": 1280, "height": 720})
 
