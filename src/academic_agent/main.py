@@ -35,6 +35,31 @@ warnings.filterwarnings("ignore", category=SyntaxWarning, module="pysbd")
 _DEFAULT_TOPIC = "CRISPR gene editing applications in agriculture"
 _NEGATIVE_NUMBER = re.compile(r"^-\d+$|^-\d*\.\d+$")
 
+# The five rubric names `--weight-profile` accepts. Spelled out here rather than
+# imported from `evidence`: that module imports CrewAI, which loads `.env` and
+# starts telemetry as it is imported, and this entry point imports neither.
+_WEIGHT_PROFILE_NAMES = (
+    "biomedical",
+    "clean_tech",
+    "industrial",
+    "material_science",
+    "software_ai",
+)
+
+
+def _weight_profile_name(value: str) -> str:
+    """Reject a rubric name the worker cannot use.
+
+    The worker does not fail on an unknown name: it drops it with a warning and
+    detects the profile from the topic instead, so a typo here would quietly
+    score the run against a rubric the caller never asked for.
+    """
+    if not value or value in _WEIGHT_PROFILE_NAMES:
+        return value
+    raise argparse.ArgumentTypeError(
+        f"unknown weight profile {value!r}; expected one of: "
+        + ", ".join(_WEIGHT_PROFILE_NAMES))
+
 
 def build_command(run_id: str, args: argparse.Namespace) -> list[str]:
     """The worker invocation for `args`. Separated so it can be tested without
@@ -75,8 +100,9 @@ def _parser() -> argparse.ArgumentParser:
         "--language", default="",
         help="Force the report language instead of detecting it from the topic")
     parser.add_argument(
-        "--weight-profile", default="",
-        help="Force the scoring weight profile instead of detecting it")
+        "--weight-profile", default="", type=_weight_profile_name,
+        help="Force the scoring weight profile instead of detecting it "
+             "(one of: " + ", ".join(_WEIGHT_PROFILE_NAMES) + ")")
     parser.add_argument(
         "--paper-json", default=None,
         help="Path to a JSON file holding an extracted PaperContribution")

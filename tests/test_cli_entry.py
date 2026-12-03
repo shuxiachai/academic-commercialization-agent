@@ -116,6 +116,16 @@ class CommandConstructionTests(TestCase):
                 self.assertEqual(parsed.paper_json, "/tmp/paper.json")
 
 
+    def test_the_profile_names_match_the_scoring_module(self):
+        """The names are spelled out in the CLI on purpose — importing
+        `evidence` would load `.env` and start telemetry — so pin the copy to
+        the source of truth it mirrors."""
+        from academic_agent.evidence import _WEIGHT_PROFILES
+
+        self.assertEqual(
+            sorted(cli._WEIGHT_PROFILE_NAMES), sorted(_WEIGHT_PROFILES))
+
+
 class ExitBehaviourTests(TestCase):
 
     def _run_cli(self, returncode: int):
@@ -169,6 +179,22 @@ class ExitBehaviourTests(TestCase):
 
         self.assertNotEqual(exit_ctx.exception.code, 0)
         self.assertIn("--langauge", stderr.getvalue())
+        spawn.assert_not_called()
+
+    def test_unknown_weight_profile_is_rejected_before_worker(self):
+        """Regression: the value was forwarded unchecked, dropped with a
+        warning mid-run, and the profile detected from the topic was used
+        instead — scoring a run against a rubric nobody asked for."""
+        argv = ["academic_agent", "--topic", "valid",
+                "--weight-profile", "biomedcial"]
+        with mock.patch.object(cli.subprocess, "run") as spawn, \
+             mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr, \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+
+        self.assertEqual(exit_ctx.exception.code, 2)
+        self.assertIn("biomedcial", stderr.getvalue())
         spawn.assert_not_called()
 
     def test_valid_topic_and_language_reach_the_worker(self):
