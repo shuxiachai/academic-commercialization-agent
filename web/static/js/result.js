@@ -2911,13 +2911,15 @@ function renderSavedSource(source, titleObserver = null, titleControls = new Wea
   if (source.invalid) body.append(el("p", "source__fault", t("sources_record_partial")));
 
   const excerpt = el("details", "source__excerpt");
-  excerpt.append(el("summary", null, t("sources_excerpt")));
   const label = source.summary_source.text;
+  const saved = source.evidence_summary;
+  const summaryKey = saved.state === "available" && (label === "abstract" || label === "search_snippet")
+    ? `sources_excerpt_${label}` : "sources_excerpt";
+  excerpt.append(el("summary", null, t(summaryKey)));
   const labelKey = ["abstract", "search_snippet"].includes(label)
     ? "sources_summary_source" : "sources_summary_unrecognized";
   excerpt.append(el("p", "source__summary-source", label
     ? t(labelKey).replace("{label}", () => label) : t("sources_summary_unrecorded")));
-  const saved = source.evidence_summary;
   if (saved.text !== null) {
     // Direct textContent, including an empty string and all original white
     // space. No Markdown, autolinks, highlighting or excerpt normalization.
