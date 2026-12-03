@@ -253,6 +253,62 @@ def test_component_styles_take_colours_from_tokens():
         assert not re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", css), name
 
 
+def _style_rules(css: str) -> list[tuple[str, list[str], str, int]]:
+    """(enclosing @media preludes, selectors, declarations, end offset) of each style rule."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    css = re.sub(r'url\("data:[^"]*"\)', "", css)
+    rules, open_blocks, mark = [], [], 0
+    for brace in re.finditer(r"[{}]", css):
+        if brace.group() == "{":
+            prelude = css[mark:brace.start()].rsplit(";", 1)[-1]
+            open_blocks.append((" ".join(prelude.split()), brace.end()))
+        else:
+            prelude, start = open_blocks.pop()
+            outer = [p for p, _ in open_blocks]
+            if not prelude.startswith("@") and not any(p.startswith("@keyframes") for p in outer):
+                selectors = [" ".join(s.split()) for s in prelude.split(",")]
+                rules.append((" ".join(outer), selectors, css[start:brace.start()], brace.end()))
+        mark = brace.end()
+    return rules
+
+
+def test_looping_animations_stop_when_the_reader_asks_for_less_motion():
+    """#679: a running run's dot pulsed for ten minutes under prefers-reduced-motion.
+
+    The stopping rule has the same specificity as the looping one, so it has to
+    come after it in the same file. Added to a block above, as in workbench.css
+    before #679, it loses to the later rule and the animation keeps running.
+    """
+    looping = 0
+    for path in sorted((ROOT / "web/static/css").glob("*.css")):
+        rules = _style_rules(path.read_text(encoding="utf-8"))
+        stops = [
+            (selectors, end)
+            for media, selectors, body, end in rules
+            if re.search(r"prefers-reduced-motion\s*:\s*reduce", media)
+            and re.search(r"(?:^|;)\s*animation\s*:\s*none\s*(?:;|$)", body)
+        ]
+        for _, selectors, body, end in rules:
+            if not re.search(r"animation(?:-iteration-count)?\s*:[^;]*\binfinite\b", body):
+                continue
+            for selector in selectors:
+                looping += 1
+                assert any(
+                    selector in stopped and stop_end > end for stopped, stop_end in stops
+                ), f"{path.name}: {selector} keeps looping under reduced motion"
+    assert looping, "no looping animation found: the stylesheet reader is broken"
+
+
+def test_smooth_scrolling_only_when_the_reader_has_no_motion_preference():
+    smooth = 0
+    for path in sorted((ROOT / "web/static/css").glob("*.css")):
+        for media, _, body, _ in _style_rules(path.read_text(encoding="utf-8")):
+            if re.search(r"scroll-behavior\s*:\s*smooth", body):
+                smooth += 1
+                assert re.search(r"prefers-reduced-motion\s*:\s*no-preference", media), path.name
+    assert smooth, "a reader with no preference still gets smooth scrolling"
+
+
 def test_toasts_never_take_a_click():
     """Text-only toasts stacked over a phone's short report must not block it."""
     css = (ROOT / "web/static/css/workbench.css").read_text(encoding="utf-8")

@@ -716,6 +716,9 @@
   from { background-position: 200% 0; }
   to   { background-position: -200% 0; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+}
 
 @media (max-width: 720px) {
   .dim { grid-template-columns: 1fr auto; gap: var(--space-2) var(--space-3); }
