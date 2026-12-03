@@ -1025,6 +1025,38 @@ def _loading_journey(browser, base: str) -> int:
     finally:
         context.close()
 
+    # Reuse the signed-in fixture for the account panel's keyboard handoff.
+    answers = {"/api/access/check": signed_in, "/api/runs": {"runs": [], "total": 0}, "/health": health}
+    for viewport in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+        context, page, _ = visit("/", answers, session=True, viewport=viewport)
+        try:
+            expect(page.locator("#pane-compose")).to_be_visible()
+            phone_menu = page.locator("#mobile-menu")
+            mobile = viewport["width"] == 390
+            if mobile:
+                expect(phone_menu).to_be_visible()
+                phone_menu.press("Enter")
+                expect(phone_menu).to_have_attribute("aria-expanded", "true")
+            account_button = page.locator("#account-menu-button")
+            expect(account_button).to_be_visible()
+            account_button.press("ArrowDown")
+            expect(page.locator("#account-manage")).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(page.locator("#account-settings-title")).to_be_focused()
+            if mobile:
+                # The phone drawer can close while the panel stays open.
+                page.keyboard.press("Escape")
+                expect(phone_menu).to_have_attribute("aria-expanded", "false")
+            page.keyboard.press("Tab")
+            expect(page.locator("#settings-close")).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(page.locator("#account-settings")).to_be_hidden()
+            return_target = phone_menu if mobile else account_button
+            expect(return_target).to_be_visible()
+            expect(return_target).to_be_focused()
+        finally:
+            context.close()
+
     assert not errors, errors
     assert not unexpected, unexpected
     return 0  # no paid request exists in this journey

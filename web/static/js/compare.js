@@ -123,6 +123,7 @@ function side(run) {
     named: typeof status.topic === "string" && status.topic.trim() !== "",
     state: typeof status.state === "string" ? status.state : "unknown",
     finished,
+    hasScorecard: record(scores),
     startedAt: startedAt(run.id),
     model: models.join(", ") || null,
     sources: record(status.source_counts) ? status.source_counts : null,
@@ -200,6 +201,8 @@ function runCard(s, letter, onOpen) {
     // the record had no state. Only a confirmed other state means unfinished.
     const message = s.state === "unknown" ? t("compare_status_unavailable") : t("compare_not_finished");
     card.append(el("p", "empty-note", message));
+  } else if (!s.hasScorecard) {
+    card.append(el("p", "empty-note", t("compare_scorecard_unavailable")));
   }
   return card;
 }

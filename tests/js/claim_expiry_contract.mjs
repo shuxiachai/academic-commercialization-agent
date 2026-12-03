@@ -32,8 +32,8 @@ const labels = item => (item.labels ?? []).map(name => ({name}));
 const asIssue = item => ({
   number: item.number, title: item.title ?? '', body: item.body ?? '', state: item.state ?? 'open',
   user: item.user, labels: labels(item), assignees: (item.assignees ?? []).map(login => ({login})),
-  comments: (item.comments ?? []).length,
-  ...(isPull(item) ? {pull_request: {url: `pulls/${item.number}`}} : {}),
+  comments: (item.comments ?? []).length, closed_at: item.closed_at ?? null,
+  ...(isPull(item) ? {pull_request: {url: `pulls/${item.number}`, merged_at: item.merged_at ?? null}} : {}),
 });
 const asPull = item => ({
   number: item.number, title: item.title ?? '', body: item.body ?? '', state: item.state ?? 'open',

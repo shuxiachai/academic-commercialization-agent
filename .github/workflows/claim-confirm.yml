@@ -2,12 +2,15 @@ name: Claim confirm
 
 # Contributors claim an issue by commenting on it (CONTRIBUTING.md, "Where
 # newcomers can work"), and each claim used to wait for the maintainer to
-# answer "Thanks, @X — it's yours." by hand. This answers the plain cases and
-# leaves every other one to the maintainer, with the reason in the run's
-# summary. It decides by fixed rules: no model, no secret beyond the
-# workflow's own token, and no checkout, so nothing from a branch or a pull
-# request ever runs here. The reply comes from github-actions[bot], and a
-# comment made with this token starts no further workflow run. Merging,
+# answer "Thanks, @X — it's yours." by hand. This answers the plain cases.
+# A claim it cannot grant (the issue is closed or taken, or the claimant is
+# at a limit) gets a short reply saying why, so nobody starts work on an
+# issue that isn't theirs; every other comment is left to the maintainer,
+# with the reason in the run's summary. It decides by fixed rules: no model,
+# no secret beyond the workflow's own token, and no checkout, so nothing from
+# a branch or a pull request ever runs here. Replies come from
+# github-actions[bot], and a comment made with this token starts no further
+# workflow run. Merging,
 # closing a stalled pull request and returning an issue to the pool stay
 # with the maintainer.
 #
@@ -51,11 +54,23 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
         with:
           script: |
-            // The first rule that fails ends the run: nothing is posted and
-            // the reason goes to the run summary for the maintainer.
+            // The first rule that fails ends the run. The reason always goes
+            // to the run summary; a claim that cannot be granted also gets a
+            // reply saying why, and anything else is left to the maintainer.
+            // CONTRIBUTING.md, "Where newcomers can work": issues labelled good
+            // first issue or help wanted are open to claims, up to five held at
+            // a time, at most two of them labelled good first issue, and good
+            // first issues are left to people with fewer than five merged
+            // pull requests here.
             const MAINTAINER = 'shuxiachai';
-            const LIMIT = 5;  // CONTRIBUTING.md: up to five held at a time
+            const LIMIT = 5;
+            const GOOD_FIRST = 'good first issue';
+            const HELP = 'help wanted';
+            const GOOD_FIRST_LIMIT = 2;
+            const GRADUATED = 5;
             const { owner, repo } = context.repo;
+            const GUIDE = `https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#where-newcomers-can-work`;
+            const HELP_WANTED = `https://github.com/${owner}/${repo}/labels/help%20wanted`;
             const comment = context.payload.comment;
             const number = context.payload.issue.number;
             const login = comment.user.login;
@@ -64,9 +79,22 @@ jobs:
             // The confirmation and the longer forms of it the maintainer has
             // written here: "Thanks, @X — it's yours.", "— it's yours, and
             // I've assigned it to you", "Thanks for waiting, @X — #283 is yours."
+            // Only the maintainer and this workflow confirm a claim, as
+            // claim-expiry.yml reads it too: the same words from anyone else,
+            // the claimant included, confirm nothing and hold nothing.
+            const CONFIRMERS = [MAINTAINER, 'github-actions[bot]'];
             const CONFIRMATION = /@([a-z\d][a-z\d-]*)\s*(?:—|–|\s--?\s)\s*(?:it['’]s|#\d+\s+is)\s+yours\b/gi;
-            const confirmedFor = (comments) => comments.flatMap(
-              (c) => [...String(c.body || '').matchAll(CONFIRMATION)].map((m) => m[1]));
+            const confirmedFor = (comments) => comments
+              .filter((c) => CONFIRMERS.some((name) => same(name, c.user.login)))
+              .flatMap((c) => [...String(c.body || '').matchAll(CONFIRMATION)].map((m) => m[1]));
+
+            // A reply declining a claim ends with this marker, so a later run
+            // can tell a claim that was answered from one still waiting for
+            // the maintainer. The reply never matches CONFIRMATION.
+            const DECLINED = /<!-- claim-confirm: declined @([a-z\d][a-z\d-]*) -->/gi;
+            const declinedIn = (body) => [...String(body || '').matchAll(DECLINED)].map((m) => m[1]);
+            const labelled = (issue, name) => (issue.labels || []).some(
+              (label) => same(typeof label === 'string' ? label : label.name, name));
 
             // Measured on the 83 comments contributors had left on the
             // maintainer's issues by 2026-11-30: 72 of the 76 claims read as
@@ -110,6 +138,15 @@ jobs:
 
             const REFERENCE = new RegExp(`(?<![\\w&])#${number}(?!\\d)|/issues/${number}(?!\\d)`);
             const refersHere = (pull) => REFERENCE.test(pull.title || '') || REFERENCE.test(pull.body || '');
+            // "Fixes #12", "Closes https://github.com/<owner>/<repo>/issues/12".
+            const escapeRegExp = (text) => text.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
+            const CLOSES = new RegExp('\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\b:?\\s+(?:#|https?://github\\.com/'
+              + `${escapeRegExp(owner)}/${escapeRegExp(repo)}/issues/)${number}(?!\\d)`, 'i');
+            const closesHere = (pull) => CLOSES.test(pull.title || '') || CLOSES.test(pull.body || '');
+            // The maintainer's own pull requests name issues in passing ("unlike
+            // #12, this ..."), so one of theirs covers an issue only when it
+            // says it closes it. A contributor's that refers to it at all does.
+            const covers = (pull) => (same(pull.user.login, MAINTAINER) ? closesHere(pull) : refersHere(pull));
             const isBot = (user) => user.type === 'Bot' || user.login.endsWith('[bot]');
             const listComments = (issue_number) => github.paginate(
               github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
@@ -120,49 +157,119 @@ jobs:
             // Open issues of the maintainer's that carry a confirmation naming
             // them, which counts the ones whose pull request is still open, and
             // issues assigned to them: an accepted proposal is assigned and
-            // counts towards the five as well.
+            // counts towards the five as well. The maintainer's issues and
+            // their comments are read once a run, however many people's
+            // holdings are counted.
+            let threads = null;
             async function held(name) {
-              const mine = (await openIssues({ creator: MAINTAINER })).filter((issue) => issue.comments > 0);
-              const confirmed = await Promise.all(mine.map(async (issue) =>
-                confirmedFor(await listComments(issue.number)).some((n) => same(n, name)) ? issue.number : 0));
-              const assigned = (await openIssues({ assignee: name })).map((issue) => issue.number);
-              return [...new Set([...confirmed.filter(Boolean), ...assigned])].sort((a, b) => a - b);
+              threads ??= openIssues({ creator: MAINTAINER }).then((mine) => Promise.all(mine
+                .filter((issue) => issue.comments > 0)
+                .map(async (issue) => ({ issue, comments: await listComments(issue.number) }))));
+              const confirmed = (await threads)
+                .filter(({ comments }) => confirmedFor(comments).some((n) => same(n, name)))
+                .map(({ issue }) => issue);
+              const assigned = await openIssues({ assignee: name });
+              const byNumber = new Map([...confirmed, ...assigned].map((issue) => [issue.number, issue]));
+              return [...byNumber.values()].sort((a, b) => a.number - b.number);
+            }
+            const numbers = (issues) => issues.map((issue) => '#' + issue.number).join(', ');
+
+            // Pull requests of theirs merged here, by any route.
+            let closedPulls = null;
+            async function mergedBy(name) {
+              closedPulls ??= github.paginate(github.rest.pulls.list, { owner, repo, state: 'closed', per_page: 100 });
+              return (await closedPulls).filter((pull) => pull.merged_at && same(pull.user.login, name)).length;
             }
 
-            async function whyPostNothing() {
-              if (same(login, MAINTAINER)) return `the comment is @${MAINTAINER}'s own`;
-              if (isBot(comment.user)) return `@${login} is a bot`;
-              if (!readsAsClaim(comment.body)) return 'the comment does not read as a claim';
+            // Returns null when the claim is granted. Otherwise `reason` is for
+            // the run summary, and `reply`, when present, is what the claimant
+            // is told after "Thanks for the interest, @X — ".
+            async function refusal() {
+              const silent = (reason) => ({ reason });
+              const FREE = ' Any open issue nobody holds yet is free to take.';
+              if (same(login, MAINTAINER)) return silent(`the comment is @${MAINTAINER}'s own`);
+              if (isBot(comment.user)) return silent(`@${login} is a bot`);
+              if (!readsAsClaim(comment.body)) return silent('the comment does not read as a claim');
 
               const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: number });
-              if (!same(issue.user.login, MAINTAINER)) return `the issue was opened by @${issue.user.login}, not @${MAINTAINER}`;
-              if (issue.state !== 'open') return 'the issue is closed';
-              if (issue.assignees.length) return `the issue is assigned to ${issue.assignees.map((a) => '@' + a.login).join(', ')}`;
+              if (!same(issue.user.login, MAINTAINER)) return silent(`the issue was opened by @${issue.user.login}, not @${MAINTAINER}`);
+              // Any other issue of the maintainer's is theirs to hand out,
+              // such as one they opened to track their own work.
+              if (![GOOD_FIRST, HELP].some((name) => labelled(issue, name))) {
+                return silent(`the issue is labelled neither ${GOOD_FIRST} nor ${HELP}`);
+              }
+              if (issue.state !== 'open') return { reason: 'the issue is closed',
+                reply: `this issue is closed, so there is nothing left to take here.${FREE}` };
+              const assignees = issue.assignees.map((a) => a.login);
+              if (assignees.some((a) => same(a, login))) return silent(`the issue is already assigned to @${login}`);
+              if (assignees.length) return { reason: `the issue is assigned to ${assignees.map((a) => '@' + a).join(', ')}`,
+                reply: `this one is already assigned to someone else.${FREE}` };
 
               const comments = await listComments(number);
               const confirmed = confirmedFor(comments);
-              if (confirmed.some((n) => same(n, login))) return `a comment already confirms it for @${login}`;
-              if (confirmed.length) return `it is already claimed: a comment confirms it for @${confirmed[0]}`;
-              const first = comments.find((c) => c.id < comment.id && !same(c.user.login, login)
-                && !same(c.user.login, MAINTAINER) && !isBot(c.user) && readsAsClaim(c.body));
-              if (first) return `@${first.user.login} claimed it first, and that claim has no confirmation yet`;
+              if (confirmed.some((n) => same(n, login))) return silent(`a comment already confirms it for @${login}`);
+              if (confirmed.length) return { reason: `it is already claimed: a comment confirms it for @${confirmed[0]}`,
+                reply: `this one is already taken.${FREE}` };
+              // The limits are the claimant's own, whatever the issue's thread
+              // says: the reply is for the claimant, the reason for the summary.
+              const goodFirst = labelled(issue, GOOD_FIRST);
+              async function limitFor(name) {
+                if (goodFirst) {
+                  const merged = await mergedBy(name);
+                  if (merged >= GRADUATED) return {
+                    reason: `@${name} has ${merged} merged pull requests here, and issues labelled ${GOOD_FIRST} are left to people with fewer than ${GRADUATED}`,
+                    reply: `you have ${merged} merged pull requests here, so issues labelled \`${GOOD_FIRST}\` are now left to newcomers. `
+                      + `Issues labelled [\`${HELP}\`](${HELP_WANTED}) are open to you.` };
+                }
+                const holding = await held(name);
+                if (holding.length >= LIMIT) return {
+                  reason: `@${name} already holds ${holding.length} (${numbers(holding)}), and the limit is ${LIMIT}`,
+                  reply: `you already hold ${holding.length} issues (${numbers(holding)}), and the limit is ${LIMIT}. Finish one of them first.` };
+                const goodFirstHeld = holding.filter((h) => labelled(h, GOOD_FIRST));
+                if (goodFirst && goodFirstHeld.length >= GOOD_FIRST_LIMIT) return {
+                  reason: `@${name} already holds ${goodFirstHeld.length} labelled ${GOOD_FIRST} (${numbers(goodFirstHeld)}), and the limit for those is ${GOOD_FIRST_LIMIT}`,
+                  reply: `you already hold ${goodFirstHeld.length} issues labelled \`${GOOD_FIRST}\` (${numbers(goodFirstHeld)}), `
+                    + `and the limit for those is ${GOOD_FIRST_LIMIT}. Finish one of them first.` };
+                return null;
+              }
+
+              // An earlier claim holds the issue until it is answered. One this
+              // workflow declined doesn't, and neither does one it is about to
+              // decline at a limit: someone with five merged pull requests who
+              // asked for a good first issue seconds before this comment, whose
+              // own run has not answered yet, would otherwise turn this
+              // claimant away from an issue that ends up taken by nobody.
+              const answered = (claim) => comments.some((later) => later.id > claim.id && isBot(later.user)
+                && declinedIn(later.body).some((n) => same(n, claim.user.login)));
+              const earlier = comments.filter((c) => c.id < comment.id && !same(c.user.login, login)
+                && !same(c.user.login, MAINTAINER) && !isBot(c.user) && readsAsClaim(c.body) && !answered(c));
+              for (const claim of earlier) {
+                if (await limitFor(claim.user.login)) continue;
+                return { reason: `@${claim.user.login} claimed it first, and that claim has no confirmation yet`,
+                  reply: `someone else asked for this one first.${FREE}` };
+              }
 
               const pulls = (await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 }))
-                .filter(refersHere);
+                .filter(covers);
               const own = pulls.find((pull) => same(pull.user.login, login));
-              if (own) return `@${login}'s open pull request #${own.number} already refers to it, and a claim followed by a pull request needs no confirmation`;
-              if (pulls.length) return `open pull request #${pulls[0].number} by @${pulls[0].user.login} already refers to it`;
+              if (own) return silent(`@${login}'s open pull request #${own.number} already refers to it, and a claim followed by a pull request needs no confirmation`);
+              if (pulls.length) return { reason: `open pull request #${pulls[0].number} by @${pulls[0].user.login} already refers to it`,
+                reply: `pull request #${pulls[0].number} already covers this one.${FREE}` };
 
-              const holding = await held(login);
-              if (holding.length >= LIMIT) return `@${login} already holds ${holding.length} (${holding.map((n) => '#' + n).join(', ')}), and the limit is ${LIMIT}`;
-              return '';
+              return limitFor(login);
             }
 
             const where = `[Comment](${comment.html_url}) by @${login} on #${number}`;
-            const reason = await whyPostNothing();
-            if (reason) {
-              core.info(`Posted nothing: ${reason}.`);
-              await core.summary.addRaw(`${where}: posted nothing, because ${reason}. Answer it by hand if it needs an answer.\n`).write();
+            const refused = await refusal();
+            if (refused && !refused.reply) {
+              core.info(`Posted nothing: ${refused.reason}.`);
+              await core.summary.addRaw(`${where}: posted nothing, because ${refused.reason}. Answer it by hand if it needs an answer.\n`).write();
+            } else if (refused) {
+              const body = `Thanks for the interest, @${login} — ${refused.reply} `
+                + `See [Where newcomers can work](${GUIDE}) in CONTRIBUTING.md.\n\n<!-- claim-confirm: declined @${login} -->`;
+              await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+              core.info(`Declined: ${refused.reason}.`);
+              await core.summary.addRaw(`${where}: declined, because ${refused.reason}; posted "${body.split('\n')[0]}"\n`).write();
             } else {
               const body = `Thanks, @${login} — it's yours.`;
               await github.rest.issues.createComment({ owner, repo, issue_number: number, body });

@@ -55,6 +55,7 @@ DOCUMENTS: tuple[str, ...] = (
 # Markdown links and images: "](https://…)", "](<https://…>)". The target may
 # not contain a closing bracket or whitespace; a fragment is part of the URL.
 LINK = re.compile(r"\]\(\s*<?(https?://[^)\s>]+)>?")
+AUTOLINK = re.compile(r"<(https?://[^\s<>]+)>")
 
 DEFAULT_TIMEOUT = 10.0
 DEFAULT_DELAY = 0.5
@@ -101,7 +102,7 @@ def collect_links(root: Path, documents: Iterable[str]) -> list[Link]:
     found: dict[str, list[str]] = {}
     for relative in documents:
         text = (root / relative).read_text(encoding="utf-8")
-        for url in LINK.findall(text):
+        for url in (*LINK.findall(text), *AUTOLINK.findall(text)):
             carriers = found.setdefault(url, [])
             if relative not in carriers:
                 carriers.append(relative)

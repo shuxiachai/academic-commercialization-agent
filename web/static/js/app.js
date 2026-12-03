@@ -2692,7 +2692,18 @@ function showAccountSettings() {
   // password, and a cursor in "Current password" said it was.
   $("#account-settings-title").focus();
 
-  const close = () => { panel.hidden = true; gate.hidden = true; };
+  const close = () => {
+    panel.hidden = true;
+    gate.hidden = true;
+    // The gate's observer removes inert before focus can return to the workbench.
+    Promise.resolve().then(() => {
+      if (!gate.hidden) return;
+      for (const control of [accountMenuButton, $("#mobile-menu"), $("#collapse-btn")]) {
+        control.focus();
+        if (document.activeElement === control) break;
+      }
+    });
+  };
   const message = (err) => {
     const key = {
       invalid_credentials: "account_error_current", weak_password: "account_error_same",
@@ -4273,6 +4284,8 @@ $("#compare-cancel").addEventListener("click", () => $("#compare-dialog").close(
 
 let comparePair = null;      // [a, b] on screen
 let compareModel = null;
+// Each comparison load; its reads draw only while it is the newest one.
+let compareLoad = 0;
 
 function showCompare() {
   stopFollowing();
@@ -4290,6 +4303,7 @@ function renderCompare() {
 
 async function openCompare(a, b, { push = false } = {}) {
   showCompare();
+  const load = ++compareLoad;
   comparePair = [a, b];
   compareModel = null;
   const body = $("#compare-body");
@@ -4300,8 +4314,10 @@ async function openCompare(a, b, { push = false } = {}) {
     catch { toast(t("msg_history_unavailable"), "error"); }
   }
   const [left, right] = await Promise.all([compareView.load(a), compareView.load(b)]);
-  // The reader may have moved on while the reads were out.
-  if (!comparePair || comparePair[0] !== a || comparePair[1] !== b) return;
+  // The reader may have moved on while the reads were out. Matching the pair
+  // is not enough: Swap twice comes back to the same A/B, and the first
+  // load's late reply then replaced the newest one's scores.
+  if (load !== compareLoad || !comparePair || comparePair[0] !== a || comparePair[1] !== b) return;
   compareModel = compareView.comparison(left, right);
   renderCompare();
 }

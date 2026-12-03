@@ -14,6 +14,7 @@ in CI, where it is present.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import textwrap
@@ -27,7 +28,7 @@ _RENDERER = _REPO / "web" / "static" / "js" / "result.js"
 # Tags the renderer is allowed to emit. Anything else in the output came from
 # the input, which means an escape was missed.
 _ALLOWED_TAGS = {
-    "p", "strong", "em", "code", "ul", "li",
+    "p", "strong", "em", "code", "ul", "ol", "li",
     "h1", "h2", "h3", "h4",
     "div", "table", "thead", "tbody", "tr", "th", "td",
     "span", "a",
@@ -43,6 +44,7 @@ _PAYLOADS = [
     "# <iframe src=//evil.example>",
     "| <b>x</b> |\n|---|\n| <i>y</i> |",
     "- <script>alert(1)</script>",
+    "1. <script>alert(1)</script>",
     "`<script>alert(1)</script>`",
     "[click](javascript:alert(1))",
     "[click](JaVaScRiPt:alert(1))",
@@ -206,6 +208,22 @@ class MarkdownEscapingTests(unittest.TestCase):
         for fragment in ["<h1>", "<strong>", "<em>", "<code>", "<ul>", "<li>", "<table>"]:
             self.assertIn(fragment, html)
 
+    def test_an_escaped_pipe_stays_inside_its_table_cell(self):
+        """Every "|" used to split a row, so "R&D \\| licensing" became two
+        cells and the amount moved under a column with no header."""
+        escaped, plain = self._render([
+            "| Segment \\| line | Revenue |\n|---|---|\n"
+            "| R&D \\| licensing | USD 5 million |\n",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n",
+        ])
+        self.assertEqual(
+            re.findall(r"<th>(.*?)</th>", escaped), ["Segment | line", "Revenue"])
+        self.assertEqual(
+            re.findall(r"<td>(.*?)</td>", escaped),
+            ["R&amp;D | licensing", "USD 5 million"])
+        self.assertEqual(re.findall(r"<th>(.*?)</th>", plain), ["a", "b"])
+        self.assertEqual(re.findall(r"<td>(.*?)</td>", plain), ["1", "2"])
+
     def test_citation_markers_get_their_own_element(self):
         """They are what makes the report auditable, so each is a control that opens its sources."""
         html, = self._render(["Efficiency reached 26% [A1] and [P2, P3]."])
@@ -213,6 +231,125 @@ class MarkdownEscapingTests(unittest.TestCase):
                 'aria-haspopup="dialog" aria-expanded="false">[{label}]</button>')
         self.assertIn(chip.format(ids="A1", label="A1"), html)
         self.assertIn(chip.format(ids="P2 P3", label="P2, P3"), html)
+
+    def test_bullets_nest_under_the_bullet_they_explain(self):
+        html, = self._render([
+            "- **Fill factor.**\n"
+            "  - Recombination remains high.\n"
+            "  - The contact is resistive.\n"
+            "- **Module scale:**\n"
+            "  - Mini-modules retain 90%.\n"
+        ])
+        self.assertEqual(
+            html,
+            "<ul><li><strong>Fill factor.</strong><ul>"
+            "<li>Recombination remains high.</li><li>The contact is resistive.</li>"
+            "</ul></li><li><strong>Module scale:</strong><ul>"
+            "<li>Mini-modules retain 90%.</li></ul></li></ul>",
+        )
+
+    def test_blank_line_separated_numbered_gates_share_one_ordered_list(self):
+        html, = self._render([
+            "1. **Gate 1: Validate target**\n"
+            "    - **Action:** Validate it.\n"
+            "    - **Criterion:** Signal exceeds baseline.\n\n"
+            "2. **Gate 2: Confirm path**\n"
+            "    - **Action:** Meet the regulator.\n\n"
+            "3. **Gate 3: Build**\n"
+            "    - **Action:** Build a pilot.\n\n"
+            "4. **Gate 4: Scale**\n"
+            "    - **Action:** Scale the process.\n"
+        ])
+        self.assertEqual(
+            html,
+            "<ol><li><strong>Gate 1: Validate target</strong><ul>"
+            "<li><strong>Action:</strong> Validate it.</li>"
+            "<li><strong>Criterion:</strong> Signal exceeds baseline.</li></ul></li>"
+            "<li><strong>Gate 2: Confirm path</strong><ul>"
+            "<li><strong>Action:</strong> Meet the regulator.</li></ul></li>"
+            "<li><strong>Gate 3: Build</strong><ul>"
+            "<li><strong>Action:</strong> Build a pilot.</li></ul></li>"
+            "<li><strong>Gate 4: Scale</strong><ul>"
+            "<li><strong>Action:</strong> Scale the process.</li></ul></li></ol>",
+        )
+
+    def test_nesting_stops_at_sixteen_levels_and_keeps_every_item(self):
+        html, = self._render(["".join(f"{'  ' * level}- Level {level}\n" for level in range(40))])
+        self.assertEqual(html.count("<ul>"), 16)
+        self.assertEqual(html.count("<li>"), 40)
+        for level in range(40):
+            self.assertIn(f"<li>Level {level}", html)
+        self.assertIn("<li>Level 15</li><li>Level 16</li>", html)
+
+    def test_lists_nest_two_levels_deep(self):
+        html, = self._render([
+            "- Device\n"
+            "  - Module\n"
+            "    1. Measure output.\n"
+            "    2. Record drift.\n"
+            "  - Cell\n"
+        ])
+        self.assertEqual(
+            html,
+            "<ul><li>Device<ul><li>Module<ol><li>Measure output.</li>"
+            "<li>Record drift.</li></ol></li><li>Cell</li></ul></li></ul>",
+        )
+
+    def test_a_citation_inside_a_nested_item_keeps_its_chip(self):
+        html, = self._render(["- Evidence\n  - Outdoor stability reached one year [A1].\n"])
+        self.assertEqual(
+            html,
+            '<ul><li>Evidence<ul><li>Outdoor stability reached one year '
+            '<button type="button" class="cite" data-cite="A1" aria-haspopup="dialog" '
+            'aria-expanded="false">[A1]</button>.</li></ul></li></ul>',
+        )
+
+    def test_a_nested_ordered_list_must_start_at_one(self):
+        year, later_step = self._render([
+            "1. one\n   2025. Revenue grew\n2. two",
+            "2. B\n   3. c",
+        ])
+        self.assertEqual(year, "<p>1. one 2025. Revenue grew 2. two</p>")
+        self.assertEqual(later_step, "<p>2. B 3. c</p>")
+
+    def test_non_ascii_space_can_indent_a_list_marker(self):
+        ideographic, non_breaking = self._render([
+            "\u3000- full width",
+            "\u00a0- non-breaking",
+        ])
+        self.assertEqual(ideographic, "<ul><li>full width</li></ul>")
+        self.assertEqual(non_breaking, "<ul><li>non-breaking</li></ul>")
+
+    def test_a_root_list_can_move_left_without_splitting(self):
+        html, = self._render(["  - a\n- b"])
+        self.assertEqual(html, "<ul><li>a</li><li>b</li></ul>")
+
+    def test_nested_siblings_can_change_marker_type(self):
+        html, = self._render(["- a\n  - b\n  1. c\n  2. d\n- e"])
+        self.assertEqual(
+            html,
+            "<ul><li>a<ul><li>b</li></ul><ol><li>c</li><li>d</li></ol></li>"
+            "<li>e</li></ul>",
+        )
+
+    def test_an_indented_list_after_a_blank_stays_with_the_current_root_item(self):
+        html, = self._render(["1. Gate\n   - x\n\n2. Gate two\n\n   - z"])
+        self.assertEqual(
+            html,
+            "<ol><li>Gate<ul><li>x</li></ul></li>"
+            "<li>Gate two<ul><li>z</li></ul></li></ol>",
+        )
+
+    def test_one_column_indent_is_a_sibling_not_a_child(self):
+        html, = self._render(["- a\n - b"])
+        self.assertEqual(html, "<ul><li>a</li><li>b</li></ul>")
+
+    def test_an_in_between_dedent_joins_the_nearest_open_level(self):
+        html, = self._render(["- a\n    - b\n  - c"])
+        self.assertEqual(
+            html,
+            "<ul><li>a<ul><li>b</li><li>c</li></ul></li></ul>",
+        )
 
     def test_a_run_of_consecutive_citations_reads_as_a_range(self):
         html, = self._render(["Filings [P1, P2, P3, P4, P5, P6, P7, P8] and [A1, M2, M3]."])

@@ -12,18 +12,26 @@ changing pipeline, scoring or experiment code.
 Look for issues labelled
 [`good first issue`](https://github.com/shuxiachai/academic-commercialization-agent/labels/good%20first%20issue)
 or [`help wanted`](https://github.com/shuxiachai/academic-commercialization-agent/labels/help%20wanted).
-Comment on one before you start, so two people don't take the same issue.
-On an issue the maintainer opened, a workflow answers a claim such as "I'd
-like to take this one" with "it's yours" when nobody holds the issue and you
-hold fewer than five; any other comment waits for the maintainer.
-You can hold up to five at a time, counting the ones whose pull request is
-still open. If three days pass after your claim without a pull request, or
-after a review that asks for changes without a reply or a push, the issue
-goes back to the pool; a maintainer may also finish an open pull request on
-its branch, keeping you as its author. Another workflow returns such issues
-to the pool every hour: a review that asks for changes adds the label
-`awaiting-contributor`, and your own push or comment takes it off. You need
-no API keys: the test suite and the browser smokes make no paid requests.
+Comment on one and wait for the confirmation before you start, so two people
+don't take the same issue. You can hold up to five at a time, counting the
+ones whose pull request is still open, and at most two of them labelled
+`good first issue`. Those are kept for people new to the project: once five
+of your pull requests have been merged here, take `help wanted` issues
+instead. On an issue the maintainer opened with one of these labels, a
+workflow answers a claim such as "I'd like to take this one" within a
+minute or so: "it's yours" when the issue is free and these limits allow
+it, or a short reply saying why not. Any other comment waits for the
+maintainer, and only the maintainer or that workflow can confirm a claim.
+If three days pass after your claim without an open pull request, or after
+a review that asks for changes without a reply or a push, the issue goes
+back to the pool; a maintainer may also finish an open pull request on its
+branch, keeping you as its author. A pull request closed without being
+merged no longer holds the issue, so the three days start again when it
+closes. Another workflow checks these deadlines on a schedule, which GitHub
+may run hours late: a review that asks for changes adds the label
+`awaiting-contributor`, and your own comment, push or review answers it.
+You need no API keys: the test suite and the browser smokes make no paid
+requests.
 
 | | Where |
 |---|---|
@@ -283,7 +291,9 @@ read-only guard or contact any model/search provider.
 The keyboard journey uses the same kind of server and presses only Tab,
 Shift+Tab, Enter, Space and Escape, in the light and the dark scheme. At
 desktop width it opens BYOK from the access gate, types the keys and submits
-a run; at phone width it opens and closes the menu. Focus must stay inside the
+a run; at phone width it opens and closes the menu; and a rail collapsed at
+desktop width is narrowed to 480 px, where the page and the full menu must
+show, then widened back to the collapsed rail. Focus must stay inside the
 gate and the open menu, never land on a control that is off screen or covered,
 and every focused control must show a ring that changes at 3:1 contrast. When
 you add a control to these screens, run it: a ring that is too faint, or a
@@ -352,7 +362,9 @@ a review, amend that commit (`git commit --amend`) and push with
 falls behind `main`, leave it; the maintainer brings it up to date before
 merging. A pull request that arrives with several commits is squashed when
 it is merged. Commit messages are deliberately substantive and in English;
-do not add Co-Authored-By or tool-signature lines. Preserve unrelated
+end the message with `Fixes #<issue number>` when the pull request resolves
+an issue, so the issue closes when it is merged, and do not add
+Co-Authored-By or tool-signature lines. Preserve unrelated
 worktree changes and raw reviewer files.
 
 The project is licensed under the [MIT License](LICENSE). By submitting a

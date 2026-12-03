@@ -237,6 +237,7 @@
 .prose strong { color: var(--text-primary); font-weight: 600; }
 
 .prose ul, .prose ol { margin: 0 0 var(--space-5) var(--space-6); }
+.prose li > ul, .prose li > ol { margin-bottom: 0; }
 .prose li { margin-bottom: var(--space-2); padding-left: var(--space-1); }
 .prose li::marker { color: var(--text-tertiary); }
 

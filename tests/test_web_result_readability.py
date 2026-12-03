@@ -245,7 +245,13 @@ if (input.score_line) {
   out.score_line = node ? flat(node).find(n => n.className === "report-score__text")?.textContent : null;
 }
 if (input.passage) {
-  out.passage = mod.passageIn(input.passage.blocks, input.passage.needle, input.passage.section);
+  const specs = input.passage.blocks;
+  const blocks = specs.map(({ descendants, ...block }) => block);
+  blocks.forEach((block, index) => {
+    const descendants = specs[index].descendants ?? [];
+    block.contains = (candidate) => descendants.some(at => blocks[at] === candidate);
+  });
+  out.passage = mod.passageIn(blocks, input.passage.needle, input.passage.section);
 }
 if (input.scores) {
   const nodes = flat(mod._testRenderScorecard(input.scores, input.sources_for_scorecard ?? null));
@@ -444,6 +450,51 @@ class ResultReadabilityTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr[:800])
         return json.loads(result.stdout)
+
+    def test_numbered_steps_render_as_an_ordered_list_between_neighboring_blocks(self):
+        markdown = (
+            "Read the evidence first.\n\n"
+            "**Next Steps:**\n\n"
+            "1. **Review** the patents [P1].\n"
+            "2. Ask the regulator.\n"
+            "3. Plan the test `carefully`.\n\n"
+            "After these steps, compare the evidence.\n\n"
+            "- Keep the existing checklist.\n"
+        )
+        html = self._run(render=markdown)["html"]
+        self.assertEqual(
+            html,
+            '<p>Read the evidence first.</p>\n'
+            '<p><strong>Next Steps:</strong></p>\n'
+            '<ol><li><strong>Review</strong> the patents '
+            '<button type="button" class="cite" data-cite="P1" aria-haspopup="dialog" '
+            'aria-expanded="false">[P1]</button>.</li>'
+            '<li>Ask the regulator.</li>'
+            '<li>Plan the test <code>carefully</code>.</li></ol>\n'
+            '<p>After these steps, compare the evidence.</p>\n'
+            '<ul><li>Keep the existing checklist.</li></ul>',
+        )
+
+    def test_gate_lines_and_years_stay_in_their_original_paragraphs(self):
+        markdown = (
+            "Market momentum changed\n"
+            "2025. The market summary remains one paragraph.\n\n"
+            "**Gated Action Plan**:\n\n"
+            "1. **Gate 1: Validate target**\n"
+            "    - *Action*: Validate the target.\n\n"
+            "2. **Gate 2: Confirm the path**\n"
+            "    - *Action*: Confirm the path.\n"
+        )
+        html = self._run(render=markdown)["html"]
+        self.assertEqual(
+            html,
+            '<p>Market momentum changed 2025. The market summary remains one paragraph.</p>\n'
+            '<p><strong>Gated Action Plan</strong>:</p>\n'
+            '<ol><li><strong>Gate 1: Validate target</strong>'
+            '<ul><li><em>Action</em>: Validate the target.</li></ul></li>'
+            '<li><strong>Gate 2: Confirm the path</strong>'
+            '<ul><li><em>Action</em>: Confirm the path.</li></ul></li></ol>',
+        )
 
     def test_the_reference_list_of_a_delivered_report_is_the_card_index(self):
         markdown = (_REPO / "examples" / "hyperloop.md").read_text(encoding="utf-8")
@@ -2775,6 +2826,19 @@ class DecisionConclusionTests(unittest.TestCase):
         # A heading that happens to contain the words is not the passage.
         self.assertEqual(find("Executive Summary", None), -1)
         self.assertEqual(find(None, None), -1)
+
+    def test_the_passage_prefers_the_matching_nested_item_to_its_parent(self):
+        blocks = [
+            {"tagName": "LI", "textContent": "Gate 1 Evidence: Validate outdoors.", "descendants": [1]},
+            {"tagName": "LI", "textContent": "Evidence: Validate outdoors."},
+            {"tagName": "LI", "textContent": "Another item."},
+        ]
+        found = ResultReadabilityTests._run(self, passage={
+            "blocks": blocks,
+            "needle": "Evidence: Validate outdoors.",
+            "section": None,
+        })["passage"]
+        self.assertEqual(found, 1)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")

@@ -15,7 +15,11 @@ class Element {
   append(...nodes) { this.children.push(...nodes); }
   setAttribute(name, value) { (this.attributes ??= {})[name] = String(value); }
   addEventListener(name, handler) { this.listeners[name] = handler; }
+  contains(node) { return flat(this).includes(node); }
+  focus() { page.activeElement = this; }
 }
+// What has focus, for the scenarios that read it (show_more_focus).
+const page = { activeElement: null };
 
 function harness(history, words = null) {
   const requests = [];
@@ -573,6 +577,96 @@ const scenarios = {
     assert.equal(requests.length, 11, "Not asked twice for one refresh");
     assert.equal(fresh.dataset.state, "failed");
   },
+  // "Show more" pressed from the keyboard. Drawing the longer list removed
+  // the button, and focus fell to the page with it.
+  async show_more_focus() {
+    let history = many(120);
+    let fail = false;
+    let reported = null;  // a total the server says, when it is not the history's length
+    const m = build({ listRuns: async (limit = 50, offset = 0) => {
+      if (fail) throw Object.assign(new Error("Bad Gateway"), { status: 502 });
+      return { runs: history.slice(offset, offset + limit), total: reported ?? history.length };
+    } });
+    const list = new Element();
+    const options = { onSelect() {}, onChange() {} };
+    const more = () => list.children.at(-1);
+    const focusedRun = () => page.activeElement?.dataset.runId;
+    m.resetView();
+    await m.refresh(list, options);
+    // Loaded: to the first run the page added.
+    more().focus();
+    more().listeners.click();
+    await m.refresh(list, options);
+    assert.equal(focusedRun(), "run-0050", "The first run the page added");
+    // Redrawn with nothing new: to the button that replaced the old one.
+    const old = more();
+    old.focus();
+    await m.refresh(list, options);
+    assert.notEqual(more(), old);
+    assert.equal(page.activeElement, more(), "The replacement button");
+    // A failed read draws nothing new: focus stays on the button.
+    more().focus();
+    const kept = more();
+    fail = true;
+    kept.listeners.click();
+    assert.equal(await m.refresh(list, options), null);
+    assert.equal(page.activeElement, kept);
+    assert.ok(list.contains(kept), "Still the button in the list");
+    fail = false;
+    // Focus outside the list is left where it is.
+    const box = new Element();
+    box.focus();
+    await m.refresh(list, options);
+    assert.equal(page.activeElement, box, "A control outside the list keeps focus");
+    // So is focus on a run: only the button's focus is moved.
+    list.children.find((node) => node.className === "runitem-row").children[0].focus();
+    await m.refresh(list, options);
+    assert.equal(focusedRun(), "run-0000", "Not moved to the button or another run");
+    // The last page with no run added: to the last run.
+    history = many(60);
+    m.resetView();
+    await m.refresh(list, options);
+    more().focus();
+    history = many(50);
+    await m.refresh(list, options);
+    assert.notEqual(more().className, "runlist__more", "Nothing more to show");
+    assert.equal(focusedRun(), "run-0049", "The last run on the last page");
+    // The last page, with runs added: to the first of them.
+    history = many(60);
+    m.resetView();
+    await m.refresh(list, options);
+    more().focus();
+    more().listeners.click();
+    await m.refresh(list, options);
+    assert.notEqual(more().className, "runlist__more", "The last page");
+    assert.equal(focusedRun(), "run-0050", "The first run the last page added");
+    // A load whose only new run is folded, closed, under a run already shown
+    // (run-0010 continues run-0050): the fold hides it, so focus does not go there.
+    history = many(51);
+    history[10] = { ...history[10], resumed_from: history[50].run_id };
+    const folded = () => list.children.find((node) => node.className === "runitem-earlier");
+    // A page before the last: to the replacement button.
+    reported = 200;
+    m.resetView();
+    await m.refresh(list, options);
+    more().focus();
+    more().listeners.click();
+    await m.refresh(list, options);
+    assert.equal(folded().open, false);
+    assert.equal(folded().children[1].children[0].dataset.runId, "run-0050", "The added run is the folded one");
+    assert.equal(more().className, "runlist__more");
+    assert.equal(page.activeElement, more(), "The replacement button, not the closed fold");
+    // The last page: to the last run a reader can reach.
+    reported = null;
+    m.resetView();
+    await m.refresh(list, options);
+    more().focus();
+    more().listeners.click();
+    await m.refresh(list, options);
+    assert.equal(folded().open, false);
+    assert.notEqual(more().className, "runlist__more", "The last page");
+    assert.equal(focusedRun(), "run-0049", "The last visible run, not the closed fold");
+  },
 };
 
 // The new scenarios build the module themselves, naming only what exists, so
@@ -580,7 +674,10 @@ const scenarios = {
 function build(api) {
   const box = new Element();
   box.hidden = true;
-  const document = { createElement: () => new Element(), querySelector: (selector) => (selector === "#run-search" ? box : null) };
+  const document = {
+    createElement: () => new Element(), querySelector: (selector) => (selector === "#run-search" ? box : null),
+    get activeElement() { return page.activeElement; },
+  };
   const names = ["render", "refresh", "setQuery", "resetView", "loading", "prefetch", "forgetPrefetch"];
   const module = new Function("api", "t", "document",
     `${source}; return { ${names.map((name) => `${name}: typeof ${name} === "function" ? ${name} : undefined`).join(", ")} };`,

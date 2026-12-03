@@ -3,21 +3,27 @@ name: Claim expiry
 # CONTRIBUTING.md, "Where newcomers can work": if three days pass after a
 # claim without a pull request, or after a review that asks for changes
 # without a reply or a push, the issue goes back to the pool. The maintainer
-# used to apply that by hand; this applies it once an hour, by fixed rules:
+# used to apply that by hand; this applies it on a schedule, by fixed rules:
 # no model, no secret beyond the workflow's own token, and no checkout, so no
-# code from a branch or a pull request ever runs here.
+# code from a branch or a pull request ever runs here. The schedule asks for
+# every hour, but GitHub starts scheduled runs late or not at all when busy
+# (three ran from 2026-11-30 to 2026-12-03), so a release can come a day late.
 #
 # Two cases, both 72 hours:
 # - A claim. An open issue the maintainer opened carries a confirmation for
 #   one contributor ("Thanks, @X — it's yours.", from the maintainer or
-#   github-actions[bot]), and they have no pull request referring to it,
-#   72 hours after the confirmation or after the last comment since by them
-#   or the maintainer. Every comment on the issue is deleted, so it reads as
-#   unclaimed again, and they are unassigned. Nothing is posted.
+#   github-actions[bot]), and they have no open pull request referring to
+#   it, 72 hours after the confirmation, after the last comment since by them
+#   or the maintainer, or after a pull request of theirs for it was closed
+#   unmerged. Every comment on the issue is deleted, so it reads as
+#   unclaimed again, and they are unassigned. Nothing is posted. One whose
+#   pull request was merged while the issue stayed open is left to the
+#   maintainer to close.
 # - A stalled pull request. The maintainer adds `awaiting-contributor` with
-#   a change request; the author's own push or comment removes it (the
-#   `unlabel` job). Still on 72 hours after it was added, the pull request
-#   gets a closing note and is closed, and its issue is cleared as above.
+#   a change request; the author's own comment removes it (the `unlabel`
+#   job), and a scheduled run removes it after the author's push or review.
+#   Still on 72 hours after it was added, the pull request gets a closing
+#   note and is closed, and its issue is cleared as above.
 # `claim-extended` on the issue or the pull request exempts it. Anything
 # ambiguous is skipped and named in the run summary for the maintainer.
 #
@@ -34,11 +40,10 @@ on:
   schedule:
     - cron: "41 * * * *"
   workflow_dispatch:
-  # Metadata only, for the `unlabel` job: both run the workflow file from
-  # the default branch, and nothing here checks out or runs the pull
-  # request's code.
-  pull_request_target:
-    types: [synchronize]
+  # For the `unlabel` job. A push is not a trigger: since 2026-12-03 GitHub
+  # refuses `pull_request_target` on public repositories unless an Actions
+  # policy allows it, and every such run ended in a startup failure. The
+  # scheduled run reads the author's commits and force pushes instead.
   issue_comment:
     types: [created]
 
@@ -113,12 +118,12 @@ jobs:
             const refersTo = (number, text) =>
               new RegExp(`(?<![\\w&])#${number}(?!\\d)|/issues/${number}(?!\\d)`).test(text || '');
 
-            // A pull request of the claimant's, open or closed, that refers
-            // to the issue, or that they pointed to from the issue
-            // ("Opened PR #620: <link>", as contributors here write it), so
-            // that a body which forgets the issue does not cost the claim.
+            // The claimant's pull requests that refer to the issue, or that
+            // they pointed to from the issue ("Opened PR #620: <link>", as
+            // contributors here write it), so that a body which forgets the
+            // issue does not cost the claim.
             const theirs = new Map();  // claimant -> their pull requests, read once a run
-            async function listedPullBy(claimant, number, thread) {
+            async function listedPullsBy(claimant, number, thread) {
               const key = claimant.toLowerCase();
               if (!theirs.has(key)) {
                 theirs.set(key, (await list(github.rest.issues.listForRepo, { state: 'all', creator: claimant }))
@@ -126,20 +131,19 @@ jobs:
               }
               const pointed = new Set(thread.filter((c) => same(c.user.login, claimant)).flatMap((c) =>
                 [...String(c.body || '').matchAll(/(?<![\w&])#(\d+)(?!\d)|\/pull\/(\d+)(?!\d)/g)].map((m) => Number(m[1] || m[2]))));
-              const pull = theirs.get(key).find((item) =>
+              return theirs.get(key).filter((item) =>
                 refersTo(number, item.title) || refersTo(number, item.body) || pointed.has(item.number));
-              return pull ? pull.number : 0;
             }
             // One that mentions the issue anywhere else (a commit, a
             // comment) shows in the issue's timeline as a cross-reference.
-            async function crossReferencedPullBy(claimant, number) {
+            async function crossReferencedPullsBy(claimant, number) {
               const events = await list(github.rest.issues.listEventsForTimeline, { issue_number: number });
-              const crossed = events.find((event) => event.event === 'cross-referenced'
-                && event.source?.issue?.pull_request && same(event.source.issue.user?.login, claimant));
-              return crossed ? crossed.source.issue.number : 0;
+              return events.filter((event) => event.event === 'cross-referenced'
+                && event.source?.issue?.pull_request && same(event.source.issue.user?.login, claimant))
+                .map((event) => event.source.issue);
             }
 
-            // Case A: a confirmed claim with no pull request.
+            // Case A: a confirmed claim with no open pull request.
             async function claim(issue, thread, confirmed) {
               const where = `#${issue.number}`;
               const names = distinct(confirmed.flatMap((c) => c.names));
@@ -151,27 +155,40 @@ jobs:
               // From the confirmation, or from a later comment by the
               // claimant or by the maintainer: a claimant waiting on an
               // answer does not lose the issue.
-              const since = Math.max(...confirmed.map((c) => c.at), ...thread
+              let since = Math.max(...confirmed.map((c) => c.at), ...thread
                 .filter((c) => same(c.user.login, claimant) || same(c.user.login, MAINTAINER))
                 .map((c) => time(c.created_at)));
-              const due = since + HOURS * HOUR;
+              // An open pull request keeps the claim. A merged one leaves an
+              // issue that should have closed with it, for the maintainer. One
+              // closed unmerged keeps nothing: the three days run from its
+              // closing, or a closed pull request would hold the issue forever.
+              const standing = (pulls) => {
+                const open = pulls.find((pull) => pull.state === 'open');
+                if (open) return { wait: `${where}: @${claimant}'s pull request #${open.number} refers to it, so the claim stands` };
+                const merged = pulls.find((pull) => pull.pull_request?.merged_at);
+                if (merged) return { skip: `${where}: @${claimant}'s pull request #${merged.number} was merged, but the issue is still open` };
+                since = Math.max(since, ...pulls.map((pull) => time(pull.closed_at)).filter(Number.isFinite));
+                return null;
+              };
+              const active = () => ({ wait: `${where}: @${claimant}'s claim, last active ${iso(since)}, due ${iso(since + HOURS * HOUR)}` });
               // Read before the due date too, so that the report does not
               // call a claim due when its pull request is already there.
-              const stands = (pull) => ({ wait: `${where}: @${claimant}'s pull request #${pull} refers to it, so the claim stands` });
-              const listed = await listedPullBy(claimant, issue.number, thread);
-              if (listed) return stands(listed);
-              if (now < due) return { wait: `${where}: @${claimant}'s claim, last active ${iso(since)}, due ${iso(due)}` };
-              const crossed = await crossReferencedPullBy(claimant, issue.number);
-              if (crossed) return stands(crossed);
+              const listed = standing(await listedPullsBy(claimant, issue.number, thread));
+              if (listed) return listed;
+              if (now < since + HOURS * HOUR) return active();
+              const crossed = standing(await crossReferencedPullsBy(claimant, issue.number));
+              if (crossed) return crossed;
+              if (now < since + HOURS * HOUR) return active();
               return { act: { kind: 'claim', issue: issue.number, claimant, since: iso(since),
                               unassign: issue.assignees.map((a) => a.login), comments: backup(thread) } };
             }
 
-            // The author's push or comment removes the label as it happens
-            // (the `unlabel` job). This catches what that job cannot see or
-            // missed: a review or a line comment (those events give a fork's
-            // pull request no write token), a force push, and anything that
-            // happened while the mode was report only.
+            // The author's comment removes the label as it happens (the
+            // `unlabel` job). This catches what that job cannot see or
+            // missed: a push or a force push (no run starts on either), a
+            // review or a line comment (those events give a fork's pull
+            // request no write token), and anything that happened while the
+            // mode was report only.
             async function replied(number, author, since, events) {
               const by = (user) => same(user?.login, author);
               const after = (stamp) => Boolean(stamp) && time(stamp) > since;
@@ -295,7 +312,7 @@ jobs:
             const unassigning = (item) => item.unassign.length ? ` and unassign ${mention(item.unassign)}` : '';
             function describe(item) {
               if (item.kind === 'claim') {
-                return `#${item.issue}: @${item.claimant}'s claim, no pull request and no comment from them or @${MAINTAINER} `
+                return `#${item.issue}: @${item.claimant}'s claim, no open pull request and no comment from them or @${MAINTAINER} `
                   + `for ${HOURS} hours since ${item.since}, so delete the ${item.comments.length} comments on #${item.issue}${unassigning(item)}.`;
               }
               if (item.kind === 'stalled') {
@@ -454,35 +471,32 @@ jobs:
     name: remove awaiting-contributor when the author answers
     if: >-
       github.repository == 'shuxiachai/academic-commercialization-agent'
-      && ((github.event_name == 'pull_request_target'
-           && contains(github.event.pull_request.labels.*.name, 'awaiting-contributor'))
-        || (github.event_name == 'issue_comment' && github.event.issue.pull_request
-           && contains(github.event.issue.labels.*.name, 'awaiting-contributor')))
+      && github.event_name == 'issue_comment' && github.event.issue.pull_request
+      && contains(github.event.issue.labels.*.name, 'awaiting-contributor')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Remove the label after the author's push or comment
+      - name: Remove the label after the author's comment
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
         env:
           CLAIM_EXPIRY_MODE: ${{ vars.CLAIM_EXPIRY_MODE }}
         with:
           script: |
-            // Only the author's own push or comment answers a change
-            // request. The maintainer updating the branch, or anyone else
-            // commenting, leaves the label on.
+            // Only the author's own comment answers a change request here;
+            // their push is read by the scheduled run. Anyone else
+            // commenting, the maintainer included, leaves the label on.
             const WAITING = 'awaiting-contributor';
             const ACTING = String(process.env.CLAIM_EXPIRY_MODE || '').toLowerCase() === 'act';
             const { owner, repo } = context.repo;
             const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
-            const commented = context.eventName === 'issue_comment';
-            const pull = commented ? context.payload.issue : context.payload.pull_request;
-            const actor = (commented ? context.payload.comment.user : context.payload.sender).login;
+            const pull = context.payload.issue;
+            const actor = context.payload.comment.user.login;
             const author = pull.user.login;
-            const did = commented ? 'commented' : 'pushed';
+            const did = 'commented';
             const where = `Pull request #${pull.number}`;
 
             let reason = '';
-            if (commented && !pull.pull_request) reason = 'the comment is on an issue';
+            if (!pull.pull_request) reason = 'the comment is on an issue';
             else if (!same(actor, author)) reason = `@${actor} ${did}, and only the author, @${author}, answers a change request`;
             else if (!(pull.labels || []).some((label) => same(label.name, WAITING))) reason = `it does not carry \`${WAITING}\``;
 

@@ -559,7 +559,7 @@ class SampleListLayoutTests(unittest.TestCase):
 
 
 _ALLOWED_TAGS = {
-    "p", "strong", "em", "code", "ul", "li", "h1", "h2", "h3", "h4",
+    "p", "strong", "em", "code", "ul", "ol", "li", "h1", "h2", "h3", "h4",
     "div", "table", "thead", "tbody", "tr", "th", "td", "span", "a",
     "button",  # citation chips, which open the source cards
     "details", "summary",  # the fold around the reviewer's notes

@@ -27,8 +27,8 @@ _COMPARE = (_ROOT / "web" / "static" / "js" / "compare.js").read_text(encoding="
 _CSS = (_ROOT / "web" / "static" / "css" / "result.css").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("scenario", ["rows", "unfinished", "unreadable_status", "nothing_to_compare", "drawn",
-                                      "tied", "modified_clicks",
+@pytest.mark.parametrize("scenario", ["rows", "unfinished", "unreadable_status", "unreadable_scorecard",
+                                      "nothing_to_compare", "drawn", "tied", "modified_clicks",
                                       "decision_rows", "next_step_expand", "loads_the_decision_only_when_asked",
                                       "topics", "picker_order", "dates"])
 def test_the_module_compares_what_is_there_and_shows_what_is_not(scenario):
