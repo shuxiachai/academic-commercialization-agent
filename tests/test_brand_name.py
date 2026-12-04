@@ -102,6 +102,7 @@ def test_no_page_or_script_says_part_of_the_name():
 
 
 def test_the_scripts_that_set_a_title_use_the_shared_name():
+    """Run and comparison tab names must retain the one shared product brand."""
     privacy = _read("static/js/privacy.js")
     admin = _read("static/js/admin.js")
     # One function names every page's tab, from the one entry (i18n.pageTitle),
@@ -114,4 +115,6 @@ def test_the_scripts_that_set_a_title_use_the_shared_name():
         assert "i18n.apply();" in text, f"{name} paints its header's name"
     # The application and the sample reader name their tabs the same way.
     assert "const baseTitle = () => i18n.pageTitle();" in _read("static/js/app.js")
+    assert 'return i18n.pageTitle(topic);' in _read("static/js/app.js")
+    assert 'return i18n.pageTitle(t("compare_title"));' in _read("static/js/app.js")
     assert 'i18n.pageTitle(t("samples_title"))' in _read("static/js/samples.js")
