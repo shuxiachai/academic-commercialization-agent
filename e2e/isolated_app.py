@@ -128,8 +128,17 @@ def _write_completed_run(
     output_language: str = "English",
     topic: str = FIXTURE_TOPIC,
     report_marker: str = "",
+    report_text: str | None = None,
 ) -> str:
-    """Create the smallest real on-disk run contract the browser can read."""
+    """Create the smallest real on-disk run contract the browser can read.
+
+    ``report_text`` is opt-in so a smoke can put a full committed report through
+    the run reader without changing the compact fixtures shown by the UI demo.
+    It replaces the whole report and cannot be combined with ``report_marker``
+    or ``source_handoffs=True``.
+    """
+    if report_text is not None and (report_marker or source_handoffs):
+        raise ValueError("report_text cannot be combined with report_marker or source_handoffs=True")
     run_id = create_run_id()
     run_dir = output_root / run_id
     run_dir.mkdir(parents=True)
@@ -198,7 +207,7 @@ def _write_completed_run(
         if source_handoffs else ""
     )
     marker_note = f"{report_marker}\n\n" if report_marker else ""
-    save_report(
+    report = report_text if report_text is not None else (
         "# Browser smoke report\n\n"
         "<!-- decision-applicability:v1 -->\n\n"
         "> **Assessment applicability (code-derived):** Mode `decision_support`. "
@@ -211,9 +220,9 @@ def _write_completed_run(
         "[P1] Bilingual literal .* needle patent. Fixture publisher. Published: 2026-09-18. "
         "Accessed: 2026-10-22. Type: patent. Credibility: high. Rationale: fixture. "
         "https://example.test/p1\n"
-        f"{handoff_references}",
-        run_id, output_root, decision_gate,
+        f"{handoff_references}"
     )
+    save_report(report, run_id, output_root, decision_gate)
     # A report plus ``done=true`` exercises only the historical fallback path.
     # Commit the current immutable record as well so this browser job covers
     # the complete disk -> FastAPI projection -> JavaScript -> DOM seam that a

@@ -25,6 +25,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import pypdfium2 as pdfium
 from playwright.sync_api import Page, Response, Route, expect, sync_playwright
 
 from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, hash_text
@@ -877,6 +878,159 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
     assert verdicts_checked == len(with_decision), "Not every decision-support sample showed its conclusion."
     page.emulate_media(media="screen", color_scheme="light")
     return len(slugs)
+
+
+def _exercise_run_print(page: Page, base_url: str, run_id: str) -> int:
+    """Print a full run report in both themes and restore its screen layout."""
+    report_markdown = samples.read_sample("perovskite-silicon-tandem")
+    section_headings = re.findall(r"^##\s+(.+?)\s*$", report_markdown, flags=re.MULTILINE)
+    references = re.findall(r"^\[([APM]\d+)\]\s+(.+)$", report_markdown, flags=re.MULTILINE)
+    assert section_headings, "The full print fixture has no level-two section heading."
+    assert references, "The full print fixture has no reference entry."
+    last_section = section_headings[-1]
+    reference_id, reference_body = references[-1]
+    # The rest of an entry can wrap differently in a PDF. Its label, title and
+    # publisher are the stable leading identity before the publication fields.
+    last_reference = f"[{reference_id}] {reference_body.split(' Published:', 1)[0]}"
+
+    page.emulate_media(media="screen", color_scheme="light")
+    response = page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+    assert response is not None and response.ok, "The full-report run page did not load."
+    expect(page.locator("#viewer-bar")).to_be_visible()
+    expect(page.locator("#run-pill")).to_have_text("completed")
+    open_panel = page.locator(".panel:not([hidden])")
+    expect(open_panel).to_have_count(1)
+    page.emulate_media(media="print", color_scheme="light")
+    assert open_panel.evaluate("element => getComputedStyle(element).display") != "none"
+    assert (open_panel.text_content() or "").strip(), "Printing the initially open panel produced a blank page."
+    page.emulate_media(media="screen", color_scheme="light")
+    page.locator('button.tab[data-view="report"]').click()
+    report = page.locator('.panel[data-view="report"] article.prose')
+    expect(report).to_be_visible()
+    expect(report).to_contain_text(last_section)
+    assert page.locator("#run-actions").locator("button, a").count() > 0, (
+        "The finished run exposed no actions for the print sheet to omit."
+    )
+    assert page.locator('.panel:not([data-view="report"])').count() > 0, (
+        "The print check needs another tab panel to prove it is omitted."
+    )
+    expect(page.locator("#run-title")).to_have_text("Perovskite-silicon tandem solar cells")
+    expect(page.locator("#run-assessed")).to_have_text(_assessed(run_id, run_id))
+
+    def screen_state() -> dict:
+        return page.evaluate("""() => {
+            const selectors = [".workbench", ".main", "#pane-run", "#run-body",
+                '.panel[data-view="report"] article.prose'];
+            return Object.fromEntries(selectors.map((selector) => {
+                const element = document.querySelector(selector);
+                const style = getComputedStyle(element);
+                const rect = element.getBoundingClientRect();
+                return [selector, {
+                    display: style.display, overflowX: style.overflowX, overflowY: style.overflowY,
+                    x: rect.x, y: rect.y + scrollY, width: rect.width, height: rect.height,
+                    clientWidth: element.clientWidth, clientHeight: element.clientHeight,
+                    scrollWidth: element.scrollWidth, scrollHeight: element.scrollHeight,
+                    scrollTop: selector === "#run-body" ? element.scrollTop : null,
+                }];
+            }));
+        }""")
+
+    page_counts: list[int] = []
+    for theme in ("light", "dark"):
+        page.emulate_media(media="screen", color_scheme=theme)
+        page.evaluate("theme => { document.documentElement.dataset.theme = theme; }", theme)
+        citation = report.locator(".cite[data-cite]").first
+        expect(citation).to_be_visible()
+        citation.click()
+        expect(page.locator("body > .cite-card")).to_be_visible()
+        before = screen_state()
+
+        page.emulate_media(media="print", color_scheme=theme)
+        printed = page.evaluate("""() => {
+            const one = (selector) => document.querySelector(selector);
+            const style = (selector) => getComputedStyle(one(selector));
+            const box = (selector) => {
+                const element = one(selector);
+                const computed = getComputedStyle(element);
+                const height = element.computedStyleMap?.().get("height")?.toString() ?? computed.height;
+                return {
+                    height, overflowX: computed.overflowX, overflowY: computed.overflowY,
+                    clientHeight: element.clientHeight, scrollHeight: element.scrollHeight,
+                };
+            };
+            const hidden = [".sidebar", ".mobilebar", "#run-actions", ".tabs", ".toasts",
+                ".cite-card", "#run-notify"];
+            const article = '.panel[data-view="report"] article.prose';
+            const score = one(".report-score");
+            return {
+                hidden: Object.fromEntries(hidden.map(selector => [selector, style(selector).display])),
+                runUsage: [...document.querySelectorAll("#run-head .run-usage")]
+                    .map(element => getComputedStyle(element).display),
+                otherPanels: [...document.querySelectorAll('.panel:not([data-view="report"])')]
+                    .map(element => getComputedStyle(element).display),
+                workbench: box(".workbench"), main: box(".main"), pane: box("#pane-run"),
+                body: box("#run-body"),
+                rootScheme: style("html").colorScheme,
+                bodyColor: style("body").color, bodyBackground: style("body").backgroundColor,
+                reportColor: style(article).color, reportBackground: style(article).backgroundColor,
+                scoreColor: score ? getComputedStyle(score).color : null,
+                scoreBackground: score ? getComputedStyle(score).backgroundColor : null,
+                reportPanelDisplay: style('.panel[data-view="report"]').display,
+                titleDisplay: style("#run-title").display,
+                titleLineClamp: style("#run-title").webkitLineClamp,
+                titleOverflow: style("#run-title").overflow,
+                assessedDisplay: style("#run-assessed").display,
+            };
+        }""")
+        assert all(value == "none" for value in printed["hidden"].values()), (theme, printed)
+        assert printed["runUsage"] and all(value == "none" for value in printed["runUsage"]), (
+            theme, printed,
+        )
+        assert printed["otherPanels"] and all(value == "none" for value in printed["otherPanels"]), (
+            theme, printed,
+        )
+        for name in ("workbench", "main", "pane", "body"):
+            box = printed[name]
+            assert box["height"] == "auto", (theme, name, box)
+            assert (box["overflowX"], box["overflowY"]) == ("visible", "visible"), (theme, name, box)
+            assert box["scrollHeight"] <= box["clientHeight"] + 1, (theme, name, box)
+        assert printed["bodyColor"] == printed["reportColor"] == "rgb(0, 0, 0)", (theme, printed)
+        assert printed["bodyBackground"] == printed["reportBackground"] == "rgb(255, 255, 255)", (
+            theme, printed,
+        )
+        if printed["scoreColor"] is not None:
+            assert printed["scoreColor"] == "rgb(0, 0, 0)", (theme, printed)
+            assert printed["scoreBackground"] == "rgb(255, 255, 255)", (theme, printed)
+        assert printed["rootScheme"] == "light", (theme, printed)
+        assert printed["reportPanelDisplay"] != "none", (theme, printed)
+        assert printed["titleDisplay"] != "none" and printed["assessedDisplay"] != "none", (theme, printed)
+        assert printed["titleLineClamp"] == "none" and printed["titleOverflow"] == "visible", (
+            theme, printed,
+        )
+
+        pdf = page.pdf(format="A4", print_background=True)
+        document = pdfium.PdfDocument(pdf)
+        try:
+            pages = [document[index].get_textpage().get_text_range() for index in range(len(document))]
+        finally:
+            document.close()
+        assert len(pages) > 1, (theme, "The full run report still printed as one page.")
+        pdf_text = " ".join(" ".join(pages).split())
+        second_half_text = " ".join(" ".join(pages[len(pages) // 2:]).split())
+        assert last_section in second_half_text, (theme, last_section)
+        assert last_reference in pdf_text, (theme, last_reference)
+        page_counts.append(len(pages))
+
+        page.emulate_media(media="screen", color_scheme=theme)
+        citation.click()
+        expect(page.locator("body > .cite-card")).to_have_count(0)
+        after = screen_state()
+        assert after == before, f"Run print changed the {theme} screen layout: {before!r} -> {after!r}"
+
+    assert page_counts[0] == page_counts[1], f"The themes printed different page counts: {page_counts!r}"
+    page.evaluate("() => { document.documentElement.dataset.theme = 'light'; }")
+    page.emulate_media(media="screen", color_scheme="light")
+    return page_counts[0]
 
 
 _CONTENTS_STATE = """() => {
@@ -1741,7 +1895,7 @@ def _exercise_draft_retry(browser, base_url: str, run_id: str) -> dict[str, int]
 
 
 def _exercise_browser(
-    base_url: str, run_id: str, fault_ids: tuple[str, str, str],
+    base_url: str, run_id: str, print_run_id: str, fault_ids: tuple[str, str, str],
     runtime_ids: tuple[str, str, str], cap_run_id: str, foreign_run_id: str,
     decision_run_id: str, chinese_run_id: str, resumed_pair: tuple[str, str],
     owned_pair: tuple[str, str], account_pair: tuple[str, str],
@@ -1852,6 +2006,7 @@ def _exercise_browser(
 
         try:
             sample_print_reports = _exercise_sample_print(page, base_url)
+            run_print_pages = _exercise_run_print(page, base_url, print_run_id)
             sample_contents_reports = _exercise_sample_contents(page, base_url)
             response = page.goto(base_url, wait_until="domcontentloaded")
             assert response is not None and response.ok, "The SPA entry point did not load."
@@ -2754,15 +2909,17 @@ def _exercise_browser(
                 + ", ".join(mutation_attempts)
             )
 
-            # The gate intentionally exercises two rejected requests: the
-            # boot-time probe without a code and the explicit wrong-code
-            # attempt. Chromium projects each expected 401 into a generic
+            # The gate and full-report print visit intentionally exercise three
+            # rejected requests: the boot-time probe without a code, the explicit
+            # wrong-code attempt, and the print reader's visit without a code.
+            # Chromium projects each expected 401 into a generic
             # console error, so classify it against the precise HTTP response
             # instead of either treating the healthy gate as broken or
             # suppressing every browser error indiscriminately. The one-shot
             # history 503 is also matched to its exact route and count; it
             # cannot hide an unrelated failing endpoint or console message.
             expected_auth_failures = [
+                ("GET", "/api/access/check", 401),
                 ("GET", "/api/access/check", 401),
                 ("GET", "/api/access/check", 401),
             ]
@@ -2817,6 +2974,7 @@ def _exercise_browser(
         "expected_history_unavailable_responses": len(expected_history_failures),
         "expected_source_unavailable_responses": len(expected_source_failures),
         "sample_print_reports": sample_print_reports,
+        "run_print_pages": run_print_pages,
         "sample_contents_reports": sample_contents_reports,
         "console_errors": len(unexpected_console_errors),
         "page_errors": len(page_errors),
@@ -3030,6 +3188,12 @@ def main() -> None:
         run_id = _write_completed_run(
             output_root, access.owner_id(ACCESS_CODE), source_handoffs=True,
         )
+        print_run_id = _write_completed_run(
+            output_root,
+            access.owner_id("full-report-print-reader"),
+            topic="Perovskite-silicon tandem solar cells",
+            report_text=samples.read_sample("perovskite-silicon-tandem"),
+        )
         near_deadline_id = _write_near_deadline_review_run(output_root, access.owner_id(ACCESS_CODE))
         retry_run_id = _write_completed_run(
             output_root, access.owner_id("report-retry-reader"), source_handoffs=True,
@@ -3217,7 +3381,8 @@ def main() -> None:
             terminal_path.write_text(json.dumps(record), encoding="utf-8")
         with _serve(app) as base_url:
             audit = _exercise_browser(
-                base_url, run_id, (damaged_status_id, damaged_terminal_id, damaged_audit_id),
+                base_url, run_id, print_run_id,
+                (damaged_status_id, damaged_terminal_id, damaged_audit_id),
                 runtime_ids, cap_run_id, foreign_run_id, decision_run_id, chinese_run_id,
                 resumed_pair, owned_pair, account_pair, failed_decision_ids, near_deadline_id,
                 retry_run_id, draft_retry_pair[0], focus_run_id,

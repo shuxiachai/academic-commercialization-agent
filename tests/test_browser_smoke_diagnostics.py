@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from e2e import smoke_report
+from e2e.isolated_app import _write_completed_run
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -77,6 +78,14 @@ class CaptureTests(unittest.TestCase):
 
 
 class ContractTests(unittest.TestCase):
+    def test_a_whole_report_does_not_accept_partial_report_additions(self):
+        """A replacement report cannot silently discard a marker or source handoffs."""
+        for additions in ({"report_marker": "marker"}, {"source_handoffs": True}):
+            with self.subTest(additions=additions), self.assertRaisesRegex(
+                ValueError, "cannot be combined with report_marker or source_handoffs=True"
+            ):
+                _write_completed_run(_ROOT / "not-created", "owner", report_text="whole report", **additions)
+
     def test_the_page_marks_its_boot_and_the_smoke_waits_for_it(self):
         app_js = (_ROOT / "web" / "static" / "js" / "app.js").read_text(encoding="utf-8")
         self.assertIn('markBoot("scripts");', app_js)
