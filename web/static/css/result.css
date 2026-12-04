@@ -1478,3 +1478,54 @@
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
 }
+
+/* The open panel prints in ink; the Report tab's tables are free to paginate. */
+@media print {
+  #run-body:has(> .panels) > :not(.panels),
+  .tabs,
+  .report-score__open,
+  .cite-card {
+    display: none;
+  }
+
+  .panel[data-view="report"],
+  .panel[data-view="report"] .prose {
+    width: 100%;
+    max-width: none;
+  }
+
+  #run-body .panel,
+  #run-body .panel *:not(.dim__fill) {
+    background: white;
+    color: black;
+  }
+
+  #run-body .dim__bar { border: 1px solid black; }
+
+  .panel[data-view="report"] .prose ::marker { color: black; }
+
+  .panel[data-view="report"] .table-wrap {
+    overflow: visible;
+    border-color: black;
+    background: white;
+  }
+
+  .panel[data-view="report"] .prose th { white-space: normal; }
+
+  .panel[data-view="report"] .prose h1,
+  .panel[data-view="report"] .prose h2,
+  .panel[data-view="report"] .prose h3,
+  .panel[data-view="report"] .prose h4 {
+    break-inside: avoid;
+    break-after: avoid-page;
+    page-break-inside: avoid;
+    page-break-after: avoid;
+  }
+
+  .panel[data-view="report"] .prose thead { display: table-header-group; }
+
+  .panel[data-view="report"] .prose tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

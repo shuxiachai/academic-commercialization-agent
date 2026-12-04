@@ -2067,3 +2067,88 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   .attachment__dot,
   .stage[data-state="active"] .stage__dot { animation: none; }
 }
+
+/* Paper is one document flow: release the screen-sized frame and remove its navigation. */
+@media print {
+  :root { color-scheme: light; }
+  :root[data-theme="dark"],
+  :root:not([data-theme="light"]) { color-scheme: light; }
+
+  html {
+    background: white;
+    color: black;
+  }
+
+  body {
+    min-height: auto;
+    background: white;
+    color: black;
+  }
+
+  .workbench {
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: white;
+  }
+
+  .main {
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: white;
+  }
+
+  #pane-run {
+    display: block;
+    flex: none;
+    height: auto;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .pane__body {
+    flex: none;
+    height: auto;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  #run-body {
+    height: auto;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  #run-head,
+  #run-head * {
+    background: white;
+    color: black;
+  }
+
+  #run-head .dot-sep { background: black; }
+
+  #pane-run .pane__title {
+    display: block;
+    -webkit-line-clamp: unset;
+    line-clamp: none;
+    overflow: visible;
+  }
+
+  .sidebar,
+  .mobilebar,
+  .scrim,
+  .viewer-bar,
+  .active-run,
+  #storage-notice,
+  #paid-receipt-notice,
+  #pane-loading,
+  #run-actions,
+  #run-notify,
+  #pane-run .run-usage,
+  .run-shared,
+  .picker,
+  .toasts {
+    display: none;
+  }
+}

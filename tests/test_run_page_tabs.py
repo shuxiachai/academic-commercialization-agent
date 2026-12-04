@@ -15,6 +15,7 @@ Run through Node against the shipped result.js, like the other page tests.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -100,6 +101,21 @@ _ALL = ["scores", "report", "sources", "grounding", "retrieval"]
 _VIEWS = ["score", "report", "sources", "checks", "retrieval"]
 
 
+def _balanced_block_body(css, prelude):
+    """Return one block's body without including rules that follow it."""
+    start = css.index(prelude)
+    opening = css.index("{", start + len(prelude))
+    depth = 0
+    for index in range(opening, len(css)):
+        if css[index] == "{":
+            depth += 1
+        elif css[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return css[opening + 1:index]
+    raise AssertionError(f"unclosed CSS block: {prelude}")
+
+
 def test_the_strip_is_a_tablist_and_each_tab_says_what_it_selects():
     seen = _run(_ALL)["first"]
     assert seen["strip"]["role"] == "tablist"
@@ -169,6 +185,69 @@ def test_the_strip_shows_which_way_it_can_still_be_scrolled():
     for edge in ("end", "start", "both"):
         assert f'.tabs[data-more="{edge}"]' in css, edge
     assert "mask-image" in css
+
+
+def test_print_releases_the_run_report_and_omits_screen_furniture():
+    """Catch the fixed workbench clipping a browser print to its first screen."""
+    workbench = (ROOT / "web/static/css/workbench.css").read_text(encoding="utf-8")
+    result = (ROOT / "web/static/css/result.css").read_text(encoding="utf-8")
+    assert workbench.count("@media print") == 1
+    assert result.count("@media print") == 1
+    workbench_print = _balanced_block_body(workbench, "@media print")
+    result_print = _balanced_block_body(result, "@media print")
+    rules = [
+        (set(part.strip() for part in selectors.split(",")), declarations)
+        for selectors, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", workbench_print)
+    ]
+    result_rules = [
+        (set(part.strip() for part in selectors.split(",")), declarations)
+        for selectors, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", result_print)
+    ]
+    for selector in (".workbench", ".main", "#pane-run", ".pane__body", "#run-body"):
+        rule = next(declarations for selectors, declarations in rules if selector in selectors)
+        assert "height: auto" in rule, selector
+        assert "overflow: visible" in rule, selector
+    for selector in (".sidebar", ".mobilebar", "#run-actions", ".toasts", "#run-notify", ".run-usage"):
+        assert selector in workbench_print, selector
+    assert "#pane-compose" not in workbench_print
+    assert "#pane-compare" not in workbench_print
+    title_rule = next(declarations for selectors, declarations in rules if "#pane-run .pane__title" in selectors)
+    for declaration in ("display: block", "-webkit-line-clamp: unset", "line-clamp: none", "overflow: visible"):
+        assert declaration in title_rule
+    assert ':root[data-theme="dark"]' in workbench_print
+    assert ':root:not([data-theme="light"])' in workbench_print
+    dot_sep_rule = next(declarations for selectors, declarations in rules if "#run-head .dot-sep" in selectors)
+    assert "background: black" in dot_sep_rule
+    for selector in (".tabs", ".cite-card"):
+        assert selector in result_print, selector
+    finished_run_rule = next(
+        declarations
+        for selectors, declarations in result_rules
+        if "#run-body:has(> .panels) > :not(.panels)" in selectors
+    )
+    assert "display: none" in finished_run_rule
+    assert all("#run-body > :not(.panels)" not in selectors for selectors, _ in result_rules)
+    assert '.panel:not([data-view="report"])' not in result_print
+    panel_selectors, panel_ink = next(
+        (selectors, declarations)
+        for selectors, declarations in result_rules
+        if "#run-body .panel *:not(.dim__fill)" in selectors
+    )
+    assert "#run-body .panel" in panel_selectors
+    assert "#run-body .panel *" not in panel_selectors
+    assert "background: white" in panel_ink and "color: black" in panel_ink
+    dim_bar_rule = next(
+        declarations
+        for selectors, declarations in result_rules
+        if "#run-body .dim__bar" in selectors
+    )
+    assert "border: 1px solid black" in dim_bar_rule
+    for declaration in (
+        "color-scheme: light", "background: white", "color: black",
+        "break-after: avoid-page", "break-inside: avoid",
+        "display: table-header-group", "overflow: visible",
+    ):
+        assert declaration in workbench_print + result_print, declaration
 
 
 def test_the_feedback_question_is_not_asked_of_a_reader():
