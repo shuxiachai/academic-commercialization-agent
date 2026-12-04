@@ -243,7 +243,7 @@
 
 .prose ul, .prose ol { margin: 0 0 var(--space-5) var(--space-6); }
 .prose li > ul, .prose li > ol { margin-bottom: 0; }
-.prose li { margin-bottom: var(--space-2); padding-left: var(--space-1); }
+.prose li { margin-bottom: var(--space-2); padding-inline-start: var(--space-1); }
 .prose li::marker { color: var(--text-tertiary); }
 
 .prose blockquote {
@@ -449,7 +449,7 @@
   vertical-align: top;
 }
 .prose tr:last-child td { border-bottom: none; }
-.prose th + th, .prose td + td { border-left: 1px solid var(--border-subtle); }
+.prose th + th, .prose td + td { border-inline-start: 1px solid var(--border-subtle); }
 
 /* ═══ Sources ══════════════════════════════════════════════════════════ */
 

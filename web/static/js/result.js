@@ -66,14 +66,16 @@ export function reportLanguageTag(name) {
 function markArticleLanguage(article, outputLanguage) {
   const reportTag = reportLanguageTag(outputLanguage);
   if (reportTag) article.lang = reportTag;
+  if (reportTag === "ar") article.dir = "rtl";
 
   // renderMarkdown() adds this interface-language label inside the report.
-  // Override the article language for it; citation-card controls are mounted
-  // on document.body and the translated headings note is outside the article.
+  // Give it the interface's language and direction; citation-card controls
+  // and the translated headings note are outside the article.
   const interfaceTag = reportLanguageTag(language());
   if (interfaceTag) {
     for (const summary of article.querySelectorAll?.("details.reviewer-notes > summary") ?? []) {
       summary.lang = interfaceTag;
+      summary.dir = "ltr";
     }
   }
   return article;
