@@ -457,11 +457,20 @@ export function citationIndex(md) {
 
 let openCard = null;
 let cardListeners = false;
+let cardOpenSeq = 0;
+
+function handleCitationScroll() {
+  if (!openCard?.placedAt || window.matchMedia?.("print").matches) return;
+  const { top, left } = openCard.trigger.getBoundingClientRect();
+  if (top !== openCard.placedAt.top || left !== openCard.placedAt.left) closeCitationCard();
+}
 
 function closeCitationCard({ refocus = false } = {}) {
+  cardOpenSeq += 1;
   if (!openCard) return;
-  const { card, trigger } = openCard;
+  const { card, trigger, placedAt } = openCard;
   openCard = null;
+  if (placedAt) document.removeEventListener("scroll", handleCitationScroll, { capture: true });
   card.remove();
   trigger.setAttribute("aria-expanded", "false");
   if (refocus) trigger.focus();
@@ -516,7 +525,8 @@ function renderCitationCard(ids, index, onShowInSources) {
 
 function placeCitationCard(card, trigger) {
   // A narrow screen gets a bottom sheet from CSS; only wide ones follow the chip.
-  if (window.matchMedia?.("(max-width: 640px)").matches) return;
+  // Returns where the chip was when the card was placed beside it, or null.
+  if (window.matchMedia?.("(max-width: 640px)").matches) return null;
   const rect = trigger.getBoundingClientRect();
   const width = card.offsetWidth;
   const height = card.offsetHeight;
@@ -525,6 +535,7 @@ function placeCitationCard(card, trigger) {
   const top = below + height > window.innerHeight - 8 ? Math.max(8, rect.top - height - 6) : below;
   card.style.left = `${left}px`;
   card.style.top = `${top}px`;
+  return rect;
 }
 
 /**
@@ -558,14 +569,21 @@ export function attachCitations(root, getIndex, { onShowInSources = null } = {})
     event.stopPropagation();
     if (openCard?.trigger === trigger) { closeCitationCard(); return; }
     closeCitationCard();
+    const seq = ++cardOpenSeq;
     let index;
     try { index = await getIndex(); } catch { index = new Map(); }
+    if (seq !== cardOpenSeq) return;
     const card = renderCitationCard(trigger.dataset.cite.split(" "), index, onShowInSources);
     listenForCardDismissal();
     document.body.append(card);
-    placeCitationCard(card, trigger);
+    const placedAt = placeCitationCard(card, trigger);
     trigger.setAttribute("aria-expanded", "true");
-    openCard = { card, trigger };
+    openCard = { card, trigger, placedAt };
+    // A card placed beside its chip stays put while the page or the run's
+    // report pane scrolls the chip away; a pane's scroll does not bubble, so
+    // listen in capture while the desktop card is open. Close only once the
+    // chip has moved; printing lays the page out with the card hidden.
+    if (placedAt) document.addEventListener("scroll", handleCitationScroll, { capture: true, passive: true });
     card.querySelector(".cite-card__open, .cite-card__show, .cite-card__close")?.focus({ preventScroll: true });
   });
 }
