@@ -92,7 +92,8 @@ _FIRST_CONTROL = """() => {
   const el = document.activeElement;
   if (!el) return false;
   const focusables = [...document.querySelectorAll(
-    'a[href], button, input, select, textarea, [tabindex]')].filter((n) => n.tabIndex >= 0);
+    'a[href], button, input, select, textarea, [tabindex]')].filter(
+      (n) => n.tabIndex >= 0 && n.getClientRects().length > 0);
   return focusables[0] === el;
 }"""
 
