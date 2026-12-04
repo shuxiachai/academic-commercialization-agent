@@ -433,6 +433,7 @@ class ResultReadabilityTests(unittest.TestCase):
         source += "export const _testRenderReportScoreLine = renderReportScoreLine;\n"
         source += "export const _testMarkArticleLanguage = markArticleLanguage;\n"
         (work / "result.mjs").write_text(source, encoding="utf-8")
+        shutil.copy2(_REPO / "web/static/js/contents.js", work / "contents.js")
         shutil.copy2(_I18N_JS, work / "i18n.js")
         (work / "harness.mjs").write_text(textwrap.dedent(_HARNESS), encoding="utf-8")
         cls._work = work

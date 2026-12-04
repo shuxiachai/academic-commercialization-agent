@@ -45,7 +45,7 @@ const context=vm.createContext({localStorage:{getItem:()=>input.language??null},
   getFeedback:async(id)=>{context.feedbackAsked.push(id); throw new Error('none');}},
  feedbackAsked:[],
  container:new Element('main'), second:new Element('main')});
-for(const name of ['i18n.js','result.js']) vm.runInContext(
+for(const name of ['i18n.js','contents.js','result.js']) vm.runInContext(
  fs.readFileSync(input.root+'/web/static/js/'+name,'utf8').replace(/^import .*;\r?\n/gm,'').replace(/export /g,''),context);
 const out={keys:{}};
 for(const [key,index,count] of input.keys) out.keys[[key,index,count].join('/')]=vm.runInContext(`tabKeyTarget(${JSON.stringify(key)},${index},${count})`,context);

@@ -64,7 +64,7 @@ def render_details(payload, root: Path, language="English") -> dict:
         localStorage: {getItem: () => input.language},
         document: {createElement: tag => new Element(tag)},
       });
-      for (const name of ['i18n.js', 'result.js']) {
+      for (const name of ['i18n.js', 'contents.js', 'result.js']) {
         const code = fs.readFileSync(input.root + '/web/static/js/' + name, 'utf8')
           .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
         vm.runInContext(code, context);

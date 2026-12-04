@@ -59,7 +59,7 @@ const context=vm.createContext({
  api:{},
 });
 const source=(name)=>fs.readFileSync(input.root+'/web/static/js/'+name,'utf8').replace(/^import .*;\r?\n/gm,'').replace(/export /g,'');
-vm.runInContext(source('i18n.js')+source('result.js'),context);
+vm.runInContext(source('i18n.js')+source('contents.js')+source('result.js'),context);
 const run=(code)=>vm.runInContext(code,context);
 const out={};
 const tables=run('STRINGS');

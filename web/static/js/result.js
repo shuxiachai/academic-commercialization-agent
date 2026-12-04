@@ -1,6 +1,7 @@
 /* Result view: scorecard, report, sources, and failed-retrieval diagnostics. */
 
 import * as api from "./api.js";
+import { contentsFor, watchHeadings } from "./contents.js";
 import { language, t } from "./i18n.js";
 
 /* What a failed read says in a tab. The server's own sentence when it sent
@@ -2086,7 +2087,33 @@ export function tabsOverflow({ scrollLeft, clientWidth, scrollWidth }) {
 // Two assessments can be on one page (the comparison view), so ids are per render.
 let tabSets = 0;
 
+// A container is reused when its run or interface language changes. Observers
+// and media listeners belong to the article that created them, so replacing
+// the container must retire them even when an earlier artifact read finishes
+// late.
+const renderLifecycles = new WeakMap();
+function beginRenderLifecycle(container) {
+  const previous = renderLifecycles.get(container);
+  if (previous) {
+    previous.active = false;
+    previous.dispose.forEach((dispose) => dispose());
+  }
+  const lifecycle = { active: true, dispose: [] };
+  renderLifecycles.set(container, lifecycle);
+  return lifecycle;
+}
+
+function reportScrollRoot(panel) {
+  if (typeof getComputedStyle !== "function") return null;
+  for (let node = panel.parentElement; node; node = node.parentElement) {
+    const overflow = getComputedStyle(node).overflowY;
+    if (overflow === "auto" || overflow === "scroll") return node;
+  }
+  return null;
+}
+
 export async function render(container, runId, progress) {
+  const lifecycle = beginRenderLifecycle(container);
   container.innerHTML = "";
   const artifacts = progress.artifacts ?? [];
 
@@ -2218,6 +2245,85 @@ export async function render(container, runId, progress) {
   const hasSources = artifacts.includes("sources");
   let sourcesRequest = null;
   const sourcesOnce = () => (sourcesRequest ??= api.getArtifact(runId, "sources"));
+
+  function addContents(panel, article, id) {
+    if (!lifecycle.active) return null;
+    // Some non-browser audit readers retain the rendered HTML without parsing
+    // it into heading nodes. There is no list to build in that representation,
+    // and the shared module need not be invoked there.
+    const headings = article.querySelectorAll?.("h2");
+    if (!headings?.length) return null;
+    const wide = typeof window === "undefined" ? null : window.matchMedia?.("(min-width: 1280px)");
+    // workbench.css moves the pane's scrolling boundary at the same width.
+    const phone = typeof window === "undefined" ? null : window.matchMedia?.("(max-width: 640px)");
+    const toc = contentsFor(article, {
+      label: t("report_contents"),
+      open: wide?.matches ?? false,
+      idPrefix: `${id}-section-`,
+      className: "report-toc",
+    });
+    if (!toc) return null;
+    const reportTag = reportLanguageTag(progress.output_language);
+    if (reportTag) toc.links.forEach((link) => { link.lang = reportTag; });
+
+    let observer = null;
+    let disposed = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      observer?.disconnect();
+      wide?.removeEventListener?.("change", fold);
+      phone?.removeEventListener?.("change", moveRoot);
+    };
+    const observe = (reobserving = true) => {
+      if (reobserving && !toc.nav.isConnected) {
+        dispose();
+        return;
+      }
+      observer?.disconnect();
+      observer = watchHeadings(toc.headings, toc.links, { root: reportScrollRoot(panel) });
+    };
+    const fold = () => {
+      if (!toc.nav.isConnected) {
+        dispose();
+        return;
+      }
+      toc.details.open = wide.matches;
+    };
+    // Recreate the observer because the nearest scrolling ancestor changes
+    // across workbench.css's phone breakpoint.
+    const moveRoot = () => {
+      if (!toc.nav.isConnected) {
+        dispose();
+        return;
+      }
+      observe();
+    };
+
+    for (const [heading, link] of toc.headings.map((heading, index) => [heading, toc.links[index]])) {
+      link.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        // A run URL is routed by the application. Keep a section fragment out
+        // of that route. Modified clicks keep the browser default; a new tab
+        // opens the run, not a guaranteed position within its report.
+        event.preventDefault();
+        heading.scrollIntoView({ block: "start" });
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+        // scroll-margin leaves the followed heading above the observer's
+        // band, so classify every heading again at its new position.
+        observe();
+      });
+    }
+
+    // The nav is appended by the caller immediately after this returns; only
+    // later observations treat a detached nav as an abandoned report.
+    observe(false);
+    wide?.addEventListener?.("change", fold);
+    phone?.addEventListener?.("change", moveRoot);
+    lifecycle.dispose.push(dispose);
+    return toc.nav;
+  }
 
   if (verdictSlot) {
     // A read that fails is said to have failed: an empty space here would
@@ -2358,6 +2464,8 @@ export async function render(container, runId, progress) {
         const article = el("article", "prose");
         article.innerHTML = renderMarkdown(md);
         markArticleLanguage(article, progress.output_language);
+        const contents = addContents(panel, article, id);
+        if (contents) panel.append(contents);
         panel.append(article);
         attachCitations(article, indexOnce, { onShowInSources: hasSources ? showInSources : null });
       } else if (id === "draft") {
@@ -2372,6 +2480,8 @@ export async function render(container, runId, progress) {
         const article = el("article", "prose prose--draft");
         article.innerHTML = renderMarkdown(md);
         markArticleLanguage(article, progress.output_language);
+        const contents = addContents(panel, article, id);
+        if (contents) panel.append(contents);
         panel.append(article);
         attachCitations(article, indexOnce, { onShowInSources: hasSources ? showInSources : null });
       } else if (id === "checks") {

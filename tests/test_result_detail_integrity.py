@@ -77,7 +77,7 @@ class Element {
 const context=vm.createContext({localStorage:{getItem:()=>input.language},
  document:{createElement:tag=>new Element(tag)},
  api:{getArtifact:async()=>input.payload}, container:new Element('main'), payload:input.payload});
-for(const name of ['i18n.js','result.js']) vm.runInContext(
+for(const name of ['i18n.js','contents.js','result.js']) vm.runInContext(
  fs.readFileSync(input.root+'/web/static/js/'+name,'utf8').replace(/^import .*;\r?\n/gm,'').replace(/export /g,''),context);
 vm.runInContext(`render(container,'fixture',{artifacts:['${input.artifact}']})`,context);
 setImmediate(async()=>{

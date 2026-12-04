@@ -190,6 +190,7 @@ class ProductionGroundingPresentationTests(unittest.TestCase):
             )
             source = source.replace('import * as api from "./api.js";', "const api = {};")
             (work / "result.mjs").write_text(source, encoding="utf-8")
+            shutil.copy2(_REPO / "web" / "static" / "js" / "contents.js", work / "contents.js")
             shutil.copy2(_REPO / "web" / "static" / "js" / "i18n.js", work / "i18n.js")
             (work / "harness.mjs").write_text(textwrap.dedent("""
                 globalThis.localStorage = { getItem: () => null, setItem: () => {} };

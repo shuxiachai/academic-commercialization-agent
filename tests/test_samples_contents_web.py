@@ -116,7 +116,7 @@ def test_contents_follow_the_open_sample(scenario):
         decisions[sample["slug"]] = answered.json()
     with TemporaryDirectory() as tmp:
         work = Path(tmp)
-        for name in ("samples.js", "samples_i18n.js", "i18n.js"):
+        for name in ("samples.js", "samples_i18n.js", "i18n.js", "contents.js"):
             served = client.get(f"/static/js/{name}")
             assert served.status_code == 200, name
             (work / name).write_text(served.text, encoding="utf-8")
