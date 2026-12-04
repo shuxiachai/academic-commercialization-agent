@@ -1605,6 +1605,8 @@ async function refreshSidebar() {
  * history, and doing that on every keystroke would ask for it several times. */
 let searchTimer = null;
 $("#run-search").addEventListener("input", (event) => {
+  // New input supersedes any delayed result announcement.
+  sidebar.cancelSearchAnnouncement?.();
   clearTimeout(searchTimer);
   const text = event.target.value;
   searchTimer = setTimeout(() => {

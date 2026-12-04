@@ -272,6 +272,20 @@ const scenarios = {
       ["特高压直流输电", "特高压直流输电。"], ["ＣＧＭ for diabetes", "cgm for diabetes"]]) {
       assert.equal(compare.sameTopic(left, right), true, `${left} / ${right}`);
     }
+    // Moving the helper out of Compare must not send its existing cases
+    // through locale-sensitive lowercase instead.
+    const localeLower = String.prototype.toLocaleLowerCase;
+    String.prototype.toLocaleLowerCase = () => { throw new Error("Compare used locale-sensitive lowercase"); };
+    try {
+      assert.deepEqual([
+        compare.sameTopic("Hyperloop", "hyperloop."),
+        compare.sameTopic("  solid-state   batteries ", "Solid-State Batteries"),
+        compare.sameTopic("特高压直流输电", "特高压直流输电。"),
+        compare.sameTopic("ＣＧＭ for diabetes", "cgm for diabetes"),
+      ], [true, true, true, true], "the moved helper preserves Compare's existing same-topic cases");
+    } finally {
+      String.prototype.toLocaleLowerCase = localeLower;
+    }
     for (const [left, right] of [["hyperloop", "hyperloop for freight"], ["CRISPR", "CRISPR-Cas9"], ["特高压直流输电", "特高压交流输电"]]) {
       assert.equal(compare.sameTopic(left, right), false, `${left} / ${right}`);
     }

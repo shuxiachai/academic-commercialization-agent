@@ -10,6 +10,10 @@ process.env.TZ = "UTC";
 
 const source = fs.readFileSync(new URL("../../web/static/js/sidebar.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
+const topicKeySource = fs.readFileSync(new URL("../../web/static/js/topic-key.js", import.meta.url), "utf8")
+  .replace(/export /g, "");
+assert.ok(topicKeySource.includes("topicKey"), "The shared topic-key module was read");
+const translate = (key) => key === "runs_match_with_note" ? "{result}. {note}" : key;
 
 class Element {
   constructor() { Object.assign(this, { children: [], dataset: {}, hidden: false, textContent: "", listeners: {} }); }
@@ -26,20 +30,39 @@ const page = { activeElement: null };
 function harness(history, words = null) {
   const requests = [];
   const box = new Element();
+  const status = new Element();
+  let statusText = "", statusWrites = 0;
+  Object.defineProperty(status, "textContent", {
+    get: () => statusText,
+    set: (value) => { statusText = value; statusWrites += 1; },
+  });
   box.hidden = true;
   const api = { listRuns: async (limit = 50, offset = 0) => {
     requests.push({ limit, offset });
     return { runs: history.slice(offset, offset + limit), total: history.length };
   } };
-  const document = { createElement: () => new Element(), querySelector: (selector) => (selector === "#run-search" ? box : null) };
-  const t = (key) => (words && Object.hasOwn(words, key) ? words[key] : key);
-  const module = new Function("api", "t", "locale", "document",
-    `${source}; return { render, refresh, setQuery, showMore, resetView, matches, grouped };`)(api, t, () => "en-GB", document);
+  const document = { createElement: () => new Element(), querySelector: (selector) => (
+    selector === "#run-search" ? box : selector === "#run-search-status" ? status : null) };
+  const t = (key) => (words && Object.hasOwn(words, key) ? words[key] : translate(key));
+  const timers = new Map();
+  let nextTimer = 0;
+  const fakeSetTimeout = (callback) => { const id = ++nextTimer; timers.set(id, callback); return id; };
+  const fakeClearTimeout = (id) => timers.delete(id);
+  const runTimers = () => {
+    const ready = [...timers.values()];
+    timers.clear();
+    for (const callback of ready) callback();
+  };
+  const module = new Function("api", "t", "locale", "document", "setTimeout", "clearTimeout",
+    `${topicKeySource}\n${source}; return { render, refresh, setQuery, showMore, resetView, matches, grouped, cancelSearchAnnouncement };`)(
+    api, t, () => "en-GB", document, fakeSetTimeout, fakeClearTimeout,
+  );
   const list = new Element();
   const shown = () => list.children.filter((node) => node.className === "runitem-row")
     .map((row) => row.children[0].dataset.runId);
   const refresh = (options = {}) => module.refresh(list, { onSelect() {}, ...options });
-  return { ...module, requests, box, list, shown, refresh };
+  return { ...module, requests, box, status, statusWrites: () => statusWrites,
+    pendingTimers: () => timers.size, runTimers, list, shown, refresh };
 }
 
 const run = (index, topic = `topic ${index}`) => ({
@@ -117,6 +140,8 @@ const scenarios = {
   async search() {
     const history = many(450);
     history[7] = run(7, "Hyperloop for freight");
+    history[8] = run(8, "Perovskite solar cells");
+    history[9] = run(9, "Solar,   cells pilot");
     history[430] = run(430, "a much older HYPERLOOP study");
     const h = harness(history);
     h.setQuery("  hyperloop ");
@@ -125,11 +150,43 @@ const scenarios = {
     assert.deepEqual(h.requests, [{ limit: 200, offset: 0 }, { limit: 200, offset: 200 }, { limit: 200, offset: 400 }]);
     assert.ok(!JSON.stringify(h.requests).toLowerCase().includes("hyperloop"));
     assert.deepEqual(h.shown(), ["run-0007", "run-0430"], "An old run is found, case ignored");
+    assert.equal(h.status.textContent, "runs_match_many", "The completed redraw announces its count once");
+    const writes = h.statusWrites();
+    await h.refresh();
+    assert.equal(h.statusWrites(), writes, "An identical completed redraw is not announced again");
     assert.equal(h.list.children.some((node) => node.className === "runlist__more"), false);
+    for (const text of ["solar", "ｓｏｌａｒ", "solar cells", "solar  cells"]) {
+      h.setQuery(text);
+      await h.refresh();
+      h.runTimers();
+      assert.deepEqual(h.shown(), ["run-0008", "run-0009"], `${text} uses the shared topic folding`);
+      assert.equal(h.status.textContent, "runs_match_many");
+    }
+    const plain = harness([
+      { ...run(20, "other"), owner_label: "solar" },
+      { ...run(21, "elsewhere"), owner_label: "ｓｏｌａｒ" },
+    ]);
+    plain.setQuery("solar");
+    await plain.refresh();
+    assert.deepEqual(plain.shown(), ["run-0020"], "The plain query matches only the plain owner label");
+    plain.setQuery("ｓｏｌａｒ");
+    await plain.refresh();
+    assert.deepEqual(plain.shown(), ["run-0021"], "A query with the same topic fold can match a different owner");
+    assert.equal(plain.pendingTimers(), 1, "Announcements are keyed by the plain query, not its topic fold");
+    h.setQuery("0430");
+    await h.refresh();
+    assert.deepEqual(h.shown(), ["run-0430"], "Part of a run id is still searchable");
+    assert.equal(h.status.textContent, "runs_match_one", "One result uses the singular form");
+    h.setQuery("!!!");
+    await h.refresh();
+    assert.deepEqual(h.shown(), [], "A query that folds to empty never matches every topic");
+    assert.equal(h.status.textContent, "runs_no_match");
     h.setQuery("nothing like this");
     await h.refresh();
+    h.runTimers();
     assert.equal(h.list.children.length, 1);
     assert.equal(h.list.children[0].textContent, "runs_no_match");
+    assert.equal(h.status.textContent, "runs_no_match");
     assert.equal(h.box.hidden, false, "The box stays while a search has no result, or it could not be cleared");
     // Clearing the box goes back to where the rail was.
     h.setQuery("");
@@ -137,6 +194,128 @@ const scenarios = {
     await h.refresh();
     assert.deepEqual(h.requests, [{ limit: 50, offset: 0 }]);
     assert.equal(h.shown().length, 50);
+    assert.equal(h.status.textContent, "", "Clearing leaves no stale search result in the status region");
+  },
+  async announcements() {
+    const h = harness([run(1, "Solar cat"), run(2, "Solar car"), run(3, "Solar cap")]);
+    h.setQuery("solar");
+    await h.refresh();
+    assert.equal(h.status.textContent, "runs_match_many");
+    const firstWrites = h.statusWrites();
+
+    await h.refresh();
+    assert.equal(h.statusWrites(), firstWrites, "A redraw of the same query and text makes no live-region write");
+
+    h.setQuery("solar c");
+    await h.refresh();
+    assert.equal(h.status.textContent, "", "A new query with identical text empties the live region first");
+    assert.equal(h.pendingTimers(), 1);
+    h.setQuery("solar cat");
+    await h.refresh();
+    assert.equal(h.pendingTimers(), 0, "A newer announcement cancels the pending identical-text write");
+    assert.equal(h.status.textContent, "runs_match_one");
+    h.runTimers();
+    assert.equal(h.status.textContent, "runs_match_one", "The cancelled older write cannot replace newer status");
+
+    h.setQuery("solar car");
+    await h.refresh();
+    assert.equal(h.status.textContent, "", "A new query with the same singular text is emptied too");
+    assert.equal(h.pendingTimers(), 1);
+    h.runTimers();
+    assert.equal(h.status.textContent, "runs_match_one", "The identical text is restored in a later task");
+
+    h.setQuery("solar cap");
+    await h.refresh();
+    assert.equal(h.status.textContent, "");
+    assert.equal(h.pendingTimers(), 1);
+    h.cancelSearchAnnouncement();
+    assert.equal(h.pendingTimers(), 0, "New input can cancel a pending identical-result rewrite");
+    h.runTimers();
+    assert.equal(h.status.textContent, "", "The cancelled rewrite leaves the live region empty");
+
+    h.setQuery("solar car");
+    await h.refresh();
+    assert.equal(h.status.textContent, "runs_match_one", "After a cancelled write the region is empty, so the next result is written at once");
+    assert.equal(h.pendingTimers(), 0);
+    h.setQuery("solar cat");
+    await h.refresh();
+    assert.equal(h.pendingTimers(), 1);
+    h.resetView();
+    assert.equal(h.pendingTimers(), 0, "Resetting the view cancels a pending announcement write");
+    assert.equal(h.status.textContent, "", "Resetting the view clears search status before another refresh");
+    h.runTimers();
+    assert.equal(h.status.textContent, "", "A cancelled write cannot restore stale search status");
+  },
+  async announcement_cancel_then_same_query() {
+    const h = harness([run(1, "Solar cat"), run(2, "Solar car"), run(3, "Solar cap")]);
+    h.setQuery("solar");
+    await h.refresh();
+    assert.equal(h.status.textContent, "runs_match_many");
+    h.setQuery("solar c");
+    await h.refresh();
+    assert.equal(h.status.textContent, "", "Same text for a new query waits for a later task");
+    assert.equal(h.pendingTimers(), 1);
+    h.cancelSearchAnnouncement();
+    assert.equal(h.pendingTimers(), 0, "New input cancels the pending write");
+    h.setQuery("solar c");
+    const before = h.statusWrites();
+    await h.refresh();
+    assert.equal(h.status.textContent, "runs_match_many", "Returning to the same query still announces its result");
+    assert.equal(h.statusWrites(), before + 1, "It is written once");
+    assert.equal(h.pendingTimers(), 0);
+    await h.refresh();
+    assert.equal(h.statusWrites(), before + 1, "and not again on the next redraw");
+  },
+  async announcement_input_race_empty() {
+    let releaseRead;
+    let calls = 0;
+    const m = build({ listRuns: async () => {
+      calls += 1;
+      if (calls === 1) return new Promise((resolve) => { releaseRead = resolve; });
+      return { runs: [run(2, "Lunar cell")], total: 1 };
+    } });
+    const list = new Element();
+
+    m.setQuery("solar");
+    const reading = m.refresh(list, { onSelect() {} });
+    await tick();
+    m.cancelSearchAnnouncement();
+    releaseRead({ runs: [run(1, "Solar cell")], total: 1 });
+    await reading;
+    assert.deepEqual(list.children.filter((node) => node.className === "runitem-row")
+      .map((row) => row.children[0].dataset.runId), ["run-0001"], "The in-flight list still repaints");
+    assert.equal(m.status.textContent, "", "New input suppresses an in-flight search announcement");
+
+    m.setQuery("lunar");
+    await m.refresh(list, { onSelect() {} });
+    assert.equal(m.status.textContent, "runs_match_one", "setQuery lets the new search announce");
+  },
+  async announcement_input_race_previous() {
+    let releaseRead;
+    let calls = 0;
+    const m = build({ listRuns: async () => {
+      calls += 1;
+      if (calls === 1) return { runs: [run(1, "Alpha cell")], total: 1 };
+      if (calls === 2) return new Promise((resolve) => { releaseRead = resolve; });
+      return { runs: [run(3, "Lunar cell"), run(4, "Lunar panel")], total: 2 };
+    } });
+    const list = new Element();
+
+    m.setQuery("alpha");
+    await m.refresh(list, { onSelect() {} });
+    assert.equal(m.status.textContent, "runs_match_one");
+    m.setQuery("solar");
+    const reading = m.refresh(list, { onSelect() {} });
+    await tick();
+    m.cancelSearchAnnouncement();
+    releaseRead({ runs: [run(2, "Solar cell")], total: 1 });
+    await reading;
+    assert.equal(m.status.textContent, "runs_match_one", "New input preserves the previous announcement");
+    assert.equal(m.pendingTimers(), 0, "The stale identical text is not scheduled for announcement");
+
+    m.setQuery("lunar");
+    await m.refresh(list, { onSelect() {} });
+    assert.equal(m.status.textContent, "runs_match_many", "setQuery clears the pending-input mark");
   },
   async capped() {
     const h = harness(many(1300));
@@ -147,6 +326,8 @@ const scenarios = {
     const note = h.list.children.at(-1);
     assert.equal(note.className, "runlist__note");
     assert.equal(note.textContent, "runs_search_capped", "A search that did not reach the whole history says so");
+    assert.equal(h.status.textContent, "runs_match_many. runs_search_capped",
+      "The count and cap note share the one live region");
   },
   async short_history() {
     const h = harness(many(5));
@@ -172,7 +353,7 @@ const scenarios = {
       return { runs: history.slice(offset, offset + limit), total: history.length };
     } };
     const document = { createElement: () => new Element(), querySelector: () => null };
-    const module = new Function("api", "t", "locale", "document", `${source}; return { refresh, showMore };`)(api, (key) => key, () => "en-GB", document);
+    const module = new Function("api", "t", "locale", "document", `${topicKeySource}\n${source}; return { refresh, showMore };`)(api, translate, () => "en-GB", document);
     for (let i = 0; i < 5; i++) module.showMore();
     await module.refresh(h.list, { onSelect() {} });
     const ids = h.shown();
@@ -228,14 +409,17 @@ const scenarios = {
     assert.ok(requests.length <= 4, `Expected bounded reads, got ${requests.length}`);
     assert.ok(!JSON.stringify(requests).toLowerCase().includes("hyperloop"), "Search terms stay in the browser");
     assert.ok(!flat(list).some((node) => node.textContent === "runs_no_match"), "Incomplete is not empty");
-    const notice = list.children.find((node) => node.attributes?.role === "status");
-    assert.ok(notice, "Incomplete search notice is rendered with role=status");
+    const notice = list.children.find((node) => node.className?.includes("runlist__failed"));
+    assert.ok(notice, "The incomplete search keeps its visible note");
+    assert.equal(notice.attributes?.role, undefined, "Only the permanent search status is live");
     assert.equal(notice.children[0].textContent, "runs_search_incomplete");
+    assert.equal(m.status.textContent, "runs_search_incomplete", "Incomplete is not announced as empty");
     const retry = notice.children[1];
     assert.equal(retry.className, "runlist__retry");
     assert.equal(retry.textContent, "runs_retry");
     retry.listeners.click();
     assert.equal(retried, 1, "Retry button triggers a fresh search");
+    assert.equal(m.status.textContent, "", "Retry resets the prior announcement so the same text can be spoken again");
     // Once stable, the retry finds the run cleanly without an incomplete note.
     await m.refresh(list, options);
     const ids = list.children.filter((node) => node.className === "runitem-row")
@@ -538,6 +722,10 @@ const scenarios = {
     await m.refresh(list, options);
     assert.equal(list.children[0].textContent, "runs_no_match");
 
+    m.setQuery("gamma");
+    await m.refresh(list, options);
+    assert.equal(m.pendingTimers(), 1, "The identical result for a new query has a pending rewrite");
+
     m.setQuery("beta");
     fail = true;
     requests.length = 0;
@@ -550,6 +738,10 @@ const scenarios = {
     assert.equal(note.children[0].textContent, "runs_read_failed");
     assert.equal(note.children[1].textContent, "runs_retry");
     assert.ok(!flat(list).some((node) => node.textContent === "runs_no_match"));
+    assert.equal(m.status.textContent, "", "A current failed read clears the old query's result");
+    assert.equal(m.pendingTimers(), 0, "A current failed read cancels the old query's pending rewrite");
+    m.runTimers();
+    assert.equal(m.status.textContent, "", "The cancelled rewrite cannot restore stale status after failure");
 
     fail = false;
     requests.length = 0;
@@ -753,15 +945,36 @@ const scenarios = {
 // that one missing export fails its scenario by assertion, not the file.
 function build(api) {
   const box = new Element();
+  const status = new Element();
+  let statusText = "", statusWrites = 0;
+  Object.defineProperty(status, "textContent", {
+    get: () => statusText,
+    set: (value) => { statusText = value; statusWrites += 1; },
+  });
   box.hidden = true;
   const document = {
-    createElement: () => new Element(), querySelector: (selector) => (selector === "#run-search" ? box : null),
+    createElement: () => new Element(), querySelector: (selector) => (
+      selector === "#run-search" ? box : selector === "#run-search-status" ? status : null),
     get activeElement() { return page.activeElement; },
   };
-  const names = ["render", "refresh", "setQuery", "resetView", "loading", "prefetch", "forgetPrefetch"];
-  const module = new Function("api", "t", "locale", "document",
-    `${source}; return { ${names.map((name) => `${name}: typeof ${name} === "function" ? ${name} : undefined`).join(", ")} };`,
-  )({ getSessionToken: () => null, getAccessCode: () => null, ...api }, (key) => key, () => "en-GB", document);
+  const timers = new Map();
+  let nextTimer = 0;
+  const fakeSetTimeout = (callback) => { const id = ++nextTimer; timers.set(id, callback); return id; };
+  const fakeClearTimeout = (id) => timers.delete(id);
+  const names = ["render", "refresh", "setQuery", "resetView", "loading", "prefetch", "forgetPrefetch",
+    "cancelSearchAnnouncement"];
+  const module = new Function("api", "t", "locale", "document", "setTimeout", "clearTimeout",
+    `${topicKeySource}\n${source}; return { ${names.map((name) => `${name}: typeof ${name} === "function" ? ${name} : undefined`).join(", ")} };`,
+  )({ getSessionToken: () => null, getAccessCode: () => null, ...api }, translate, () => "en-GB", document,
+    fakeSetTimeout, fakeClearTimeout);
+  module.status = status;
+  module.statusWrites = () => statusWrites;
+  module.pendingTimers = () => timers.size;
+  module.runTimers = () => {
+    const ready = [...timers.values()];
+    timers.clear();
+    for (const callback of ready) callback();
+  };
   return module;
 }
 function flat(node) { return [node, ...(node.children ?? []).flatMap(flat)]; }

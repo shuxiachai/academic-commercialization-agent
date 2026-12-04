@@ -134,16 +134,18 @@ const i18n = await import(process.argv[2]);
 i18n.setLanguage(process.argv[3]);
 const fs = await import("node:fs");
 const source = fs.readFileSync(process.argv[4], "utf8").replace(/^import .*;\\r?\\n/gm, "").replace(/export /g, "");
+const topicKeySource = fs.readFileSync(process.argv[5], "utf8").replace(/export /g, "");
+if (!topicKeySource.includes("topicKey")) throw new Error("The shared topic-key module was not read");
 class Element {
   constructor() { Object.assign(this, { children: [], dataset: {}, hidden: false, textContent: "", listeners: {} }); }
   set innerHTML(_v) { this.children = []; } append(...n) { this.children.push(...n); }
   setAttribute(k, v) { (this.attributes ??= {})[k] = String(v); } addEventListener() {}
 }
 const document = { createElement: () => new Element(), querySelector: () => null };
-const mod = new Function("api", "t", "locale", "document", `${source}; return { render };`)({}, i18n.t, i18n.locale, document);
+const mod = new Function("api", "t", "locale", "document", `${topicKeySource}\\n${source}; return { render };`)({}, i18n.t, i18n.locale, document);
 const run = (n, extra) => ({ run_id: `20261120T13124${n}Z-${"a".repeat(32)}`, topic: "sodium-ion storage",
   started_at: "2026-11-20T13:12:47Z", ...extra });
-const durations = JSON.parse(process.argv[5]);
+const durations = JSON.parse(process.argv[6]);
 // Each attempt resumed the one before it; the last was resumed by the run that finished.
 const parents = durations.map((duration, i) => run(i + 1, { state: "failed", duration }));
 for (let i = 1; i < parents.length; i++) parents[i].resumed_from = parents[i - 1].run_id;
@@ -168,8 +170,10 @@ def test_an_earlier_attempts_time_is_said_in_the_interfaces_language(tmp_path, l
     was, and a time it cannot read is shown as it came."""
     script = tmp_path / "sidebar.mjs"
     script.write_text(textwrap.dedent(_SIDEBAR), encoding="utf-8")
+    topic_key = JS / "topic-key.js"
+    assert topic_key.exists() and topic_key.read_text(encoding="utf-8").strip()
     done = subprocess.run([NODE, str(script), (JS / "i18n.js").as_uri(), language, str(JS / "sidebar.js"),
-                           json.dumps(["25m 38s", "33s", "1m 05s"])],
+                           str(topic_key), json.dumps(["25m 38s", "33s", "1m 05s"])],
                           capture_output=True, text=True, encoding="utf-8", timeout=60, cwd=tmp_path)
     assert done.returncode == 0, done.stderr[-1200:]
     assert sorted(json.loads(done.stdout)) == sorted(expected)

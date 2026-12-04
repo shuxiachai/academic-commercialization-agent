@@ -2,6 +2,7 @@
 
 import * as api from "./api.js";
 import { locale, t } from "./i18n.js";
+import { topicKey } from "./topic-key.js";
 
 /* Runs are grouped by recency rather than shown as a flat list: with a few
  * dozen entries, "which of these did I run this morning" is the question
@@ -166,10 +167,10 @@ export function render(container, runs, {
   // make the surviving row a duplicate: that attempt is already named by how
   // it ended, and the existing one-row chain stays compact.
   const entries = grouped(runs);
-  const topicKey = (run) => typeof run.topic === "string" ? run.topic.trim().toLocaleLowerCase() : "";
+  const duplicateKey = (run) => typeof run.topic === "string" ? run.topic.trim().toLocaleLowerCase() : "";
   const topicCounts = new Map();
   for (const { run } of entries) {
-    const key = topicKey(run);
+    const key = duplicateKey(run);
     if (key) topicCounts.set(key, (topicCounts.get(key) ?? 0) + 1);
   }
   const groups = new Map(GROUP_ORDER.map((name) => [name, []]));
@@ -180,7 +181,7 @@ export function render(container, runs, {
    * long it had run. */
   const rowFor = (run, { earlier = false, group = "Earlier" } = {}) => {
     // A topic shared with another loaded run is told apart by its start time.
-    const sharedTopic = !earlier && (topicCounts.get(topicKey(run)) ?? 0) > 1;
+    const sharedTopic = !earlier && (topicCounts.get(duplicateKey(run)) ?? 0) > 1;
     const started = sharedTopic ? startedText(run.started_at, group) : "";
     const subject = started ? `${run.topic || run.run_id} · ${started}` : (run.topic || run.run_id);
     const row = document.createElement("div");
@@ -334,12 +335,95 @@ const SEARCH_FROM = 8;    // below this a search box is clutter
 
 let wanted = PAGE;
 let query = "";
+// New input stays pending until its debounced setQuery call. Reads may repaint
+// the list in that window, but must not announce their old search result.
+let inputPending = false;
 
-export function setQuery(text) { query = String(text ?? "").trim(); }
+export function setQuery(text) {
+  query = String(text ?? "").trim();
+  inputPending = false;
+}
 export function showMore() { wanted += PAGE; }
-export function resetView() { wanted = PAGE; query = ""; }
-export const matches = (run, needle) => [run.topic, run.owner_label, run.run_id]
-  .some((text) => String(text ?? "").toLocaleLowerCase().includes(needle));
+export function resetView() {
+  wanted = PAGE;
+  query = "";
+  inputPending = false;
+  clearSearchAnnouncement();
+}
+export const matches = (run, text, prepared = null) => {
+  const plainNeedle = prepared?.plainNeedle ?? String(text ?? "").toLocaleLowerCase();
+  const foldedNeedle = prepared?.foldedNeedle ?? topicKey(text);
+  // Punctuation-only input folds to empty. Fall back to the literal lowercase
+  // search so it cannot silently match every topic.
+  const topic = String(run.topic ?? "");
+  const topicMatches = foldedNeedle
+    ? topicKey(topic).includes(foldedNeedle)
+    : topic.toLocaleLowerCase().includes(plainNeedle);
+  return topicMatches || [run.owner_label, run.run_id]
+    .some((value) => String(value ?? "").toLocaleLowerCase().includes(plainNeedle));
+};
+
+let announcedSearchQuery = null;
+let announcedSearchText = null;
+let pendingSearchAnnouncement = null;
+
+function cancelPendingSearchAnnouncement() {
+  if (pendingSearchAnnouncement !== null) clearTimeout(pendingSearchAnnouncement);
+  pendingSearchAnnouncement = null;
+}
+
+export function cancelSearchAnnouncement() {
+  inputPending = true;
+  // A cancelled delayed write left the region empty, so that result was never
+  // said: forget it, or returning to the same query would stay silent.
+  if (pendingSearchAnnouncement !== null) {
+    announcedSearchQuery = null;
+    announcedSearchText = null;
+  }
+  cancelPendingSearchAnnouncement();
+}
+
+function clearSearchAnnouncement() {
+  cancelPendingSearchAnnouncement();
+  announcedSearchQuery = null;
+  announcedSearchText = null;
+  const status = document.querySelector("#run-search-status");
+  if (!status) return;
+  status.textContent = "";
+}
+
+function announceSearch(searchQuery, count, extraKey = null, extraCount = null) {
+  if (inputPending) return;
+  const status = document.querySelector("#run-search-status");
+  if (!status) return;
+  const result = count === 0 ? t("runs_no_match")
+    : count === 1 ? t("runs_match_one")
+      : t("runs_match_many").replace("{count}", String(count));
+  const extra = extraKey ? t(extraKey).replace("{count}", String(extraCount ?? "")) : "";
+  const message = count === 0 && extraKey === "runs_search_incomplete" ? extra
+    : extra ? t("runs_match_with_note").replace("{result}", result).replace("{note}", extra) : result;
+  if (announcedSearchQuery === searchQuery && announcedSearchText === message) return;
+
+  const repeatsTextForNewQuery = announcedSearchQuery !== null
+    && announcedSearchQuery !== searchQuery && announcedSearchText === message;
+  cancelPendingSearchAnnouncement();
+  announcedSearchQuery = searchQuery;
+  announcedSearchText = message;
+  if (!repeatsTextForNewQuery) {
+    status.textContent = message;
+    return;
+  }
+
+  // Assistive technology can ignore a rewrite to identical text. Empty the
+  // live region first, then restore it in a later task so the new query speaks.
+  status.textContent = "";
+  pendingSearchAnnouncement = setTimeout(() => {
+    pendingSearchAnnouncement = null;
+    if (announcedSearchQuery === searchQuery && announcedSearchText === message) {
+      status.textContent = message;
+    }
+  }, 100);
+}
 
 /* The first page, asked for before the rail is drawn: while the boot's
  * access check is still out (app.js startBootReads), since the list is asked
@@ -452,7 +536,9 @@ export async function refresh(container, {
   activeId, onSelect, onDelete, onChange = () => {}, isCurrent = () => true, onActivity = () => {},
 }) {
   const requestedQuery = query;
-  const needle = requestedQuery.toLocaleLowerCase();
+  const plainNeedle = requestedQuery.toLocaleLowerCase();
+  const foldedNeedle = topicKey(requestedQuery);
+  const preparedNeedles = { plainNeedle, foldedNeedle };
   try {
     const searching = Boolean(requestedQuery);
     const { runs, total, incomplete, activity } = await load(
@@ -466,7 +552,7 @@ export async function refresh(container, {
     // handed on before the rows are drawn, so a list that fails to draw
     // cannot leave the composer saying the opposite of the server.
     onActivity(activity);
-    const shown = searching ? runs.filter((run) => matches(run, needle)) : runs;
+    const shown = searching ? runs.filter((run) => matches(run, requestedQuery, preparedNeedles)) : runs;
     // Drawing the list again removes the "show more" button, and focus on it
     // fell to the page: a keyboard reader had to find the list again. Read
     // before the redraw, so focus anywhere else is left where it is.
@@ -477,10 +563,10 @@ export async function refresh(container, {
     if (searching && incomplete && !shown.length) {
       container.innerHTML = "";
       container.dataset.state = "shown";
-      drawnQueries.set(container, needle);
+      drawnQueries.set(container, plainNeedle);
     } else {
       render(container, shown, {
-        activeId, onSelect, onDelete, emptyKey: searching ? "runs_no_match" : "no_runs", drawnQuery: needle,
+        activeId, onSelect, onDelete, emptyKey: searching ? "runs_no_match" : "no_runs", drawnQuery: plainNeedle,
       });
     }
     const box = document.querySelector("#run-search");
@@ -488,14 +574,16 @@ export async function refresh(container, {
     if (searching && incomplete) {
       const note = document.createElement("div");
       note.className = shown.length ? "runlist__note runlist__incomplete" : "runlist__empty runlist__failed";
-      note.setAttribute("role", "status");
       const line = document.createElement("span");
       line.textContent = t("runs_search_incomplete");
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "runlist__retry";
       retry.textContent = t("runs_retry");
-      retry.addEventListener("click", () => onChange());
+      retry.addEventListener("click", () => {
+        clearSearchAnnouncement();
+        onChange();
+      });
       note.append(line, retry);
       container.append(note);
     } else if (searching && total > runs.length) {
@@ -511,6 +599,16 @@ export async function refresh(container, {
       more.addEventListener("click", () => { showMore(); onChange(); });
       container.append(more);
     }
+    if (searching) {
+      announceSearch(
+        plainNeedle,
+        shown.length,
+        incomplete ? "runs_search_incomplete" : total > runs.length ? "runs_search_capped" : null,
+        runs.length,
+      );
+    } else {
+      clearSearchAnnouncement();
+    }
     // It goes to the first run the redraw added; with none, to the new button,
     // or past the last page to the last run. A failed read redraws nothing, so
     // focus stays on the button it was on (the catch below).
@@ -524,9 +622,12 @@ export async function refresh(container, {
     // rows drawn for another search would otherwise be mislabeled. A rail that
     // has drawn none yet says the history could not be read, while a late
     // failure for an older query or identity paints nothing.
-    if (isCurrent() && (container.dataset.state !== "shown"
-        || (requestedQuery === query && (drawnQueries.get(container) ?? "") !== needle))) {
-      unread(container, onChange);
+    if (isCurrent()) {
+      clearSearchAnnouncement();
+      if (container.dataset.state !== "shown"
+          || (requestedQuery === query && (drawnQueries.get(container) ?? "") !== plainNeedle)) {
+        unread(container, onChange);
+      }
     }
     return null;
   }
