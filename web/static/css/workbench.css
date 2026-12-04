@@ -236,6 +236,15 @@
 .runitem__state[data-state="cancelled"] { background: var(--text-disabled); }
 .runitem__state[data-state="timeout"]   { background: var(--warning); }
 
+@media (forced-colors: active) {
+  .runitem[aria-current="true"] { border: 2px solid Highlight; }
+  /* Keep the state colours on the dots and give each dot a system-colour edge. */
+  .runitem__state {
+    forced-color-adjust: none;
+    outline: 1px solid CanvasText;
+  }
+}
+
 @keyframes pulse-dot {
   0%, 100% { box-shadow: 0 0 0 0 var(--accent-ring); }
   55%      { box-shadow: 0 0 0 5px transparent; }

@@ -109,6 +109,9 @@
   background: var(--accent-subtle);
   box-shadow: none;
 }
+@media (forced-colors: active) {
+  .sample-card[aria-current="page"] { border: 2px solid Highlight; }
+}
 .sample-card__title {
   font-family: var(--font-serif);
   font-size: var(--text-md);
