@@ -16,7 +16,7 @@ _SCRIPT = Path(__file__).with_name("js") / "report_contents_contract.mjs"
 
 @pytest.mark.parametrize(
     "scenario",
-    ["prefix", "no_headings", "chinese", "open", "root", "marking", "no_observer"],
+    ["prefix", "no_headings", "chinese", "open", "root", "marking", "jump", "no_observer"],
 )
 def test_shared_contents_contract(scenario):
     """Each branch protects a visible or lifecycle boundary of the run contents."""
