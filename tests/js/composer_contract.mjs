@@ -6,6 +6,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { createPaidReceipts } from "../../web/static/js/paid_receipts.js";
 import { modelKind } from "../../web/static/js/model_kind.js";
+import { markTopicLanguage } from "../../web/static/js/topic.js";
 
 process.env.TZ = "UTC";
 
@@ -45,7 +46,8 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     }
     querySelectorAll() { return []; }
     focus() { fixtureDocument.activeElement = this; }
-    remove() {} reset() {} setAttribute() {} removeAttribute() {}
+    remove() {} reset() {} setAttribute() {}
+    removeAttribute(name) { if (name === "lang") delete this.lang; }
     showModal() { this.open = true; } close() { this.open = false; }
   }
   const get = (selector) => {
@@ -91,7 +93,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     api, runView: { ...actualRunView }, compareView, Event, modelKind,
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
     sidebar: { refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
-    result: {}, needsScopeWarning: () => false,
+    result: {}, needsScopeWarning: () => false, markTopicLanguage,
     i18n: { t: (key) => translations[key] || key, language: () => "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
     document: fixtureDocument,
@@ -2161,6 +2163,29 @@ const scenarios = {
     ] });
     await third;
     assert.deepEqual(f.get('#compare-choices').children.map((item) => item.children[0].dataset.sameTopic ?? null), [null, null]);
+
+    // Each choice's topic is marked with the language its characters settle
+    // (topic.js); the run id shown for a missing topic is not.
+    f.get('#run-title').textContent = 'Space-based solar power';
+    const fourth = compare.listeners.click();
+    f.respond(3, { total: 3, runs: [
+      { run_id: '20261105T000000Z-other', state: 'completed', topic: '钙钛矿太阳能电池的商业化' },
+      { run_id: '20261104T000000Z-latin', state: 'completed', topic: 'hyperloop for freight' },
+      { run_id: '20261103T000000Z-noname', state: 'completed' },
+    ] });
+    await fourth;
+    assert.deepEqual(f.get('#compare-choices').children.map((item) => {
+      const topic = item.children[0].children.find((node) => node.className === 'picker__topic');
+      return [topic.textContent, topic.lang];
+    }), [['钙钛矿太阳能电池的商业化', 'zh'], ['hyperloop for freight', undefined], ['20261103T000000Z-noname', undefined]]);
+
+    // The run heading is one element every run reuses: a later run's topic
+    // does not keep the mark an earlier one left.
+    f.run('paintHeader({ topic: "페로브스카이트 태양전지", state: "completed" })');
+    assert.equal(f.get('#run-title').textContent, '페로브스카이트 태양전지');
+    assert.equal(f.get('#run-title').lang, 'ko');
+    f.run('paintHeader({ topic: "Hyperloop for freight", state: "completed" })');
+    assert.equal(f.get('#run-title').lang, undefined);
   },
   async compare_pick_byok() {
     const opener = '20261106T000000Z-opener';

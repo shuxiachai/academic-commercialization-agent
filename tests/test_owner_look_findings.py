@@ -133,11 +133,13 @@ globalThis.document = { querySelectorAll: () => [], documentElement: {} };
 const i18n = await import(process.argv[2]);
 i18n.setLanguage(process.argv[3]);
 const fs = await import("node:fs");
-const source = fs.readFileSync(process.argv[4], "utf8").replace(/^import .*;\\r?\\n/gm, "").replace(/export /g, "");
+const read = (path) => fs.readFileSync(path, "utf8").replace(/^import .*;\\r?\\n/gm, "").replace(/export /g, "");
+// sidebar.js imports markTopicLanguage from topic.js, which sits beside it.
+const source = `${read(process.argv[4].replace(/sidebar\\.js$/, "topic.js"))}\\n${read(process.argv[4])}`;
 class Element {
   constructor() { Object.assign(this, { children: [], dataset: {}, hidden: false, textContent: "", listeners: {} }); }
   set innerHTML(_v) { this.children = []; } append(...n) { this.children.push(...n); }
-  setAttribute(k, v) { (this.attributes ??= {})[k] = String(v); } addEventListener() {}
+  setAttribute(k, v) { (this.attributes ??= {})[k] = String(v); } removeAttribute() {} addEventListener() {}
 }
 const document = { createElement: () => new Element(), querySelector: () => null };
 const mod = new Function("api", "t", "locale", "document", `${source}; return { render };`)({}, i18n.t, i18n.locale, document);

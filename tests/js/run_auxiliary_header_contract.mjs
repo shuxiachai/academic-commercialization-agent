@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { markTopicLanguage } from "../../web/static/js/topic.js";
 
 const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const denyNetwork = () => { throw new Error("Unexpected network request in header contract"); };
@@ -42,7 +43,7 @@ const context = vm.createContext({
   api: { pendingReceiptKeys: () => [], receiptStorageDegraded: () => false, discardBrowserKeys: () => true,
     // Read by the boot before its access check (app.js startBootReads): nothing stored.
     getSessionToken: () => null, getAccessCode: () => null, getByok: () => null },
-  runView: { ...actualRunView }, sidebar: {}, result: {}, needsScopeWarning: () => false,
+  runView: { ...actualRunView }, sidebar: {}, result: {}, needsScopeWarning: () => false, markTopicLanguage,
   createPaidReceipts: () => ({ subscribe() {}, state: () => ({ active: false }), begin: () => () => {},
     acknowledge: () => false }),
   i18n: { t: actualI18n.t, language: actualI18n.language, apply() {}, pageTitle: actualI18n.pageTitle },

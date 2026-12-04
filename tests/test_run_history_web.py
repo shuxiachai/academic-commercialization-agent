@@ -31,6 +31,8 @@ _SCRIPT = Path(__file__).with_name("js") / "sidebar_history_contract.mjs"
     "loading_until_answered", "first_read_fails", "search_read_fails", "prefetched_first_page",
     # Focus after "show more" lands on the runs it added, not on the page.
     "show_more_focus",
+    # A topic is marked with the language its characters settle (topic.js).
+    "topic_language",
 ])
 def test_the_rail_reads_and_searches_the_whole_history(scenario):
     node = shutil.which("node")
@@ -59,3 +61,16 @@ def test_the_page_never_puts_search_words_in_a_request():
     signature = api[start:api.index(";", start)]
     assert "limit" in signature and "offset" in signature
     assert "q=" not in signature and "query" not in signature and "search" not in signature
+
+
+_TOPIC_LANGUAGE = Path(__file__).with_name("js") / "topic_language_contract.mjs"
+
+
+@pytest.mark.parametrize("scenario", ["scripts", "latin", "mixed", "empty", "run_id", "marking"])
+def test_a_shown_topic_is_marked_with_the_language_its_characters_settle(scenario):
+    node = shutil.which("node")
+    assert node, "Node is required for the topic language contract"
+    result = subprocess.run([node, str(_TOPIC_LANGUAGE), scenario], capture_output=True, text=True,
+                            encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"PASS {scenario}" in result.stdout
