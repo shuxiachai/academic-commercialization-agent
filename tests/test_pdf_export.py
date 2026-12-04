@@ -271,6 +271,50 @@ class StoryStructureTests(unittest.TestCase):
             ],
         )
 
+    def test_list_right_after_a_line_of_text_is_a_list(self):
+        """A list on the line after a sentence, with no blank line, stays a list."""
+        md = (
+            "Market size estimates vary widely across sources, indicating high uncertainty:\n"
+            "- ISI Markets estimated the market at $1.18 billion [M2]\n"
+            "- Grand View Research valued the market at $1.6 billion [M5]\n"
+            "- Fortune Business Insights estimated the market at $119 million [M6]\n"
+            "- MarketsandMarkets projected $1.77 billion by 2031 [M4]\n"
+            "- Market Research Future projected $106.09 billion [M3]\n\n"
+            "**Next Steps:**\n"
+            "1. Conduct a review.\n"
+            "2. Build a pilot.\n"
+        )
+        self.assertEqual(
+            _texts(_story(md)),
+            [
+                "Market size estimates vary widely across sources, indicating high uncertainty:",
+                "• ISI Markets estimated the market at $1.18 billion [M2]",
+                "• Grand View Research valued the market at $1.6 billion [M5]",
+                "• Fortune Business Insights estimated the market at $119 million [M6]",
+                "• MarketsandMarkets projected $1.77 billion by 2031 [M4]",
+                "• Market Research Future projected $106.09 billion [M3]",
+                "<b>Next Steps:</b>",
+                "1. Conduct a review.",
+                "2. Build a pilot.",
+            ],
+        )
+        # Nothing else changes shape: a list after a blank line, a nested list,
+        # an item whose text wraps onto a second line, a " - " inside a
+        # sentence and a table render as they did.
+        self.assertEqual(_texts(_story("Intro:\n\n- a\n- b\n")), ["Intro:", "• a", "• b"])
+        self.assertEqual(_texts(_story("- top\n    - child\n- second\n")), ["• top", "• child", "• second"])
+        self.assertEqual(
+            _texts(_story("- item one\ncontinues here\n- item two\n")),
+            ["• item one continues here", "• item two"],
+        )
+        self.assertEqual(
+            _texts(_story("Revenue grew - slowly - over time.\n")),
+            ["Revenue grew - slowly - over time."],
+        )
+        table = _story("| Source | Value |\n|---|---|\n| M1 | 1 |\n")
+        self.assertTrue(any(isinstance(f, Table) for f in table))
+        self.assertEqual(_texts(table), [])
+
     def test_loose_ordered_list_items_preserve_numbers(self):
         texts = _texts(_story("1. **First** condition\n\n2. *Second* condition\n"))
         self.assertEqual(
