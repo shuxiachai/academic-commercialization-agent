@@ -331,6 +331,12 @@
 
 <div class="workbench" id="workbench">
 
+  <!-- #696: first in the Tab order, out of sight until focused, so a keyboard
+       reader reaches the report without going through the sidebar, its run
+       list and its controls. #main carries tabindex="-1", so following the
+       link moves focus into the main pane. -->
+  <a class="workbench__skip" href="#main" data-i18n="workbench_skip">Skip to the report</a>
+
   <!-- ═══ Sidebar ══════════════════════════════════════════════════
        Runs are the unit of work, so the list of them is permanent
        furniture rather than a tab you navigate away to. -->
@@ -458,7 +464,7 @@
   </aside>
 
   <!-- ═══ Main ═════════════════════════════════════════════════════ -->
-  <main class="main" id="main">
+  <main class="main" id="main" tabindex="-1">
     <!-- Shown to a visitor with no identity who followed a link to a run or
          a comparison (app.js, enterViewer): they read it, and this is the
          way in if they want to run their own. -->

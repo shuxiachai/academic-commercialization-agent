@@ -53,6 +53,7 @@ const STRINGS = {
     brand_full: "Academic Commercialization Assessment",
     brand: "ACA",
     new_analysis: "New analysis",
+    workbench_skip: "Skip to the report",
     no_runs: "No runs yet",
     // Before a read has answered, and when it could not be read (tests/test_boot_loading.py).
     // Said to a screen reader while the page shows grey bars; the two failures are seen.
@@ -1029,6 +1030,7 @@ const STRINGS = {
     brand_full: "学术成果商业化评估",
     brand: "ACA",
     new_analysis: "新建分析",
+    workbench_skip: "跳到报告",
     no_runs: "暂无运行记录",
     page_loading: "正在加载…",
     runs_loading: "正在读取你的运行记录…",
