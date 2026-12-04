@@ -1136,6 +1136,54 @@ _LARGE_TEXT_FIT = """() => {
 }"""
 
 
+# #720: Tab to a citation chip far into a later section moves the page in one
+# step, which carries that section's heading past the contents band (80 px
+# below the top of the scrolling area down to 30% of its height) without the
+# heading ever being inside it. The chip is a screen or more below its
+# heading, so however the browser brings it into view, the heading ends up
+# above the band.
+_FOCUS_BEFORE_CHIP = """({ article, scroller, section }) => {
+    const root = document.querySelector(article);
+    const pane = scroller ? document.querySelector(scroller) : null;
+    const height = pane ? pane.clientHeight : innerHeight;
+    const top = pane ? pane.getBoundingClientRect().top : 0;
+    const headings = [...root.querySelectorAll("h2")];
+    const heading = headings[section - 1];
+    const next = headings[section] ?? null;
+    const inSection = (element) => Boolean(heading.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && (!next || Boolean(next.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING));
+    const tabbable = [...root.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+    const chip = tabbable.find((element) => element.matches(".cite") && inSection(element)
+        && element.getBoundingClientRect().top - heading.getBoundingClientRect().top >= height);
+    if (!chip || tabbable.indexOf(chip) < 1) return null;
+    tabbable[tabbable.indexOf(chip) - 1].focus({ preventScroll: true });
+    return {
+        headingTop: heading.getBoundingClientRect().top - top, height,
+        chip: [...root.querySelectorAll(".cite")].indexOf(chip), heading: heading.id,
+    };
+}"""
+
+
+def _tab_to_later_chip(page: Page, nav, *, article: str, scroller: str | None, section: int) -> None:
+    """Focus the element just before a chip in `section` without scrolling, press Tab,
+    and check that the section's link is the one marked (#720)."""
+    before = page.evaluate(_FOCUS_BEFORE_CHIP, {"article": article, "scroller": scroller, "section": section})
+    assert before is not None, (section, "no citation chip a screen below this section's heading")
+    assert before["headingTop"] > 0.3 * before["height"], (section, "the heading is already above the band", before)
+    page.keyboard.press("Tab")
+    page.wait_for_function(
+        "({ article, chip }) => document.activeElement === document.querySelector(article).querySelectorAll('.cite')[chip]",
+        arg={"article": article, "chip": before["chip"]},
+    )
+    after = page.evaluate("""({ scroller, heading }) => {
+        const pane = scroller ? document.querySelector(scroller) : null;
+        return document.getElementById(heading).getBoundingClientRect().top - (pane ? pane.getBoundingClientRect().top : 0);
+    }""", {"scroller": scroller, "heading": before["heading"]})
+    assert after < 80, (section, "the jump left the heading inside the band, so it would not test #720", after)
+    expect(nav.locator("a").nth(section - 1)).to_have_attribute("aria-current", "location")
+    expect(nav.locator('a[aria-current="location"]')).to_have_count(1)
+
+
 def _exercise_sample_contents(page: Page, base_url: str) -> int:
     """Link every section of every committed sample, beside the report or above it (#285).
 
@@ -1319,6 +1367,22 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
         load(slugs[0], "#section-4")
         settle_at("section-4")
         expect(page.locator("#section-4")).to_be_focused()
+
+        # #720: with reduced motion the page does not scroll smoothly, so Tab to a
+        # chip in a later section moves it in one step. From section 2 to a chip in
+        # section 3, then on to one in section 5.
+        assert "perovskite-silicon-tandem" in slugs, slugs
+        page.emulate_media(reduced_motion="reduce")
+        if not urlsplit(page.url).path.endswith("/perovskite-silicon-tandem"):
+            load("perovskite-silicon-tandem")
+        reader_toc = page.locator("#sample-reader > nav.samples__toc")
+        second = reader_toc.locator('a[href="#section-2"]')
+        second.click()
+        settle_at("section-2")
+        expect(second).to_have_attribute("aria-current", "location")
+        for section in (3, 5):
+            _tab_to_later_chip(page, reader_toc, article="#sample-reader > article.prose", scroller=None, section=section)
+        page.emulate_media(reduced_motion="no-preference")
 
         # Narrow: a closed block above the report, opened from the keyboard.
         page.set_viewport_size({"width": 390, "height": 844})
@@ -1830,6 +1894,14 @@ def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: st
         }""", last_id)
         expect(last).to_have_attribute("aria-current", "location")
         expect(sixth).not_to_have_attribute("aria-current", "location")
+
+        # #720: the pane does not scroll smoothly, so Tab from section 2 to a chip
+        # in section 3 moves it in one step.
+        second = nav.locator("a").nth(1)
+        second.click()
+        expect(second).to_have_attribute("aria-current", "location")
+        _tab_to_later_chip(page, nav, article='.panel[data-view="report"] > article.prose',
+                           scroller="#run-body", section=3)
 
         page.locator("#ui-lang").select_option("Simplified Chinese")
         expect(page.locator('.panel[data-view="report"] .report-toc summary')).to_have_text("目录")
