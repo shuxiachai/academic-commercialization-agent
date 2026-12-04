@@ -139,6 +139,9 @@
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite linear;
 }
+@media (prefers-reduced-motion: reduce) {
+  .sample-card--placeholder { animation: none; }
+}
 
 /* Under 768 px the cards were one row that scrolled sideways (from
  * 2026-11-08, so that the report began on a phone's first screen): at 717 px

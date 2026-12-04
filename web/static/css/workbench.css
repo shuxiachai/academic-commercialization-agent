@@ -395,12 +395,6 @@
   color: var(--text-primary);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .loading-view__line,
-  .runlist__loading-row,
-  .identity-loading span { animation: none; }
-}
-
 /* ── Sidebar footer ── */
 .sidebar__foot {
   display: flex;
@@ -2051,4 +2045,16 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
 .composer__privacy.composer__busy { color: var(--text-primary); }
 @media (max-width: 640px) {
   .active-run { padding-inline: var(--space-5); }
+}
+
+/* Last in the file: a rule here has the same specificity as the one it stops,
+   so it only wins when it comes after it. */
+@media (prefers-reduced-motion: reduce) {
+  .loading-view__line,
+  .runlist__loading-row,
+  .identity-loading span,
+  .runitem__state[data-state="running"],
+  .composer__attachment[data-loading="true"],
+  .attachment__dot,
+  .stage[data-state="active"] .stage__dot { animation: none; }
 }
