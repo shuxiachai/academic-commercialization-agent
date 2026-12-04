@@ -80,17 +80,18 @@
                 "Source Han Serif SC", "PingFang SC", "Microsoft YaHei", serif;
   --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", "Fira Code", Consolas, monospace;
 
-  --text-xs:   11px;
-  --text-sm:   12.5px;
-  --text-base: 14px;
-  --text-md:   15px;
-  --text-lg:   17px;
+  --text-xs:   .6875rem;
+  --text-sm:   .78125rem;
+  --text-base: .875rem;
+  --text-md:   .9375rem;
+  --text-lg:   1.0625rem;
   /* The smallest text a field may have on a touch device. iOS Safari zooms
-     the page when a focused field's text is under 16px, and stays zoomed. */
-  --text-touch: 16px;
-  --text-xl:   21px;
-  --text-2xl:  28px;
-  --text-3xl:  36px;
+     the page when a focused field's text is under 16px, and stays zoomed.
+     max() keeps 16px as the floor when a reader's default is smaller. */
+  --text-touch: max(1rem, 16px);
+  --text-xl:   1.3125rem;
+  --text-2xl:  1.75rem;
+  --text-3xl:  2.25rem;
 
   --leading-tight:   1.22;
   --leading-normal:  1.5;

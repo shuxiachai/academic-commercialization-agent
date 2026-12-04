@@ -79,7 +79,7 @@
 }
 .landing__pitch h1 {
   max-width: 14em;
-  font-size: clamp(32px, 4.4vw, 54px);
+  font-size: clamp(2rem, 4.4vw, 3.375rem);
   letter-spacing: -0.02em;
   text-wrap: balance;
 }
@@ -197,7 +197,7 @@
   margin-bottom: var(--space-5);
   padding-bottom: var(--space-4);
 }
-.landing__preview .scorecard__value { font-size: 48px; }
+.landing__preview .scorecard__value { font-size: 3rem; }
 .landing__preview .dims { gap: var(--space-3); }
 /* Three columns at every width: the card is narrow on a desk too, and the
    label, bar and figure of a row fit it down to a 320 px screen. The bar's

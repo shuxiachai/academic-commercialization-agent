@@ -11,7 +11,7 @@
 }
 
 html {
-  font-size: 16px;
+  /* The root follows the reader's browser default. */
   -webkit-text-size-adjust: 100%;
 }
 @media (prefers-reduced-motion: no-preference) {

@@ -57,7 +57,7 @@
 .scorecard__figure { display: flex; align-items: baseline; gap: var(--space-2); }
 .scorecard__value {
   font-family: var(--font-serif);
-  font-size: 64px;
+  font-size: 4rem;
   font-weight: 600;
   line-height: 0.95;
   letter-spacing: -0.03em;
@@ -203,7 +203,7 @@
      ch-based measure would be half as wide in Chinese.) */
   max-width: 820px;
   font-family: var(--font-serif);
-  font-size: 16.5px;
+  font-size: 1.03125rem;
   line-height: 1.78;
   color: var(--text-secondary);
 }
@@ -729,8 +729,8 @@
   .dim__bar { grid-column: 1 / -1; grid-row: 2; }
   .dim__value { text-align: right; }
   .scorecard__head { flex-wrap: wrap; gap: var(--space-3) var(--space-5); }
-  .scorecard__value { font-size: 48px; }
-  .prose { font-size: 16px; }
+  .scorecard__value { font-size: 3rem; }
+  .prose { font-size: 1rem; }
 }
 
 /* ── Citation check ────────────────────────────────────────────────────

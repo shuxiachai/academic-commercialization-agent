@@ -117,6 +117,8 @@
   font-size: var(--text-md);
   font-weight: 600;
   line-height: var(--leading-tight);
+  /* A long word must wrap in a two-column card at a large browser text size. */
+  overflow-wrap: anywhere;
 }
 .sample-card__meta { font-size: var(--text-xs); color: var(--text-tertiary); }
 /* The verdict, in the scorecard's colour for the same score (result.css). */
