@@ -6,7 +6,9 @@
  * <html data-theme="dark"> is set. This module only writes that attribute and
  * remembers the choice in localStorage. Until the reader presses the toggle
  * nothing is stored and nothing is set, so the page keeps following the system,
- * including when the system changes while it is open.
+ * including when the system changes while it is open. theme-early.js applies a
+ * saved choice from <head> before the first paint (#687); the read below
+ * repeats it, so a page without that script still gets the choice.
  *
  * Kept out of app.js and i18n.js on purpose: app.js's browser contracts strip
  * and inject its imports, and its strings live in the hash-locked i18n.js. The
