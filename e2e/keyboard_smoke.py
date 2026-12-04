@@ -84,6 +84,18 @@ _VISIBLE = """() => {
   return '';
 }"""
 
+# The page's first control (the workbench skip link). A Tab that wraps past the
+# last control lands on the browser's toolbar (no focused element) and then
+# here, before the page's own order starts again; a cycle inside one region
+# meets it between the region's end and the region's start (#696).
+_FIRST_CONTROL = """() => {
+  const el = document.activeElement;
+  if (!el) return false;
+  const focusables = [...document.querySelectorAll(
+    'a[href], button, input, select, textarea, [tabindex]')].filter((n) => n.tabIndex >= 0);
+  return focusables[0] === el;
+}"""
+
 # Decodes two PNG screenshots in a blank page (no CSP) and counts the pixels
 # whose relative luminance differs by a ratio of 3:1 or more.
 _CONTRAST_PIXELS = """async ([a, b]) => {
@@ -197,9 +209,11 @@ class Audit:
     def cycle(self, *, inside: str, limit: int = 60) -> list[str]:
         """Tab from the focused control until focus comes back to it.
 
-        Every stop must be inside ``inside``; the only other place focus may
-        go is the browser's own toolbar between the end of the page and its
-        start, which the page sees as no focused element.
+        Every stop must be inside ``inside``. The only other places focus may
+        go are the browser's own toolbar between the end of the page and its
+        start, which the page sees as no focused element, and the page's first
+        control (the workbench skip link) when the page wraps: it is outside
+        the region by design, and the next Tab enters the region again.
         """
         start = self.inspect()
         stops = [start]
@@ -212,7 +226,9 @@ class Audit:
             if name == start:
                 return stops
             within = self.page.evaluate("(selector) => document.activeElement.closest(selector) !== null", inside)
-            assert within, f"{self.label}: Tab left {inside} for {name}"
+            if not within:
+                at_page_start = self.page.evaluate(_FIRST_CONTROL)
+                assert at_page_start, f"{self.label}: Tab left {inside} for {name}"
             stops.append(self.inspect())
         raise AssertionError(f"{self.label}: Tab never came back to {start}: {stops}")
 
