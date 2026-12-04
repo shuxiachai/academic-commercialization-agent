@@ -646,6 +646,7 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
     table_rows = 0
     folded_notes = 0
     card_checked = False
+    scroll_checked = False
     download_checked = False
     verdicts_checked = 0
     for slug in slugs:
@@ -768,6 +769,11 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
         citation_open = not card_checked and citation.count() > 0
         if citation_open:
             card_checked = True
+            # base.css scrolls the page smoothly. Click once the chip has come
+            # to rest in view: a scroll still under way would carry it away
+            # from the card placed beside it, which closes the card (#532).
+            citation.scroll_into_view_if_needed()
+            page.evaluate(COMES_TO_REST, None)
             citation.click()
             expect(page.locator("body > .cite-card")).to_be_visible()
 
@@ -872,9 +878,33 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
         after = screen_state()
         assert after == before, f"Print styles changed the screen layout for {slug}: {before!r} -> {after!r}"
 
+        # On a wide screen the card is placed beside its chip. Scrolling inside
+        # a long card leaves it open; scrolling the page moves the chip away
+        # from it, so the card closes (#532). Checked on the first sample
+        # with a chip that cites several sources.
+        long_citation = page.locator('#sample-reader .cite[data-cite*=" "]').first
+        if not scroll_checked and long_citation.count() > 0:
+            scroll_checked = True
+            long_citation.scroll_into_view_if_needed()
+            page.evaluate(COMES_TO_REST, None)
+            long_citation.click()
+            long_card = page.locator("body > .cite-card")
+            expect(long_card).to_be_visible()
+            assert long_card.evaluate("card => card.scrollHeight > card.clientHeight"), (
+                slug, "The citation card is too short to scroll inside.")
+            long_card.hover()
+            page.mouse.wheel(0, 120)
+            page.wait_for_function("() => document.querySelector('body > .cite-card')?.scrollTop > 0")
+            expect(long_card).to_be_visible()
+            expect(long_citation).to_have_attribute("aria-expanded", "true")
+            page.evaluate("() => window.scrollBy({ top: 120, behavior: 'instant' })")
+            expect(long_card).to_have_count(0)
+            expect(long_citation).to_have_attribute("aria-expanded", "false")
+
     assert table_rows > 0, "No committed sample exercised table-row pagination."
     assert folded_notes > 0, "No committed sample has reviewer's notes to fold."
     assert card_checked, "No committed sample exposed a citation chip to print."
+    assert scroll_checked, "No committed sample has a chip citing several sources."
     assert verdicts_checked == len(with_decision), "Not every decision-support sample showed its conclusion."
     page.emulate_media(media="screen", color_scheme="light")
     return len(slugs)
@@ -2450,6 +2480,17 @@ def _exercise_browser(
             page.keyboard.press("Escape")
             expect(card).to_have_count(0)
             expect(chip).to_be_focused()
+            # A run's report scrolls in its own pane, not the page. Moving it
+            # under the card closes the card and collapses the chip (#532).
+            chip.press("Enter")
+            expect(card).to_be_visible()
+            assert page.locator("#pane-run .pane__body").evaluate("""pane => {
+                const before = pane.scrollTop;
+                pane.scrollBy({ top: before > 0 ? -40 : 40, behavior: "instant" });
+                return pane.scrollTop !== before;
+            }"""), "The run's report pane did not scroll."
+            expect(card).to_have_count(0)
+            expect(chip).to_have_attribute("aria-expanded", "false")
             chip.press("Enter")
             show_in_sources = page.locator(".cite-card__show")
             show_in_sources.focus()
