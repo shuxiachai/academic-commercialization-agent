@@ -578,6 +578,7 @@ class SampleRenderingTests(unittest.TestCase):
             source = source.replace('import { language, t } from "./i18n.js";',
                                     'const t = (k) => k; const language = () => "English";')
             (work / "renderer.mjs").write_text(source, encoding="utf-8")
+            shutil.copy2(_REPO / "web/static/js/contents.js", work / "contents.js")
             (work / "run.mjs").write_text(textwrap.dedent("""
                 import { readFileSync } from "node:fs";
                 import { renderMarkdown } from "./renderer.mjs";
@@ -644,6 +645,7 @@ class SampleRenderingTests(unittest.TestCase):
             source = (_REPO / "web/static/js/result.js").read_text(encoding="utf-8")
             source = source.replace('import * as api from "./api.js";', "const api = {};")
             (work / "result.mjs").write_text(source, encoding="utf-8")
+            shutil.copy2(_REPO / "web/static/js/contents.js", work / "contents.js")
             shutil.copy2(_REPO / "web/static/js/i18n.js", work / "i18n.js")
             (work / "run.mjs").write_text(harness, encoding="utf-8")
             inputs = [{"scores": samples.read_sample_scores(s.slug),

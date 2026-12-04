@@ -105,6 +105,7 @@ class MarkdownEscapingTests(unittest.TestCase):
         source = source.replace('import { language, t } from "./i18n.js";',
                                     'const t = (k) => k; const language = () => "English";')
         (work / "renderer.mjs").write_text(source, encoding="utf-8")
+        shutil.copy2(_REPO / "web/static/js/contents.js", work / "contents.js")
 
         (work / "run.mjs").write_text(textwrap.dedent("""
             import { renderMarkdown } from "./renderer.mjs";

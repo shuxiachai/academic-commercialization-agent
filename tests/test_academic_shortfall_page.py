@@ -141,6 +141,7 @@ class AcademicShortfallPageTests(unittest.TestCase):
             'import * as api from "./api.js";',
             "const api = new Proxy({}, { get: (_, prop) => globalThis.__stubApi?.[prop] });")
         (work / "result.mjs").write_text(result, encoding="utf-8")
+        shutil.copy2(_JS / "contents.js", work / "contents.js")
         shutil.copy2(_JS / "i18n.js", work / "i18n.js")
         (work / "harness.mjs").write_text(textwrap.dedent(_HARNESS), encoding="utf-8")
         cls._work = work

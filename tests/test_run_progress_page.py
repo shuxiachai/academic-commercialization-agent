@@ -86,6 +86,7 @@ def page(tmp_path_factory):
     work = tmp_path_factory.mktemp("run-progress-page")
     for name, source in (("run.mjs", RUN_JS), ("result.mjs", RESULT_JS)):
         (work / name).write_text(source.replace('import * as api from "./api.js";', "const api = {};"), encoding="utf-8")
+    shutil.copy2(JS / "contents.js", work / "contents.js")
     shutil.copy2(JS / "i18n.js", work / "i18n.js")
     (work / "harness.mjs").write_text(textwrap.dedent(_HARNESS), encoding="utf-8")
 

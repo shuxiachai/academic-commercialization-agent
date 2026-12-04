@@ -1499,6 +1499,131 @@ def _exercise_pdf_downloads(browser, base_url: str, run_id: str) -> dict[str, in
     return {"pdf_download_200": 1, "pdf_download_500": 1, "pdf_markdown_recovery_downloads": 1}
 
 
+def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
+    """A run's contents follows its report, language, owner history and scroll pane (#690)."""
+    refused: list[str] = []
+    errors: list[str] = []
+    report_reads: list[str] = []
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1280, "height": 900})
+    context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        route.continue_()
+
+    def record(request) -> None:
+        path = urlsplit(request.url).path
+        if path in {f"/api/runs/{run_id}/report", f"/api/runs/{other_run_id}/report"}:
+            report_reads.append(path)
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("request", record)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def contents_state() -> dict:
+        return page.locator('.panel[data-view="report"]').evaluate("""panel => {
+          const nav = panel.querySelector(':scope > nav.report-toc');
+          const headings = [...panel.querySelectorAll(':scope > article.prose h2')];
+          return {
+            summary: nav.querySelector('summary').textContent,
+            open: nav.querySelector('details').open,
+            headings: headings.map(heading => [heading.id, heading.textContent]),
+            links: [...nav.querySelectorAll('a')].map(link => [link.getAttribute('href'), link.textContent]),
+            linkLangs: [...nav.querySelectorAll('a')].map(link => link.getAttribute('lang')),
+            idCounts: headings.map(heading => document.querySelectorAll(`[id="${heading.id}"]`).length),
+          };
+        }""")
+
+    try:
+        response = page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The contents run page did not load."
+        page.locator('button.tab[data-view="report"]').click()
+        nav = page.locator('.panel[data-view="report"] > nav.report-toc')
+        expect(nav).to_be_visible()
+        state = contents_state()
+        assert len(state["headings"]) == len(state["links"]) == 8, state
+        assert state["open"] is True and state["summary"] == "Contents", state
+        assert state["headings"] == [[f"report-section-{index}", text]
+                                     for index, (_, text) in enumerate(state["headings"], 1)], state
+        assert state["links"] == [[f"#{heading_id}", text] for heading_id, text in state["headings"]]
+        assert state["linkLangs"] == ["en"] * 8, state
+        assert state["idCounts"] == [1] * 8, state
+
+        before_url = page.url
+        reads_before = len(report_reads)
+        sixth = nav.locator("a").nth(5)
+        sixth_id = (sixth.get_attribute("href") or "").removeprefix("#")
+        sixth.click()
+        expect(sixth).to_have_attribute("aria-current", "location")
+        assert nav.locator('a[aria-current="location"]').count() == 1
+        heading = page.locator(f'#{sixth_id}')
+        expect(heading).to_be_focused()
+        positions = page.evaluate("""id => {
+          const pane = document.querySelector('#run-body').getBoundingClientRect();
+          const target = document.getElementById(id).getBoundingClientRect();
+          return { paneTop: pane.top, paneBottom: pane.bottom, headingTop: target.top };
+        }""", sixth_id)
+        assert positions["paneTop"] <= positions["headingTop"] < positions["paneBottom"], positions
+        assert page.url == before_url and urlsplit(page.url).fragment == "", page.url
+        assert len(report_reads) == reads_before, "Following contents re-read the report."
+
+        last = nav.locator("a").nth(7)
+        last_id = (last.get_attribute("href") or "").removeprefix("#")
+        page.evaluate("""id => {
+          const pane = document.querySelector('#run-body');
+          const heading = document.getElementById(id);
+          pane.scrollTop += heading.getBoundingClientRect().top - pane.getBoundingClientRect().top - 100;
+        }""", last_id)
+        expect(last).to_have_attribute("aria-current", "location")
+        expect(sixth).not_to_have_attribute("aria-current", "location")
+
+        page.locator("#ui-lang").select_option("Simplified Chinese")
+        expect(page.locator('.panel[data-view="report"] .report-toc summary')).to_have_text("目录")
+        translated = contents_state()
+        assert translated["links"] == [[f"#{heading_id}", text] for heading_id, text in translated["headings"]]
+        assert translated["idCounts"] == [1] * len(translated["headings"]), translated
+        page.locator("#ui-lang").select_option("English")
+        expect(page.locator('.panel[data-view="report"] .report-toc summary')).to_have_text("Contents")
+
+        page.locator(f'button.runitem[data-run-id="{other_run_id}"]').click()
+        page.locator('button.tab[data-view="report"]').click()
+        expect(page.locator('.panel[data-view="report"] > nav.report-toc a').first).to_be_visible()
+        other = contents_state()
+        assert other["headings"] == [["report-section-1", "Other section only"]], other
+        assert other["links"] == [["#report-section-1", "Other section only"]], other
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        details = page.locator('.panel[data-view="report"] > nav.report-toc details')
+        expect(details).not_to_have_attribute("open", "")
+        details.locator("summary").click()
+        phone_link = details.locator("a").first
+        phone_id = (phone_link.get_attribute("href") or "").removeprefix("#")
+        phone_link.click()
+        phone_heading = page.locator(f'#{phone_id}')
+        expect(phone_heading).to_be_focused()
+        phone_position = page.evaluate("""id => {
+          const pane = document.querySelector('#pane-run').getBoundingClientRect();
+          const target = document.getElementById(id).getBoundingClientRect();
+          return { paneTop: pane.top, paneBottom: pane.bottom, headingTop: target.top };
+        }""", phone_id)
+        assert phone_position["paneTop"] <= phone_position["headingTop"] < phone_position["paneBottom"], phone_position
+
+        assert not refused, "The run contents journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the run contents journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"refused": refused, "page_errors": errors, "report_reads": report_reads})
+        raise
+    finally:
+        context.close()
+    return {"run_contents_journeys": 1, "run_contents_report_reads": len(report_reads)}
+
+
 def _exercise_run_history(browser, base_url: str, saved: tuple[tuple[str, str, str], tuple[str, str, str]]) -> dict[str, int]:
     """Back and Forward must select saved reports without rewriting their history."""
     refused: list[str] = []
@@ -3398,9 +3523,23 @@ def main() -> None:
             )
             # Written only now: the journeys above count the code holder's runs.
             time_limit_id = _write_stopped_before_scoring(output_root, access.owner_id(ACCESS_CODE))
+            contents_run_id = _write_completed_run(
+                output_root,
+                access.owner_id(ACCESS_CODE),
+                topic="Perovskite-silicon tandem contents fixture",
+                report_text=samples.read_sample("perovskite-silicon-tandem"),
+            )
+            other_contents_run_id = _write_completed_run(
+                output_root,
+                access.owner_id(ACCESS_CODE),
+                topic="Other contents fixture",
+                report_text="# Other report\n\n## Other section only\n\nThis heading belongs only to the other run.\n",
+            )
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
                 try:
+                    audit.update(_exercise_run_contents(
+                        browser, base_url, contents_run_id, other_contents_run_id))
                     audit.update(_exercise_run_history(browser, base_url, history_saved))
                     audit.update(_exercise_resume_before_scoring(
                         browser, base_url, time_limit_id, access.owner_id(ACCESS_CODE)))

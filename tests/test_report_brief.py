@@ -52,6 +52,7 @@ def _page(cases: list[dict]) -> list[dict]:
         source = (_ROOT / "web/static/js/result.js").read_text(encoding="utf-8")
         source = source.replace('import * as api from "./api.js";', "const api = {};")
         (work / "result.mjs").write_text(source, encoding="utf-8")
+        shutil.copy2(_ROOT / "web/static/js/contents.js", work / "contents.js")
         shutil.copy2(_ROOT / "web/static/js/i18n.js", work / "i18n.js")
         (work / "run.mjs").write_text(_HARNESS, encoding="utf-8")
         (work / "inputs.json").write_text(json.dumps(cases), encoding="utf-8")

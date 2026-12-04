@@ -87,7 +87,7 @@ def test_tab_title_follows_the_open_sample(scenario):
     assert page.status_code == 200 and listed.status_code == 200
     with TemporaryDirectory() as tmp:
         work = Path(tmp)
-        for name in ("samples.js", "samples_i18n.js", "i18n.js"):
+        for name in ("samples.js", "samples_i18n.js", "i18n.js", "contents.js"):
             served = client.get(f"/static/js/{name}")
             assert served.status_code == 200, name
             (work / name).write_text(served.text, encoding="utf-8")
