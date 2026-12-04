@@ -546,6 +546,7 @@ def _phone_menu_journey(browser, scratch: Page, base: str, scheme: str, log: dic
         expect(workbench).to_have_attribute("data-sidebar-open", "true")
         _slid(page)
         expect(menu).to_have_attribute("aria-expanded", "true")
+        expect(page.locator("#collapse-btn")).to_have_attribute("aria-expanded", "true")
         assert page.evaluate("() => document.activeElement.closest('#sidebar') !== null"), (
             f"phone/{scheme}: opening the menu left focus on {_focused(page) or 'the page itself'}")
         open_stops = audit.cycle(inside="#sidebar")
@@ -553,6 +554,7 @@ def _phone_menu_journey(browser, scratch: Page, base: str, scheme: str, log: dic
         keys.press("Escape")
         expect(workbench).to_have_attribute("data-sidebar-open", "false")
         expect(menu).to_have_attribute("aria-expanded", "false")
+        expect(page.locator("#collapse-btn")).to_have_attribute("aria-expanded", "false")
         expect(menu).to_be_focused()
         audit.inspect()
 
