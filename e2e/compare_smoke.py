@@ -1,0 +1,265 @@
+"""Compare two finished runs in real Chromium: the picker, the view and its links.
+
+More -> Compare on a finished run opens a picker of the other finished runs,
+and picking one draws /compare/<a>/<b>, with Swap and Back to run A. Its
+logic has offline tests (tests/js/compare_contract.mjs and
+tests/test_run_comparison.py); this walks it in a browser against the
+isolated app the read-only smoke uses (e2e/isolated_app.py), on three
+finished fixture runs with scorecards of their own.
+
+The journey signs in with the fixture code and opens run A. The picker must
+list B and C and not A, and Cancel and Escape must each close it and give
+focus back to Compare. Picking B draws the comparison: its address, its
+heading, both topics, and an overall difference of B minus A. Swap must
+change the address and the columns, Back to run A must land on run A, and
+the browser's Back and Forward must land on the same views. The same address
+opened in a fresh page, as a shared link is, must draw the same comparison;
+and at 390 px, in English and in Chinese, neither the page, the comparison
+nor its table wrapper may scroll sideways.
+
+The browser may only send GET, HEAD and OPTIONS requests to the loopback
+server, as in browser_smoke: nothing here can start a run or reach a provider.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+
+from playwright.sync_api import Page, Route, expect, sync_playwright
+
+from academic_agent.run_output import save_scores
+from e2e.browser_language import SMOKE_LOCALE
+from e2e.isolated_app import ACCESS_CODE, _configure_isolated_app, _serve, _write_completed_run
+from e2e.smoke_report import capture_failure
+
+# Three topics, so the picker has two runs to offer and one to leave out.
+TOPICS = (
+    "Compare smoke fixture A: solid-state sodium batteries for grid storage",
+    "Compare smoke fixture B: 用于电网储能的固态钠电池",
+    "Compare smoke fixture C: perovskite tandem cells for rooftops",
+)
+# Overall scores whose differences cannot be read the wrong way round:
+# B minus A is +12.5, A minus B would be -12.5.
+OVERALL = (60.0, 72.5, 48.0)
+PHONE = {"width": 390, "height": 844}
+WIDE = {"width": 1280, "height": 900}
+
+_NO_SIDEWAYS_SCROLL = """() => {
+  const root = document.documentElement;
+  const compare = document.querySelector("#compare-body");
+  const boxes = [compare, ...compare.querySelectorAll(".table-wrap")];
+  return { scroll: root.scrollWidth, client: root.clientWidth,
+           body: document.body.scrollWidth,
+           wrappers: boxes.length - 1,
+           inner: boxes.map(box => ({ id: box.id || box.className,
+                                      scroll: box.scrollWidth, client: box.clientWidth })) };
+}"""
+
+
+def _scores(overall: float) -> str:
+    return json.dumps({
+        "overall_score": overall, "trl_score": 6, "mrl_score": 5,
+        "patent_strength": 3, "market_accessibility": 3.5, "evidence_confidence": 4,
+    })
+
+
+def _context(browser, refused: list[str], *, viewport: dict = WIDE, language: str | None = None):
+    """A browser that may only read from the loopback server, already holding the code."""
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport=viewport)
+    context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+    if language is not None:
+        context.add_init_script(f"localStorage.setItem('ui-language', {json.dumps(language)})")
+
+    def guard(route: Route) -> None:
+        request = route.request
+        if urlsplit(request.url).hostname not in {"127.0.0.1", "localhost"} \
+                or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        route.continue_()
+
+    context.route("**/*", guard)
+    return context
+
+
+def _expect_run(page: Page, base_url: str, run_id: str, topic: str) -> None:
+    expect(page).to_have_url(f"{base_url}/run/{run_id}")
+    expect(page.locator("#pane-run")).to_be_visible()
+    expect(page.locator("#pane-compare")).to_be_hidden()
+    expect(page.locator("#run-title")).to_have_text(topic)
+
+
+def _expect_comparison(page: Page, base_url: str, a: tuple[str, str, float], b: tuple[str, str, float],
+                       *, chinese: bool = False) -> None:
+    """The view of A against B: its address, heading, topics and B minus A."""
+    (a_id, a_topic, a_overall), (b_id, b_topic, b_overall) = a, b
+    expect(page).to_have_url(f"{base_url}/compare/{a_id}/{b_id}")
+    expect(page.locator("#pane-compare")).to_be_visible()
+    expect(page.locator("#pane-run")).to_be_hidden()
+    expect(page.locator("#compare-title")).to_have_text("对比两次评估" if chinese else "Compare two runs")
+    expect(page.locator("#compare-note")).to_contain_text("差值为 B 减 A" if chinese else "the difference is B minus A")
+    body = page.locator("#compare-body")
+    expect(body.locator('.compare__run[data-side="a"] .compare__topic')).to_have_text(a_topic)
+    expect(body.locator('.compare__run[data-side="b"] .compare__topic')).to_have_text(b_topic)
+    expect(body.locator('.compare__run[data-side="a"] .compare__topic')).to_have_attribute("href", f"/run/{a_id}")
+    expect(body.locator('.compare__run[data-side="b"] .compare__topic')).to_have_attribute("href", f"/run/{b_id}")
+    expect(body.locator(".compare__table thead th")).to_have_text(
+        ["分数" if chinese else "Score", "A", "B", "B − A"])
+    overall = body.locator(".compare__row--overall")
+    expect(overall.locator("td")).to_have_text(
+        [f"{a_overall:.1f}", f"{b_overall:.1f}", f"{b_overall - a_overall:+g}"])
+
+
+def _pick_from(page: Page, *, first: bool = False) -> list[str]:
+    """Open More -> Compare and return the runs the picker offers.
+
+    The first opening must find Compare folded away behind More; later ones
+    may find More still open.
+    """
+    more = page.locator("#run-more")
+    if first:
+        expect(more).to_have_attribute("aria-expanded", "false")
+        expect(page.locator("#run-compare")).to_be_hidden()
+        more.click()
+    elif page.locator("#run-compare").is_hidden():
+        more.click()
+    page.locator("#run-compare").click()
+    dialog = page.locator("#compare-dialog")
+    expect(dialog).to_be_visible()
+    choices = dialog.locator("#compare-choices button.picker__choice")
+    expect(choices).not_to_have_count(0)
+    return choices.evaluate_all("nodes => nodes.map(node => node.dataset.runId)")
+
+
+def _exercise_compare(browser, base_url: str, runs: list[tuple[str, str, float]]) -> dict[str, int]:
+    refused: list[str] = []
+    errors: list[str] = []
+    a, b, c = runs
+    context = _context(browser, refused)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    shared = None
+    try:
+        response = page.goto(base_url, wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The compare fixture page did not load."
+        expect(page.locator("#gate")).to_be_hidden()
+        page.locator(f'button.runitem[data-run-id="{a[0]}"]').click()
+        _expect_run(page, base_url, a[0], a[1])
+
+        # The other finished runs, never the open one; Cancel and Escape each
+        # close the picker and hand focus back to the control that opened it.
+        offered = _pick_from(page, first=True)
+        assert sorted(offered) == sorted([b[0], c[0]]), f"The picker offered {offered}, not B and C."
+        page.locator("#compare-cancel").click()
+        expect(page.locator("#compare-dialog")).to_be_hidden()
+        expect(page.locator("#run-compare")).to_be_focused()
+        _pick_from(page)
+        page.keyboard.press("Escape")
+        expect(page.locator("#compare-dialog")).to_be_hidden()
+        expect(page.locator("#run-compare")).to_be_focused()
+        _expect_run(page, base_url, a[0], a[1])
+
+        _pick_from(page)
+        page.locator(f'#compare-choices button.picker__choice[data-run-id="{b[0]}"]').click()
+        expect(page.locator("#compare-dialog")).to_be_hidden()
+        _expect_comparison(page, base_url, a, b)
+        drawn = page.locator("#compare-body").inner_text()
+
+        page.locator("#compare-swap").click()
+        _expect_comparison(page, base_url, b, a)
+        page.locator("#compare-swap").click()
+        _expect_comparison(page, base_url, a, b)
+        page.locator("#compare-back").click()
+        _expect_run(page, base_url, a[0], a[1])
+
+        # Run A, then A|B, B|A, A|B, run A: Back and Forward walk the same views.
+        page.go_back()
+        _expect_comparison(page, base_url, a, b)
+        page.go_back()
+        _expect_comparison(page, base_url, b, a)
+        page.go_back()
+        _expect_comparison(page, base_url, a, b)
+        page.go_back()
+        _expect_run(page, base_url, a[0], a[1])
+        page.go_forward()
+        _expect_comparison(page, base_url, a, b)
+        page.go_forward()
+        _expect_comparison(page, base_url, b, a)
+
+        # The address alone, in a page that never saw the picker.
+        shared = context.new_page()
+        shared.on("pageerror", lambda error: errors.append(str(error)))
+        response = shared.goto(f"{base_url}/compare/{a[0]}/{b[0]}", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The shared comparison address did not load."
+        _expect_comparison(shared, base_url, a, b)
+        assert shared.locator("#compare-body").inner_text() == drawn, "A shared link drew another comparison."
+
+        assert not refused, "The compare journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the compare journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(shared if shared is not None else page, {"refused": refused, "page_errors": errors})
+        raise
+    finally:
+        context.close()
+    return {"compare_history_steps": 6, "compare_refused_requests": len(refused)}
+
+
+def _exercise_narrow(browser, base_url: str, a: tuple[str, str, float], b: tuple[str, str, float]) -> list[str]:
+    """The view at phone width, in English and in Chinese, with no sideways scroll."""
+    checked = []
+    for language in ("English", "Simplified Chinese"):
+        refused: list[str] = []
+        errors: list[str] = []
+        context = _context(browser, refused, viewport=PHONE, language=language)
+        page = context.new_page()
+        page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
+        try:
+            response = page.goto(f"{base_url}/compare/{a[0]}/{b[0]}", wait_until="domcontentloaded")
+            assert response is not None and response.ok, "The comparison did not load at phone width."
+            _expect_comparison(page, base_url, a, b, chinese=language != "English")
+            width = page.evaluate(_NO_SIDEWAYS_SCROLL)
+            assert width["scroll"] <= width["client"] and width["body"] <= width["client"], (
+                f"The page scrolls sideways at {PHONE['width']} px in {language}: {width}")
+            assert width["wrappers"] >= 1, f"The comparison has no table wrapper in {language}."
+            assert all(box["scroll"] <= box["client"] for box in width["inner"]), (
+                f"The comparison scrolls sideways inside at {PHONE['width']} px in {language}: {width}")
+            assert not refused, "The narrow compare view attempted a refused request: " + ", ".join(refused)
+            assert not errors, "Uncaught page errors in the narrow compare view: " + "; ".join(errors)
+        except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+            capture_failure(page, {"language": language, "refused": refused, "page_errors": errors})
+            raise
+        finally:
+            context.close()
+        checked.append(language)
+    return checked
+
+
+def main() -> None:
+    with TemporaryDirectory(prefix="compare-smoke-") as temp_dir:
+        output_root = Path(temp_dir) / "outputs"
+        app, access = _configure_isolated_app(output_root)
+        owner = access.owner_id(ACCESS_CODE)
+        runs = []
+        for topic, overall in zip(TOPICS, OVERALL, strict=True):
+            run_id = _write_completed_run(output_root, owner, topic=topic)
+            save_scores(_scores(overall), run_id, output_root)
+            runs.append((run_id, topic, overall))
+        with _serve(app) as base_url, sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                audit = _exercise_compare(browser, base_url, runs)
+                narrow = _exercise_narrow(browser, base_url, runs[0], runs[1])
+            finally:
+                browser.close()
+    print(json.dumps({
+        "status": "passed", "browser": "chromium", "paid_provider_requests": 0,
+        "finished_runs": len(runs), "narrow_languages": narrow, **audit,
+    }, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
