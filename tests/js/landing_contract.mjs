@@ -126,7 +126,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
   // What the strings say: each key as itself, after a prefix a scenario may
   // set to stand for another language, so a line drawn again in it can be
   // told from one left as it was. app.js keeps i18n.t from its first line.
-  const speech = { prefix: "" };
+  const speech = { prefix: "", brand: "Academic Commercialization Assessment" };
   const reply = (body, status = 200, headers = {}) => Promise.resolve(new Response(JSON.stringify(body), {
     status, headers: { "Content-Type": "application/json", ...headers } }));
   let answer = () => {};
@@ -201,8 +201,13 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
       return typeof scores?.overall_score === "number" ? { className: "scorecard scorecard--summary", scores } : null;
     } },
     needsScopeWarning: () => false, modelKind,
-    i18n: { t: (key) => speech.prefix + key, language: () => "English", locale: () => "en-GB", apply: () => {}, setLanguage: () => {},
-            pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
+    i18n: { t: (key) => key === "compare_title"
+              ? (speech.brand === "学术成果商业化评估" ? "对比两次评估" : "Compare two runs")
+              : speech.prefix + key,
+            language: () => "English", locale: () => "en-GB", apply: () => {},
+            setLanguage: (language) => { speech.brand = language === "Simplified Chinese"
+              ? "学术成果商业化评估" : "Academic Commercialization Assessment"; },
+            pageTitle: (name = "") => (name ? `${name} · ${speech.brand}` : speech.brand) },
     document: page,
     window: { matchMedia: () => ({ get matches() { return system.dark; },
       addEventListener: (type, handler) => { if (type === "change") system.heard.push(handler); } }), addEventListener: () => {} },
@@ -755,18 +760,81 @@ const scenarios = {
   async a_change_of_language_renames_the_tab_and_redraws_the_landing_samples() {
     const f = fixture({ access: refused(ACCOUNTS) });
     await settle();
-    assert.equal(f.run("document.title"), "brand_full", "At boot the tab is named from the strings");
+    assert.equal(f.run("document.title"), "Academic Commercialization Assessment", "At boot the tab is named from the strings");
     const list = f.get("#landing-sample-list");
     const drawn = list.children;
     assert.equal(drawn.length, 2);
     f.run('document.title = "what the markup said"');
     f.get("#ui-lang").listeners.change();
     await settle();
-    assert.equal(f.run("document.title"), "brand_full", "...and again when the language changes");
+    assert.equal(f.run("document.title"), "Academic Commercialization Assessment", "...and again when the language changes");
     assert.equal(list.children.length, 2);
     assert.notEqual(list.children[0], drawn[0], "The list is drawn again, in the words of the new language");
     assert.deepEqual(list.children.map((item) => item.children[0].href), drawn.map((item) => item.children[0].href));
     assert.equal(f.requests.filter((r) => r.url === "/api/samples").length, 1, "...from the list it had already read");
+  },
+  // A run used to leave the product name in the tab, including after a
+  // language change or the finished notice was cleared. Compare and a gone
+  // run also need names that match the pane currently on screen.
+  async a_run_topic_names_the_tab_in_each_language_and_other_panes_reset_it() {
+    const runId = "fixture-run";
+    const topic = "Fixture topic";
+    const progress = { run_id: runId, topic, state: "completed", stage: "Done",
+      steps: [], artifacts: [], elapsed_seconds: 60, viewer_can_modify: true };
+    const f = fixture({ access: refused(ACCOUNTS),
+      replies: { [`/api/runs/${runId}/progress?since=0`]: progress } });
+    await settle();
+    f.run(`openRun(${JSON.stringify(runId)})`);
+    assert.equal(f.run("document.title"), "Academic Commercialization Assessment",
+      "The product name remains while the topic heading is an ellipsis");
+    f.run(`openRun(${JSON.stringify(runId)}, {known: ${JSON.stringify(progress)}})`);
+    await settle();
+    assert.equal(f.run("document.title"), `${topic} · Academic Commercialization Assessment`);
+    // Switching to another run: the product while B is read, then B's topic.
+    const other = { ...progress, run_id: "fixture-run-b", topic: "Second fixture topic" };
+    f.run(`openRun(${JSON.stringify(other.run_id)})`);
+    assert.equal(f.run("document.title"), "Academic Commercialization Assessment",
+      "Run A's name does not stay while run B is read");
+    f.run(`openRun(${JSON.stringify(other.run_id)}, {known: ${JSON.stringify(other)}})`);
+    assert.equal(f.run("document.title"), "Second fixture topic · Academic Commercialization Assessment");
+    f.run(`openRun(${JSON.stringify(runId)}, {known: ${JSON.stringify(progress)}})`);
+    assert.equal(f.run("document.title"), `${topic} · Academic Commercialization Assessment`);
+    f.run("showCompare()");
+    assert.equal(f.run("document.title"), "Compare two runs · Academic Commercialization Assessment");
+    f.run(`openRun(${JSON.stringify(runId)}, {known: ${JSON.stringify(progress)}})`);
+
+    f.get("#ui-lang").value = "Simplified Chinese";
+    f.get("#ui-lang").listeners.change();
+    assert.equal(f.run("document.title"), "学术成果商业化评估",
+      "While the switch reads the run again its topic is not known, so the product is named");
+    await settle();
+    assert.equal(f.run("document.title"), `${topic} · 学术成果商业化评估`);
+    await f.hide(true);
+    f.run('document.title = "✓ finished notice"');
+    await f.hide(false);
+    assert.equal(f.run("document.title"), `${topic} · 学术成果商业化评估`,
+      "Seeing a finished run again restores the run name");
+
+    // Back to the landing, then Forward to the run: the tab follows the route.
+    f.run('location.pathname = "/"; routeFromLocation()');
+    assert.equal(f.run("document.title"), "学术成果商业化评估", "Back to New analysis names the product");
+    f.run(`location.pathname = "/run/${runId}"; routeFromLocation()`);
+    await settle();
+    assert.equal(f.run("document.title"), `${topic} · 学术成果商业化评估`, "Forward to the run names it again");
+
+    f.run("showCompare()");
+    assert.equal(f.run("document.title"), "对比两次评估 · 学术成果商业化评估");
+    f.run(`openRun(${JSON.stringify(runId)}, {known: ${JSON.stringify(progress)}})`);
+    // Placeholders are not topics, and another run's name is not carried over.
+    f.run('activeRunId = "another-run"; $("#run-title").textContent = "—"');
+    assert.equal(f.run("currentTitle()"), "学术成果商业化评估", "The markup's dash is not a topic");
+    f.run('$("#run-title").textContent = "  Padded topic  "');
+    assert.equal(f.run("currentTitle()"), "Padded topic · 学术成果商业化评估", "The heading is trimmed");
+    f.run(`openRun(${JSON.stringify(runId)}, {known: ${JSON.stringify(progress)}})`);
+    f.run("showGone()");
+    assert.equal(f.run("document.title"), "学术成果商业化评估", "An unopenable run keeps the product name");
+    f.run("showCompose()");
+    assert.equal(f.run("document.title"), "学术成果商业化评估", "New analysis keeps the product name");
   },
   // The scorecard beside the pitch and the retention line under "How long is
   // my data kept?" are drawn by the page, not marked for i18n.apply(). Until
@@ -1319,6 +1387,8 @@ const scenarios = {
     await settle();
     assert.equal(f.get("#run-head").hidden, false, "The first answer brings the header");
     assert.equal(f.get("#run-title").textContent, "Fixture topic");
+    assert.equal(f.run("document.title"), "Fixture topic · Academic Commercialization Assessment",
+      "A run opened from its shared link gets the same topic tab name");
     assert.ok(!f.get("#run-body").children.some((node) => node.className === "loading-view"));
     assert.equal(f.asked(progress), 1, "...and the early read was the run's first poll, not a second request");
   },

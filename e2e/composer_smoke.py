@@ -782,7 +782,8 @@ def _waiting_journey(browser, base: str) -> int:
         assert page.evaluate("window.__notices") == [["Assessment complete", "Sodium-ion batteries"]]
         expect(page.locator("#run-eta")).to_have_text("")
         page.evaluate("window.__hidden = false; document.dispatchEvent(new Event('visibilitychange'))")
-        expect(page).to_have_title("Academic Commercialization Assessment")
+        # Seen again, the tab goes back to the run's name, not the product's (#688).
+        expect(page).to_have_title("Sodium-ion batteries · Academic Commercialization Assessment")
 
         # Back in the composer the count is fresh; an exhausted day says when it resets.
         quota.update(used=3, remaining=0)
