@@ -4173,6 +4173,7 @@ function renderComparisonChoices(page, focusFrom = null) {
     const when = compareView.startedAt(run.run_id);
     const label = document.createElement("span");
     label.className = "picker__topic";
+    label.dir = "auto";
     label.textContent = run.topic || run.run_id;
     const meta = document.createElement("span");
     meta.className = "picker__meta tabular";

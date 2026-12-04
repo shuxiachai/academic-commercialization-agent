@@ -184,6 +184,7 @@ function runCard(s, letter, onOpen) {
   card.dataset.side = letter.toLowerCase();
   card.append(el("span", "compare__letter", letter));
   const title = el("a", "compare__topic", s.topic);
+  title.dir = "auto";
   title.href = `/run/${s.id}`;
   title.addEventListener("click", (event) => {
     // Modified clicks keep the real link so the browser can open another tab or window.
