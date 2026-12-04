@@ -38,7 +38,7 @@
   /* ── Text ── Four levels of ink. */
   --text-primary:   #1d1b18;
   --text-secondary: #4a463f;
-  --text-tertiary:  #77726a;
+  --text-tertiary:  #6e6962;
   --text-disabled:  #a39e94;
 
   /* ── Accent ──
@@ -52,9 +52,9 @@
   --on-accent:     #ffffff;
 
   /* ── Status ── Darkened for paper; each passes as small text. */
-  --success:        #2e7a4d;
+  --success:        #2b7348;
   --success-subtle: rgba(46, 122, 77, 0.10);
-  --warning:        #9a6208;
+  --warning:        #8f5b07;
   --warning-subtle: rgba(178, 116, 12, 0.11);
   --danger:         #b3262f;
   --danger-subtle:  rgba(179, 38, 47, 0.08);
@@ -159,7 +159,7 @@
 
     --text-primary:   #ede9e2;
     --text-secondary: #b8b2a7;
-    --text-tertiary:  #888277;
+    --text-tertiary:  #8e887e;
     --text-disabled:  #5f5a52;
 
     --accent:        #62b9b1;
@@ -206,7 +206,7 @@
 
   --text-primary:   #ede9e2;
   --text-secondary: #b8b2a7;
-  --text-tertiary:  #888277;
+  --text-tertiary:  #8e887e;
   --text-disabled:  #5f5a52;
 
   --accent:        #62b9b1;

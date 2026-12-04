@@ -94,6 +94,79 @@ def test_chosen_dark_matches_the_system_dark_palette():
     assert "@media (prefers-color-scheme: dark) {\n  " + SYSTEM_DARK in TOKENS
 
 
+def test_small_text_colours_reach_aa_contrast_in_both_palettes():
+    """#678: small-text tokens clear 4.5:1 on the page surfaces, and status colours on their tints."""
+    foregrounds = (
+        "--text-primary", "--text-secondary", "--text-tertiary", "--accent",
+        "--success", "--warning", "--danger",
+    )
+    surfaces = ("--bg-base", "--bg-raised", "--bg-overlay", "--bg-sidebar", "--bg-input")
+    statuses = ("--success", "--warning", "--danger", "--accent")
+    light = _declared(TOKENS.split("@media (prefers-color-scheme: dark)", 1)[0])
+    palettes = {"light": light, "dark": _declared(_block(SYSTEM_DARK))}
+
+    def colour(token: str, palette: dict[str, str], seen: tuple[str, ...] = ()) -> tuple[float, ...]:
+        assert token not in seen, f"cyclic colour token reference: {' -> '.join((*seen, token))}"
+        value = palette[token].strip()
+        reference = re.fullmatch(r"var\((--[\w-]+)\)", value)
+        if reference:
+            target = reference.group(1)
+            assert target in palette, f"{token} references missing token {target}"
+            return colour(target, palette, (*seen, token))
+        hexadecimal = re.fullmatch(r"#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})", value)
+        if hexadecimal:
+            digits = hexadecimal.group(1)
+            if len(digits) == 3:
+                digits = "".join(character * 2 for character in digits)
+            return tuple(int(digits[index:index + 2], 16) / 255 for index in (0, 2, 4)) + (1.0,)
+        functional = re.fullmatch(r"(rgb|rgba)\(([^)]+)\)", value)
+        assert functional, f"unsupported colour value for {token}: {value}"
+        parts = [part.strip() for part in functional.group(2).split(",")]
+        expected = 4 if functional.group(1) == "rgba" else 3
+        assert len(parts) == expected, f"invalid colour value for {token}: {value}"
+        channels = tuple(float(part) / 255 for part in parts[:3])
+        return channels + ((float(parts[3]) if expected == 4 else 1.0),)
+
+    def composite(foreground: tuple[float, ...], background: tuple[float, ...]) -> tuple[float, ...]:
+        alpha = foreground[3]
+        return tuple(foreground[index] * alpha + background[index] * (1 - alpha) for index in range(3)) + (1.0,)
+
+    def luminance(value: tuple[float, ...]) -> float:
+        linear = tuple(channel / 12.92 if channel <= 0.04045
+                       else ((channel + 0.055) / 1.055) ** 2.4 for channel in value[:3])
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    def contrast(foreground: tuple[float, ...], background: tuple[float, ...]) -> float:
+        opaque_foreground = composite(foreground, background)
+        lighter, darker = sorted((luminance(opaque_foreground), luminance(background)), reverse=True)
+        return (lighter + 0.05) / (darker + 0.05)
+
+    levels = ("--text-primary", "--text-secondary", "--text-tertiary", "--text-disabled")
+    required = set((*foregrounds, *levels, *surfaces, *(f"{status}-subtle" for status in statuses)))
+    for palette_name, palette in palettes.items():
+        assert palette, f"{palette_name} palette parsed no custom properties"
+        assert required <= palette.keys(), f"{palette_name} palette misses {sorted(required - palette.keys())}"
+        parsed = {token: colour(token, palette) for token in required}
+        for surface in surfaces:
+            assert parsed[surface][3] == 1.0, f"{palette_name}: {surface} must be opaque to measure text on it"
+        for foreground in foregrounds:
+            for surface in surfaces:
+                ratio = contrast(parsed[foreground], parsed[surface])
+                assert ratio >= 4.5, f"{palette_name}: {foreground} on {surface}: {ratio:.3f}:1"
+        for status in statuses:
+            subtle = f"{status}-subtle"
+            for surface in ("--bg-base", "--bg-raised"):
+                background = composite(parsed[subtle], parsed[surface])
+                ratio = contrast(parsed[status], background)
+                assert ratio >= 4.5, f"{palette_name}: {status} on {subtle} over {surface}: {ratio:.3f}:1"
+        for surface in surfaces:
+            ratios = [contrast(parsed[level], parsed[surface]) for level in levels]
+            assert ratios[0] > ratios[1] > ratios[2] > ratios[3], (
+                f"{palette_name}: text contrast order on {surface}: "
+                + ", ".join(f"{level} {ratio:.3f}" for level, ratio in zip(levels, ratios, strict=True))
+            )
+
+
 def test_choosing_light_beats_a_dark_system():
     """Without this, a reader on a dark system could never pick light."""
     assert ":root[data-theme=\"light\"]" in TOKENS
