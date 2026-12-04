@@ -1091,6 +1091,23 @@ _CONTENTS_STATE = """() => {
 }"""
 
 
+_LARGE_TEXT_FIT = """() => {
+    const root = document.documentElement;
+    const badge = document.querySelector(".brief__badge");
+    const card = badge && badge.closest(".brief");
+    return {
+        clientWidth: root.clientWidth,
+        scrollWidth: root.scrollWidth,
+        badgeInside: Boolean(
+            badge &&
+            card &&
+            badge.getBoundingClientRect().right <= card.getBoundingClientRect().right + 1 &&
+            badge.getBoundingClientRect().left >= card.getBoundingClientRect().left - 1
+        ),
+    };
+}"""
+
+
 def _exercise_sample_contents(page: Page, base_url: str) -> int:
     """Link every section of every committed sample, beside the report or above it (#285).
 
@@ -1190,8 +1207,9 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
             wide = state(slug)
             assert wide["open"], (slug, "the contents start open beside the report")
             assert wide["toc"]["x"] >= wide["reader"]["right"], (slug, wide["reader"], wide["toc"])
-            # Beside the report, not past the window's edge. (Some reports already
-            # scroll sideways at phone width without contents, so only here.)
+            # Beside the report, not past the window's edge. (No report scrolls
+            # sideways at phone width without contents either; the large-text
+            # pass below checks phone widths directly.)
             assert wide["scrollWidth"] <= wide["clientWidth"], (slug, "horizontal scroll", wide)
             # Keyboard only: Tab from the language menu into the contents, then Enter.
             # Up to 80 presses: the decision sample's card quotes the four
@@ -1324,6 +1342,36 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
         page.select_option("#ui-lang", "English")
         expect(page.locator(".samples__toc summary")).to_have_text("Contents")
         state(show(1))
+
+        # Large text at phone width: WCAG 1.4.4 asks for text at 200% without
+        # loss of content, so with the font at 32 px the badge must wrap inside
+        # its card and nothing may scroll sideways, in every sample, in English
+        # and in Chinese (#705). (At 320 px the top bar is also too wide; that
+        # is a separate issue.)
+        session = page.context.new_cdp_session(page)
+        session.send("Page.setFontSizes", {"fontSizes": {"standard": 32}})
+        try:
+            for width in (390, 360):
+                page.set_viewport_size({"width": width, "height": 844})
+                # Every sample in every interface language (#705), not in
+                # English with Chinese checked on one sample only: the
+                # per-sample loop runs once per language, Chinese first.
+                for language, summary in (("Simplified Chinese", "目录"), ("English", "Contents")):
+                    page.select_option("#ui-lang", language)
+                    expect(page.locator(".samples__toc summary")).to_have_text(summary)
+                    for index in range(len(slugs)):
+                        slug = show(index)
+                        fit = page.evaluate(_LARGE_TEXT_FIT)
+                        assert fit["scrollWidth"] <= fit["clientWidth"], (
+                            slug, f"horizontal scroll at {width}px and 32px text in {language}", fit)
+                        assert fit["badgeInside"], (
+                            slug, f"badge past its card at {width}px and 32px text in {language}", fit)
+                # Back to English for whatever follows the large-text pass.
+                page.select_option("#ui-lang", "English")
+                expect(page.locator(".samples__toc summary")).to_have_text("Contents")
+        finally:
+            session.send("Page.setFontSizes", {"fontSizes": {"standard": 16}})
+            session.detach()
     finally:
         page.remove_listener("request", record_read)
         page.set_viewport_size({"width": 1280, "height": 720})

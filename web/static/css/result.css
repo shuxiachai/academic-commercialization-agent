@@ -979,6 +979,10 @@
   align-items: baseline;
   gap: var(--space-2);
   flex: none;
+  /* Large text: the score row may not fit inside the grade's card, so the
+     grade moves under the score rather than past the card's edge (#705). */
+  flex-wrap: wrap;
+  max-width: 100%;
   padding: var(--space-2) var(--space-4);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
