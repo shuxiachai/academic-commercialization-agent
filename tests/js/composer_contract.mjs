@@ -2192,6 +2192,7 @@ const scenarios = {
     await picking;
     const choices = f.get('#compare-choices').children.map((item) => item.children[0]);
     assert.deepEqual(choices.map((choice) => choice.dataset.runId), [other]);
+    assert.equal(choices[0].children.find((node) => node.className === 'picker__topic').dir, 'auto');
     assert.equal(f.get('#compare-older').hidden, true);
     assert.equal(f.get('#compare-older-error').hidden, false);
     assert.equal(f.get('#compare-older-error').textContent, 'compare_tab_unread');

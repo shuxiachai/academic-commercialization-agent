@@ -353,3 +353,12 @@ def test_the_paper_buttons_description_is_the_privacy_notice_and_the_paragraph_s
     assert 'aria-describedby="paper-privacy-hint"' in button
     assert re.search(r'<span id="paper-privacy-hint" class="visually-hidden" data-i18n="paper_privacy">', index)
     assert re.search(r'<p class="composer__privacy" id="paper-privacy" data-i18n="paper_privacy" hidden>', index)
+
+
+def test_the_run_heading_takes_its_direction_from_its_topic():
+    """A right-to-left topic inherited the page's left-to-right direction and
+    put trailing punctuation such as '(2030)' at the right edge instead of the
+    logical end."""
+    index = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    heading = re.search(r'<h1[^>]*id="run-title"[^>]*>', index)[0]
+    assert 'dir="auto"' in heading

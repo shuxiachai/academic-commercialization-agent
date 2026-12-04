@@ -263,6 +263,10 @@ const scenarios = {
       text: "These two assessments are on different topics; the score differences are for reference only.", role: "note" },
       "said first, above the cards and the table");
     assert.deepEqual(notice(on(A, "hyperloop"), on(B, "hyperloop")), { same: true, first: "compare__heads", text: null, role: null });
+    const heads = new Element("div");
+    compare.render(heads, compare.comparison(on(A, "hyperloop"), on(B, "space-based solar power")));
+    assert.deepEqual(heads.all((n) => n.className === "compare__topic").map((n) => n.dir), ["auto", "auto"],
+      "both column topics take their direction from their own letters");
     // The same topic typed a little differently is the same topic.
     for (const [left, right] of [["Hyperloop", "hyperloop."], ["  solid-state   batteries ", "Solid-State Batteries"],
       ["特高压直流输电", "特高压直流输电。"], ["ＣＧＭ for diabetes", "cgm for diabetes"]]) {

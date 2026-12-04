@@ -60,6 +60,9 @@ const scenarios = {
     assert.equal(items.length, history.length);
     const flat = (node) => [node, ...(node.children ?? []).flatMap(flat)];
     const part = (item, name) => flat(item).find((node) => node.className === name);
+    for (const item of items) {
+      assert.equal(part(item, "runitem__label").dir, "auto", "A right-to-left topic lays out in its own direction");
+    }
     for (const [index, state] of states.entries()) {
       const item = items[index];
       const dot = part(item, "runitem__state"), spoken = part(item, "visually-hidden");

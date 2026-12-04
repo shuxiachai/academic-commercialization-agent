@@ -213,6 +213,7 @@ export function render(container, runs, {
 
     const label = document.createElement("span");
     label.className = "runitem__label";
+    label.dir = "auto";
     const stateWord = STATE_WORDS.has(run.state) ? t(`run_state_${run.state}`) : t("run_state_unknown");
     const lasted = lastedText(run.duration);
     label.textContent = !earlier ? (run.topic || run.run_id)
