@@ -24,10 +24,10 @@
  * it moves focus to #main (tabindex="-1" there), so the next Tab lands inside
  * the report. */
 .workbench__skip {
-  position: absolute;
+  position: fixed;
   top: var(--space-2);
   left: var(--space-4);
-  z-index: 10;
+  z-index: 1000;
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-md);
   background: var(--accent);
