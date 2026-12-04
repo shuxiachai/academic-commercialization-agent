@@ -217,7 +217,7 @@ def _body(source: str, opening: str) -> str:
 
 def test_the_line_sits_above_the_panes_and_the_reason_beside_the_run_button():
     line = INDEX.index('id="active-run"')
-    assert INDEX.index('<main class="main" id="main">') < line < INDEX.index('id="pane-compose"'), \
+    assert INDEX.index('<main class="main" id="main"') < line < INDEX.index('id="pane-compose"'), \
         "Inside the main column and above every pane, so a phone shows it"
     assert 'id="active-run" role="status" hidden' in INDEX
     assert INDEX.index('id="run-btn"') < INDEX.index('id="busy-note"') < INDEX.index('id="plan-panel"')
