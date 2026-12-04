@@ -67,6 +67,81 @@ def test_starter_topics_have_a_chinese_entry_for_every_button():
     assert "starters.js" not in app
 
 
+def test_text_sizes_follow_the_reader_browser_default_without_changing_the_default_scale():
+    """Root or token pixels blocked browser defaults; long sample titles must wrap."""
+    css_dir = ROOT / "web/static/css"
+    assert css_dir.is_dir()
+    stylesheets = {path.name: path.read_text(encoding="utf-8") for path in css_dir.glob("*.css")}
+    required_stylesheets = {
+        "base.css", "tokens.css", "landing.css", "result.css", "workbench.css", "samples.css",
+    }
+    assert required_stylesheets <= stylesheets.keys(), sorted(required_stylesheets - stylesheets.keys())
+
+    without_comments = {
+        name: re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+        for name, source in stylesheets.items()
+    }
+    base_has_html_rule = False
+    for name, source in without_comments.items():
+        for selector, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", source, re.S):
+            selectors = {part.strip() for part in selector.split(",")}
+            root_selectors = selectors & {"html", ":root"}
+            if not root_selectors:
+                continue
+            if name == "base.css" and "html" in root_selectors:
+                base_has_html_rule = True
+            assert not re.search(r"(?<![-\w])font-size\s*:", declarations), (name, sorted(root_selectors))
+    assert base_has_html_rule
+
+    for name, source in without_comments.items():
+        assert not re.search(r"(?<![-\w])font-size\s*:[^;}]*px\b", source), name
+        assert not re.search(r"(?<![-\w])font\s*:[^;}]*px\b", source), name
+
+    definitions: dict[str, list[tuple[str, str]]] = {}
+    referenced_by_font_size: set[str] = set()
+    for name, source in without_comments.items():
+        for token, value in re.findall(r"(--[\w-]+)\s*:\s*([^;}]+)", source):
+            definitions.setdefault(token, []).append((name, value.strip()))
+        for value in re.findall(r"(?<![-\w])font-size\s*:\s*([^;}]+)", source):
+            referenced_by_font_size.update(re.findall(r"var\(\s*(--[\w-]+)", value))
+
+    for token in referenced_by_font_size:
+        assert token in definitions, f"font-size references undefined custom property {token}"
+        for name, value in definitions[token]:
+            if token != "--text-touch":
+                assert not re.search(r"\d*\.?\d+px\b", value), (token, name, value)
+                continue
+            maximum = re.fullmatch(r"max\(([^()]*)\)", value)
+            assert maximum, (token, name, value)
+            terms = [term.strip() for term in maximum[1].split(",")]
+            assert "1rem" in terms, (token, name, value)
+            pixel_floors = [float(match[1]) for term in terms
+                            if (match := re.fullmatch(r"(\d*\.?\d+)px", term))]
+            assert pixel_floors and max(pixel_floors) >= 16, (token, name, value)
+
+    expected_pixels = {
+        "--text-xs": 11,
+        "--text-sm": 12.5,
+        "--text-base": 14,
+        "--text-md": 15,
+        "--text-lg": 17,
+        "--text-xl": 21,
+        "--text-2xl": 28,
+        "--text-3xl": 36,
+    }
+    size_tokens = dict(re.findall(r"(--text-[\w-]+)\s*:\s*([0-9.]+(?:rem|px)|max\([^;]+\));", stylesheets["tokens.css"]))
+    assert set(size_tokens) == {*expected_pixels, "--text-touch"}
+    for token, expected in expected_pixels.items():
+        value = size_tokens[token]
+        assert value.endswith("rem"), (token, value)
+        assert float(value.removesuffix("rem")) * 16 == expected
+
+    sample_title = re.search(r"\.sample-card__title\s*\{([^{}]*)\}", without_comments["samples.css"], re.S)
+    assert sample_title
+    # A long title word scrolled the samples page sideways at a 24 px default in a 390 px window.
+    assert re.search(r"overflow-wrap\s*:\s*anywhere\s*;", sample_title[1])
+
+
 def _block(selector: str) -> str:
     """The declarations of the one rule whose selector is exactly `selector`."""
     return re.search(re.escape(selector) + r" \{\n(.*?)\n\s*\}", TOKENS, re.S).group(1)

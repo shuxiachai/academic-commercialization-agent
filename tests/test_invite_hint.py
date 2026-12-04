@@ -88,8 +88,10 @@ class TouchFieldTests(unittest.TestCase):
 
     def test_a_field_on_a_touch_device_is_at_least_sixteen_pixels(self):
         tokens = (_WEB / "static/css/tokens.css").read_text(encoding="utf-8")
-        size = float(re.search(r"--text-touch:\s*([0-9.]+)px;", tokens)[1])
-        self.assertGreaterEqual(size, 16)
+        value = re.search(r"--text-touch:\s*max\(([^;]+)\);", tokens)[1]
+        self.assertIn("1rem", {part.strip() for part in value.split(",")})
+        pixel_floors = [float(size) for size in re.findall(r"([0-9.]+)px", value)]
+        self.assertTrue(any(size >= 16 for size in pixel_floors))
         base = (_WEB / "static/css/base.css").read_text(encoding="utf-8")
         rule = re.search(r"@media \(pointer: coarse\) \{(.+?)\n\}", base, re.S)[1]
         self.assertIn("font-size: var(--text-touch);", rule)

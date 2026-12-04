@@ -138,7 +138,7 @@
   background: var(--bg-overlay);
   color: var(--text-tertiary);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: .625rem;
   line-height: 1.7;
 }
 
