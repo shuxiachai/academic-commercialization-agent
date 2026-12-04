@@ -551,6 +551,15 @@ def test_a_cached_v5_export_is_regenerated_with_deep_headings(root):
     assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
 
 
+def test_a_cached_v6_export_is_regenerated_with_lists_after_text(root):
+    """Cached report-display:v6 exports ran a list on the line after a sentence into it."""
+    run_dir = _english(root)
+    stale = b"%PDF-1.4 /Keywords (report-display:v6 decision-card:v1) old pages\n%%EOF"
+    (run_dir / "commercialization_report.pdf").write_bytes(stale)
+    reply = _get(_EN_RUN)
+    assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
+
+
 @pytest.mark.parametrize("url", [
     "https://patents.google.com/patent/US20250248296A1/en?oq=18%2F833670",
     "https://www.example.com/energy/articles/perovskite-solar-cell-market-reach-181100005-and-a-long-tail.html",

@@ -68,7 +68,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: lists indent per depth.
 #: v6 (2026-11-30): h4-h6 headings keep their text and inline formatting in
 #: the PDF body and are drawn in the level-three style.
-DISPLAY_MARK = "report-display:v6"
+#: v7 (2026-12-03): a list on the line right after a line of text is a list
+#: in the PDF body, as in the web report, not part of that text.
+DISPLAY_MARK = "report-display:v7"
 
 # The marks live in the document information's Keywords. Until v3 they were
 # its Subject, which a reader's document properties show as the PDF's subject:
@@ -626,11 +628,55 @@ def _make_story_parser(styles: dict):
     return _HtmlToStory()
 
 
+#: A line that begins a list item: up to three spaces, then "-", "*" or a
+#: number and a full stop, then a space and some text.
+_LIST_ITEM = re.compile(r"^ {0,3}(?:[-*]|\d+\.)[ \t]+\S")
+#: "- - -" and "* * *" are horizontal rules, not list items.
+_RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+_FENCE = re.compile(r"^ {0,3}(?:```|~~~)")
+
+
+def _open_lists_after_text(report_md: str) -> str:
+    """Put a blank line between a line of paragraph text and a list right under it.
+
+    Python-Markdown starts a list only after a blank line, so "uncertainty:"
+    followed directly by "- ISI Markets …" was printed as one paragraph, while
+    the web report shows a list. Only the text handed to the PDF changes; the
+    saved report does not. Lines inside fenced code, the wrapped lines of a
+    list item, headings, tables and quotes are left as they are.
+    """
+    lines = []
+    in_fence = False
+    in_list = False
+    after_blank = True
+    after_text = False
+    for line in report_md.split("\n"):
+        if _FENCE.match(line):
+            in_fence = not in_fence
+            in_list = after_text = after_blank = False
+        elif in_fence:
+            pass
+        elif not line.strip():
+            after_blank, after_text = True, False
+        elif _LIST_ITEM.match(line) and not _RULE.match(line):
+            if after_text:
+                lines.append("")
+            in_list, after_blank, after_text = True, False, False
+        elif in_list and (not after_blank or line[:1] in " \t"):
+            # A wrapped line of the list item above, not a new paragraph.
+            after_blank = False
+        else:
+            in_list, after_blank = False, False
+            after_text = not line.lstrip().startswith(("#", "|", ">"))
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def markdown_to_story(report_md: str, styles: dict) -> list:
     """Convert a markdown report into a list of reportlab flowables."""
     import markdown as md_lib
 
-    html_body = md_lib.markdown(report_md, extensions=["tables", "fenced_code"])
+    html_body = md_lib.markdown(_open_lists_after_text(report_md), extensions=["tables", "fenced_code"])
     parser = _make_story_parser(styles)
     parser.feed(html_body)
     return parser.story
