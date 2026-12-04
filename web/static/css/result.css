@@ -1,5 +1,13 @@
 /* Result view: scorecard, report prose, and the source registry. */
 
+/* The panel headings take their level from where they sit on the page, not
+   from how they look: as H2s they keep the sans and the spacing base.css gives
+   an H3 or H4. Rules below that set their own spacing still win. */
+.notes__title, .market-estimates__scope, .feedback__title, .check__title, .sources__title {
+  font-family: var(--font-sans);
+  letter-spacing: -0.011em;
+}
+
 /* ═══ Tabs ═════════════════════════════════════════════════════════════ */
 
 .tabs {

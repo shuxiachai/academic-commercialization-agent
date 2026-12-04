@@ -647,6 +647,26 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
         page.set_viewport_size({"width": 1280, "height": 720})
 
 
+def _assert_heading_outline(page: Page, where: str) -> None:
+    """No visible heading outside a report's own text is more than one level
+    deeper than the heading before it (#699). The report's headings still
+    count as the heading before; their own levels are the report's."""
+    skips = page.evaluate("""() => {
+        const skipped = [];
+        let previous = 0;
+        for (const heading of document.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+            if (!heading.getClientRects().length || getComputedStyle(heading).visibility === "hidden") continue;
+            const level = Number(heading.tagName[1]);
+            if (!heading.closest("article.prose") && level > previous + 1) {
+                skipped.push(`H${previous} then H${level} "${heading.textContent.trim().slice(0, 60)}"`);
+            }
+            previous = level;
+        }
+        return skipped;
+    }""")
+    assert not skips, f"{where}: a heading skips a level: {skips}"
+
+
 def _exercise_sample_print(page: Page, base_url: str) -> int:
     """Print every committed sample under dark mode without changing screen layout."""
     page.emulate_media(media="screen", color_scheme="dark")
@@ -685,6 +705,14 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
         expect(notice).to_be_visible()
         expect(report).to_be_visible()
         page.evaluate("() => document.fonts.ready")
+        # With the scorecard's fold open, its headings sit in order (#699).
+        scorecard = page.locator("details.samples__scorecard")
+        was_open = scorecard.count() > 0 and scorecard.evaluate("fold => fold.open")
+        if scorecard.count():
+            scorecard.evaluate("fold => { fold.open = true; }")
+        _assert_heading_outline(page, f"sample {slug}")
+        if scorecard.count():
+            scorecard.evaluate("(fold, open) => { fold.open = open; }", was_open)
 
         if slug == "hyperloop":
             next_label = report.locator("p").filter(has_text="Next Steps:")
@@ -2885,6 +2913,21 @@ def _exercise_browser(
             expect(audit_panel).to_contain_text("Candidates: 1; checked: 0; unverifiable: 1")
             expect(audit_panel).to_contain_text("Only part of the audit")
             expect(audit_panel).not_to_contain_text("No issue was found")
+            # Every tab of a finished run, with its folds open: no heading
+            # outside the report's own text skips a level (#699). The folds
+            # this opens are closed again for the steps below.
+            for view in page.locator("button.tab").evaluate_all("tabs => tabs.map(tab => tab.dataset.view)"):
+                page.locator(f'button.tab[data-view="{view}"]').click()
+                panel = page.locator(f'.panel[data-view="{view}"]')
+                expect(panel.locator(".skeleton")).to_have_count(0)
+                opened = panel.evaluate_handle("""panel => {
+                    const shut = [...panel.querySelectorAll("details:not([open])")];
+                    for (const fold of shut) fold.open = true;
+                    return shut;
+                }""")
+                expect(panel.locator(".skeleton")).to_have_count(0)
+                _assert_heading_outline(page, f"the {view} tab")
+                opened.evaluate("folds => { for (const fold of folds) fold.open = false; }")
             page.locator('button.tab[data-view="report"]').click()
             expect(page.locator("article.prose")).to_be_visible()
 
