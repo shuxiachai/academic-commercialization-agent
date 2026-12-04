@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -207,12 +210,70 @@ def test_theme_toggle_is_in_the_static_pages_headers_too():
 
 def test_every_page_with_the_palette_applies_the_saved_theme():
     """#234: a choice made in the workbench must also reach the pages that share
-    tokens.css, or they would show the system theme instead."""
+    tokens.css, or they would show the system theme instead. #687: theme.js is a
+    module at the end of <body>, so until it ran a slow page first painted the
+    theme the reader had turned away from; a classic script in <head> applies
+    the saved choice before the first paint."""
     pages = [path for path in sorted((ROOT / "web").glob("*.html"))
              if "/static/css/tokens.css" in path.read_text(encoding="utf-8")]
-    assert {path.name for path in pages} >= {"index.html", "samples.html", "privacy.html", "admin.html"}
+    assert {path.name for path in pages} >= {
+        "index.html", "samples.html", "privacy.html", "not_found.html", "admin.html",
+    }
     for path in pages:
-        assert '<script type="module" src="/static/js/theme.js"></script>' in path.read_text(encoding="utf-8"), path.name
+        html = path.read_text(encoding="utf-8")
+        assert '<script type="module" src="/static/js/theme.js"></script>' in html, path.name
+        head = html.split("<head>", 1)[1].split("</head>", 1)[0]
+        tag = '<script src="/static/js/theme-early.js"></script>'
+        assert tag in head, path.name
+        # Before the stylesheets: a classic script after one waits for it to load.
+        assert head.index(tag) < head.index('<link rel="stylesheet"'), path.name
+
+
+def test_early_theme_script_only_reads_and_accepts_explicit_choices():
+    """#687: an invalid or blocked saved value must not set a theme or mutate storage."""
+    source = (ROOT / "web/static/js/theme-early.js").read_text(encoding="utf-8")
+    code = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    assert re.search(r'try \{\s*const theme = localStorage\.getItem\("aca-theme"\);', code)
+    assert re.search(r'theme === "light" \|\| theme === "dark"', code)
+    assert "localStorage.setItem" not in code
+    assert "localStorage.removeItem" not in code
+    assert "localStorage.clear" not in code
+    assert not re.search(r"\b(?:import|export)\b", code)
+    # The key theme.js writes on a press is the one read before the first paint.
+    toggle = (ROOT / "web/static/js/theme.js").read_text(encoding="utf-8")
+    assert 'const KEY = "aca-theme";' in toggle
+
+    node = shutil.which("node")
+    assert node, "Node is required; missing execution is not a passing theme seam"
+    harness = r"""
+const fs = require("node:fs"), vm = require("node:vm"), assert = require("node:assert/strict");
+const input = JSON.parse(fs.readFileSync(0, "utf8"));
+for (const testCase of input.cases) {
+  const writes = [];
+  const root = {dataset: {}};
+  const storage = {
+    getItem: () => { if (testCase.throws) throw new Error("blocked"); return testCase.value; },
+    setItem: (...args) => writes.push(["setItem", ...args]),
+    removeItem: (...args) => writes.push(["removeItem", ...args]),
+    clear: (...args) => writes.push(["clear", ...args]),
+  };
+  vm.runInNewContext(input.source, {localStorage: storage, document: {documentElement: root}});
+  assert.deepEqual(root.dataset, testCase.expected);
+  assert.deepEqual(writes, []);
+}
+"""
+    cases = [
+        {"value": "light", "expected": {"theme": "light"}},
+        {"value": "dark", "expected": {"theme": "dark"}},
+        {"value": "sepia", "expected": {}},
+        {"value": None, "expected": {}},
+        {"throws": True, "expected": {}},
+    ]
+    result = subprocess.run(
+        [node, "-e", harness], input=json.dumps({"source": source, "cases": cases}),
+        capture_output=True, text=True, encoding="utf-8", timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_theme_toggle_labels_exist_in_both_interface_languages():
