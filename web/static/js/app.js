@@ -4386,6 +4386,8 @@ langSelect.addEventListener("change", () => {
   i18n.setLanguage(langSelect.value);
   document.title = currentTitle();
   paintAccountIdentity();
+  // The notice embeds the account email, so it is not a data-i18n node.
+  paintVerifyNotice();
   paintRunTimes();
   paintActiveRun();
   drawLandingInLanguage();

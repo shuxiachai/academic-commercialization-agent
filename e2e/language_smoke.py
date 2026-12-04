@@ -5,11 +5,13 @@ Each journey opens a fresh browser context with its own browser language
 the ``Accept-Language`` header alike) and nothing stored. As in
 keyboard_smoke, the server has static files only and the browser answers
 every API request, here as the public deployment answers a visitor who is
-not signed in: an accounts deployment, so "/" stays on the landing. The
+not signed in: an accounts deployment, so "/" stays on the landing. A
+synthetic signed-in account separately checks the verification notice. The
 sample list and the scorecard are the committed samples' own (api.samples).
 Nothing reaches a provider and nothing is posted.
 
-What is held, each measured on the public site on 2026-11-21 first:
+The first four behaviors below were measured on the public site on
+2026-11-21. The account case uses only synthetic state:
 
 - A first visit from a zh-CN browser opens every page in Chinese: the
   landing, the workbench, the sample reader, the privacy page, and the
@@ -25,6 +27,9 @@ What is held, each measured on the public site on 2026-11-21 first:
 - The Chinese title breaks only between its phrases, at desktop and phone
   widths, and never spills out of its column. At 1280 px it broke as
   "输入一篇论文，得到一份带 / 引用的商业化初筛报告。".
+- An unverified account's notice and Resend button follow English, Chinese,
+  and English again while keeping the same email. A verified account sees no
+  notice. No verification email is requested.
 
 The expected words are read from the page's own modules (i18n.js, result.js)
 in the language on screen, so this checks that the page says what the
@@ -94,9 +99,11 @@ def _json(route: Route, body, status: int = 200, headers: dict | None = None) ->
 
 
 def _context(browser, base: str, log: dict, *, locale: str, viewport: dict = WIDE, access: str = "landing",
-             stored: str | None = None):
-    """A first visit's browser: its language, its window, nothing stored but `stored`."""
+             stored: str | None = None, account: dict | None = None):
+    """A fresh browser with a language and optional choice or synthetic session."""
     context = browser.new_context(locale=locale, viewport=viewport)
+    if account is not None:
+        context.add_init_script("try { localStorage.setItem('session-token', 'fixture-session'); } catch {}")
     if stored is not None:
         # Written once, before the first page's scripts, as an earlier visit's choice would be.
         context.add_init_script(f"""try {{
@@ -117,7 +124,9 @@ def _context(browser, base: str, log: dict, *, locale: str, viewport: dict = WID
             log["unexpected"].append(f"{request.method} {path}")
             route.abort()
         elif path == "/api/access/check":
-            if access == "landing":
+            if account is not None:
+                _json(route, {"ok": True, "account": account, "accounts": ACCOUNTS})
+            elif access == "landing":
                 _json(route, {"detail": "Sign in.", "accounts": ACCOUNTS}, 401)
             elif access == "told_to_wait":
                 _json(route, {"detail": "Too many requests. Slow down and retry shortly."}, 429,
@@ -303,6 +312,48 @@ def _switches(browser, base: str, log: dict) -> dict:
     return seen
 
 
+def _expect_verify_notice(page: Page, email: str) -> str:
+    expect(page.locator("#verify-notice")).to_be_visible()
+    expected = page.evaluate(_SAID, "verify_notice").replace("{email}", email)
+    expect(page.locator("#verify-text")).to_have_text(expected)
+    expect(page.locator("#verify-resend")).to_have_text(page.evaluate(_SAID, "verify_resend"))
+    assert expected.count(email) == 1
+    return expected
+
+
+def _verification_notice(browser, base: str, log: dict) -> dict:
+    """Read the actual workbench notice after each choice, without sending mail."""
+    email = "reader@example.test"
+    seen = {}
+    for verified in (False, True):
+        account = {"email": email, "admin": False, "verified": verified, "keys_saved": True}
+        context, page = _context(browser, base, log, locale="en-US", account=account)
+        try:
+            page.goto(base + "/")
+            expect(page.locator("#workbench")).to_be_visible()
+            notice = page.locator("#verify-notice")
+            if verified:
+                expect(notice).to_be_hidden()
+                page.locator("#ui-lang").select_option("Simplified Chinese")
+                expect(notice).to_be_hidden()
+                seen["verified"] = "hidden in English and Chinese"
+                continue
+
+            seen["English first"] = _expect_verify_notice(page, email)
+            page.locator("#ui-lang").select_option("Simplified Chinese")
+            seen["Simplified Chinese"] = _expect_verify_notice(page, email)
+            page.locator("#ui-lang").select_option("English")
+            seen["English again"] = _expect_verify_notice(page, email)
+            assert seen["English first"] == seen["English again"]
+            assert seen["English first"] != seen["Simplified Chinese"]
+        except Exception:
+            capture_failure(page, {"journey": f"verification notice verified={verified}"})
+            raise
+        finally:
+            context.close()
+    return seen
+
+
 def _title_lines(browser, base: str, log: dict) -> dict:
     breaks = set()
     offset = 0
@@ -385,6 +436,7 @@ JOURNEYS = {
     "first_visits": _first_visits,
     "choices_kept": _choices_kept,
     "switches": _switches,
+    "verification_notice": _verification_notice,
     "title_lines": _title_lines,
     "new_analysis_name": _new_analysis_name,
 }
