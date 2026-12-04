@@ -281,7 +281,10 @@ const scenarios = {
         accessCodeClearConflict:()=>false};`);
     const actualSidebar = fs.readFileSync(new URL('../../web/static/js/sidebar.js', import.meta.url),'utf8')
       .replace(/^import .*;\r?\n/gm,'').replace(/export /g,'');
-    f.run(`sidebar=(()=>{const locale=i18n.locale;${actualSidebar};return {render,refresh,loading,prefetch,forgetPrefetch};})()`);
+    const actualTopicKey = fs.readFileSync(new URL('../../web/static/js/topic-key.js', import.meta.url),'utf8')
+      .replace(/export /g,'');
+    assert.ok(actualTopicKey.includes('topicKey'), 'The shared topic-key module was read');
+    f.run(`sidebar=(()=>{const locale=i18n.locale;${actualTopicKey}\n${actualSidebar};return {render,refresh,loading,prefetch,forgetPrefetch};})()`);
     if (mode === 'byok') f.run('byokMode=true');
     const old = f.run('refreshSidebar()');
     const rows = () => f.get('#runlist').children.filter(el=>el.className==='runitem-row')

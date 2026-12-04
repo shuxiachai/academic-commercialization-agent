@@ -1728,6 +1728,92 @@ def _exercise_run_history(browser, base_url: str, saved: tuple[tuple[str, str, s
     return {"history_navigation_steps": 7, "history_refused_requests": len(refused)}
 
 
+def _exercise_run_search(browser, base_url: str) -> dict[str, int]:
+    """Search eight browser-supplied runs in English and a separate Chinese context."""
+    runs = [
+        {"run_id": f"search-run-{index:04d}", "topic": topic, "state": "completed",
+         "started_at": f"2026-12-{index:02d}T12:00:00Z", "duration": "30s"}
+        for index, topic in enumerate((
+            "Solar cells prototype", "Solar thermal collector", "Agrivoltaic solar panels",
+            "Battery storage", "Offshore wind", "Green hydrogen", "Heat pumps", "钙钛矿电池",
+        ), start=1)
+    ]
+    list_requests: list[str] = []
+    refused: list[str] = []
+
+    def run_context(*, chinese: bool) -> None:
+        context = browser.new_context(locale=SMOKE_LOCALE)
+
+        def guard(route: Route) -> None:
+            request = route.request
+            parsed = urlsplit(request.url)
+            if parsed.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+                refused.append(f"{request.method} {request.url}")
+                route.abort("blockedbyclient")
+                return
+            if request.method == "GET" and parsed.path == "/api/runs":
+                list_requests.append(request.url)
+                route.fulfill(status=200, json={
+                    "runs": runs, "total": len(runs), "active_runs": [], "at_capacity": False,
+                })
+                return
+            route.continue_()
+
+        context.route("**/*", guard)
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            page.goto(base_url, wait_until="domcontentloaded")
+            page.locator("#gate-input").fill(ACCESS_CODE)
+            page.locator("#gate-submit").click()
+            expect(page.locator("#gate")).to_be_hidden()
+            search = page.locator("#run-search")
+            expect(search).to_be_visible()
+            if chinese:
+                page.locator("#ui-lang").select_option("Simplified Chinese")
+                search.fill("solar")
+                expect(page.locator("#run-search-status")).to_have_text("3 条运行匹配")
+                expect(page.locator(".runitem-row")).to_have_count(3)
+                search.fill("钙钛矿")
+                expect(page.locator("#run-search-status")).to_have_text("1 条运行匹配")
+                expect(page.locator(".runitem-row")).to_have_count(1)
+            else:
+                search.fill("solar")
+                expect(page.locator("#run-search-status")).to_have_text("3 runs match")
+                expect(page.locator(".runitem-row")).to_have_count(3)
+                search.fill("ｓｏｌａｒ")
+                expect(page.locator("#run-search-status")).to_have_text("3 runs match")
+                expect(page.locator(".runitem-row")).to_have_count(3)
+                search.fill("solar cells")
+                expect(page.locator("#run-search-status")).to_have_text("1 run matches")
+                expect(page.locator(".runitem-row")).to_have_count(1)
+                search.fill("solar  cells")
+                expect(page.locator("#run-search-status")).to_have_text("1 run matches")
+                expect(page.locator(".runitem-row")).to_have_count(1)
+                search.fill("zzz-nothing")
+                expect(page.locator("#run-search-status")).to_have_text("No run matches")
+                expect(page.locator(".runitem-row")).to_have_count(0)
+                search.press("Escape")
+                expect(search).to_have_value("")
+                expect(page.locator(".runitem-row")).to_have_count(8)
+                expect(page.locator("#run-search-status")).to_have_text("")
+            assert not errors, "Uncaught page errors in the search journey: " + "; ".join(errors)
+        except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+            capture_failure(page, {"refused": refused, "page_errors": errors, "list_requests": list_requests})
+            raise
+        finally:
+            context.close()
+
+    run_context(chinese=False)
+    run_context(chinese=True)
+    lowered = "\n".join(list_requests).lower()
+    for private_query in ("solar", "%ef%bd%93", "zzz-nothing", "%e9%92%99%e9%92%9b%e7%9f%bf"):
+        assert private_query not in lowered, f"Search words reached /api/runs: {list_requests}"
+    assert not refused, "The search journey attempted an external or mutating request: " + ", ".join(refused)
+    return {"run_search_contexts": 2, "run_search_history_reads": len(list_requests)}
+
+
 def _exercise_report_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
     """A failed display read can recover in place, including its citation index."""
     refused: list[str] = []
@@ -3582,6 +3668,7 @@ def main() -> None:
                     audit.update(_exercise_run_contents(
                         browser, base_url, contents_run_id, other_contents_run_id))
                     audit.update(_exercise_run_history(browser, base_url, history_saved))
+                    audit.update(_exercise_run_search(browser, base_url))
                     audit.update(_exercise_resume_before_scoring(
                         browser, base_url, time_limit_id, access.owner_id(ACCESS_CODE)))
                 finally:

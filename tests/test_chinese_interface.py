@@ -280,6 +280,7 @@ NOT_TRANSLATED = {
     "brief_dims_sep": "punctuation",
     "brief_dims_and": "punctuation: Chinese lists two names with the same mark as more",
     "sample_verdict": "a pattern of placeholders",
+    "runs_match_with_note": "a pattern of placeholders: the search result and its note, each already in Chinese",
     "reviewer_notes_join": "punctuation",
     "rel_numbers_sep": "punctuation",
     "byok_llm_placeholder": "the term on every provider's console",
