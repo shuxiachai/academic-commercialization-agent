@@ -15,6 +15,31 @@
   overflow: hidden;         /* each pane scrolls independently */
   transition: grid-template-columns var(--duration-base) var(--ease);
 }
+/* #696: out of sight for mouse users and shown when it has keyboard focus, so
+ * a keyboard reader reaches the main pane without Tabbing through the
+ * sidebar, its run list and its controls. It keeps its box in place and only
+ * changes opacity: moving it on focus would shift the page when focus leaves
+ * (the browser smoke checks that a focus indicator does not move), and
+ * pointer-events keeps the invisible link out of the mouse's way. Following
+ * it moves focus to #main (tabindex="-1" there), so the next Tab lands inside
+ * the report. */
+.workbench__skip {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-4);
+  z-index: 1000;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+}
+.workbench__skip:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
 /* Collapsing hides the rail's content but keeps a 52px strip, because the
    toggle lives inside it: a zero-width sidebar took its own reopen control
    with it, and the state is persisted, so a reload did not recover either.

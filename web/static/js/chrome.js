@@ -36,6 +36,7 @@ const sidebar = $("#sidebar");
 const main = $("#main");
 const menu = $("#mobile-menu");
 const scrim = $("#sidebar-scrim");
+const skip = $(".workbench__skip");
 const NARROW = window.matchMedia("(max-width: 860px)");
 const FOCUSABLE = "a[href], button:not([disabled]), select, input, textarea, summary";
 
@@ -46,6 +47,9 @@ function sync() {
   const open = NARROW.matches && isOpen();
   const stranded = NARROW.matches && !open && sidebar?.contains(document.activeElement);
   if (sidebar) sidebar.inert = NARROW.matches && !open;
+  // The skip link is outside #main by design; while the phone menu is open it
+  // would be the one control that lets focus out of the menu.
+  if (skip) skip.inert = open;
   for (const child of main?.children ?? []) {
     if (child !== scrim) child.inert = open;
   }
