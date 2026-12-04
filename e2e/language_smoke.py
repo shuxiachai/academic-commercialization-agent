@@ -411,8 +411,10 @@ def _new_analysis_name(browser, base: str, log: dict) -> dict:
             expect(visible_label).to_be_visible()
             expect(visible_label).to_have_text(name)
 
+            expect(collapse).to_have_attribute("aria-expanded", "true")
             collapse.press("Enter")
             expect(workbench).to_have_attribute("data-collapsed", "true")
+            expect(collapse).to_have_attribute("aria-expanded", "false")
             expect(visible_label).to_be_hidden()
             expect(button).to_be_visible()
             expect(button).to_have_accessible_name(name)
@@ -420,6 +422,7 @@ def _new_analysis_name(browser, base: str, log: dict) -> dict:
 
             collapse.press("Enter")
             expect(workbench).to_have_attribute("data-collapsed", "false")
+            expect(collapse).to_have_attribute("aria-expanded", "true")
             expect(visible_label).to_be_visible()
             button.press("Enter")
             expect(page.locator("#topic")).to_be_focused()

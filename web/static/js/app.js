@@ -2296,9 +2296,17 @@ pdfInput.addEventListener("change", () => uploadPaper(pdfInput.files?.[0]));
 /* ── Sidebar chrome ────────────────────────────────────────────────── */
 
 const workbench = $("#workbench");
+const collapseBtn = $("#collapse-btn");
 const NARROW = window.matchMedia("(max-width: 860px)");
 
-$("#collapse-btn").addEventListener("click", () => {
+function syncCollapseButton() {
+  const expanded = NARROW.matches
+    ? workbench.dataset.sidebarOpen === "true"
+    : workbench.dataset.collapsed !== "true";
+  collapseBtn.setAttribute("aria-expanded", String(expanded));
+}
+
+collapseBtn.addEventListener("click", () => {
   if (NARROW.matches) {
     workbench.dataset.sidebarOpen = String(workbench.dataset.sidebarOpen !== "true");
   } else {
@@ -2307,6 +2315,7 @@ $("#collapse-btn").addEventListener("click", () => {
     try { localStorage.setItem("sidebar-collapsed", String(next)); }
     catch { /* Sidebar persistence is optional; the current DOM already reflects the click. */ }
   }
+  syncCollapseButton();
 });
 
 try {
@@ -2314,6 +2323,7 @@ try {
     workbench.dataset.collapsed = "true";
   }
 } catch { /* A default-open sidebar must not stop access checks or routing. */ }
+syncCollapseButton();
 
 $("#new-run-btn").addEventListener("click", showCompose);
 
