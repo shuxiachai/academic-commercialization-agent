@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 
 SMOKE = Path(__file__).resolve().parents[1] / "e2e" / "keyboard_smoke.py"
-KEYS = {"Tab", "Shift+Tab", "Enter", "Space", "Escape"}
+# Right and Left are for a run's tabs: the strip is one Tab stop (#701).
+KEYS = {"Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowRight", "ArrowLeft"}
 # Playwright calls that operate a page some other way than a key press.
 DRIVERS = {"click", "dblclick", "tap", "fill", "clear", "check", "uncheck", "set_checked", "select_option",
            "set_input_files", "focus", "blur", "hover", "drag_to", "dispatch_event", "insert_text", "down", "up"}
@@ -55,7 +56,7 @@ def _violations(source: str) -> list[str]:
 
 def test_the_keyboard_smoke_presses_only_its_keys():
     source = SMOKE.read_text(encoding="utf-8")
-    assert 'KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape"})' in source
+    assert 'KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowRight", "ArrowLeft"})' in source
     assert _violations(source) == []
 
 

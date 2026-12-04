@@ -302,7 +302,7 @@
 }
 .cite:hover { border-color: var(--accent); }
 .cite[aria-expanded="true"] { background: var(--accent); color: var(--on-accent); }
-.cite:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
+.cite:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* One citation card at a time, beside the chip on wide screens and as a
    bottom sheet on narrow ones. */
@@ -1400,6 +1400,8 @@
   color: var(--text-primary);
 }
 .picker__choice:hover, .picker__choice:focus-visible { background: var(--bg-hover); }
+/* Inside the choice: the list scrolls, and clips a ring drawn around one. */
+.picker__choice:focus-visible { outline-offset: -2px; }
 /* A run on the topic of the one being compared: listed first, and marked. */
 .picker__choice[data-same-topic="true"] { box-shadow: inset 2px 0 0 var(--accent); border-radius: 0 var(--radius-md) var(--radius-md) 0; }
 .picker__choice[data-same-topic="true"] .picker__meta { color: var(--accent); }
