@@ -93,7 +93,7 @@ def test_the_page_opens_on_a_loading_view_not_the_composer():
         "Said to a screen reader, in the interface's words once i18n.js runs")
     compose = _opening("pane-compose")
     assert re.search(r"\shidden>$", compose), "The composer is shown by the page once it knows whose page this is"
-    main = _INDEX.index('<main class="main" id="main">')
+    main = _INDEX.index('<main class="main" id="main"')
     assert main < _INDEX.index('id="pane-loading"') < _INDEX.index('id="pane-compose"')
 
 

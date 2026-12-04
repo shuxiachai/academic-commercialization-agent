@@ -476,3 +476,28 @@ def test_forced_colours_keep_scores_and_selection_visible():
         for selector, declaration in rules.items():
             rule = re.search(rf"{re.escape(selector)}\s*\{{([^{{}}]*)\}}", forced)
             assert rule and re.search(declaration, rule[1]), f"{selector} in {sheet}.css"
+
+
+def test_the_main_pane_is_the_landmark_with_a_skip_link():
+    """#696: the sidebar came first in the Tab order, so the main page now
+    starts with a skip link that moves focus into #main, as the samples page
+    does (#446)."""
+    start = INDEX.index('<div class="workbench" id="workbench">')
+    start += len('<div class="workbench" id="workbench">')
+    first = re.search(r"<(\w+)[ >]", INDEX[start:]).group(1)
+    assert first == "a", "the skip link is the first element in the workbench"
+    link = re.search(r'<a class="workbench__skip"[^>]*>([^<]+)</a>', INDEX)
+    assert link is not None, "no skip link found"
+    assert 'href="#main"' in link.group(0)
+    assert 'data-i18n="workbench_skip"' in link.group(0)
+    assert link.group(1) == "Skip to the report"
+    main = re.search(r'<main class="main" id="main"[^>]*>', INDEX)
+    assert main is not None
+    assert 'tabindex="-1"' in main.group(0), "following the link must move focus to #main"
+    css = (ROOT / "web/static/css/workbench.css").read_text(encoding="utf-8")
+    assert ".workbench__skip" in css
+    assert ".workbench__skip:focus-visible" in css
+    i18n = (ROOT / "web/static/js/i18n.js").read_text(encoding="utf-8")
+    assert i18n.count("workbench_skip:") == 2
+    assert 'workbench_skip: "Skip to the report"' in i18n
+    assert 'workbench_skip: "\u8df3\u5230\u62a5\u544a"' in i18n
