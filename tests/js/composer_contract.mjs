@@ -458,7 +458,11 @@ const scenarios = {
     if (kind !== 'pdf') assert.deepEqual(f.opened, ['accepted-A']);
     // Force same-page logout: old attachment/context must not reach identity B.
     globalThis.sessionStorage.removeItem = () => { throw Error('fixture removal denied'); };
+    f.run('showRun("accepted-A"); $("#run-gone").hidden = true; $("#run-title").textContent = "Identity A topic"');
+    f.run('document.title = currentTitle()');
+    assert.equal(f.run('document.title'), 'Identity A topic · brand_full');
     const exit = f.run('exitCredentials()');
+    assert.equal(f.run('document.title'), 'brand_full', "Identity A's run must not stay named in the tab behind the gate");
     assert.equal(api.getByok(), null);
     assert.equal(f.run('attachedPaper'), null);
     assert.equal(f.get('#topic').value, '');

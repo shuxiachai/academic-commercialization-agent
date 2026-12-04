@@ -229,6 +229,7 @@ def test_labels_a_script_sets_come_from_the_strings_too():
 
 
 def test_the_tab_is_named_from_the_strings_on_every_page(page):
+    """A run title must not be lost when the tab is translated or restored."""
     english, chinese = page["views"]["English"], page["views"]["Simplified Chinese"]
     assert english["pageTitle"] == ["Academic Commercialization Assessment",
                                     "Console · Academic Commercialization Assessment"]
@@ -243,7 +244,10 @@ def test_the_tab_is_named_from_the_strings_on_every_page(page):
     # No page keeps the served title as the name it returns to.
     app = (JS / "app.js").read_text(encoding="utf-8")
     assert "const baseTitle = () => i18n.pageTitle();" in app and "= document.title;" not in app
-    assert app.count("document.title = baseTitle();") >= 3, "at boot, on a change of language, and when the tab is seen again"
+    assert 'if (topic && topic !== "…" && topic !== "—") return i18n.pageTitle(topic);' in app
+    assert 'return i18n.pageTitle(t("compare_title"));' in app
+    assert app.count("document.title = currentTitle();") >= 7, \
+        "the heading, panes, language change, boot, and visibility reset all name the current view"
     reader = (JS / "samples.js").read_text(encoding="utf-8")
     assert 'const defaultTitle = () => i18n.pageTitle(t("samples_title"));' in reader and "= document.title;" not in reader
     for name in ("admin.js", "privacy.js"):

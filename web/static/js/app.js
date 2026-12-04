@@ -312,6 +312,7 @@ function showCompose() {
   paintActiveRun();
   syncSourceLocatorLink();
   showPane("compose");
+  document.title = currentTitle();
   try { history.pushState({}, "", "/"); }
   catch { toast(t("msg_history_unavailable"), "error"); }
   refreshSidebar();
@@ -375,6 +376,7 @@ function paintHeader(progress) {
     llm_model, lineage, run_id, continued_by,
   } = progress;
   if (topic) $("#run-title").textContent = topic;
+  document.title = currentTitle();
 
   // Whoever may not change this run reads it: someone it was shared with.
   // Its header was written for the person who ran it (token counts, "see
@@ -1142,6 +1144,23 @@ $("#run-shared-new").onclick = () => showCompose();
 // The tab's name, from the strings: the served <title> is English whatever
 // the reader chose, and stayed so until 2026-11-15.
 const baseTitle = () => i18n.pageTitle();
+/* The tab's name for the view on screen (#688): until 2026-12-04 every run
+ * tab read only the product name, so three runs in three tabs, the history
+ * and bookmarks could not be told apart. A run is named after its topic, the
+ * Compare page after its title, anything else (New analysis, a run that can no
+ * longer be opened, a run whose topic is still being read) after the product.
+ * The heading is the source because every way of opening a run paints it;
+ * "…" and the markup's "—" are placeholders, not topics, so while a run is
+ * being read (also when a language switch reads it again) the tab keeps the
+ * product name. The served <title> stays general (api/crawlers.py). */
+function currentTitle() {
+  if (!$("#pane-run").hidden && $("#run-gone").hidden) {
+    const topic = String($("#run-title").textContent ?? "").trim();
+    if (topic && topic !== "…" && topic !== "—") return i18n.pageTitle(topic);
+  }
+  if (!$("#pane-compare").hidden) return i18n.pageTitle(t("compare_title"));
+  return baseTitle();
+}
 const notificationsAvailable = () => typeof Notification !== "undefined";
 let notifyState = "";
 
@@ -1175,7 +1194,7 @@ function announceFinish(progress) {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) document.title = baseTitle();
+  if (!document.hidden) document.title = currentTitle();
 });
 
 /* A link to a run that is not there: its owner deleted it, the deployment's
@@ -1199,6 +1218,7 @@ function showGone() {
   $("#run-body").innerHTML = "";
   $("#run-body").hidden = true;
   $("#run-gone").hidden = false;
+  document.title = currentTitle();
   paintViewerNote(true);
   paintGone();
 }
@@ -2550,6 +2570,8 @@ async function exitCredentials() {
   $("#verify-notice").hidden = true;
   $("#pane-run").hidden = true;
   $("#pane-compose").hidden = true;
+  // The run that was open must not stay named in the tab behind the gate.
+  document.title = currentTitle();
   showStorageNotice((api.accessCodeClearConflict() || api.sessionClearConflict()) && byokCleared
     ? "storage_other_identity" : "storage_logout_incomplete");
   await showGate();
@@ -4293,6 +4315,7 @@ function showCompare() {
   activeRunId = null;
   syncSourceLocatorLink();
   showPane("compare");
+  document.title = currentTitle();
   refreshSidebar();
   scheduleCapacity();
 }
@@ -4346,6 +4369,7 @@ function routeFromLocation() {
     activeRunId = null;
     syncSourceLocatorLink();
     showPane("compose");
+    document.title = currentTitle();
     topic.focus();
   }
 }
@@ -4360,7 +4384,7 @@ const langSelect = $("#ui-lang");
 langSelect.value = i18n.language();
 langSelect.addEventListener("change", () => {
   i18n.setLanguage(langSelect.value);
-  document.title = baseTitle();
+  document.title = currentTitle();
   paintAccountIdentity();
   paintRunTimes();
   paintActiveRun();
@@ -4387,7 +4411,7 @@ langSelect.addEventListener("change", () => {
 i18n.apply();
 // A copy of an account's keys left in this browser by the earlier design.
 api.discardBrowserKeys();
-document.title = baseTitle();
+document.title = currentTitle();
 localizeSourceLocatorLink();
 topic.placeholder = t("topic_placeholder");
 syncComposer();

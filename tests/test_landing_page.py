@@ -71,6 +71,7 @@ SCENARIOS = (
     "the_card_in_sign_in_mode_says_only_what_signing_in_needs",
     # The run header's fold for the model, the revision and a plain completion.
     "a_change_of_language_renames_the_tab_and_redraws_the_landing_samples",
+    "a_run_topic_names_the_tab_in_each_language_and_other_panes_reset_it",
     # The two parts of the landing the page draws itself follow a change of language too.
     "a_change_of_language_redraws_the_scorecard_and_the_retention_line",
     # The screenshot of a finished assessment further down the landing.
