@@ -298,6 +298,7 @@
 }
 .runitem__text .runitem__label { flex: none; width: 100%; }
 .runitem__time { color: var(--text-tertiary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.runitem:hover .runitem__time { color: var(--text-secondary); }
 
 /* Only ever rendered for an admin request (RunSummary.owner_label) — which
    code ran this, so a merged multi-code history stays legible instead of
