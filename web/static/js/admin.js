@@ -400,6 +400,8 @@ function refusalText(err) {
 }
 
 $("#confirm-cancel").addEventListener("click", () => $("#confirm-dialog").close());
+// On close, not on a button: Escape closes a modal dialog without running any of them.
+$("#confirm-dialog").addEventListener("close", () => { $("#confirm-password").value = ""; });
 $("#confirm-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!pending) return;
@@ -468,11 +470,10 @@ $("#result-copy").addEventListener("click", async () => {
   const copied = await copyText($("#result-password").textContent);
   toast(t(copied ? "copied" : "copy_failed"), copied ? "success" : "error");
 });
-$("#result-close").addEventListener("click", () => {
-  // Gone from the page with the dialog: the server never had it in the clear either.
-  $("#result-password").textContent = "";
-  $("#result-dialog").close();
-});
+$("#result-close").addEventListener("click", () => $("#result-dialog").close());
+// Gone from the page with the dialog, however it closes (Done or Escape): the
+// server never had it in the clear either.
+$("#result-dialog").addEventListener("close", () => { $("#result-password").textContent = ""; });
 $("#accounts-reload").addEventListener("click", load);
 $("#link-probe").addEventListener("click", probe);
 $("#funnel-days").addEventListener("change", loadFunnel);

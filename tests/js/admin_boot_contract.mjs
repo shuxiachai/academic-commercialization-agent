@@ -7,6 +7,10 @@
 // languages, and that an error from the page itself is thrown rather than
 // blamed on the server. No socket is opened and nothing paid is reachable:
 // every request here is answered by this file.
+//
+// One scenario past the boot, dialogs_clear_on_close: the two passwords the
+// console's dialogs hold (the admin's own, and a reset's temporary one) leave
+// the page when their dialog closes, however it closes.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
@@ -45,7 +49,13 @@ class Element {
   querySelectorAll() { return []; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   showModal() { this.open = true; }
-  close() { this.open = false; }
+  // As a browser does: close() on an open dialog fires "close". Escape takes
+  // the same path, without any button's click handler.
+  close() {
+    if (!this.open) return;
+    this.open = false;
+    for (const handler of this.listeners.close ?? []) handler({});
+  }
   focus() {} select() {} remove() {}
 }
 const elements = new Map();
@@ -75,6 +85,7 @@ globalThis.document = {
   activeElement: null,
 };
 
+const TEMPORARY = "temporary-Pa55word";
 const ADMIN = { email: "ops@example.com", admin: true, verified: true };
 const ALICE = { email: "alice@example.com", admin: false, verified: true };
 const ACCOUNTS = { accounts: [
@@ -102,6 +113,7 @@ const ME = {
   accounts_500: () => reply(ADMIN),
   admin_opens: () => reply(ADMIN),
   page_error_rethrown: () => reply(ADMIN),
+  dialogs_clear_on_close: () => reply(ADMIN),
 };
 const ACCOUNTS_REPLY = {
   accounts_429: () => reply(TOLD_TO_WAIT.body, TOLD_TO_WAIT.status, TOLD_TO_WAIT.headers),
@@ -116,8 +128,16 @@ globalThis.fetch = async (url) => {
   if (url === "/api/admin/accounts") return (ACCOUNTS_REPLY[scenario] ?? (() => reply(ACCOUNTS)))();
   if (url.startsWith("/api/admin/funnel")) return reply({ detail: "Gone." }, 500);
   if (url === "/api/admin/backups" || url === "/health") return reply({ detail: "Gone." }, 500);
+  if (url === "/api/admin/accounts/alice-id/password-reset") {
+    return reply({ email: ALICE.email, sessions_ended: 1, temporary_password: TEMPORARY });
+  }
   throw new Error(`unexpected request: ${url}`);
 };
+
+// What Copy wrote, so the test can see it still reads the open dialog.
+const clipboard = [];
+Object.defineProperty(globalThis, "navigator", { configurable: true,
+  value: { clipboard: { writeText: async (value) => { clipboard.push(value); } } } });
 
 // A rethrown boot error surfaces here, not as a denial on the page.
 const rejections = [];
@@ -212,8 +232,46 @@ const scenarios = {
     assert.equal(rejections.length, 1, "…it is thrown instead");
     assert.ok(rejections[0] instanceof TypeError, "…the page's own error, unrenamed");
   },
+  async dialogs_clear_on_close() {
+    const confirm = get("#confirm-dialog");
+    const result = get("#result-dialog");
+    const typed = get("#confirm-password");
+    const shown = get("#result-password");
+    // Alice's row, its last cell, its first button: Reset password.
+    const resetAlice = () => get("#accounts-rows").children[1].children.at(-1).children[0].listeners.click[0]();
+    const run = async (id, event) => {
+      await Promise.all(get(id).listeners[event].map((handler) => handler({ preventDefault() {} })));
+      await settle();
+    };
+
+    resetAlice();
+    typed.value = "admins-own-password";
+    await run("#confirm-cancel", "click");
+    assert.equal(confirm.open, false);
+    assert.equal(typed.value, "", "Cancel leaves no admin password in the field");
+
+    resetAlice();
+    typed.value = "admins-own-password";
+    confirm.close();  // Escape: no button's handler runs
+    assert.equal(typed.value, "", "Escape on the confirmation leaves no admin password");
+
+    resetAlice();
+    typed.value = "admins-own-password";
+    await run("#confirm-form", "submit");
+    assert.equal(confirm.open, false, "The reset went through");
+    assert.equal(typed.value, "", "A finished action leaves no admin password");
+    assert.equal(result.open, true);
+    assert.equal(shown.textContent, TEMPORARY, "The temporary password is shown once");
+
+    await run("#result-copy", "click");
+    assert.deepEqual(clipboard, [TEMPORARY], "Copy still reads it while the dialog is open");
+
+    result.close();  // Escape: Done's handler does not run
+    assert.equal(shown.textContent, "", "Escape takes the temporary password with the dialog");
+    assert.equal(rejections.length, 0);
+  },
 };
 
 assert.ok(scenarios[scenario], `unknown scenario: ${scenario}`);
-scenarios[scenario]();
+await scenarios[scenario]();
 console.log(`PASS ${scenario} ${LANG}`);

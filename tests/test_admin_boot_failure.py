@@ -16,6 +16,10 @@ api.js and i18n.js in tests/js/admin_boot_contract.mjs, and in Chromium
 by e2e/browser_smoke.py. The checks here keep in place what those rely
 on: the choice itself, the strings in both languages, and the limiter's
 answer the fixtures copy.
+
+The same harness also holds #716: the admin's own password and a reset's
+temporary password are cleared when their dialog closes, by Cancel, Escape
+or a finished action, not only by the Done button.
 """
 from __future__ import annotations
 
@@ -44,6 +48,7 @@ SCENARIOS = (
     "accounts_500",
     "admin_opens",
     "page_error_rethrown",
+    "dialogs_clear_on_close",
 )
 LANGUAGES = ("English", "Simplified Chinese")
 _SHARED_KEYS = ("boot_failure_rate_limited", "msg_network", "boot_failure_server")
