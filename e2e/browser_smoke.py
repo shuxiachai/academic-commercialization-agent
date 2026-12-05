@@ -444,7 +444,7 @@ def _assert_theme_icon_before_theme_js(browser, base: str) -> None:
         ("light", "dark", ".theme-icon--sun"),
     )
     for color_scheme, stored, visible in cases:
-        context = browser.new_context(color_scheme=color_scheme)
+        context = browser.new_context(locale=SMOKE_LOCALE, color_scheme=color_scheme)
         page = context.new_page()
         page.route("**/static/js/theme.js", lambda route: route.abort())
         try:
