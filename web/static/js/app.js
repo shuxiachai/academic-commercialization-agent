@@ -200,12 +200,12 @@ function paintKeyFormDismiss() {
 }
 
 async function performPaidRequest(request, deliver, operation = "run") {
-  if (accountMode && !accountVerified) { toast(t("msg_email_unverified"), "error"); return; }
+  if (accountMode && !accountVerified) { toast(t("msg_email_unverified"), "error"); return false; }
   // An account pays with its own keys. Ask for them here, once, rather than
   // letting the server refuse with byok_required after the intent is recorded.
   if (accountMode && !accountHasKeys() && !operatorPays() && !(operation === "run" && trialPays())) {
     await showGate(null, { keysOnly: true });
-    if (!accountHasKeys()) { toast(t("msg_byok_required"), "error"); return; }
+    if (!accountHasKeys()) { toast(t("msg_byok_required"), "error"); return false; }
   }
   // Decided before the request: whether this one, if accepted, spent a trial.
   const onTrial = operation === "run" && !accountHasKeys() && trialPays();
@@ -231,6 +231,7 @@ async function performPaidRequest(request, deliver, operation = "run") {
       accountTrialLeft = Math.max(0, accountTrialLeft - 1);
       paintTrialNote();
     }
+    return true;
   } catch (err) {
     // A definite client rejection is a known outcome, not proof of no cost
     // (PDF validation may follow extraction). Transport/5xx/timeouts and UI
@@ -2327,7 +2328,7 @@ async function uploadPaper(file) {
   syncComposer();
 
   try {
-    await performPaidRequest((key) => api.uploadPaper(file, key), (paper) => {
+    const sent = await performPaidRequest((key) => api.uploadPaper(file, key), (paper) => {
       requirePaidIdentity(paper, "paper_id");
       // Explicit attachment removal discards the returned selection, not
       // the knowledge that extraction finished. No automatic re-extraction.
@@ -2336,6 +2337,16 @@ async function uploadPaper(file) {
       paintAttachment(paper);
       toast(t("msg_paper_attached"), "success");
     }, "paper");
+    if (!sent) {
+      if (generation !== uploadGeneration) return;
+      if (attachedPaper) {
+        // Restore the paper that is still attached without repeating its topic suggestion.
+        paintAttachment(attachedPaper, { suggestTopic: false });
+        pdfInput.value = "";
+      } else {
+        clearAttachment();
+      }
+    }
   } catch (err) {
     if (generation !== uploadGeneration) return;
     if (err.status === 413 && attachedPaper) {
