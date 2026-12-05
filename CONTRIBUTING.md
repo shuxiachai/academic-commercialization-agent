@@ -335,9 +335,12 @@ menu; and a rail collapsed at desktop width is narrowed to 480 px, where the
 page and the full menu must show, then widened back to the collapsed rail. It
 also reads what a run leaves: a finished run's tabs, its Report tab and a
 citation card; a comparison opened from More and Compare; and a sample report
-in the reader, with every citation in it. Focus must stay inside the gate and
-the open menu, never land on a control that is off screen or covered, and
-every focused control must show a ring that changes at 3:1 contrast. When you
+in the reader, with every citation in it. It deletes runs from the list, in
+full and filtered by the search box, and focus must land on the next row's
+Delete button, the row above's, or New analysis when none is left. Focus must
+stay inside the gate and the open menu, never land on a control that is off
+screen or covered, and every focused control must show a ring that changes at
+3:1 contrast. When you
 add a control to these screens, run it: a ring that is too faint, or a control
 the closed menu still lets Tab reach, fails it with the control's name.
 `tests/test_keyboard_smoke.py` rejects a click, `fill()` or scripted focus in it.

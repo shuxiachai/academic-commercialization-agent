@@ -1554,6 +1554,11 @@ function _startedAtFromRunId(runId) {
 }
 
 async function handleDeleteRun(runId, topic) {
+  // Which row of the list had focus, read before the confirmation: the list
+  // is drawn again below, and focus goes back to the row now in that place
+  // (sidebar.focusNear). -1 for a delete from the run's own More menu.
+  const list = $("#runlist");
+  const row = sidebar.rowIndex(list, document.activeElement);
   if (!confirm(`${t("confirm_delete_run")}\n\n"${topic}"`)) return;
   try {
     await api.deleteRun(runId);
@@ -1569,8 +1574,12 @@ async function handleDeleteRun(runId, topic) {
   // The follower already stopped polling once this run reached a terminal
   // state (see run.js follow()), so nothing else will notice it vanished —
   // navigate away explicitly rather than leaving a dead run open.
-  if (runId === activeRunId) showCompose();
-  else refreshSidebar();
+  if (runId === activeRunId) {
+    showCompose();
+    return;
+  }
+  await refreshSidebar();
+  if (row >= 0) sidebar.focusNear(list, row, $("#new-run-btn"));
 }
 
 /* ── The account's own run in progress ─────────────────────────────────
