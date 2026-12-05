@@ -2343,24 +2343,33 @@ def _exercise_browser(
             feedback = page.locator(".feedback")
             expect(feedback).to_be_visible()
             expect(feedback.locator(".feedback__parts")).to_be_hidden()
+            status_locator = feedback.locator(".feedback__status")
+            expect(status_locator).to_have_attribute("role", "status")
+            status_handle = status_locator.element_handle()
+            assert status_handle is not None, "The feedback status element was not found."
+            answers_group = feedback.get_by_role("group", name="Did this report change how you see the decision?")
+            expect(answers_group.get_by_role("button", name="Yes", exact=True)).to_be_visible()
             # Answered from the keyboard: one request, and focus moves on to
             # the part question rather than falling to the page body.
             feedback_posts: list[str] = []
             page.on("request", lambda request: feedback_posts.append(request.url) if (
                 request.method == "POST" and urlsplit(request.url).path == f"/api/runs/{run_id}/feedback") else None)
-            feedback.get_by_role("button", name="Yes", exact=True).focus()
+            answers_group.get_by_role("button", name="Yes", exact=True).focus()
             with page.expect_response(
                 lambda response: urlsplit(response.url).path == f"/api/runs/{run_id}/feedback"
                 and response.request.method == "POST",
             ) as answered:
                 page.keyboard.press("Enter")
             assert answered.value.status == 200
-            expect(feedback.locator(".feedback__status")).to_contain_text("Recorded with this run.")
+            expect(status_locator).to_contain_text("Recorded with this run.")
+            assert status_handle.evaluate("el => el.isConnected"), "Feedback status element was replaced on save."
+            assert "Recorded with this run." in status_handle.inner_text()
             expect(feedback.locator(".feedback__parts")).to_be_visible()
-            expect(feedback.get_by_role("button", name="Scorecard", exact=True)).to_be_focused()
+            parts_group = feedback.get_by_role("group", name="Which part mattered most?")
+            expect(parts_group.get_by_role("button", name="Scorecard", exact=True)).to_be_focused()
             assert len(feedback_posts) == 1, feedback_posts
-            feedback.get_by_role("button", name="Report", exact=True).click()
-            expect(feedback.get_by_role("button", name="Report", exact=True)).to_have_attribute("aria-pressed", "true")
+            parts_group.get_by_role("button", name="Report", exact=True).click()
+            expect(parts_group.get_by_role("button", name="Report", exact=True)).to_have_attribute("aria-pressed", "true")
             recorded = page.request.get(f"{base_url}/api/runs/{run_id}/feedback",
                                         headers={"X-Access-Code": ACCESS_CODE}).json()
             assert (recorded["recorded"], recorded["changed_view"], recorded["part"]) == (True, "yes", "report")
@@ -2381,10 +2390,12 @@ def _exercise_browser(
             hold_feedback = False
             page.route(feedback_path, fail_feedback)
             try:
-                no = feedback.get_by_role("button", name="No", exact=True)
+                no = answers_group.get_by_role("button", name="No", exact=True)
                 no.focus()
                 page.keyboard.press("Enter")
-                expect(feedback.locator(".feedback__status")).to_contain_text("Your answer could not be saved.")
+                expect(status_locator).to_contain_text("Your answer could not be saved.")
+                assert status_handle.evaluate("el => el.isConnected"), "Feedback status element was replaced on failure."
+                assert "Your answer could not be saved." in status_handle.inner_text()
                 expect(no).to_be_focused()
                 expect(no).to_be_enabled()
 

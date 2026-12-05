@@ -318,13 +318,24 @@ if (input.feedback) {
   const clicks = [];
   const nodes = flat(mod._testFeedbackView(input.feedback, (answer, part) => clicks.push([answer, part])));
   const button = (n) => ({ text: n.textContent, pressed: n.attributes["aria-pressed"] });
+  const title = nodes.find(n => n.className === "feedback__title");
+  const choices = nodes.find(n => n.className === "feedback__choices");
+  const parts = nodes.find(n => n.className === "feedback__parts");
+  const partsLabel = nodes.find(n => n.className === "feedback__parts-label");
+  const status = nodes.find(n => n.className === "feedback__status");
   out.feedback = {
     recorded: nodes[0].dataset.recorded,
-    title: nodes.find(n => n.className === "feedback__title").textContent,
+    title: title.textContent,
+    title_id: title.id ?? "",
+    choices_group: { role: choices.attributes.role ?? "", labelled_by: choices.attributes["aria-labelledby"] ?? "" },
     answers: nodes.filter(n => n.className.includes("feedback__answer")).map(button),
-    parts_hidden: nodes.find(n => n.className === "feedback__parts").hidden,
+    parts_hidden: parts.hidden,
+    parts_label_id: partsLabel.id ?? "",
+    parts_group: { role: parts.attributes.role ?? "", labelled_by: parts.attributes["aria-labelledby"] ?? "" },
     parts: nodes.filter(n => n.className.includes("feedback__part ") || n.className.endsWith("feedback__part")).map(button),
-    status: nodes.find(n => n.className === "feedback__status").textContent,
+    status: status.textContent,
+    status_role: status.attributes.role ?? "",
+    status_live: status.attributes["aria-live"] ?? "",
   };
 }
 if (input.gate) {
@@ -722,6 +733,13 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertTrue(all(a["pressed"] == "false" for a in view["answers"]))
         self.assertTrue(view["parts_hidden"])
         self.assertIn("nothing else is collected", view["status"])
+        self.assertEqual(view["status_role"], "status")
+        self.assertEqual(view["status_live"], "polite")
+        self.assertTrue(view["title_id"])
+        self.assertTrue(view["parts_label_id"])
+        self.assertNotEqual(view["title_id"], view["parts_label_id"])
+        self.assertEqual(view["choices_group"], {"role": "group", "labelled_by": view["title_id"]})
+        self.assertEqual(view["parts_group"], {"role": "group", "labelled_by": view["parts_label_id"]})
 
     def test_a_recorded_answer_is_shown_as_pressed_with_the_part_question(self):
         view = self._run(feedback={"recorded": True, "changed_view": "no", "part": "sources",

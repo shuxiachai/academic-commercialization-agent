@@ -2008,9 +2008,13 @@ export function feedbackView(state, onAnswer = () => {}) {
   const recorded = Boolean(state?.recorded);
   const wrap = el("section", "feedback");
   wrap.dataset.recorded = String(recorded);
-  wrap.append(el("h4", "feedback__title", t("feedback_title")));
+  const title = el("h4", "feedback__title", t("feedback_title"));
+  title.id = "feedback-title";
+  wrap.append(title);
 
   const choices = el("div", "feedback__choices");
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-labelledby", title.id);
   for (const answer of FEEDBACK_ANSWERS) {
     const button = el("button", "btn btn--secondary feedback__answer", t("feedback_" + answer));
     button.type = "button";
@@ -2024,7 +2028,11 @@ export function feedbackView(state, onAnswer = () => {}) {
   // The part question follows an answer; asked first it reads as a form.
   const parts = el("div", "feedback__parts");
   parts.hidden = !recorded;
-  parts.append(el("span", "feedback__parts-label", t("feedback_part_title")));
+  const partsLabel = el("span", "feedback__parts-label", t("feedback_part_title"));
+  partsLabel.id = "feedback-parts-title";
+  parts.setAttribute("role", "group");
+  parts.setAttribute("aria-labelledby", partsLabel.id);
+  parts.append(partsLabel);
   for (const part of FEEDBACK_PARTS) {
     const button = el("button", "btn btn--secondary feedback__part", t("feedback_part_" + part));
     button.type = "button";
@@ -2036,6 +2044,8 @@ export function feedbackView(state, onAnswer = () => {}) {
   wrap.append(parts);
 
   const status = el("p", "feedback__status");
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
   if (state?.failed) status.textContent = t("feedback_failed");
   else if (recorded) status.textContent = `${t("feedback_recorded")} ${t("feedback_change")}`;
   else status.textContent = t("feedback_note");
@@ -2049,8 +2059,24 @@ function renderFeedback(container, runId) {
   const paint = (state) => {
     current = state;
     const next = feedbackView(state, submit);
-    if (node) node.replaceWith(next); else container.append(next);
-    node = next;
+    if (!node) {
+      container.append(next);
+      node = next;
+      return;
+    }
+    // Update the existing block in place so the live-region status line stays
+    // connected in the DOM and screen readers announce each outcome.
+    const status = node.querySelector(".feedback__status");
+    const nextStatus = next.querySelector(".feedback__status");
+    node.dataset.recorded = next.dataset.recorded;
+    if (status && nextStatus) {
+      status.textContent = nextStatus.textContent;
+      while (node.firstChild && node.firstChild !== status) node.firstChild.remove();
+      while (next.firstChild && next.firstChild !== nextStatus) node.insertBefore(next.firstChild, status);
+    } else {
+      node.replaceWith(next);
+      node = next;
+    }
   };
   async function submit(changed_view, part) {
     // The control the reader used, if focus was in the block. Disabling it
