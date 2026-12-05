@@ -28,6 +28,7 @@ import sys
 import warnings
 from pathlib import Path
 
+from academic_agent.report_display import HEADING_TRANSLATIONS
 from academic_agent.run_output import DEFAULT_OUTPUT_ROOT, create_run_id
 
 warnings.filterwarnings("ignore", category=SyntaxWarning, module="pysbd")
@@ -45,6 +46,18 @@ _WEIGHT_PROFILE_NAMES = (
     "material_science",
     "software_ai",
 )
+
+
+_LANGUAGE_NAMES = ("English", "Chinese", *HEADING_TRANSLATIONS.keys())
+
+
+def _language_name(value: str) -> str:
+    """Reject a language name the report headings and PDF font table cannot use."""
+    if not value or value in _LANGUAGE_NAMES:
+        return value
+    raise argparse.ArgumentTypeError(
+        f"unknown language {value!r}; expected one of: "
+        + ", ".join(_LANGUAGE_NAMES))
 
 
 def _weight_profile_name(value: str) -> str:
@@ -97,8 +110,9 @@ def _parser() -> argparse.ArgumentParser:
         "--topic", default=_DEFAULT_TOPIC,
         help="Research topic to analyse (default: %(default)s)")
     parser.add_argument(
-        "--language", default="",
-        help="Force the report language instead of detecting it from the topic")
+        "--language", default="", type=_language_name,
+        help="Force the report language instead of detecting it from the topic "
+             "(one of: " + ", ".join(_LANGUAGE_NAMES) + ")")
     parser.add_argument(
         "--weight-profile", default="", type=_weight_profile_name,
         help="Force the scoring weight profile instead of detecting it "

@@ -197,6 +197,41 @@ class ExitBehaviourTests(TestCase):
         self.assertIn("biomedcial", stderr.getvalue())
         spawn.assert_not_called()
 
+    def test_unknown_language_is_rejected_before_worker(self):
+        """Regression: unknown --language values ran the worker without fixed
+        headings or an embedded CJK PDF font."""
+        for bad in ("Chinse", "chinese", "zh-CN"):
+            with self.subTest(language=bad):
+                argv = ["academic_agent", "--topic", "valid", "--language", bad]
+                with mock.patch.object(cli.subprocess, "run") as spawn, \
+                     mock.patch.object(sys, "argv", argv), \
+                     mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr, \
+                     self.assertRaises(SystemExit) as exit_ctx:
+                    cli.run()
+
+                self.assertEqual(exit_ctx.exception.code, 2)
+                err = stderr.getvalue()
+                self.assertIn(bad, err)
+                for expected in ("English", "Chinese", "Simplified Chinese", "Japanese"):
+                    self.assertIn(expected, err)
+                spawn.assert_not_called()
+
+    def test_valid_languages_reach_the_worker(self):
+        run_id = "20260101T000000Z-fixedcli"
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        for lang in ("English", "Chinese", "Simplified Chinese", "Japanese"):
+            with self.subTest(language=lang):
+                argv = ["academic_agent", "--topic", "valid", "--language", lang]
+                with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+                     mock.patch.object(cli, "create_run_id", return_value=run_id), \
+                     mock.patch.object(sys, "argv", argv), \
+                     self.assertRaises(SystemExit) as exit_ctx:
+                    cli.run()
+
+                self.assertEqual(exit_ctx.exception.code, 0)
+                command = spawn.call_args.args[0]
+                self.assertEqual(command[command.index("--language") + 1], lang)
+
     def test_valid_topic_and_language_reach_the_worker(self):
         run_id = "20260101T000000Z-fixedcli"
         completed = subprocess.CompletedProcess(args=[], returncode=0)
