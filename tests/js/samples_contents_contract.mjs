@@ -75,13 +75,27 @@ globalThis.document = {
 // A reload, as the list failure's retry asks for: recorded, not performed.
 const reloads = [];
 globalThis.location = { pathname: "/samples", hash: "", reload: () => reloads.push(true) };
+// The entry on screen carries a state, null until something is written into
+// it, as in a browser. `left` is what each entry held when another was pushed
+// over it; go() says what the entry it arrives in holds.
+let entryState = null;
+const left = [];
 globalThis.history = {
-  pushState(_state, _unused, url) {
+  scrollRestoration: "auto",
+  get state() { return entryState; },
+  pushState(state, _unused, url) {
+    left.push(entryState);
+    entryState = state;
     const next = new URL(url, "https://samples.test");
     Object.assign(location, { pathname: next.pathname, hash: next.hash });
   },
+  replaceState(state) { entryState = state; },
 };
+// Where the window is, and every move the reader's code asked of it.
+const moves = [];
 globalThis.window = {
+  scrollY: 0,
+  scrollTo(options) { moves.push(options); window.scrollY = options.top; },
   addEventListener: (name, callback) => (windowListeners[name] ??= []).push(callback),
   matchMedia: (query) => {
     assert.equal(query, "(min-width: 1280px)", "samples.css places the contents beside the report from 1280px");
@@ -205,11 +219,19 @@ async function click(sample) {
   card.fire("click");
   await settle();
 }
-async function go(pathname, hash = "") {  // Back/Forward or a fragment link: the URL has already changed.
+async function go(pathname, hash = "", state = null) {  // Back/Forward or a fragment link: the URL has already changed.
   Object.assign(location, { pathname, hash });
+  entryState = state;
   for (const callback of windowListeners.popstate ?? []) callback({});
   await settle();
 }
+// The reader scrolls: the window moves and says so.
+function scrollsTo(top) {
+  window.scrollY = top;
+  for (const callback of windowListeners.scroll ?? []) callback({});
+}
+// Longer than the 200 ms the reader waits before it writes a position down.
+const written = () => new Promise((resolve) => setTimeout(resolve, 260));
 async function switchLanguage(value) {
   el("ui-lang").value = value;
   el("ui-lang").fire("change");
@@ -998,6 +1020,90 @@ if (scenario === "each_sample") {
   expectContents(first);
   await click(second);
   expectContents(second);
+  checks++;
+} else if (scenario === "reading_position") {
+  // #698: 4,000 px into a sample, the next sample and Back left the page at
+  // 40 px. The browser restored the position before the report was read.
+  const followNext = () => reader().children.find((c) => c.className === "samples__neighbours")
+    .children.find((link) => link.href === pathOf(second)).fire("click");
+  if (variant === "remembered") {
+    await start(pathOf(first));
+    assert.equal(history.scrollRestoration, "manual", "The browser's own attempt is switched off");
+    assert.deepEqual(entryState, { scroll: 0 }, "An entry that is never scrolled has a position too");
+    scrollsTo(3900);
+    scrollsTo(4000);
+    assert.deepEqual(entryState, { scroll: 0 }, "Not on every scroll event: browsers limit how often an entry is written");
+    await written();
+    assert.deepEqual(entryState, { scroll: 4000 }, "Where the page stopped is in the entry, for a Back that gives no warning");
+    // Left before the next write is due: the link writes the position itself.
+    scrollsTo(4100);
+    followNext();
+    await settle();
+    assert.deepEqual(left, [{ scroll: 4100 }], "The entry is left holding where its reader was");
+    assert.deepEqual(moves, [], "A sample opened from a link is not moved to any earlier position");
+    assert.equal(reader().scrolledTo, 1, "and its reader is brought into view, as before");
+    assert.equal(document.activeElement, reader(), "with keyboard focus, as before");
+    await click(first);
+    assert.deepEqual(moves, [], "Nor is one opened from its card, though an older entry for it holds a position");
+  } else if (variant === "back") {
+    deferReads = true;
+    await start(pathOf(second));
+    pendingReads.pop().release();
+    await settle();
+    await go(pathOf(first), "", { scroll: 4000 });
+    // The page is one skeleton high while the report is read, and the window moves up with it.
+    scrollsTo(40);
+    await written();
+    assert.deepEqual(entryState, { scroll: 4000 }, "A report still being read does not overwrite where to return to");
+    assert.deepEqual(moves, [], "Nothing moves before the report is drawn");
+    pendingReads.pop().release();
+    await settle();
+    expectContents(first);
+    assert.deepEqual(moves, [{ top: 4000, behavior: "instant" }], "Back returns to where the sample was left, at once");
+    await go(pathOf(second), "", { scroll: 1500 });  // Forward
+    pendingReads.pop().release();
+    await settle();
+    assert.deepEqual(moves.slice(1), [{ top: 1500, behavior: "instant" }]);
+  } else if (variant === "overtaken") {  // Only the entry on screen is returned to.
+    deferReads = true;
+    await start(pathOf(second));
+    pendingReads.pop().release();
+    await settle();
+    await go(pathOf(first), "", { scroll: 4000 });
+    await go(pathOf(second), "", { scroll: 1500 });
+    pendingReads.find((read) => read.slug === first.slug).release();
+    await settle();
+    assert.deepEqual(moves, [], "The answer for the sample already left moves nothing");
+    pendingReads.findLast((read) => read.slug === second.slug).release();
+    await settle();
+    expectContents(second);
+    assert.deepEqual(moves, [{ top: 1500, behavior: "instant" }]);
+  } else if (variant === "section") {
+    await start(pathOf(first));
+    // The reader followed a section link and read on: the entry holds that, not the heading.
+    await go(pathOf(second), "#section-2", { scroll: 2600 });
+    const linked = article().querySelectorAll("h2")[1];
+    assert.deepEqual(moves, [{ top: 2600, behavior: "instant" }]);
+    assert.equal(linked.scrolledTo, 0, "The heading is not scrolled to a second time");
+    assert.equal(linked.focused, 0, "Back does not apply initial-entry focus");
+  } else if (variant === "within") {
+    await start(pathOf(second));
+    const shown = article();
+    scrollsTo(700);
+    await written();
+    await go(pathOf(second), "#section-3");  // A contents link: a new, empty entry; the browser jumps.
+    assert.deepEqual(moves, [], "A section link is left to the browser");
+    assert.deepEqual(entryState, { scroll: 700 }, "Its entry has a position from the start, corrected as the page moves");
+    scrollsTo(5200);
+    await written();
+    assert.deepEqual(entryState, { scroll: 5200 });
+    await go(pathOf(second), "", { scroll: 700 });
+    assert.deepEqual(moves, [{ top: 700, behavior: "instant" }], "Back inside the sample returns to where the link was followed");
+    await go(pathOf(second), "#section-3", { scroll: 5200 });
+    assert.deepEqual(moves.slice(1), [{ top: 5200, behavior: "instant" }], "and Forward to the section");
+    assert.deepEqual(reads, [second.slug], "The sample is read once throughout");
+    assert.equal(article(), shown, "and drawn once");
+  } else throw Error(`Unknown reading_position variant ${variant}`);
   checks++;
 } else throw Error(`Unknown scenario ${scenario}`);
 console.log(`PASS ${scenario} (${checks} contents checks)`);

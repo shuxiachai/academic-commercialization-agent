@@ -291,6 +291,15 @@ function showPane(name) {
   paintViewerNote(false);
 }
 
+/** A run's reading position is put back by the page, once the run is drawn
+ * (returnTo); any other view, the landing among them, is the browser's. The
+ * mode belongs to the entry on screen, so this is called for an entry the
+ * page has just added or come to, never before pushState, which would set it
+ * on the entry being left. */
+function restoreScrollFor(view) {
+  if ("scrollRestoration" in history) history.scrollRestoration = view === "run" ? "manual" : "auto";
+}
+
 /* The sentence on the bar over a shared link (enterViewer). "You are reading
  * a shared assessment" stood above "This assessment can no longer be opened"
  * (2026-11-30); on that page (showGone) the bar keeps only the way in, and any
@@ -313,7 +322,7 @@ function showCompose() {
   syncSourceLocatorLink();
   showPane("compose");
   document.title = currentTitle();
-  try { history.pushState({}, "", "/"); }
+  try { history.pushState({}, "", "/"); restoreScrollFor("compose"); }
   catch { toast(t("msg_history_unavailable"), "error"); }
   refreshSidebar();
   // Re-time capacity polling: the pending timer was scheduled for whichever
@@ -1342,7 +1351,74 @@ function runUnreadNote() {
   return note;
 }
 
-async function openRun(runId, { known, push = true } = {}) {
+/* ── Reading position ──────────────────────────────────────────────────
+ * Back and Forward return a run's page to where its reader was (#698). The
+ * browser's own attempt comes before the run has been read, and left the pane
+ * at the top, so it is switched off for a run's entries (restoreScrollFor)
+ * and each history entry carries its position instead: written before a click
+ * is handled, since a click is how the page adds an entry (a run in the rail,
+ * New analysis, a comparison), when the page is hidden, and at most every
+ * 200 ms while the pane scrolls, because an entry left by Back can no longer
+ * be written to.
+ *
+ * A run is drawn in pieces as its reads answer, the conclusion and the brief
+ * above the tabs among them, so the position is put back after each piece.
+ * That ends when the pane is found anywhere else, which is the reader moving
+ * it, when the reader clicks or presses a key in the pane, since the page may
+ * then change the pane and scroll it in one go (Show in Sources, a Sources
+ * page), or when a run is opened again; until then the entry keeps the
+ * position it has. */
+// workbench.css: on a phone the whole pane scrolls, above that width only its body.
+const PHONE = window.matchMedia("(max-width: 640px)");
+const runScroller = () => $(PHONE.matches ? "#pane-run" : "#run-body");
+let scrollNote = 0;
+// While a position is being put back: what watches the run being drawn, and
+// where the pane was last put.
+let returning = null;
+
+function rememberScroll() {
+  clearTimeout(scrollNote);
+  scrollNote = 0;
+  if (!activeRunId || returning) return;
+  try { history.replaceState({ ...history.state, scroll: runScroller().scrollTop }, ""); }
+  catch { /* the entry keeps the position it last had */ }
+}
+
+function stopReturning() {
+  returning?.watch.disconnect();
+  returning = null;
+}
+
+/** Put the pane back at `top` as the run is drawn. A new entry has no position and starts at the top. */
+function returnTo(top) {
+  stopReturning();
+  if (!(top > 0)) return;
+  const put = () => {
+    const pane = runScroller();
+    pane.scrollTop = top;
+    // As far as the pane goes yet: a run half drawn is shorter than `top`.
+    returning.at = pane.scrollTop;
+  };
+  returning = { watch: new MutationObserver(put), at: runScroller().scrollTop };
+  // The whole pane: on a phone the run's header scrolls with it.
+  returning.watch.observe($("#pane-run"), { childList: true, subtree: true });
+}
+
+for (const pane of ["#pane-run", "#run-body"]) {
+  $(pane).addEventListener("scroll", () => {
+    if (returning && runScroller().scrollTop !== returning.at) stopReturning();
+    scrollNote ||= setTimeout(rememberScroll, 200);
+  }, { passive: true });
+}
+// In capture, before the page acts on it: what the action changes in the pane
+// must not be put back.
+for (const type of ["click", "keydown"]) {
+  $("#pane-run").addEventListener(type, stopReturning, { capture: true });
+}
+window.addEventListener("click", rememberScroll, { capture: true });
+window.addEventListener("pagehide", rememberScroll);
+
+async function openRun(runId, { known, push = true, scroll } = {}) {
   stopFollowing();
   // Another run, or this one drawn again in another language.
   dropLiveDraft();
@@ -1364,12 +1440,13 @@ async function openRun(runId, { known, push = true } = {}) {
   body.innerHTML = "";
   body.hidden = false;
   if (!known) body.append(runLoadingView());
+  returnTo(scroll);
   paintHeader({ topic: known?.topic ?? "…", state: known?.state ?? "unknown" });
   paintActions(known?.state ?? "unknown", known?.checkpointing, mayModify(known), known ?? null);
   // A route selected by Back, Forward or a direct link already has its URL.
   // Only a deliberate move to a different run adds a history entry.
   if (push && location.pathname !== `/run/${runId}`) {
-    try { history.pushState({}, "", `/run/${runId}`); }
+    try { history.pushState({}, "", `/run/${runId}`); restoreScrollFor("run"); }
     catch {
       // Optional URL persistence cannot strand an accepted run before follow.
       toast(t("msg_history_unavailable"), "error");
@@ -4339,7 +4416,7 @@ async function openCompare(a, b, { push = false } = {}) {
   body.innerHTML = "";
   body.append(Object.assign(document.createElement("p"), { className: "empty-note", textContent: t("compare_loading") }));
   if (push) {
-    try { history.pushState({}, "", `/compare/${a}/${b}`); }
+    try { history.pushState({}, "", `/compare/${a}/${b}`); restoreScrollFor("compare"); }
     catch { toast(t("msg_history_unavailable"), "error"); }
   }
   const [left, right] = await Promise.all([compareView.load(a), compareView.load(b)]);
@@ -4365,8 +4442,11 @@ $("#compare-back").addEventListener("click", () => {
 function routeFromLocation() {
   const match = location.pathname.match(/^\/run\/([^/]+)$/);
   const pair = location.pathname.match(/^\/compare\/([^/]+)\/([^/]+)$/);
+  // The entry on screen: a first load, or one Back or Forward has come to.
+  restoreScrollFor(match ? "run" : "other");
   if (match) {
-    openRun(match[1], { push: false });
+    // An entry come back to, or reloaded, says where its reader was.
+    openRun(match[1], { push: false, scroll: history.state?.scroll });
   } else if (pair) {
     openCompare(pair[1], pair[2]);
   } else {

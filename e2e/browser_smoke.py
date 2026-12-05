@@ -1330,6 +1330,84 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
     return len(slugs)
 
 
+# A reader who has stopped scrolling takes a moment to reach Back or a link.
+# Both pages write the position into its history entry within 200 ms of a
+# scroll (#698), so the moment is longer than that, and it starts after a
+# frame: the page hears of a scroll in the frame that draws it.
+_READER_PAUSE = "() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 300)))"
+
+
+def _exercise_sample_reading_position(page: Page, base_url: str) -> int:
+    """Back and Forward return to where each sample was left (#698).
+
+    The reader draws a report after its reads answer, and the browser had
+    restored the position before that: 4,000 px into a sample, the next sample
+    and then Back left the page at 40 px.
+    """
+    listed = page.request.get(f"{base_url}/api/samples")
+    assert listed.status == 200, "The sample catalog did not answer."
+    first, second = (item["slug"] for item in listed.json()[:2])
+    checked = 0
+
+    def drawn(slug: str) -> None:
+        # The report on screen goes as soon as another is asked for, so an
+        # article under this address is this sample's.
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{slug}")
+        expect(page.locator("#sample-reader > article.prose")).to_be_visible()
+
+    def read_to(top: int) -> int:
+        page.evaluate("(top) => window.scrollTo({ top, behavior: 'instant' })", top)
+        rested = page.evaluate(COMES_TO_REST, None)
+        page.evaluate(_READER_PAUSE)
+        return rested
+
+    def returned(to: int, what: str) -> None:
+        nonlocal checked
+        rested = page.evaluate(COMES_TO_REST, None)
+        assert abs(rested - to) <= 50, f"{what} left the page at {rested} px, not within 50 px of {to} px."
+        checked += 1
+
+    page.set_viewport_size({"width": 1280, "height": 720})
+    response = page.goto(f"{base_url}/samples/{first}", wait_until="domcontentloaded")
+    assert response is not None and response.ok, f"Sample {first} did not load."
+    drawn(first)
+    left_first = read_to(4000)
+    assert left_first == 4000, f"The first sample is too short to leave at 4,000 px: {left_first}"
+    # The link is at the foot of the report, and a pointer or a key would
+    # bring the page down to it first. The script's click follows it from
+    # where the reader is, which is the position #698 names.
+    page.locator(f'.samples__neighbour[href="/samples/{second}"]').evaluate("link => link.click()")
+    drawn(second)
+    page.evaluate(COMES_TO_REST, None)
+    reader_top = page.locator("#sample-reader").evaluate("node => node.getBoundingClientRect().top")
+    assert 0 <= reader_top < 720, f"A sample opened from a link starts at its top; the reader is at {reader_top} px."
+    left_second = read_to(1500)
+    page.go_back()
+    drawn(first)
+    returned(left_first, "Back to the first sample")
+    page.go_forward()
+    drawn(second)
+    returned(left_second, "Forward to the next sample")
+
+    # A section link still lands on its heading, in an entry of its own. It is
+    # followed straight away, before the 200 ms write: the click writes it.
+    left_second = page.evaluate("""() => {
+        window.scrollTo({ top: 4000, behavior: 'instant' });
+        const left = window.scrollY;
+        document.querySelector('.samples__toc a[href="#section-3"]').click();
+        return left;
+    }""")
+    page.evaluate(COMES_TO_REST, "section-3")
+    page.evaluate(_READER_PAUSE)
+    page.go_back()
+    page.wait_for_function("() => !location.hash")
+    returned(left_second, "Back from a section")
+    page.go_forward()
+    page.wait_for_function("() => location.hash === '#section-3'")
+    page.evaluate(COMES_TO_REST, "section-3")
+    return checked
+
+
 def _day(run_id: str) -> str:
     started = datetime.strptime(run_id[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
     return f"{started.day} {started:%b} {started.year}"
@@ -1730,6 +1808,123 @@ def _exercise_run_history(browser, base_url: str, saved: tuple[tuple[str, str, s
     finally:
         context.close()
     return {"history_navigation_steps": 7, "history_refused_requests": len(refused)}
+
+
+# Whether the focused element shows in the run's scrolling pane and the window.
+_FOCUS_ON_SCREEN = """() => {
+  const at = document.activeElement.getBoundingClientRect();
+  const pane = document.querySelector("#run-body").getBoundingClientRect();
+  return at.height > 0 && at.bottom > Math.max(pane.top, 0) && at.top < Math.min(pane.bottom, innerHeight);
+}"""
+
+
+def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
+    """Back and Forward return a run's pane to where it was left; the rail opens a run at its top (#698).
+
+    Both runs carry a full report. One Back holds the report read, so the pane
+    is put back while the run is drawn in pieces; a later Next on the Sources
+    tab shows that the page's own scroll is not undone. Each entry keeps its
+    own scrollRestoration: the composer's stays the browser's.
+    """
+    refused: list[str] = []
+    errors: list[str] = []
+    held: list[Route] = []
+    hold = {"on": False}
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1280, "height": 720})
+    context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+    # Registered before app.js: the mode of the entry Back or Forward arrives in, before the page touches it.
+    context.add_init_script("addEventListener('popstate', () => { window.arrivedMode = history.scrollRestoration; })")
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+        elif hold["on"] and parsed.path == f"/api/runs/{run_id}/report":
+            held.append(route)
+        else:
+            route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    pane = page.locator("#run-body")
+
+    def drawn(opened: str) -> int:
+        expect(page).to_have_url(f"{base_url}/run/{opened}")
+        expect(page.locator('.panel[data-view="report"] article.prose')).to_be_visible()
+        return pane.evaluate("node => node.scrollTop")
+
+    def arrived(mode: str, what: str) -> None:
+        got = page.evaluate("window.arrivedMode")
+        assert got == mode, f"{what}: the entry came back with scrollRestoration {got!r}, not {mode!r}."
+
+    def near(top: int, to: int, what: str) -> None:
+        assert abs(top - to) <= 50, f"{what} left the pane at {top} px, not within 50 px of {to} px."
+
+    try:
+        response = page.goto(base_url, wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The reading-position page did not load."
+        expect(page.locator("#pane-compose")).to_be_visible()
+        page.locator(f'button.runitem[data-run-id="{run_id}"]').click()
+        assert drawn(run_id) == 0, "A run opened from the rail starts at its top."
+        page.go_back()
+        expect(page.locator("#pane-compose")).to_be_visible()
+        arrived("auto", "Back from a run to the composer")
+        page.go_forward()
+        arrived("manual", "Forward to a run")
+        drawn(run_id)
+
+        # Followed straight away, before the 200 ms write: the click writes it.
+        pane.evaluate("node => { node.scrollTop = 450; }")
+        page.locator(f'button.runitem[data-run-id="{other_run_id}"]').click()
+        assert drawn(other_run_id) == 0, "A run opened from the rail starts at its top."
+        pane.evaluate("node => { node.scrollTop = 900; }")
+        page.evaluate(_READER_PAUSE)
+
+        hold["on"] = True
+        page.go_back()
+        expect(page).to_have_url(f"{base_url}/run/{run_id}")
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held, "The held report read was never asked for."
+        assert pane.evaluate("node => node.scrollTop") < 450, "The run is not drawn in pieces: nothing to put back late."
+        hold["on"] = False
+        held.pop().continue_()
+        near(drawn(run_id), 450, "Back, with the report read late")
+        page.go_forward()
+        near(drawn(other_run_id), 900, "Forward")
+
+        page.locator("#new-run-btn").click()
+        expect(page.locator("#pane-compose")).to_be_visible()
+        page.go_back()
+        arrived("manual", "Back from New analysis to a run")
+        near(drawn(other_run_id), 900, "Back from New analysis")
+
+        # A scroll the page makes ends the return too. Next on the Sources tab
+        # draws its page and focuses its first heading, high above 900 px; with
+        # no scroll of the reader's own since Back, it must stay on screen.
+        page.locator('button.tab[data-view="sources"]').click()
+        page.locator('.panel[data-view="sources"] .sources__next').click()
+        expect(page.locator('.panel[data-view="sources"] .sources__results > :first-child')).to_be_focused()
+        page.evaluate(_READER_PAUSE)
+        assert page.evaluate(_FOCUS_ON_SCREEN), "Next on the Sources tab after Back left its heading off screen."
+
+        # The rail adds an entry: a run opened from it again starts at its top.
+        page.locator(f'button.runitem[data-run-id="{run_id}"]').click()
+        assert drawn(run_id) == 0, "A run opened from the rail again starts at its top."
+
+        assert not refused, "The reading-position journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the reading-position journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"refused": refused, "page_errors": errors})
+        raise
+    finally:
+        context.close()
+    return {"run_reading_positions": 3, "run_reading_position_modes": 3}
 
 
 def _exercise_report_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
@@ -2167,6 +2362,7 @@ def _exercise_browser(
             sample_print_reports = _exercise_sample_print(page, base_url)
             run_print_pages = _exercise_run_print(page, base_url, print_run_id)
             sample_contents_reports = _exercise_sample_contents(page, base_url)
+            sample_reading_positions = _exercise_sample_reading_position(page, base_url)
             response = page.goto(base_url, wait_until="domcontentloaded")
             assert response is not None and response.ok, "The SPA entry point did not load."
             csp = response.headers.get("content-security-policy", "")
@@ -3157,6 +3353,7 @@ def _exercise_browser(
         "sample_print_reports": sample_print_reports,
         "run_print_pages": run_print_pages,
         "sample_contents_reports": sample_contents_reports,
+        "sample_reading_positions": sample_reading_positions,
         "console_errors": len(unexpected_console_errors),
         "page_errors": len(page_errors),
         **reader_audit,
@@ -3591,12 +3788,25 @@ def main() -> None:
                 topic="Other contents fixture",
                 report_text="# Other report\n\n## Other section only\n\nThis heading belongs only to the other run.\n",
             )
+            # A second run with a full report: the reading-position journey leaves each one part-way down.
+            reading_run_id = _write_completed_run(
+                output_root,
+                access.owner_id(ACCESS_CODE),
+                topic="Reading position fixture",
+                report_text=samples.read_sample("perovskite-silicon-tandem"),
+            )
+            # Its Sources tab has a second page: Next after Back.
+            save_source_collection(
+                json.dumps(_browser_source_fixture(), ensure_ascii=False), reading_run_id, output_root,
+            )
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
                 try:
                     audit.update(_exercise_run_contents(
                         browser, base_url, contents_run_id, other_contents_run_id))
                     audit.update(_exercise_run_history(browser, base_url, history_saved))
+                    audit.update(_exercise_run_reading_position(
+                        browser, base_url, contents_run_id, reading_run_id))
                     audit.update(_exercise_resume_before_scoring(
                         browser, base_url, time_limit_id, access.owner_id(ACCESS_CODE)))
                 finally:
