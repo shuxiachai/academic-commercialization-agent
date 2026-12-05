@@ -176,7 +176,7 @@ parts' data combined, in the `coverage floor` job, not inside any one part.
 The four check names the branch ruleset requires are kept by a job that is
 green only when every part of every cell passed.
 
-The twelve browser journeys run in two parts on two runners, each part's
+The thirteen browser journeys run in two parts on two runners, each part's
 journeys in turn. The `browser smoke (Chromium, zero-provider)` check the
 ruleset requires is a job that is green only when both parts passed, and
 `tests/test_ci_workflow.py` holds that every journey runs exactly once.
@@ -315,6 +315,7 @@ uv run --group e2e python -m e2e.source_locator_production_smoke
 uv run --group e2e python -m e2e.source_locator_production_smoke --proxy
 uv run --group e2e python -m e2e.compare_smoke
 uv run --group e2e python -m e2e.account_smoke
+uv run --group e2e python -m e2e.admin_smoke
 ```
 
 This uses real Chromium and the real loopback application with fixture runs.
@@ -371,6 +372,12 @@ English and Chinese it covers Enter-to-sign-in, sign-up modes and refusals,
 forgotten-password confirmation, a reset-link page and the access-code
 alternative; it also checks the sign-in card at 390 px. Run it when changing
 the account forms, their error mapping or `/api/auth/*` requests.
+
+The admin journey serves the real static console and answers every operator
+request inside Chromium, so it changes no account and runs no provider probe.
+In English and Chinese it covers the service, funnel, account, backup and link
+tables; password-reset and disable/enable dialogs; and the non-admin and
+signed-out refusals. Run it when changing the console or `/api/admin/*` requests.
 
 The saved-source and production source-locator journeys cover different browser flows. Run the relevant commands for the changes below:
 
