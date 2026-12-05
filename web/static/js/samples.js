@@ -120,9 +120,16 @@ function committedDate(sample) {
  * the same names `result.js` `sampleFacts` reads for the card. An entry
  * with no recognized language has none, so the article inherits the
  * page's: the interface language, the best guess there is. */
-const REPORT_LANGUAGES = { English: "en", "Simplified Chinese": "zh-CN" };
+const REPORT_LANGUAGES = { English: "en", "Simplified Chinese": "zh-CN", Arabic: "ar" };
 function reportLang(sample) {
   return REPORT_LANGUAGES[sample?.language] ?? null;
+}
+
+function markReportText(node, lang) {
+  if (!lang) return node;
+  node.lang = lang;
+  if (lang === "ar") node.dir = "rtl";
+  return node;
 }
 
 /* Every card is on the page at every width (samples.css): until 2026-11-21 a
@@ -138,7 +145,10 @@ function paintList() {
     // list carried them. The samples run from 48.6 to 74.9; before
     // 2026-11-13 a visitor had to open each one to learn that.
     const facts = sampleFacts(sample);
-    card.append(el("span", "sample-card__title", sampleTitle(sample)));
+    const titleEl = el("span", "sample-card__title", sampleTitle(sample));
+    const translatedTitle = i18n.language() === "Simplified Chinese" && typeof sample?.title_zh === "string" && sample.title_zh.trim();
+    if (!translatedTitle) markReportText(titleEl, reportLang(sample));
+    card.append(titleEl);
     if (facts.verdict) {
       const verdict = el("span", "sample-card__verdict", facts.verdict);
       verdict.dataset.tone = facts.tone;
@@ -243,11 +253,12 @@ async function readDecision(slug) {
  * a decision context. Its link opens the quoted passage in the report under
  * it: the paragraph, else its section's heading, else the top of the report,
  * as the run page's does in its report tab. */
-function decisionCard(reply, article, index) {
+function decisionCard(reply, article, index, lang) {
   const view = decisionVerdict(reply);
   if (!view) return null;
   let found = null;
   const card = renderDecisionVerdict(view, {
+    reportLang: lang,
     onOpen: (needle, section) => {
       const blocks = [...article.querySelectorAll("p, li, td, h2, h3, h4")];
       const target = blocks[passageIn(blocks, needle, section)] ?? article;
@@ -283,7 +294,7 @@ async function readScores(slug) {
  * dimensions or the reasons for them. A sample keeps no checks and no source
  * registry, so the brief's lines that come from those are absent and its
  * closing note says so; without a readable verdict neither block is shown. */
-function scoreBlocks(scores, markdown, index, given) {
+function scoreBlocks(scores, markdown, index, given, lang) {
   // The report's own reference list rates its sources, so the brief can name
   // the best-rated one the strongest dimension cites, with its title. It is
   // used for that and nothing else: no line that needs the run's checks or
@@ -295,8 +306,8 @@ function scoreBlocks(scores, markdown, index, given) {
   const context = given ? { progress: { decision_gate: { mode: "decision_support" } } } : {};
   const data = scores ? decisionBrief({ scores, markdown, references: index, ...context }) : null;
   if (!data) return [];
-  const brief = renderDecisionBrief(data, { note: t("samples_brief_note") });
-  const card = renderScorecard(scores);
+  const brief = renderDecisionBrief(data, { note: t("samples_brief_note"), reportLang: lang });
+  const card = renderScorecard(scores, null, { reportLang: lang });
   for (const node of [brief, card]) attachCitations(node, () => Promise.resolve(index));
   const block = el("details", "samples__scorecard");
   block.open = wide?.matches ?? false;
@@ -421,7 +432,7 @@ async function open(slug, focusLinkedSection = false) {
   // reverse. Set when the catalog names it; without one the article
   // inherits the page root, which follows the interface selector.
   const lang = reportLang(sample);
-  if (lang) article.lang = lang;
+  markReportText(article, lang);
   article.innerHTML = renderMarkdown(markdown);
   // The sample's own reference list feeds the citation cards; there is no
   // source registry behind a sample, so there is no "show in Sources" either.
@@ -430,16 +441,17 @@ async function open(slug, focusLinkedSection = false) {
   const toc = contentsFor(article, {
     label: t("samples_contents"), open: wide?.matches ?? false, className: "samples__toc",
   });
+  if (toc && lang) toc.links.forEach((link) => { markReportText(link, lang); });
   contents = toc?.details ?? null;
   contentsObserver = toc ? watchHeadings(toc.headings, toc.links) : null;
   // Under the notice, in a run page's order: what was asked, the conclusion
   // the report states, then the brief and the scorecard.
-  const verdict = given ? decisionCard(decision, article, index) : null;
+  const verdict = given ? decisionCard(decision, article, index, lang) : null;
   const beside = neighbours(sample);
   reader.replaceChildren(
     historicalNotice(sample), downloadLink(sample),
     ...(given ? [decisionContext(given)] : []), ...(verdict ? [verdict] : []),
-    ...scoreBlocks(scores, markdown, index, given),
+    ...scoreBlocks(scores, markdown, index, given, lang),
     ...(toc ? [toc.nav] : []), article, ...(beside ? [beside] : []), nextStep(),
   );
   rendered = slug;

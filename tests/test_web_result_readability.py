@@ -338,6 +338,34 @@ if (input.feedback) {
     status_live: status.attributes["aria-live"] ?? "",
   };
 }
+if (input.report_lang_parts) {
+  const { report_lang: reportLang, scores, brief_data, verdict_view } = input.report_lang_parts;
+  const briefNodes = flat(mod.renderDecisionBrief(brief_data, { reportLang }));
+  const cardNodes = flat(mod.renderScorecard(scores, null, { reportLang }));
+  const verdictNodes = flat(mod.renderDecisionVerdict(verdict_view, { reportLang }));
+  const byCls = (nodes, cls) => nodes.filter(n => (n.className ?? "").split(" ").includes(cls));
+  const langOf = (n) => n?.lang ?? "";
+  const dirOf = (n) => n?.dir ?? "";
+  const summaryQ = flat(byCls(briefNodes, "brief__summary")[0]).find(n => n.tagName === "Q");
+  const changerQs = byCls(briefNodes, "brief__changer").flatMap(li => flat(li).filter(n => n.tagName === "Q"));
+  const noteSpan = byCls(cardNodes, "notes__text")[0];
+  const noteChip = flat(noteSpan).find(n => n.className === "cite");
+  const verdictSpans = byCls(verdictNodes, "verdict-card__text");
+  out.report_lang_parts = {
+    summary_q: { lang: langOf(summaryQ), dir: dirOf(summaryQ) },
+    risk_span: { lang: langOf(byCls(briefNodes, "brief__text")[1]), dir: dirOf(byCls(briefNodes, "brief__text")[1]) },
+    next_span: { lang: langOf(byCls(briefNodes, "brief__text")[2]), dir: dirOf(byCls(briefNodes, "brief__text")[2]) },
+    empty_langs: byCls(briefNodes, "brief__empty").map(langOf),
+    brief_label_langs: byCls(briefNodes, "brief__label").map(langOf),
+    changer_q_langs: changerQs.map(langOf),
+    note_span: { lang: langOf(noteSpan), dir: dirOf(noteSpan) },
+    note_chip: { lang: langOf(noteChip), dir: dirOf(noteChip) },
+    note_title_lang: langOf(byCls(cardNodes, "notes__title")[0]),
+    verdict_langs: verdictSpans.map(langOf),
+    verdict_dirs: verdictSpans.map(dirOf),
+    verdict_label_langs: byCls(verdictNodes, "verdict-card__label").map(langOf),
+  };
+}
 if (input.gate) {
   const nodes = flat(mod._testRenderDecisionApplicability(input.gate));
   out.scope = { text: nodes.filter(n => n.className === "decision-applicability__detail").map(n => n.textContent),
@@ -760,6 +788,75 @@ class ResultReadabilityTests(unittest.TestCase):
         view = self._run(feedback={"recorded": False}, language="Simplified Chinese")["feedback"]
         self.assertEqual(view["title"], "这份报告改变了你对这项决策的看法吗？")
         self.assertEqual([a["text"] for a in view["answers"]], ["改变了", "没有", "说不准"])
+
+    def test_report_quotes_outside_article_carry_report_language(self):
+        brief_data = {
+            "overall": 68.5,
+            "band": {"name": "Promising", "tone": "warn"},
+            "trl": "TRL 5",
+            "mrl": None,
+            "strongest": None,
+            "strongestTied": [],
+            "weakest": None,
+            "weakestTied": [],
+            "summary": "中文摘要。",
+            "summaryWhole": None,
+            "evidence": None,
+            "risk": "主要风险 [M1]",
+            "next": "下一步建议",
+            "nextWhole": None,
+            "decided": False,
+            "changers": [{"key": "brief_change_report", "text": "证据局限"}],
+        }
+        scores = {
+            "overall_score": 68.5,
+            "trl_score": 5,
+            "key_risks": ["关键风险 [M1]"],
+            "key_opportunities": [],
+        }
+        verdict_view = {
+            "state": "stated",
+            "asked": [],
+            "verdict": "conditional",
+            "shown": "建议有条件推进",
+            "whole": "建议有条件推进",
+            "items": ["补充临床数据"],
+            "ordered": False,
+            "listed": None,
+            "section": None,
+            "needle": None,
+        }
+        zh = self._run(report_lang_parts={
+            "report_lang": "zh-CN", "scores": scores, "brief_data": brief_data, "verdict_view": verdict_view,
+        })["report_lang_parts"]
+        self.assertEqual(zh["summary_q"]["lang"], "zh-CN")
+        self.assertEqual(zh["risk_span"]["lang"], "zh-CN")
+        self.assertEqual(zh["next_span"]["lang"], "zh-CN")
+        self.assertEqual(zh["changer_q_langs"], ["zh-CN"])
+        self.assertEqual(zh["note_span"]["lang"], "zh-CN")
+        self.assertEqual(zh["note_chip"], {"lang": "en", "dir": "ltr"})
+        self.assertEqual(zh["verdict_langs"], ["zh-CN", "zh-CN"])
+        # Interface labels and "none" lines stay without report lang.
+        self.assertTrue(all(lang == "" for lang in zh["empty_langs"]))
+        self.assertTrue(all(lang == "" for lang in zh["brief_label_langs"]))
+        self.assertEqual(zh["note_title_lang"], "")
+        self.assertTrue(all(lang == "" for lang in zh["verdict_label_langs"]))
+        # Unknown report language adds nothing.
+        unknown = self._run(report_lang_parts={
+            "report_lang": None, "scores": scores, "brief_data": brief_data, "verdict_view": verdict_view,
+        })["report_lang_parts"]
+        self.assertEqual(unknown["summary_q"]["lang"], "")
+        self.assertEqual(unknown["risk_span"]["lang"], "")
+        self.assertEqual(unknown["note_span"]["lang"], "")
+        self.assertEqual(unknown["verdict_langs"], ["", ""])
+        # Arabic report quotes also carry dir="rtl", while citation chips stay ltr.
+        ar = self._run(report_lang_parts={
+            "report_lang": "ar", "scores": scores, "brief_data": brief_data, "verdict_view": verdict_view,
+        })["report_lang_parts"]
+        self.assertEqual(ar["summary_q"], {"lang": "ar", "dir": "rtl"})
+        self.assertEqual(ar["note_span"], {"lang": "ar", "dir": "rtl"})
+        self.assertEqual(ar["note_chip"], {"lang": "en", "dir": "ltr"})
+        self.assertEqual(ar["verdict_dirs"], ["rtl", "rtl"])
 
     def test_a_support_label_without_permission_is_not_upgraded(self):
         gate = {"mode": "decision_support", "go_no_go_allowed": False,

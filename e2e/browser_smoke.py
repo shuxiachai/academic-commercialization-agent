@@ -750,6 +750,10 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
             # A Chinese report names the record in Chinese (report_display.py).
             ) == ("自动校对记录" if slug == "uhvdc-transmission-zh" else "Reviewer Notes"), (
                 slug, "The heading is not directly above its fold.")
+            if slug == "uhvdc-transmission-zh":
+                expect(page.locator("#sample-reader .brief__summary q")).to_have_attribute("lang", "zh-CN")
+                expect(page.locator("#sample-reader .notes__text").first).to_have_attribute("lang", "zh-CN")
+                expect(page.locator("#sample-reader .samples__toc a").first).to_have_attribute("lang", "zh-CN")
             # Registered after the page's own listener, so it sees what that one did.
             page.evaluate("""() => {
                 window.__notesAtPrint = [];

@@ -63,6 +63,13 @@ export function reportLanguageTag(name) {
   return typeof name === "string" ? REPORT_LANGUAGE_TAGS.get(name) ?? null : null;
 }
 
+function markReportText(node, reportLang) {
+  if (!reportLang) return node;
+  node.lang = reportLang;
+  if (reportLang === "ar") node.dir = "rtl";
+  return node;
+}
+
 function markArticleLanguage(article, outputLanguage) {
   const reportTag = reportLanguageTag(outputLanguage);
   if (reportTag) article.lang = reportTag;
@@ -813,7 +820,7 @@ export function renderScoreSummary(scores) {
   return renderScorecard(scores, null, { summary: true });
 }
 
-export function renderScorecard(scores, sources = null, { summary = false, hasSources = sources !== null } = {}) {
+export function renderScorecard(scores, sources = null, { summary = false, hasSources = sources !== null, reportLang = null } = {}) {
   const wrap = el("section", summary ? "scorecard scorecard--summary" : "scorecard");
   if (!detailRecord(scores)) { wrap.append(detailUnavailable()); return wrap; }
   const overall = scores.overall_score;
@@ -941,7 +948,7 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
       // The same citations as in the brief above, so the same buttons: they
       // were plain "(M1, M2, M5)" here and opened nothing.
       const li = el("li");
-      li.append(citedText(item, "notes__text"));
+      li.append(citedText(item, "notes__text", reportLang));
       ul.append(li);
     }
     block.append(ul);
@@ -1101,7 +1108,7 @@ export function verdictLine(view) {
 
 /** The card. `onOpen(needle, section)` shows the passage in the report tab;
  * without it (no report tab) the card names the section and offers no link. */
-export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = {}) {
+export function renderDecisionVerdict(view, { onOpen = null, onRetry = null, reportLang = null } = {}) {
   const wrap = el("section", "verdict-card");
   wrap.dataset.state = view.state;
   wrap.dataset.tone = view.tone;
@@ -1125,7 +1132,7 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = 
     wrap.append(el("strong", "verdict-card__verdict", verdictName(view.verdict)));
     const says = el("p", "verdict-card__says");
     const quote = el("q", "verdict-card__quote");
-    quote.append(citedText(view.shown, "verdict-card__text"));
+    quote.append(citedText(view.shown, "verdict-card__text", reportLang));
     says.append(el("span", "verdict-card__label", t("verdict_says") + " "), quote);
     // What a passage ending with a colon introduces: under the passage, once
     // the passage is shown whole, as the report has it under that sentence.
@@ -1135,7 +1142,7 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = 
         const list = el(view.ordered ? "ol" : "ul", "verdict-card__items");
         for (const item of view.items) {
           const entry = el("li", "verdict-card__item");
-          entry.append(citedText(item, "verdict-card__text"));
+          entry.append(citedText(item, "verdict-card__text", reportLang));
           list.append(entry);
         }
         rest.append(list);
@@ -1149,7 +1156,7 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = 
       more.type = "button";
       more.setAttribute("aria-expanded", "false");
       more.onclick = () => {
-        quote.replaceChildren(citedText(view.whole, "verdict-card__text"));
+        quote.replaceChildren(citedText(view.whole, "verdict-card__text", reportLang));
         more.hidden = true;
         listed();
       };
@@ -1172,7 +1179,7 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = 
       li.append(el("span", "verdict-card__label", fillText("verdict_in_section", {
         verdict: verdictName(item.verdict), section: item.section ?? "" }) + " "));
       const quote = el("q", "verdict-card__quote");
-      quote.append(citedText(item.statement, "verdict-card__text"));
+      quote.append(citedText(item.statement, "verdict-card__text", reportLang));
       li.append(quote);
       if (onOpen) li.append(" ", open(item.needle, item.section));
       list.append(li);
@@ -1239,12 +1246,18 @@ const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
-function citedText(text, className = "brief__text") {
-  const span = el("span", className);
+function citedText(text, className = "brief__text", reportLang = null) {
+  const span = markReportText(el("span", className), reportLang);
+  const interfaceTag = reportLang ? reportLanguageTag(language()) : null;
   let last = 0;
   for (const match of text.matchAll(CITATION_RUN)) {
     if (match.index > last) span.append(text.slice(last, match.index));
-    span.append(citeButton(match[1].split(/\s*[,;]\s*/)));
+    const chip = citeButton(match[1].split(/\s*[,;]\s*/));
+    if (interfaceTag) {
+      chip.lang = interfaceTag;
+      chip.dir = "ltr";
+    }
+    span.append(chip);
     last = match.index + match[0].length;
   }
   if (last < text.length) span.append(text.slice(last));
@@ -1848,7 +1861,7 @@ export function expandButton(node, whole) {
 /** The brief's node. `note` is the line under it saying what it was built
  * from: the run page's default names the run's checks and what can be opened
  * below, and the sample reader, which has neither, says its own. */
-export function renderDecisionBrief(data, { note = t("brief_note") } = {}) {
+export function renderDecisionBrief(data, { note = t("brief_note"), reportLang = null } = {}) {
   const wrap = el("section", "brief");
   wrap.dataset.tone = data.band.tone;
   const head = el("div", "brief__head");
@@ -1876,7 +1889,7 @@ export function renderDecisionBrief(data, { note = t("brief_note") } = {}) {
   if (dimsLine) lines.append(el("p", "brief__line brief__dims", dimsLine));
   if (data.summary) {
     const line = el("p", "brief__line brief__summary");
-    const quote = el("q", null, data.summary);
+    const quote = markReportText(el("q", null, data.summary), reportLang);
     line.append(el("span", "brief__label", t("brief_report_says") + " "), quote);
     if (data.summaryWhole) {
       // The sentence was cut to fit; one press shows it as the report has it.
@@ -1915,8 +1928,8 @@ export function renderDecisionBrief(data, { note = t("brief_note") } = {}) {
   } else {
     card("evidence", evidenceLabel, el("p", "brief__text brief__empty", t("brief_evidence_none")));
   }
-  card("risk", t("brief_risk"), data.risk ? citedText(data.risk) : el("p", "brief__text brief__empty", t("brief_risk_none")));
-  const next = data.next ? citedText(data.next) : el("p", "brief__text brief__empty", t("brief_next_none"));
+  card("risk", t("brief_risk"), data.risk ? citedText(data.risk, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_risk_none")));
+  const next = data.next ? citedText(data.next, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_next_none"));
   card("next", t("brief_next"), next, ...(data.nextWhole ? [" ", expandButton(next, data.nextWhole)] : []));
   wrap.append(cards);
 
@@ -1932,7 +1945,7 @@ export function renderDecisionBrief(data, { note = t("brief_note") } = {}) {
     const li = item.key === "brief_change_report" ? el("li", "brief__changer") : el("li", "brief__changer", fillText(item.key, {
       value: item.value, n: item.n, domain: item.domain ? t(DOMAIN_LABELS[item.domain]) : "",
     }));
-    if (item.key === "brief_change_report") li.append(el("q", null, item.text));
+    if (item.key === "brief_change_report") li.append(markReportText(el("q", null, item.text), reportLang));
     li.dataset.reason = item.key.replace("brief_change_", "");
     list.append(li);
   }
@@ -2310,7 +2323,7 @@ export async function render(container, runId, progress) {
     });
     if (!toc) return null;
     const reportTag = reportLanguageTag(progress.output_language);
-    if (reportTag) toc.links.forEach((link) => { link.lang = reportTag; });
+    if (reportTag) toc.links.forEach((link) => { markReportText(link, reportTag); });
 
     let observer = null;
     let disposed = false;
@@ -2382,7 +2395,9 @@ export async function render(container, runId, progress) {
         if (!view) { slot.remove(); return; }
         const retried = slot !== verdictSlot;
         const onRetry = reply === undefined ? () => readVerdict(node) : null;
-        const node = renderDecisionVerdict(view, { onOpen: showInReport, onRetry });
+        const node = renderDecisionVerdict(view, {
+          onOpen: showInReport, onRetry, reportLang: reportLanguageTag(progress.output_language),
+        });
         slot.replaceWith(node);
         attachCitations(node, indexOnce, { onShowInSources: hasSources ? showInSources : null });
         // Keep keyboard focus at the card the reader asked to read again.
@@ -2403,7 +2418,7 @@ export async function render(container, runId, progress) {
       .then(([scores, markdown, sources]) => {
         const data = decisionBrief({ scores, markdown, sources, progress });
         if (!data) { briefSlot.remove(); return; }
-        const node = renderDecisionBrief(data);
+        const node = renderDecisionBrief(data, { reportLang: reportLanguageTag(progress.output_language) });
         briefSlot.replaceWith(node);
         attachCitations(node, indexOnce, { onShowInSources: hasSources ? showInSources : null });
       })
@@ -2494,7 +2509,9 @@ export async function render(container, runId, progress) {
         const [scores, sources] = await Promise.all([
           scoresOnce(), hasSources ? sourcesOnce().catch(() => null) : null]);
         panel.innerHTML = "";
-        panel.append(renderScorecard(scores, sources, { hasSources }));
+        panel.append(renderScorecard(scores, sources, {
+          hasSources, reportLang: reportLanguageTag(progress.output_language),
+        }));
         attachCitations(panel, indexOnce, { onShowInSources: hasSources ? showInSources : null });
       } else if (id === "report") {
         const md = await reportOnce();
