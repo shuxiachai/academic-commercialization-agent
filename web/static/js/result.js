@@ -639,6 +639,11 @@ function readableMarketCap(scores, signal) {
 const ESTIMATE_RE = /(USD|US\$|\bC\$|\$|€|EUR|£|GBP)\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(trillion|billion|million|bn|mn)|([bm]))\b/giu;
 const ESTIMATE_YEAR_RE = /\b(20\d{2})\b/u;
 const ESTIMATE_YEARS_RE = /\b(20\d{2})\b/gu;
+// Where a year stops belonging to an amount: ".", "!" or "?" before a capital,
+// or a Chinese full stop, exclamation or question mark. The dot of one letter
+// ("U.S. Market") or of "approx.", "ca." or "vs." ends nothing: a currency code
+// is a capital too.
+const ESTIMATE_SENTENCE_END_RE = /[.!?](?<!\b(?:[A-Za-z]|[Aa]pprox|ca|vs)\.)\s+(?=[A-Z])|[。！？]/gu;
 const TITLE_SCOPE_RE = /^(?:(?:the|a|an)\s+)?(?:(global|worldwide|u\.s\.|us|north america|europe|china|asia[- ]pacific|india)\s+)?(.+?)\s+market\b/iu;
 const SCOPE_NOISE = new Set(["the", "a", "an", "global", "worldwide"]);
 const ESTIMATE_ROW_LIMIT = 200;
@@ -669,10 +674,18 @@ function titleScope(title) {
 
 const CURRENCY_NAMES = { "$": "USD", "US$": "USD", "USD": "USD", "C$": "CAD", "€": "EUR", "EUR": "EUR", "£": "GBP", "GBP": "GBP" };
 
+// The year within 45 characters of the amount and inside its own sentence: the
+// first one after it, else the last one before it.
 function estimateYear(text, start, end) {
-  const after = text.slice(end, end + 45).match(ESTIMATE_YEAR_RE);
+  let from = Math.max(0, start - 45);
+  let to = end + 45;
+  for (const boundary of text.matchAll(ESTIMATE_SENTENCE_END_RE)) {
+    if (boundary.index < start) from = Math.max(from, boundary.index + boundary[0].length);
+    else { to = Math.min(to, boundary.index); break; }
+  }
+  const after = text.slice(end, to).match(ESTIMATE_YEAR_RE);
   if (after) return after[1];
-  const before = [...text.slice(Math.max(0, start - 45), start).matchAll(ESTIMATE_YEARS_RE)];
+  const before = [...text.slice(from, start).matchAll(ESTIMATE_YEARS_RE)];
   return before.length ? before[before.length - 1][1] : null;
 }
 
