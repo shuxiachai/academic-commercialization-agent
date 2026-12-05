@@ -41,7 +41,7 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +53,19 @@ from academic_agent.run_terminal import TerminalRecordUnreadable, load_terminal_
 from academic_agent import report_feedback as feedback  # noqa: E402
 
 OUTPUT_ROOT = ROOT / "outputs"
+
+def _parse_since(value: str) -> str:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise argparse.ArgumentTypeError(
+            "--since must be a real date in YYYY-MM-DD format"
+        )
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "--since must be a real date in YYYY-MM-DD format"
+        ) from exc
+    return value
 
 #: Run directories are <UTC timestamp>-<hex>; the benchmark writes elsewhere.
 _RUN_DIR = re.compile(r"^(\d{8})T(\d{6})Z-[0-9a-f]+$")
@@ -385,14 +398,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--root", default=str(OUTPUT_ROOT),
                         help="Directory holding run folders (default: outputs/)")
-    parser.add_argument("--since", default="",
+    parser.add_argument("--since", type=_parse_since, default=None,
                         help="Only runs on or after this date, YYYY-MM-DD. Use "
                              "it to ask whether a fix held, rather than reading "
                              "a lifetime average as the current rate.")
     args = parser.parse_args()
 
     runs = collect(Path(args.root))
-    if args.since:
+    if args.since is not None:
         runs = [r for r in runs if r["date"] >= args.since]
 
     if not runs:
