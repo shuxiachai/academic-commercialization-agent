@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { createPaidReceipts } from "../../web/static/js/paid_receipts.js";
+import { markTopicLanguage } from "../../web/static/js/topic.js";
 
 const disk = new Map();
 globalThis.localStorage = {
@@ -200,7 +201,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
       if (scores?.cannot_be_drawn) throw new TypeError("fixture: the scorecard could not be drawn");
       return typeof scores?.overall_score === "number" ? { className: "scorecard scorecard--summary", scores } : null;
     } },
-    needsScopeWarning: () => false, modelKind,
+    needsScopeWarning: () => false, markTopicLanguage, modelKind,
     i18n: { t: (key) => key === "compare_title"
               ? (speech.brand === "学术成果商业化评估" ? "对比两次评估" : "Compare two runs")
               : speech.prefix + key,

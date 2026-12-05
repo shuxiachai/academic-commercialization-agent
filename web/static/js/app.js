@@ -6,7 +6,7 @@ import * as compareView from "./compare.js";
 import * as sidebar from "./sidebar.js";
 import * as result from "./result.js";
 import * as i18n from "./i18n.js";
-import { needsScopeWarning } from "./topic.js";
+import { markTopicLanguage, needsScopeWarning } from "./topic.js";
 import { createPaidReceipts } from "./paid_receipts.js";
 import { modelKind } from "./model_kind.js";
 const t = i18n.t;
@@ -375,7 +375,10 @@ function paintHeader(progress) {
     stage_timings, eta, pipeline_revision, error_code, funded_by, daily_charge,
     llm_model, lineage, run_id, continued_by,
   } = progress;
-  if (topic) $("#run-title").textContent = topic;
+  if (topic) {
+    $("#run-title").textContent = topic;
+    markTopicLanguage($("#run-title"), topic);
+  }
   document.title = currentTitle();
 
   // Whoever may not change this run reads it: someone it was shared with.
@@ -4174,6 +4177,7 @@ function renderComparisonChoices(page, focusFrom = null) {
     const label = document.createElement("span");
     label.className = "picker__topic";
     label.dir = "auto";
+    markTopicLanguage(label, run.topic);
     label.textContent = run.topic || run.run_id;
     const meta = document.createElement("span");
     meta.className = "picker__meta tabular";

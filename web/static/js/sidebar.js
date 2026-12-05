@@ -2,6 +2,7 @@
 
 import * as api from "./api.js";
 import { locale, t } from "./i18n.js";
+import { markTopicLanguage } from "./topic.js";
 
 /* Runs are grouped by recency rather than shown as a flat list: with a few
  * dozen entries, "which of these did I run this morning" is the question
@@ -214,6 +215,8 @@ export function render(container, runs, {
     const label = document.createElement("span");
     label.className = "runitem__label";
     label.dir = "auto";
+    // A folded earlier row shows a state word in the interface's language.
+    if (!earlier) markTopicLanguage(label, run.topic);
     const stateWord = STATE_WORDS.has(run.state) ? t(`run_state_${run.state}`) : t("run_state_unknown");
     const lasted = lastedText(run.duration);
     label.textContent = !earlier ? (run.topic || run.run_id)

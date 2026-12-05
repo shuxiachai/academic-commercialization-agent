@@ -8,14 +8,18 @@ import fs from "node:fs";
 
 process.env.TZ = "UTC";
 
-const source = fs.readFileSync(new URL("../../web/static/js/sidebar.js", import.meta.url), "utf8")
+// sidebar.js imports markTopicLanguage from topic.js; the shipped helper is
+// put in front of it, as the import would provide it.
+const read = (name) => fs.readFileSync(new URL(`../../web/static/js/${name}`, import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
+const source = `${read("topic.js")}\n${read("sidebar.js")}`;
 
 class Element {
   constructor() { Object.assign(this, { children: [], dataset: {}, hidden: false, textContent: "", listeners: {} }); }
   set innerHTML(_value) { this.children = []; }
   append(...nodes) { this.children.push(...nodes); }
   setAttribute(name, value) { (this.attributes ??= {})[name] = String(value); }
+  removeAttribute(name) { if (name === "lang") delete this.lang; else delete this.attributes?.[name]; }
   addEventListener(name, handler) { this.listeners[name] = handler; }
   contains(node) { return flat(this).includes(node); }
   focus() { page.activeElement = this; }
@@ -49,6 +53,29 @@ const many = (count) => Array.from({ length: count }, (_, index) => run(index));
 const scenarios = {
   // A run's state was a coloured dot and nothing else: no word for a screen
   // reader, none for a reader who cannot tell red from green.
+  // A topic is read in its own language where its characters settle one
+  // (topic.js topicLanguage); a run id shown for a missing topic is not.
+  async topic_language() {
+    const history = [run(0, "钙钛矿太阳能电池的商业化"), run(1, "Perovskite solar cells"),
+      run(2, "ペロブスカイト太陽電池"), { ...run(3), topic: "" }];
+    const h = harness(history);
+    await h.refresh();
+    const labels = h.list.children.filter((node) => node.className === "runitem-row")
+      .map((row) => flat(row).find((node) => node.className === "runitem__label"));
+    assert.deepEqual(labels.map((label) => label.textContent), [history[0].topic, history[1].topic,
+      history[2].topic, "run-0003"]);
+    assert.deepEqual(labels.map((label) => label.lang), ["zh", undefined, "ja", undefined]);
+    assert.ok(labels.every((label) => label.dir === "auto"), "lang sits beside dir, which stays");
+    // A folded earlier attempt says its state in the interface's language,
+    // so it keeps the interface's lang even when the topic is Chinese.
+    const parent = { ...run(4, history[0].topic), state: "failed", duration: "33s" };
+    const chain = harness([{ ...run(5, history[0].topic), resumed_from: parent.run_id }, parent]);
+    await chain.refresh();
+    const marked = (row) => flat(row).find((node) => node.className === "runitem__label").lang;
+    const rows = flat(chain.list).filter((node) => node.className?.startsWith?.("runitem-row"));
+    assert.deepEqual(rows.map((row) => [row.className, marked(row)]),
+      [["runitem-row", "zh"], ["runitem-row runitem-row--earlier", undefined]]);
+  },
   async states() {
     const states = ["running", "completed", "failed", "cancelled", "timeout"];
     const history = states.map((state, index) => ({ ...run(index, `topic ${state}`), state }));

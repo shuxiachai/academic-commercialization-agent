@@ -13,6 +13,7 @@ class Element {
   append(...nodes) { this.children.push(...nodes); }
   addEventListener(event, handler) { this.listeners[event] = handler; }
   setAttribute(name, value) { (this.attributes ??= {})[name] = value; }
+  removeAttribute(name) { if (name === "lang") delete this.lang; else delete this.attributes?.[name]; }
   set innerHTML(value) { this.children = []; }
   get text() { return this.children.length ? this.children.map((c) => c.text).join("|") : this.textContent; }
   find(pred) {
@@ -246,6 +247,21 @@ const scenarios = {
     click({ button: 1 });
     assert.deepEqual(opened, [A], "a middle click leaves in-app navigation alone");
     assert.equal(prevented, 1, "a middle click leaves the real link's default action intact");
+  },
+  // Each column's topic is marked with the language its characters settle
+  // (topic.js); the run id that stands in for a missing topic is not.
+  topic_language() {
+    const on = (id, topic) => ({ ...run(id, "completed", SCORES_A), status: { state: "completed", topic } });
+    const marks = (left, right) => {
+      const container = new Element("div");
+      compare.render(container, compare.comparison(left, right));
+      return container.all((n) => n.className === "compare__topic").map((n) => [n.textContent, n.lang]);
+    };
+    assert.deepEqual(marks(on(A, "钙钛矿太阳能电池的商业化"), on(B, "Perovskite solar cells")),
+      [["钙钛矿太阳能电池的商业化", "zh"], ["Perovskite solar cells", undefined]]);
+    const [unnamed, korean] = marks(on(A, undefined), on(B, "페로브스카이트 태양전지"));
+    assert.deepEqual(unnamed, [A, undefined], "The run id stands in for a missing topic, unmarked");
+    assert.equal(korean[1], "ko");
   },
   topics() {
     // Two runs on different topics can be laid side by side, and until

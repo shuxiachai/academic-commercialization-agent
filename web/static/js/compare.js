@@ -14,6 +14,7 @@ import { locale, t } from "./i18n.js";
 import { DIMENSIONS, comparedDimensions, decisionAsked, decisionBrief, decisionVerdict, expandButton, verdictLine }
   from "./result.js";
 import { stateLabel } from "./run.js";
+import { markTopicLanguage } from "./topic.js";
 
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const number = (value, max) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max;
@@ -185,6 +186,8 @@ function runCard(s, letter, onOpen) {
   card.append(el("span", "compare__letter", letter));
   const title = el("a", "compare__topic", s.topic);
   title.dir = "auto";
+  // An id standing in for a missing topic is not in any language.
+  markTopicLanguage(title, s.named ? s.topic : null);
   title.href = `/run/${s.id}`;
   title.addEventListener("click", (event) => {
     // Modified clicks keep the real link so the browser can open another tab or window.
