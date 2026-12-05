@@ -954,6 +954,44 @@ class MarketEstimatesTests(unittest.TestCase):
                 self.assertEqual(found["ratio"], ratio)
                 self.assertTrue(out["market_block"]["lede"].endswith(caption), out["market_block"]["lede"])
 
+    def test_short_b_and_m_units_attached_to_numbers_are_listed_and_sized(self):
+        m6_summary = (
+            "CRISPR-based gene editing market size was valued at $4.5B in 2025 "
+            "and is projected to grow from $5.1B in 2026 to $13.5B by 2033, at a CAGR of 14.8%"
+        )
+        m6 = self._run(estimates=_market(
+            ("CRISPR-based Gene Editing Market Size Report, 2026-2033", m6_summary, "Grandviewresearch"),
+        ))["estimates"]
+        self.assertEqual(
+            [(r["figure"], r["year"], r["currency"]) for r in m6["rows"]],
+            [("$4.5B", "2025", "USD"), ("$5.1B", "2026", "USD"), ("$13.5B", "2033", "USD")],
+        )
+
+        compared = self._run(estimates=_market(
+            ("CRISPR-based Gene Editing Market", "valued at $500M in 2025", "A"),
+            ("CRISPR-based Gene Editing Market", "USD 1 billion in 2025", "B"),
+        ))["estimates"]
+        self.assertEqual(
+            [(r["figure"], r["year"], r["currency"]) for r in compared["rows"]],
+            [("$500M", "2025", "USD"), ("USD 1 billion", "2025", "USD")],
+        )
+        self.assertEqual(compared["ratio"], 2.0)
+
+        spaced_word = self._run(estimates=_market(
+            ("CRISPR-based Gene Editing Market", "$ 3.32 Billion in 2025", "A"),
+        ))["estimates"]
+        self.assertEqual(
+            [(r["figure"], r["year"], r["currency"]) for r in spaced_word["rows"]],
+            [("$ 3.32 Billion", "2025", "USD")],
+        )
+
+        for noise in ("a $40 Mbps link", "500 MW plants", "$3MW", "$4.5 B in 2025"):
+            with self.subTest(noise=noise):
+                ignored = self._run(estimates=_market(
+                    ("CRISPR-based Gene Editing Market", noise, "A"),
+                ))["estimates"]
+                self.assertEqual(ignored["rows"], [])
+
     def test_the_scorecard_explains_the_same_currency_rule_in_both_languages(self):
         scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
         cases = (

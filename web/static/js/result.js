@@ -636,7 +636,7 @@ function readableMarketCap(scores, signal) {
 // written: pooling every figure gave a median 157× spread, and the same
 // title-scope and year still differ 7× between firms. Grouping is a reading
 // aid that tells a reader what each number is, not a reconciliation.
-const ESTIMATE_RE = /(USD|US\$|\bC\$|\$|€|EUR|£|GBP)\s*(\d[\d,]*(?:\.\d+)?)\s*(trillion|billion|million|bn|mn)\b/giu;
+const ESTIMATE_RE = /(USD|US\$|\bC\$|\$|€|EUR|£|GBP)\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(trillion|billion|million|bn|mn)|([bm]))\b/giu;
 const ESTIMATE_YEAR_RE = /\b(20\d{2})\b/u;
 const ESTIMATE_YEARS_RE = /\b(20\d{2})\b/gu;
 const TITLE_SCOPE_RE = /^(?:(?:the|a|an)\s+)?(?:(global|worldwide|u\.s\.|us|north america|europe|china|asia[- ]pacific|india)\s+)?(.+?)\s+market\b/iu;
@@ -691,8 +691,8 @@ export function marketEstimates(sources) {
     for (const match of text.matchAll(ESTIMATE_RE)) {
       const value = Number(match[2].replace(/,/g, ""));
       if (!Number.isFinite(value) || value <= 0) continue;
-      const unit = match[3].toLowerCase();
-      const billions = value * (unit === "trillion" ? 1000 : unit === "million" || unit === "mn" ? 0.001 : 1);
+      const unit = (match[3] || match[4]).toLowerCase();
+      const billions = value * (unit === "trillion" ? 1000 : unit === "million" || unit === "mn" || unit === "m" ? 0.001 : 1);
       const currency = CURRENCY_NAMES[match[1].toUpperCase()] ?? match[1].toUpperCase();
       const mark = `${currency}|${billions}`;
       if (seen.has(mark)) continue;
