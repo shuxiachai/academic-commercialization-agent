@@ -1893,7 +1893,8 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
 
     Both runs carry a full report. One Back holds the report read, so the pane
     is put back while the run is drawn in pieces; a later Next on the Sources
-    tab shows that the page's own scroll is not undone. Each entry keeps its
+    tab shows that the page's own scroll is not undone. A run left on another
+    tab comes back on it, by Back and by a reload (#766). Each entry keeps its
     own scrollRestoration: the composer's stays the browser's.
     """
     refused: list[str] = []
@@ -1986,6 +1987,36 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
         # The rail adds an entry: a run opened from it again starts at its top.
         page.locator(f'button.runitem[data-run-id="{run_id}"]').click()
         assert drawn(run_id) == 0, "A run opened from the rail again starts at its top."
+
+        # A run keeps its open tab, next to its position, in its own entry
+        # (#766): leave the other run on Sources, scrolled, then come back to
+        # it by Back and by a reload.
+        page.locator(f'button.runitem[data-run-id="{other_run_id}"]').click()
+        drawn(other_run_id)
+        page.locator('button.tab[data-view="sources"]').click()
+        expect(page.locator('.panel[data-view="sources"] .sources__results')).to_be_visible()
+        pane.evaluate("node => { node.scrollTop = Math.min(400, node.scrollHeight - node.clientHeight); }")
+        page.evaluate(_READER_PAUSE)
+        left = pane.evaluate("node => node.scrollTop")
+        assert left > 0, "The Sources tab of the run did not scroll."
+        page.locator(f'button.runitem[data-run-id="{run_id}"]').click()
+        drawn(run_id)
+        page.go_back()
+        expect(page).to_have_url(f"{base_url}/run/{other_run_id}")
+        expect(page.locator('button.tab[data-view="sources"]')).to_have_attribute("aria-selected", "true")
+        expect(page.locator('.panel[data-view="sources"] .sources__results')).to_be_visible()
+        page.evaluate(_READER_PAUSE)
+        near(pane.evaluate("node => node.scrollTop"), left, "Back to a run left on its Sources tab")
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator('button.tab[data-view="sources"]')).to_have_attribute("aria-selected", "true")
+        expect(page.locator('.panel[data-view="sources"] .sources__results')).to_be_visible()
+        page.evaluate(_READER_PAUSE)
+        near(pane.evaluate("node => node.scrollTop"), left, "Reload of a run left on its Sources tab")
+
+        # A tab the run no longer has opens the run as it opens now, at the top.
+        page.evaluate("() => history.replaceState({ ...history.state, tab: 'gone' }, '')")
+        page.reload(wait_until="domcontentloaded")
+        assert drawn(other_run_id) == 0, "A tab the run no longer has did not open the run at its top."
 
         assert not refused, "The reading-position journey attempted an external or mutating request: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the reading-position journey: " + "; ".join(errors)

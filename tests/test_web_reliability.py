@@ -575,7 +575,7 @@ class ConsistencyTabWiringTests(unittest.TestCase):
         """render() used to take {artifacts} alone, which is why four checks
         that were already on the payload never reached the page."""
         app = (_REPO / "web" / "static" / "js" / "app.js").read_text(encoding="utf-8")
-        self.assertIn("result.render(body, runId, progress)", app)
+        self.assertIn("result.render(body, runId, progress, { tab: pendingTab, onTab })", app)
 
 
 class RetrievalDiagnosticsWiringTests(unittest.TestCase):
