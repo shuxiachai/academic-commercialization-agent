@@ -402,13 +402,18 @@ if (input.run_article) {
   await mod.render(root, progress.run_id, progress);
   await new Promise(r => setTimeout(r, 0));
   const article = flat(root).find(n => n.tagName === "ARTICLE");
-  out.run_article = article ? { classes: article.className, lang: article.lang ?? null } : null;
+  out.run_article = article ? {
+    classes: article.className, lang: article.lang ?? null, dir: article.dir ?? null,
+  } : null;
 }
 if (input.nested_article_language) {
   const summary = {};
-  const article = { querySelectorAll: () => [summary] };
+  const article = { querySelectorAll: selector => selector === "details.reviewer-notes > summary" ? [summary] : [] };
   mod._testMarkArticleLanguage(article, input.nested_article_language);
-  out.nested_article_language = { article: article.lang ?? null, summary: summary.lang ?? null };
+  out.nested_article_language = {
+    article: article.lang ?? null, article_dir: article.dir ?? null,
+    summary: summary.lang ?? null, summary_dir: summary.dir ?? null,
+  };
 }
 console.log(JSON.stringify(out));
 """
@@ -517,30 +522,33 @@ class ResultReadabilityTests(unittest.TestCase):
             "en", "zh-CN", "zh-TW", "ja", "ko", "de", "fr", "es", "it", "pt", "ru", "ar", "hi",
         ]
         self.assertEqual(self._run(article_languages=names)["article_languages"], expected)
-        self.assertEqual(
-            self._run(run_article={"kind": "report", "output_language": "Simplified Chinese"})["run_article"],
-            {"classes": "prose", "lang": "zh-CN"},
-        )
-        self.assertEqual(
-            self._run(run_article={"kind": "draft", "output_language": "French"})["run_article"],
-            {"classes": "prose prose--draft", "lang": "fr"},
-        )
-        self.assertEqual(
-            self._run(run_article={"kind": "report", "output_language": "English"})["run_article"]["lang"],
-            "en",
-        )
-        self.assertEqual(
-            self._run(nested_article_language="French")["nested_article_language"],
-            {"article": "fr", "summary": "en"},
-        )
-        self.assertEqual(
-            self._run(nested_article_language="French", language="Simplified Chinese")["nested_article_language"],
-            {"article": "fr", "summary": "zh-CN"},
-        )
+        for kind, classes in (("report", "prose"), ("draft", "prose prose--draft")):
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    self._run(run_article={"kind": kind, "output_language": "Arabic"})["run_article"],
+                    {"classes": classes, "lang": "ar", "dir": "rtl"},
+                )
+        for kind, output_language, classes, tag in (
+            ("report", "Simplified Chinese", "prose", "zh-CN"),
+            ("draft", "French", "prose prose--draft", "fr"),
+            ("report", "English", "prose", "en"),
+        ):
+            with self.subTest(output_language=output_language):
+                self.assertEqual(
+                    self._run(run_article={"kind": kind, "output_language": output_language})["run_article"],
+                    {"classes": classes, "lang": tag, "dir": None},
+                )
+        for interface_language, tag in (("English", "en"), ("Simplified Chinese", "zh-CN")):
+            with self.subTest(interface_language=interface_language):
+                self.assertEqual(
+                    self._run(nested_article_language="Arabic", language=interface_language)["nested_article_language"],
+                    {"article": "ar", "article_dir": "rtl", "summary": tag, "summary_dir": "ltr"},
+                )
         for value in (None, "", "Vietnamese", "constructor", "__proto__", "toString"):
             with self.subTest(value=value):
                 article = self._run(run_article={"kind": "report", "output_language": value})["run_article"]
                 self.assertIsNone(article["lang"])
+                self.assertIsNone(article["dir"])
 
     def test_only_one_readable_followed_source_opens_its_saved_excerpt(self):
         """Issue #526: Show in Sources left its sole readable saved excerpt collapsed."""
