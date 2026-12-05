@@ -2362,9 +2362,8 @@ export async function render(container, runId, progress) {
     for (const [heading, link] of toc.headings.map((heading, index) => [heading, toc.links[index]])) {
       link.addEventListener("click", (event) => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        // A run URL is routed by the application. Keep a section fragment out
-        // of that route. Modified clicks keep the browser default; a new tab
-        // opens the run, not a guaranteed position within its report.
+        // A plain click scrolls the pane without changing the address. Modified
+        // clicks keep the browser default so a new tab opens at the linked section.
         event.preventDefault();
         heading.scrollIntoView({ block: "start" });
         heading.tabIndex = -1;
@@ -2381,7 +2380,7 @@ export async function render(container, runId, progress) {
     wide?.addEventListener?.("change", fold);
     phone?.addEventListener?.("change", moveRoot);
     lifecycle.dispose.push(dispose);
-    return toc.nav;
+    return { nav: toc.nav, headings: toc.headings, observe };
   }
 
   if (verdictSlot) {
@@ -2474,6 +2473,39 @@ export async function render(container, runId, progress) {
   // One load a view, and one promise for it: a second call while the first
   // is still reading waits for the same panel instead of returning early.
   const opening = new Map();
+  let activeView = null;
+  function parseSectionFragment(hash) {
+    if (!hash) return null;
+    const id = hash.startsWith("#") ? hash.slice(1) : hash;
+    const match = id.match(/^(report|draft)-section-(\d+)$/);
+    return match ? { view: match[1], id } : null;
+  }
+  const hasSavedScroll = typeof history !== "undefined" && typeof history.state?.scroll === "number";
+  const initialSection = !hasSavedScroll && typeof location !== "undefined"
+    ? parseSectionFragment(location.hash) : null;
+  let pendingSection = initialSection && views.some((view) => view.id === initialSection.view)
+    ? initialSection : null;
+
+  function followPendingSection(id, contents) {
+    if (!pendingSection || pendingSection.view !== id) return;
+    const targetId = pendingSection.id;
+    pendingSection = null;
+    if (!lifecycle.active || activeView !== id) return;
+    const target = contents?.headings.find((heading) => heading.id === targetId);
+    if (!target) {
+      if (views[0].id !== id) select(views[0].id, { reveal: false });
+      return;
+    }
+    target.scrollIntoView?.({ block: "start" });
+    const active = typeof document === "undefined" ? null : document.activeElement;
+    const body = typeof document === "undefined" ? null : document.body;
+    if (!active || active === body) {
+      target.tabIndex = -1;
+      target.focus?.({ preventScroll: true });
+    }
+    contents.observe();
+  }
+
   /* `reveal` brings the chosen tab into view, for a strip that scrolls
    * sideways on a narrow screen. Not for the tab the page opens on: bringing
    * it into view also scrolls the page, and on a phone, where the pane is
@@ -2481,6 +2513,7 @@ export async function render(container, runId, progress) {
    * its reason, its run ID and its draft notice) opened part-way down, past
    * its own header. The first tab is at the strip's start anyway. */
   async function select(id, { reveal = true } = {}) {
+    activeView = id;
     for (const tab of tabs.children) {
       const selected = tab.dataset.view === id;
       tab.dataset.active = String(selected);
@@ -2528,9 +2561,10 @@ export async function render(container, runId, progress) {
         article.innerHTML = renderMarkdown(md);
         markArticleLanguage(article, progress.output_language);
         const contents = addContents(panel, article, id);
-        if (contents) panel.append(contents);
+        if (contents) panel.append(contents.nav);
         panel.append(article);
         attachCitations(article, indexOnce, { onShowInSources: hasSources ? showInSources : null });
+        followPendingSection(id, contents);
       } else if (id === "draft") {
         const md = await draftOnce();
         indexRequest ??= Promise.resolve(citationIndex(md));
@@ -2544,9 +2578,10 @@ export async function render(container, runId, progress) {
         article.innerHTML = renderMarkdown(md);
         markArticleLanguage(article, progress.output_language);
         const contents = addContents(panel, article, id);
-        if (contents) panel.append(contents);
+        if (contents) panel.append(contents.nav);
         panel.append(article);
         attachCitations(article, indexOnce, { onShowInSources: hasSources ? showInSources : null });
+        followPendingSection(id, contents);
       } else if (id === "checks") {
         // No request yet: each check's one line comes from the status the
         // page already holds, and its details are read when they are opened.
@@ -2602,11 +2637,12 @@ export async function render(container, runId, progress) {
       } else {
         panel.append(el("p", "empty-note", failureText(err)));
       }
+      if (pendingSection?.view === id) pendingSection = null;
       loaded.delete(id);      // let a retry re-fetch
     }
   }
 
-  select(views[0].id, { reveal: false });
+  select(pendingSection ? pendingSection.view : views[0].id, { reveal: false });
 }
 
 /* ── Citation check ────────────────────────────────────────────────────

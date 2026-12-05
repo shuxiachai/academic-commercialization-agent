@@ -1726,6 +1726,69 @@ def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: st
         }""", phone_id)
         assert phone_position["paneTop"] <= phone_position["headingTop"] < phone_position["paneBottom"], phone_position
 
+        # #747: opening a section fragment in a new page opens its tab, scrolls
+        # the heading to the top of the scrolling pane, and moves focus to it.
+        for viewport, pane_selector in (({"width": 1280, "height": 900}, "#run-body"), ({"width": 390, "height": 844}, "#pane-run")):
+            linked_page = context.new_page()
+            try:
+                linked_page.set_viewport_size(viewport)
+                linked_page.on("pageerror", lambda error: errors.append(str(error)))
+                linked_resp = linked_page.goto(f"{base_url}/run/{run_id}#{sixth_id}", wait_until="domcontentloaded")
+                assert linked_resp is not None and linked_resp.ok, f"Linked section page did not load at {viewport}."
+                expect(linked_page.locator('button.tab[data-view="report"]')).to_have_attribute("aria-selected", "true")
+                linked_heading = linked_page.locator(f"#{sixth_id}")
+                expect(linked_heading).to_be_focused()
+                linked_pos = linked_page.evaluate("""({ id, paneSelector }) => {
+                  const pane = document.querySelector(paneSelector).getBoundingClientRect();
+                  const target = document.getElementById(id).getBoundingClientRect();
+                  return { paneTop: pane.top, paneBottom: pane.bottom, headingTop: target.top };
+                }""", {"id": sixth_id, "paneSelector": pane_selector})
+                assert linked_pos["paneTop"] <= linked_pos["headingTop"] < linked_pos["paneBottom"], (viewport, linked_pos)
+
+                # Reading on from a linked section, leaving via New analysis, and
+                # pressing Back must return to where the reader left off, not jump
+                # back to the fragment or focus its heading (#736 + #747).
+                if pane_selector == "#run-body":
+                    initial_top = linked_page.evaluate("() => document.querySelector('#run-body').scrollTop")
+                    left_at = linked_page.evaluate("""() => {
+                      const pane = document.querySelector('#run-body');
+                      pane.scrollTop = pane.scrollHeight;
+                      return pane.scrollTop;
+                    }""")
+                    assert left_at > initial_top + 100, (initial_top, left_at)
+                    linked_page.locator("#new-run-btn").click()
+                    expect(linked_page.locator("#pane-compose")).to_be_visible()
+                    linked_page.go_back()
+                    expect(linked_page.locator('.panel[data-view="report"] > nav.report-toc')).to_be_visible()
+                    linked_page.wait_for_function(
+                        "target => Math.abs(document.querySelector('#run-body').scrollTop - target) <= 20",
+                        arg=left_at,
+                    )
+                    expect(linked_page.locator(f"#{sixth_id}")).not_to_be_focused()
+            finally:
+                linked_page.close()
+
+        # Unknown section fragment or a tab the run does not have: open the run as usual at the top.
+        for missing_fragment in ("#report-section-99", "#draft-section-1"):
+            missing_page = context.new_page()
+            try:
+                missing_page.on("pageerror", lambda error: errors.append(str(error)))
+                missing_resp = missing_page.goto(
+                    f"{base_url}/run/{run_id}{missing_fragment}", wait_until="domcontentloaded",
+                )
+                assert missing_resp is not None and missing_resp.ok, (
+                    f"Missing section fragment {missing_fragment} did not load."
+                )
+                expect(missing_page.locator('.panel[data-view="report"] > nav.report-toc')).to_be_visible()
+                expect(missing_page.locator("button.tab").first).to_have_attribute("aria-selected", "true")
+                scroll_tops = missing_page.evaluate("""() => ({
+                  runBody: document.querySelector('#run-body')?.scrollTop ?? 0,
+                  paneRun: document.querySelector('#pane-run')?.scrollTop ?? 0,
+                })""")
+                assert scroll_tops["runBody"] == 0 and scroll_tops["paneRun"] == 0, (missing_fragment, scroll_tops)
+            finally:
+                missing_page.close()
+
         assert not refused, "The run contents journey attempted an external or mutating request: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the run contents journey: " + "; ".join(errors)
     except Exception:  # noqa: BLE001 - preserve the browser's visible failure
