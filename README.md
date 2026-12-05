@@ -52,7 +52,10 @@ Built with Python, CrewAI, FastAPI and a build-free JavaScript client.
 **Want to contribute?** Issues labelled
 [good first issue](https://github.com/shuxiachai/academic-commercialization-agent/labels/good%20first%20issue)
 need no API keys: the test suite and browser smokes make no paid requests.
-Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). You can help without writing
+code too: [an issue](CONTRIBUTING.md#writing-an-issue-for-others-to-take)
+about something wrong or missing, written so that someone else can fix it,
+is welcome.
 
 **Finding your way around:** the application is `src/academic_agent/`, `api/`,
 `web/` and `ui/`; tests are in `tests/` and `e2e/`. The four Python files at the
