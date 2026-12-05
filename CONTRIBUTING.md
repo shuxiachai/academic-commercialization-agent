@@ -139,7 +139,7 @@ parts' data combined, in the `coverage floor` job, not inside any one part.
 The four check names the branch ruleset requires are kept by a job that is
 green only when every part of every cell passed.
 
-The ten browser journeys run in two parts on two runners, each part's
+The eleven browser journeys run in two parts on two runners, each part's
 journeys in turn. The `browser smoke (Chromium, zero-provider)` check the
 ruleset requires is a job that is green only when both parts passed, and
 `tests/test_ci_workflow.py` holds that every journey runs exactly once.
@@ -276,6 +276,7 @@ uv run --group e2e python -m e2e.saved_source_receipt_qwen_canary
 uv run --group e2e python -m e2e.saved_source_usage_smoke
 uv run --group e2e python -m e2e.source_locator_production_smoke
 uv run --group e2e python -m e2e.source_locator_production_smoke --proxy
+uv run --group e2e python -m e2e.compare_smoke
 ```
 
 This uses real Chromium and the real loopback application with fixture runs.
@@ -311,6 +312,14 @@ under Playwright takes the system's language unless a context names one, so
 every smoke that opens the main pages passes `locale=SMOKE_LOCALE`
 (`e2e/browser_language.py`); `tests/test_interface_language.py` fails a
 context that does not.
+
+The compare journey writes three finished runs into the same isolated app as
+the read-only journey and opens More, then Compare, on one of them. The picker
+must offer the other two, and Cancel and Escape must give focus back to
+Compare. It then checks `/compare/<a>/<b>`, B minus A, Swap, Back to run A,
+the browser's Back and Forward, the same address opened as a shared link, and
+no sideways scrolling at 390 px in English and Chinese. Run it when changing
+the picker, the `/compare/` route or the comparison's layout.
 
 The saved-source and production source-locator journeys cover different browser flows. Run the relevant commands for the changes below:
 
