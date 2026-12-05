@@ -290,6 +290,8 @@ function expectContents(sample, label = "Contents", order = orderFor(sample)) {
   const links = list.children.map((item) => item.children[0]);
   assert.deepEqual(links.map((a) => [a.tag, a.href, a.textContent]),
     expected.map((text, i) => ["a", `#section-${i + 1}`, text]));
+  const expectedLang = article().lang ?? "";
+  for (const a of links) assert.equal(a.lang ?? "", expectedLang, `Contents link lang for ${sample.slug}`);
   checks++;
   return details;
 }
