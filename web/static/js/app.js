@@ -1824,10 +1824,14 @@ function hidePlanForChangedTopic() {
   if (planState && topic.value.trim() !== planState.topic) hidePlan();
 }
 topic.addEventListener("input", hidePlanForChangedTopic);
+// An Enter that confirms an input method's text is not a shortcut;
+// Safari sends it after the composition ends, marked only by keyCode 229.
+function isPlainEnter(event) {
+  return event.key === "Enter" && !event.isComposing && event.keyCode !== 229;
+}
+
 topic.addEventListener("keydown", (e) => {
-  // An Enter that confirms an input method's text is not the submit shortcut;
-  // Safari sends it after the composition ends, marked only by keyCode 229.
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+  if (isPlainEnter(e) && !e.shiftKey) {
     e.preventDefault();
     if (!runBtn.disabled) $("#compose-form").requestSubmit();
   }
@@ -2126,7 +2130,7 @@ function renderPlan() {
     input.addEventListener("input", () => { planState.plan.search_topic = input.value; });
     input.addEventListener("keydown", (e) => {
       // Inside the composer form, Enter would otherwise submit it again.
-      if (e.key === "Enter") { e.preventDefault(); startFromPlan(); }
+      if (isPlainEnter(e)) { e.preventDefault(); startFromPlan(); }
     });
     field.append(planNode("span", "plan-panel__label", label("search_topic")), input);
     planPanel.append(field);
@@ -3777,7 +3781,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
   $("#byok-saved-model").oninput = syncModelSave;
   // The field is inside the key form: Enter there would submit the form for new keys.
   $("#byok-saved-model").onkeydown = (event) => {
-    if (event.key !== "Enter") return;
+    if (!isPlainEnter(event)) return;
     event.preventDefault();
     saveModel();
   };

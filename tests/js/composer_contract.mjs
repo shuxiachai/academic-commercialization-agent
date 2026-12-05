@@ -597,6 +597,40 @@ const scenarios = {
     press({});
     assert.equal(submits, 1, "Enter does not submit while Run is disabled");
   },
+  async plan_topic_enter_shortcut() {
+    const f = fixture();
+    const descendants = (node) => [node, ...(node?.children ?? []).flatMap(descendants)];
+    api.setAccessCode("fixture-code");
+    f.run("planPreviewEnabled = true");
+    f.topic("超级高铁的商业潜力");
+    const submitted = f.submit();
+    f.respond(0, { planned: true, resolved: true, search_topic: "hyperloop transportation system",
+      aliases: ["vacuum tube maglev train"], components: [] });
+    await submitted;
+
+    const input = descendants(f.get("#plan-panel")).find((node) => node?.id === "plan-topic");
+    assert.ok(input, "Resolved plan renders #plan-topic");
+    const press = (keys) => {
+      const event = { key: "Enter", keyCode: 13, shiftKey: false, isComposing: false, ...keys,
+        defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      input.listeners.keydown(event);
+      return event;
+    };
+
+    const composing = press({ isComposing: true });
+    assert.equal(composing.defaultPrevented, false, "The input method keeps its Enter");
+    assert.equal(f.requests.length, 1, "Composing Enter must not start a run");
+
+    const safari = press({ keyCode: 229 });
+    assert.equal(safari.defaultPrevented, false, "Safari's input method keeps its Enter");
+    assert.equal(f.requests.length, 1, "Safari's keyCode 229 Enter must not start a run");
+
+    const plain = press({});
+    for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(plain.defaultPrevented, true, "Plain Enter is prevented");
+    assert.equal(f.requests.length, 2, "Plain Enter starts the run once");
+    assert.equal(f.requests[1].url, "/api/runs");
+  },
   async existing_topic_pdf() {
     const f = fixture(); f.topic("My original topic");
     const pending = f.upload();
