@@ -25,6 +25,12 @@ Journeys, each in the light and the dark scheme:
 - A comparison, opened from More and Compare on that run and a choice in the
   picker: Tab goes through it, Swap exchanges the two runs and "Back to run A"
   opens the first.
+- Runs deleted from the list, signed in with a code: Delete on the open run
+  in its More menu still opens New analysis with the topic focused; Enter on
+  a row's Delete button and the confirmation accepted leave focus on the next
+  row's Delete button, on the row above's when the last row went, and on New
+  analysis when no row is left. Once more in a list filtered by the search
+  box (the browser answers the DELETE as it answers every request).
 - The sample reader at /samples/<slug>, a committed sample's own files: Tab
   goes through the sample list, the contents list, the report and every
   citation, and Enter on "Skip to the report" moves focus into the report.
@@ -217,6 +223,18 @@ def _finished_runs() -> dict[str, dict]:
     return runs
 
 
+def _deletable_runs(topics: list[str]) -> dict[str, dict]:
+    """Finished runs with these topics, newest first, each read as run A is."""
+    template = _finished_runs()[RUN_A]
+    runs = {}
+    for number, topic in enumerate(topics, start=1):
+        run_id = f"202611{28 - number:02d}T000000Z-" + f"{number:x}" * 32
+        runs[run_id] = {**template, "progress": {**template["progress"], "run_id": run_id, "topic": topic},
+                        "listed": {**template["listed"], "run_id": run_id, "topic": topic,
+                                   "started_at": f"2026-11-{28 - number:02d}T00:00:00+00:00"}}
+    return runs
+
+
 def _answer_finished_read(route: Route, runs: dict[str, dict], path: str) -> bool:
     """Answer the request if it reads one of the finished runs; say whether it did."""
     match = re.fullmatch(r"/api/runs/([^/]+)(?:/(progress|report|scores|sources|feedback))?", path)
@@ -383,6 +401,12 @@ def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
         elif request.method == "POST" and url.path == "/api/runs":
             log["posts"].append(request.post_data_json)
             _json(route, {"run_id": RUN_ID, "topic": TOPIC, "state": "running"}, status=202)
+        elif (request.method == "DELETE" and url.query == "intent=delete"
+              and url.path.removeprefix("/api/runs/") in runs):
+            run_id = url.path.removeprefix("/api/runs/")
+            del runs[run_id]  # the next read of the list leaves it out
+            log["deletes"].append(run_id)
+            _json(route, {"run_id": run_id, "action": "deleted"})
         elif request.method != "GET":
             log["unexpected"].append(f"{request.method} {url.path}")
             route.abort()
@@ -809,6 +833,111 @@ def _comparison_journey(browser, scratch: Page, base: str, scheme: str, log: dic
         context.close()
 
 
+def _signed_in(page: Page, base: str, keys: Keyboard) -> None:
+    page.goto(base)
+    expect(page.locator("#gate-input")).to_be_focused()
+    keys.type(CODE)
+    keys.press("Enter")
+    expect(page.locator("#gate")).to_be_hidden()
+    expect(page.locator("#topic")).to_be_focused()
+
+
+def _row_delete(run_id: str) -> str:
+    return f'.runitem[data-run-id="{run_id}"] + .runitem__delete'
+
+
+def _delete_three(page: Page, keys: Keyboard, audit: Audit, rows: list[str]) -> list[str]:
+    """Delete the middle, then the last, then the only row of `rows`, each from its own Delete button.
+
+    The button that had focus goes with its row when the list is drawn
+    again, so each check also says focus did not fall to the page.
+    """
+    first, second, third = rows
+    audit.tab_to(_row_delete(second), audited=True)
+    keys.press("Enter")  # the confirmation is accepted by the dialog handler
+    expect(page.locator(f'.runitem[data-run-id="{second}"]')).to_have_count(0)
+    expect(page.locator(_row_delete(third))).to_be_focused()
+    landed = [audit.inspect()]
+    keys.press("Enter")  # the last row: up to the row above
+    expect(page.locator(f'.runitem[data-run-id="{third}"]')).to_have_count(0)
+    expect(page.locator(_row_delete(first))).to_be_focused()
+    landed.append(audit.inspect())
+    keys.press("Enter")  # the only row: New analysis
+    expect(page.locator(".runitem")).to_have_count(0)
+    expect(page.locator(".runlist__empty")).to_be_visible()
+    expect(page.locator("#new-run-btn")).to_be_focused()
+    landed.append(audit.inspect())
+    return landed
+
+
+def _delete_from_list_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
+    """The open run deleted from More, then three runs deleted from their rows in the list."""
+    runs = _deletable_runs([f"keyboard delete {name}" for name in ("open", "first", "second", "third")])
+    opened, *rows = runs
+    context, page = _context(browser, base, scheme, WIDE, log, runs=runs)
+    keys = Keyboard(page)
+    audit = Audit(page, scratch, keys, f"delete/{scheme}")
+    page.on("dialog", lambda dialog: dialog.accept())
+    start = len(log["deletes"])
+    try:
+        _signed_in(page, base, keys)
+        audit.tab_to(f'.runitem[data-run-id="{opened}"]', audited=True)
+        keys.press("Enter")
+        expect(page).to_have_url(f"{base}/run/{opened}")
+        expect(page.locator("#run-title")).to_have_text("keyboard delete open")
+        audit.tab_to("#run-more", audited=True)
+        keys.press("Enter")
+        expect(page.locator("#run-more")).to_have_attribute("aria-expanded", "true")
+        audit.tab_to("#run-actions .btn--danger", audited=True)
+        keys.press("Enter")
+        expect(page).to_have_url(f"{base}/")
+        expect(page.locator("#pane-compose")).to_be_visible()
+        expect(page.locator("#topic")).to_be_focused()
+        expect(page.locator(".runitem")).to_have_count(3)
+        landed = _delete_three(page, keys, audit, rows)
+        deleted = log["deletes"][start:]
+        assert deleted == [opened, rows[1], rows[2], rows[0]], f"delete/{scheme}: deleted {deleted}"
+        return {"delete_stops": len(landed), "rings": audit.rings, "presses": dict(keys.presses)}
+    except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
+        capture_failure(page)
+        raise
+    finally:
+        context.close()
+
+
+def _delete_while_filtered_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
+    """Three runs deleted from a list the search box has filtered to them.
+
+    The search box is offered from eight runs (sidebar.js SEARCH_FROM). The
+    rows the filter hides sit between the ones it shows, so a position counted
+    in the whole history would land on the wrong row.
+    """
+    topics = ["kept topic one", "other topic a", "kept topic two", "other topic b",
+              "kept topic three", "other topic c", "other topic d", "other topic e"]
+    runs = _deletable_runs(topics)
+    rows = [run_id for run_id, run in runs.items() if run["listed"]["topic"].startswith("kept")]
+    context, page = _context(browser, base, scheme, WIDE, log, runs=runs)
+    keys = Keyboard(page)
+    audit = Audit(page, scratch, keys, f"delete-filtered/{scheme}")
+    page.on("dialog", lambda dialog: dialog.accept())
+    start = len(log["deletes"])
+    try:
+        _signed_in(page, base, keys)
+        expect(page.locator(".runitem")).to_have_count(8)
+        audit.tab_to("#run-search", audited=True)
+        keys.type("kept")
+        expect(page.locator(".runitem")).to_have_count(3)
+        landed = _delete_three(page, keys, audit, rows)
+        deleted = log["deletes"][start:]
+        assert deleted == [rows[1], rows[2], rows[0]], f"delete-filtered/{scheme}: deleted {deleted}"
+        return {"delete_stops": len(landed), "rings": audit.rings, "presses": dict(keys.presses)}
+    except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
+        capture_failure(page)
+        raise
+    finally:
+        context.close()
+
+
 def _sample_reader_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
     """The sample reader: every control from the skip link round to it, then the skip link itself."""
     context, page = _context(browser, base, scheme, WIDE, log, sample=SAMPLE)
@@ -873,7 +1002,7 @@ def main() -> None:
     def sample_reader(slug: str):
         return FileResponse(PROJECT_ROOT / "web/samples.html")
 
-    log = {"posts": [], "unexpected": [], "errors": []}
+    log = {"posts": [], "deletes": [], "unexpected": [], "errors": []}
     results = {}
     with _serve(app) as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -888,6 +1017,9 @@ def main() -> None:
                 results[f"waiting_{scheme}"] = _told_to_wait_journey(browser, scratch, base, scheme, log)
                 results[f"report_{scheme}"] = _finished_run_journey(browser, scratch, base, scheme, log)
                 results[f"compare_{scheme}"] = _comparison_journey(browser, scratch, base, scheme, log)
+                results[f"delete_{scheme}"] = _delete_from_list_journey(browser, scratch, base, scheme, log)
+                results[f"delete_filtered_{scheme}"] = _delete_while_filtered_journey(
+                    browser, scratch, base, scheme, log)
                 results[f"sample_{scheme}"] = _sample_reader_journey(browser, scratch, base, scheme, log)
         finally:
             scratch_context.close()
@@ -905,7 +1037,7 @@ def main() -> None:
         "stops": {name: {key: value for key, value in result.items() if key.endswith("_stops")}
                   for name, result in results.items()},
         "focus_rings_checked": len(rings), "weakest_ring": min(rings), "ring_minimum": RING_MINIMUM,
-        "key_presses": dict(sorted(presses.items())), "submitted_runs": 2,
+        "key_presses": dict(sorted(presses.items())), "submitted_runs": 2, "deleted_runs": len(log["deletes"]),
         "api_requests_reaching_server": len(reached_server), "unexpected_requests": len(log["unexpected"]),
         "paid_provider_requests": 0, "page_errors": len(log["errors"]),
     }))
