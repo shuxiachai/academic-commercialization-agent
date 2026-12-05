@@ -481,7 +481,7 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
     run_id = urlsplit(page.url).path.rsplit("/", 1)[-1]
     # Every span of the header's line, and the terminal reason, which sits in
     # the "Technical details" fold when the run simply completed.
-    metadata = page.locator("#pane-run .pane__meta > span[id], #pane-run #run-terminal")
+    metadata = page.locator("#pane-run .pane__meta > span[id]:not(.run-assessed--print-only), #pane-run #run-terminal")
     original = dict(metadata.evaluate_all(
         "nodes => nodes.map(node => [node.id, node.textContent])"
     ))
@@ -539,7 +539,7 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
                     const style = getComputedStyle(headNode);
                     const contentWidth = head.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
                     const fields = [...pane.querySelectorAll('.pane__meta > span[id], #run-usage, #run-timing, #run-identity, #run-terminal')]
-                        .filter(element => element.textContent);
+                        .filter(element => element.textContent && !element.classList.contains('run-assessed--print-only'));
                     const textFits = element => {
                         const box = rect(element), range = document.createRange();
                         range.selectNodeContents(element);
@@ -1660,6 +1660,13 @@ def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: st
         expect(nav).to_be_visible()
         state = contents_state()
         assert len(state["headings"]) == len(state["links"]) == 8, state
+        # #742: the owner's header hides the assessment date on screen and prints it on paper.
+        expected_date = _assessed(run_id, run_id)
+        expect(page.locator("#run-assessed")).to_have_text(expected_date)
+        assert page.locator("#run-assessed").evaluate("el => getComputedStyle(el).display") == "none"
+        page.emulate_media(media="print")
+        assert page.locator("#run-assessed").evaluate("el => getComputedStyle(el).display") != "none"
+        page.emulate_media(media="screen")
         assert state["open"] is True and state["summary"] == "Contents", state
         assert state["headings"] == [[f"report-section-{index}", text]
                                      for index, (_, text) in enumerate(state["headings"], 1)], state

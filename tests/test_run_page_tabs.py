@@ -218,6 +218,10 @@ def test_print_releases_the_run_report_and_omits_screen_furniture():
     assert ':root:not([data-theme="light"])' in workbench_print
     dot_sep_rule = next(declarations for selectors, declarations in rules if "#run-head .dot-sep" in selectors)
     assert "background: black" in dot_sep_rule
+    owner_date_rule = next(
+        declarations for selectors, declarations in rules if "#run-assessed.run-assessed--print-only" in selectors
+    )
+    assert "display: inline" in owner_date_rule
     for selector in (".tabs", ".cite-card"):
         assert selector in result_print, selector
     finished_run_rule = next(

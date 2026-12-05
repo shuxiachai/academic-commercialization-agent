@@ -398,16 +398,18 @@ function paintHeader(progress) {
   // took in all (run.js readerHeader); the owner's header is unchanged.
   // What the reads return is not changed either: only what is drawn.
   const reader = viewerMode || !mayModify(progress);
-  const view = reader ? runView.readerHeader(progress) : null;
+  const header = runView.readerHeader(progress);
+  const view = reader ? header : null;
 
   const pill = $("#run-pill");
   pill.className = `pill pill--${state}`;
   pill.textContent = runView.stateLabel(state);
 
   const assessed = $("#run-assessed");
-  assessed.textContent = view?.assessed ?? "";
-  assessed.title = view?.title ?? "";
-  assessed.hidden = !assessed.textContent;
+  assessed.textContent = header.assessed ?? "";
+  assessed.title = header.title ?? "";
+  assessed.classList?.toggle("run-assessed--print-only", !reader && Boolean(assessed.textContent));
+  assessed.hidden = !reader || !assessed.textContent;
   const model = $("#run-model");
   model.textContent = view?.model ? `${view.assessed ? "· " : ""}${view.model}` : "";
   model.hidden = !model.textContent;
