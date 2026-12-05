@@ -2154,6 +2154,11 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
 
   #run-head .dot-sep { background: black; }
 
+  #run-assessed.run-assessed--print-only {
+    /* The owner's header hides #run-assessed on screen; paper still shows when it was made (#742). */
+    display: inline !important;
+  }
+
   #pane-run .pane__title {
     display: block;
     -webkit-line-clamp: unset;
