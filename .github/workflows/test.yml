@@ -214,7 +214,7 @@ jobs:
       - name: Apply the measured coverage floor to the total
         run: uv run --python 3.12 coverage report --show-missing --fail-under=85
 
-  # The eleven browser journeys run in two parts on two runners, each part's
+  # The twelve browser journeys run in two parts on two runners, each part's
   # journeys still one after another on its own. Measured 2026-11-23 on 16
   # runs, the single job took a median 250 s, 208 s of it the journeys, which
   # made it the longest job once the pytest parts were rebalanced. The parts
@@ -266,6 +266,11 @@ jobs:
         # The read-only journey's isolated app with three fixture runs; the
         # browser may only read from the loopback server.
         run: uv run --python 3.12 --group e2e python -m e2e.compare_smoke
+
+      - name: Sign in, create-account refusals and password recovery
+        # The real static client receives every account reply in Chromium;
+        # no account, mail message or provider request reaches the server.
+        run: uv run --python 3.12 --group e2e python -m e2e.account_smoke
 
       - name: Upload the failure screenshot
         if: failure()
