@@ -1,7 +1,8 @@
 """Keyboard-only journeys in real Chromium: no mouse, no element.click().
 
 Every move between controls and every activation is a key press from
-``KEYS`` (Tab, Shift+Tab, Enter, Space, Escape); text goes into fields with
+``KEYS`` (Tab, Shift+Tab, Enter, Space, Escape, and Right and Left along a
+run's tabs, which are one Tab stop); text goes into fields with
 ``keyboard.type``. tests/test_keyboard_smoke.py rejects any other way of
 driving the page from this file. As in composer_smoke, the server has static
 files only and the browser answers every API request, so no paid work can run.
@@ -18,6 +19,15 @@ Journeys, each in the light and the dark scheme:
 - Collapsed rail resize: signed in at desktop width, the rail is collapsed and
   the page is resized to 480 px; the phone menu remains complete and resizing
   back preserves the collapsed desktop rail.
+- A finished run, opened from the sidebar: Right and Left move along its tabs,
+  Tab goes through the Report tab and its citations, and Enter on a citation
+  opens its card, which Escape closes with focus back on the citation.
+- A comparison, opened from More and Compare on that run and a choice in the
+  picker: Tab goes through it, Swap exchanges the two runs and "Back to run A"
+  opens the first.
+- The sample reader at /samples/<slug>, a committed sample's own files: Tab
+  goes through the sample list, the contents list, the report and every
+  citation, and Enter on "Skip to the report" moves focus into the report.
 
 At every stop the focused control must be on screen and not covered, and its
 focus indicator must be visible: between the unfocused and the focused state,
@@ -26,12 +36,15 @@ change by a contrast ratio of 3:1 or more (WCAG's non-text contrast). Measured
 in both themes: base.css's 2 px outline scores 1.8 to 2.9, a 1 px border that
 turns to the accent colour (the gate's fields, and the composer around the
 topic) 0.93 to 0.97, and the translucent 3 px shadow the composer chips had 0.
+So did a citation, whose outline was a translucent tint, and a choice in the
+comparison picker, whose outline the scrolling list clipped (#701).
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 from collections import Counter
 from urllib.parse import urlsplit
@@ -41,19 +54,35 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from playwright.sync_api import Page, Route, expect, sync_playwright
 
+from api import samples
 from e2e.browser_language import SMOKE_LOCALE
 from e2e.browser_smoke import PROJECT_ROOT, _serve
 from e2e.landing_reads import answer_landing_read
 from e2e.smoke_report import capture_failure
 
-KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape"})
+KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowRight", "ArrowLeft"})
 RING_MINIMUM = 0.75
 WIDE = {"width": 1280, "height": 900}
+# A citation card is appended to the end of the page, so the audit's
+# Shift+Tab from its Close button goes to the run page's last control. In a
+# 900 px window that scrolls the run's pane, and the card closes when its chip
+# scrolls (result.js), taking Close with it. This window holds the whole run
+# page, so nothing scrolls.
+TALL = {"width": 1280, "height": 1800}
 PHONE = {"width": 390, "height": 844}
 NARROW_RESIZE = {"width": 480, "height": 844}
 CODE = "fixture-keyboard-code"
 RUN_ID = "20261104T000000Z-ffffffffffffffffffffffffffffffff"
 TOPIC = "keyboard-only fixture topic"
+# Two finished runs of one topic, newest first as the list gives them, and the
+# committed sample the reader journey opens.
+RUN_A = "20261103T000000Z-" + "a" * 32
+RUN_B = "20261102T000000Z-" + "b" * 32
+FINISHED_TOPIC = "keyboard-only finished topic"
+SAMPLE = "hyperloop"
+# The sample reader's skip link is on screen only while it has focus
+# (samples.css), so it is the one control that moves when focus leaves it.
+SHOWN_ONLY_FOCUSED = ".samples__skip"
 
 # Which element's box carries the indicator. The composer draws the topic's
 # focus on its own border (workbench.css: "Focus is expressed once, by the
@@ -95,6 +124,13 @@ _FIRST_CONTROL = """() => {
     'a[href], button, input, select, textarea, [tabindex]')].filter(
       (n) => n.tabIndex >= 0 && n.getClientRects().length > 0);
   return focusables[0] === el;
+}"""
+
+# A focused link's target, so a journey can tell which of a list's links Tab
+# reached even where two links read the same.
+_HREF = """() => {
+  const el = document.activeElement;
+  return el && el.matches('a[href]') ? el.getAttribute('href') : null;
 }"""
 
 # Decodes two PNG screenshots in a blank page (no CSP) and counts the pixels
@@ -143,6 +179,75 @@ def _json(route: Route, value: dict, *, status: int = 200) -> None:
     route.fulfill(status=status, content_type="application/json", body=json.dumps(value))
 
 
+def _finished_runs() -> dict[str, dict]:
+    """What the API says of two finished runs: the reads a run page and a comparison make."""
+    def source(source_id: str, kind: str) -> dict:
+        return {"source_id": source_id, "title": f"Fixture {kind} source {source_id}",
+                "url": f"https://example.test/{source_id.lower()}", "publisher": "Fixture publisher",
+                "published_date": "2026-09-18", "credibility_tier": "high",
+                "evidence_summary": f"Saved fixture excerpt {source_id}."}
+
+    def reference(source_id: str, kind: str) -> str:
+        return (f"[{source_id}] Fixture {kind} source {source_id}. Fixture publisher. Published: 2026-09-18. "
+                f"Accessed: 2026-10-22. Type: {kind}. Credibility: high. https://example.test/{source_id.lower()}")
+
+    report = "\n\n".join([
+        "# Keyboard fixture report",
+        "## Executive Summary",
+        "The cell keeps its efficiency in the laboratory [A1], one patent family covers the stack [P1] and one "
+        "analyst sizes the market [M1]; the paper and the patent are cited together [A1, P1].",
+        "## References",
+        reference("A1", "academic"), reference("P1", "patent"), reference("M1", "market"),
+    ]) + "\n"
+    sources = {"academic_sources": [source("A1", "academic")], "patent_sources": [source("P1", "patent")],
+               "market_sources": [source("M1", "market")]}
+    feedback = {"recorded": False, "changed_view": None, "part": None, "recorded_at": None}
+    runs = {}
+    for run_id, day, overall, patent in ((RUN_A, "03", 65, 3), (RUN_B, "02", 58.5, 2)):
+        status = {"run_id": run_id, "topic": FINISHED_TOPIC, "state": "completed", "stage": "Done", "done": True,
+                  "steps": [], "artifacts": ["scores", "report", "sources"], "elapsed_seconds": 420,
+                  "viewer_can_modify": True, "output_language": "English",
+                  "source_counts": {"academic": 1, "patent": 1, "market": 1}}
+        scores = {"overall_score": overall, "trl_score": 6, "mrl_score": 5, "patent_strength": patent,
+                  "market_accessibility": 3.5, "evidence_confidence": 4}
+        listed = {"run_id": run_id, "topic": FINISHED_TOPIC, "state": "completed",
+                  "started_at": f"2026-11-{day}T00:00:00+00:00", "duration": "7m"}
+        runs[run_id] = {"progress": status, "report": report, "scores": scores, "sources": sources,
+                        "feedback": feedback, "listed": listed}
+    return runs
+
+
+def _answer_finished_read(route: Route, runs: dict[str, dict], path: str) -> bool:
+    """Answer the request if it reads one of the finished runs; say whether it did."""
+    match = re.fullmatch(r"/api/runs/([^/]+)(?:/(progress|report|scores|sources|feedback))?", path)
+    run = runs.get(match.group(1)) if match else None
+    if run is None:
+        return False
+    answer = run[match.group(2) or "progress"]  # the run itself is read as its progress is
+    if isinstance(answer, str):
+        route.fulfill(status=200, content_type="text/markdown; charset=utf-8", body=answer)
+    else:
+        _json(route, answer)
+    return True
+
+
+def _answer_sample_read(route: Route, slug: str, path: str) -> bool:
+    """Answer the sample reader's reads with the committed sample's own files (api.samples)."""
+    if path == "/api/samples":
+        _json(route, samples.list_samples())
+    elif path == f"/api/samples/{slug}":
+        route.fulfill(status=200, content_type="text/markdown; charset=utf-8", body=samples.read_sample(slug))
+    elif path == f"/api/samples/{slug}/scores":
+        _json(route, samples.read_sample_scores(slug))
+    elif path == f"/api/samples/{slug}/decision":
+        _json(route, samples.sample_decision(slug))
+    elif path == "/api/site":
+        _json(route, {"retention_days": 30, "contact": None, "mail": True, "account_backup_days": 14})
+    else:
+        return False
+    return True
+
+
 def _settle(page: Page) -> None:
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
 
@@ -167,6 +272,8 @@ class Audit:
     def __init__(self, page: Page, scratch: Page, keys: Keyboard, label: str):
         self.page, self.scratch, self.keys, self.label = page, scratch, keys, label
         self.rings: dict[str, float] = {}
+        # The links cycle() has stopped on, by their href.
+        self.links: set[str] = set()
 
     def _shot(self, clip: dict) -> str:
         return base64.b64encode(self.page.screenshot(clip=clip, animations="disabled")).decode()
@@ -186,10 +293,11 @@ class Audit:
         clip["width"] = min(view["width"], box["x"] + box["width"] + 8) - clip["x"]
         clip["height"] = min(view["height"], box["y"] + box["height"] + 8) - clip["y"]
         focused = self._shot(clip)
+        appears = self.page.evaluate("(selector) => document.activeElement.matches(selector)", SHOWN_ONLY_FOCUSED)
         # The unfocused state is one Shift+Tab away; Tab comes straight back.
         self.keys.press("Shift+Tab")
         _settle(self.page)
-        assert indicator.bounding_box() == box, f"{self.label}: {name} moved when it lost focus"
+        assert appears or indicator.bounding_box() == box, f"{self.label}: {name} moved when it lost focus"
         unfocused = self._shot(clip)
         # From the first control Shift+Tab wraps to the last one, and Tab
         # then stops on the browser's toolbar before the page's start.
@@ -218,6 +326,7 @@ class Audit:
         """
         start = self.inspect()
         stops = [start]
+        self.links.add(self.page.evaluate(_HREF))
         for _ in range(limit):
             self.keys.press("Tab")
             _settle(self.page)
@@ -231,19 +340,39 @@ class Audit:
                 at_page_start = inside == "#main" and self.page.evaluate(_FIRST_CONTROL)
                 assert at_page_start, f"{self.label}: Tab left {inside} for {name}"
             stops.append(self.inspect())
+            self.links.add(self.page.evaluate(_HREF))
         raise AssertionError(f"{self.label}: Tab never came back to {start}: {stops}")
 
-    def tab_to(self, target: str, *, limit: int = 30) -> None:
+    def tab_to(self, target: str, *, limit: int = 30, audited: bool = False) -> None:
+        """Tab until the focused control matches ``target``.
+
+        With ``audited``, every control focus stops on along the way, the
+        target included, goes through inspect(), so no stop is passed unseen.
+        """
         for _ in range(limit):
-            if _focused(self.page) and self.page.evaluate("(s) => document.activeElement.matches(s)", target):
+            focused = _focused(self.page) is not None
+            if focused and audited:
+                self.inspect()
+            if focused and self.page.evaluate("(s) => document.activeElement.matches(s)", target):
                 return
             self.keys.press("Tab")
             _settle(self.page)
         raise AssertionError(f"{self.label}: Tab never reached {target}")
 
 
-def _context(browser, base: str, scheme: str, viewport: dict, log: dict):
-    context = browser.new_context(locale=SMOKE_LOCALE, color_scheme=scheme, viewport=viewport)
+def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
+             runs: dict[str, dict] | None = None, sample: str | None = None):
+    """A fresh browser. `runs` are finished runs its history lists; `sample` is a sample its reader may open.
+
+    The sample reader scrolls the window, and base.css makes that scroll smooth
+    unless the reader asks for reduced motion. A citation far down the report
+    is then still on its way into view when the audit looks at it, so the
+    reader journey asks for reduced motion. At desktop width the workbench
+    scrolls its panes, which base.css does not smooth.
+    """
+    runs = runs or {}
+    context = browser.new_context(locale=SMOKE_LOCALE, color_scheme=scheme, viewport=viewport,
+                                  reduced_motion="reduce" if sample else "no-preference")
 
     def intercept(route: Route) -> None:
         request = route.request
@@ -268,7 +397,11 @@ def _context(browser, base: str, scheme: str, viewport: dict, log: dict):
             _json(route, {"ok": True} if accepted else {"detail": "Fixture code required"},
                   status=200 if accepted else 401)
         elif url.path == "/api/runs":
-            _json(route, {"runs": []})
+            _json(route, {"runs": [run["listed"] for run in runs.values()]})
+        elif _answer_finished_read(route, runs, url.path):
+            pass
+        elif sample and _answer_sample_read(route, sample, url.path):
+            pass
         elif url.path == f"/api/runs/{RUN_ID}":  # a BYOK sidebar lists its runs from these
             _json(route, {"run_id": RUN_ID, "topic": TOPIC, "state": "running"})
         elif url.path == f"/api/runs/{RUN_ID}/progress":
@@ -279,6 +412,8 @@ def _context(browser, base: str, scheme: str, viewport: dict, log: dict):
                           "retention_days": 30})
         elif answer_landing_read(route):
             pass  # the landing, shown before the access check answered (e2e/landing_reads.py)
+        elif sample and url.path == f"/samples/{sample}":
+            route.continue_()
         elif url.path == "/" or url.path.startswith("/static/"):
             route.continue_()
         else:
@@ -516,6 +651,178 @@ def _told_to_wait_journey(browser, scratch: Page, base: str, scheme: str, log: d
         context.close()
 
 
+def _open_finished_run(page: Page, base: str, keys: Keyboard, audit: Audit) -> None:
+    """Sign in with the code and open run A from its row in the sidebar."""
+    page.goto(base)
+    expect(page.locator("#gate-input")).to_be_focused()
+    keys.type(CODE)
+    keys.press("Enter")
+    expect(page.locator("#gate")).to_be_hidden()
+    expect(page.locator("#topic")).to_be_focused()
+    audit.tab_to(f'.runitem[data-run-id="{RUN_A}"]', audited=True)
+    keys.press("Enter")
+    expect(page).to_have_url(f"{base}/run/{RUN_A}")
+    expect(page.locator("#run-title")).to_have_text(FINISHED_TOPIC)
+    expect(page.locator('#run-body .tab[aria-selected="true"]')).to_be_visible()
+
+
+def _finished_run_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
+    """A finished run: its tabs by the arrow keys, its Report tab by Tab, and a citation card and back."""
+    context, page = _context(browser, base, scheme, TALL, log, runs=_finished_runs())
+    keys = Keyboard(page)
+    audit = Audit(page, scratch, keys, f"report/{scheme}")
+    tab = {view: page.locator(f'#run-body .tab[data-view="{view}"]') for view in ("score", "report", "sources")}
+    panel = {view: page.locator(f'#run-body .panel[data-view="{view}"]') for view in tab}
+
+    def selected(view: str, shown: str) -> str:
+        """The tab has focus and is the selected one, and its panel shows; returns the tab's name."""
+        expect(tab[view]).to_be_focused()
+        expect(tab[view]).to_have_attribute("aria-selected", "true")
+        expect(panel[view].locator(shown)).to_be_visible()
+        return audit.inspect()
+
+    try:
+        _open_finished_run(page, base, keys, audit)
+        # The strip is one Tab stop; Right and Left move along it and the panel follows.
+        audit.tab_to('#run-body .tab[aria-selected="true"]', audited=True)
+        tab_stops = [selected("score", ".scorecard")]
+        keys.press("ArrowRight")
+        tab_stops.append(selected("report", ".prose"))
+        keys.press("ArrowRight")
+        tab_stops.append(selected("sources", ".sources__search"))
+        keys.press("ArrowLeft")
+        tab_stops.append(selected("report", ".prose"))
+
+        # The whole page with the Report tab open: the report, its contents
+        # list and citations, then round by the sidebar and the run's header.
+        report_stops = audit.cycle(inside="body")
+        citation_stops = [name for name in report_stops if name.startswith("button.cite ")]
+        cited = panel["report"].locator(".prose .cite").count()
+        assert len(citation_stops) >= cited > 0, (
+            f"report/{scheme}: Tab met {len(citation_stops)} citations, and the report has {cited}")
+
+        chip = panel["report"].locator(".cite").first
+        audit.tab_to('#run-body .panel[data-view="report"] .cite', audited=True)
+        expect(chip).to_be_focused()
+        keys.press("Enter")
+        card = page.locator(".cite-card")
+        expect(card).to_be_visible()
+        expect(chip).to_have_attribute("aria-expanded", "true")
+        assert page.evaluate("() => document.activeElement.closest('.cite-card') !== null"), (
+            f"report/{scheme}: opening a citation left focus on {_focused(page) or 'the page itself'}")
+        controls = card.locator("a, button").count()
+        card_stops = []
+        for index in range(controls):
+            card_stops.append(audit.inspect())
+            if index < controls - 1:
+                keys.press("Tab")
+                _settle(page)
+        keys.press("Escape")
+        expect(card).to_have_count(0)
+        expect(chip).to_be_focused()
+        expect(chip).to_have_attribute("aria-expanded", "false")
+        audit.inspect()
+        return {"tab_stops": len(tab_stops), "report_stops": len(report_stops), "citation_stops": len(citation_stops),
+                "card_stops": len(card_stops), "rings": audit.rings, "presses": dict(keys.presses)}
+    except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
+        capture_failure(page)
+        raise
+    finally:
+        context.close()
+
+
+def _comparison_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
+    """A comparison: More, Compare and the picker from run A, the view by Tab, then Swap and Back to run A."""
+    context, page = _context(browser, base, scheme, WIDE, log, runs=_finished_runs())
+    keys = Keyboard(page)
+    audit = Audit(page, scratch, keys, f"compare/{scheme}")
+    dialog = page.locator("#compare-dialog")
+    side_a = page.locator('#compare-body .compare__run[data-side="a"] .compare__topic')
+    try:
+        _open_finished_run(page, base, keys, audit)
+        audit.tab_to("#run-more", audited=True)
+        keys.press("Enter")
+        expect(page.locator("#run-more")).to_have_attribute("aria-expanded", "true")
+        audit.tab_to("#run-compare", audited=True)
+        keys.press("Enter")
+        expect(dialog).to_be_visible()
+        choice = dialog.locator(f'.picker__choice[data-run-id="{RUN_B}"]')
+        expect(choice).to_be_visible()
+        assert page.evaluate("() => document.activeElement.closest('#compare-dialog') !== null"), (
+            f"compare/{scheme}: opening the picker left focus on {_focused(page) or 'the page itself'}")
+        picker_stops = audit.cycle(inside="#compare-dialog")
+        audit.tab_to(f'.picker__choice[data-run-id="{RUN_B}"]', audited=True)
+        keys.press("Enter")
+        expect(dialog).to_be_hidden()
+        expect(page).to_have_url(f"{base}/compare/{RUN_A}/{RUN_B}")
+        expect(side_a).to_have_attribute("href", f"/run/{RUN_A}")
+
+        # The button that opened the picker went with the run page, so focus
+        # is on the page itself until the next Tab.
+        audit.tab_to("#compare-swap", audited=True)
+        compare_stops = audit.cycle(inside="body")
+        keys.press("Enter")
+        expect(page).to_have_url(f"{base}/compare/{RUN_B}/{RUN_A}")
+        expect(side_a).to_have_attribute("href", f"/run/{RUN_B}")
+        expect(page.locator("#compare-swap")).to_be_focused()
+        audit.inspect()
+        audit.tab_to("#compare-back", audited=True)
+        keys.press("Enter")
+        expect(page).to_have_url(f"{base}/run/{RUN_B}")
+        expect(page.locator("#pane-run")).to_be_visible()
+        expect(page.locator("#run-title")).to_have_text(FINISHED_TOPIC)
+        return {"picker_stops": len(picker_stops), "compare_stops": len(compare_stops),
+                "rings": audit.rings, "presses": dict(keys.presses)}
+    except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
+        capture_failure(page)
+        raise
+    finally:
+        context.close()
+
+
+def _sample_reader_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
+    """The sample reader: every control from the skip link round to it, then the skip link itself."""
+    context, page = _context(browser, base, scheme, WIDE, log, sample=SAMPLE)
+    keys = Keyboard(page)
+    audit = Audit(page, scratch, keys, f"sample/{scheme}")
+    skip = page.locator(".samples__skip")
+    try:
+        page.goto(f"{base}/samples/{SAMPLE}")
+        expect(page.locator("#sample-reader .prose .cite").first).to_be_attached()
+        expect(page.locator("#sample-reader .samples__toc a").first).to_be_visible()
+        keys.press("Tab")
+        expect(skip).to_be_focused()
+        # The header, the sample list, the contents list, the report and its citations.
+        reader_stops = audit.cycle(inside="body", limit=400)
+        citation_stops = [name for name in reader_stops if name.startswith("button.cite ")]
+        cited = page.locator("#sample-reader .prose .cite").count()
+        assert len(citation_stops) >= cited > 0, (
+            f"sample/{scheme}: Tab met {len(citation_stops)} citations, and the report has {cited}")
+        # Every contents link on screen is a stop of that cycle.
+        contents = page.evaluate("""() => [...document.querySelectorAll('#sample-reader .samples__toc a[href]')]
+          .filter((a) => a.getClientRects().length > 0).map((a) => a.getAttribute('href'))""")
+        missed = [href for href in contents if href not in audit.links]
+        assert contents and not missed, (
+            f"sample/{scheme}: Tab never reached the contents links {missed} of {len(contents)}")
+
+        # Back on the skip link: Enter moves to the report, and the next Tab is inside it.
+        expect(skip).to_be_focused()
+        keys.press("Enter")
+        expect(page.locator("#sample-reader")).to_be_focused()
+        keys.press("Tab")
+        _settle(page)
+        assert page.evaluate("() => document.activeElement.closest('#sample-reader') !== null"), (
+            f"sample/{scheme}: Tab after the skip link went to {_focused(page) or 'the page itself'}")
+        audit.inspect()
+        return {"reader_stops": len(reader_stops), "citation_stops": len(citation_stops),
+                "contents_stops": len(contents), "rings": audit.rings, "presses": dict(keys.presses)}
+    except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
+        capture_failure(page)
+        raise
+    finally:
+        context.close()
+
+
 def main() -> None:
     app = FastAPI()
     reached_server: list[str] = []
@@ -533,6 +840,10 @@ def main() -> None:
     def index():
         return FileResponse(PROJECT_ROOT / "web/index.html")
 
+    @app.get("/samples/{slug}")
+    def sample_reader(slug: str):
+        return FileResponse(PROJECT_ROOT / "web/samples.html")
+
     log = {"posts": [], "unexpected": [], "errors": []}
     results = {}
     with _serve(app) as base, sync_playwright() as playwright:
@@ -546,6 +857,9 @@ def main() -> None:
                 results[f"resize_{scheme}"] = _collapsed_rail_resize_journey(
                     browser, scratch, base, scheme, log)
                 results[f"waiting_{scheme}"] = _told_to_wait_journey(browser, scratch, base, scheme, log)
+                results[f"report_{scheme}"] = _finished_run_journey(browser, scratch, base, scheme, log)
+                results[f"compare_{scheme}"] = _comparison_journey(browser, scratch, base, scheme, log)
+                results[f"sample_{scheme}"] = _sample_reader_journey(browser, scratch, base, scheme, log)
         finally:
             scratch_context.close()
             browser.close()
