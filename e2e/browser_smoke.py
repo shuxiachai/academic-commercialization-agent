@@ -2907,6 +2907,9 @@ def _exercise_browser(
             # A failed Sources read has no search field, so the visible panel
             # itself receives the handoff instead of leaving focus on <body>.
             page.goto(f"{base_url}/run/{focus_run_id}", wait_until="domcontentloaded")
+            # A reload keeps the tab the run was left on (#766), and the block
+            # above left it on Sources; this one needs the report.
+            page.locator('button.tab[data-view="report"]').click()
             focus_chip = page.locator("article.prose .cite").first
             focus_chip.focus()
             focus_chip.press("Enter")
