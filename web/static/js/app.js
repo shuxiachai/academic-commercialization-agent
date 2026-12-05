@@ -1386,6 +1386,15 @@ function rememberScroll() {
   catch { /* the entry keeps the position it last had */ }
 }
 
+/** The open tab belongs to the entry too, so Back, Forward and a reload open
+ * the run on it (#766). The position is measured in that tab, so the two are
+ * put back together, the tab first. */
+function rememberTab(tab) {
+  if (!activeRunId) return;
+  try { history.replaceState({ ...history.state, tab }, ""); }
+  catch { /* the entry keeps the tab it last had */ }
+}
+
 function stopReturning() {
   returning?.watch.disconnect();
   returning = null;
@@ -1420,7 +1429,7 @@ for (const type of ["click", "keydown"]) {
 window.addEventListener("click", rememberScroll, { capture: true });
 window.addEventListener("pagehide", rememberScroll);
 
-async function openRun(runId, { known, push = true, scroll } = {}) {
+async function openRun(runId, { known, push = true, scroll, tab } = {}) {
   stopFollowing();
   // Another run, or this one drawn again in another language.
   dropLiveDraft();
@@ -1443,6 +1452,28 @@ async function openRun(runId, { known, push = true, scroll } = {}) {
   body.hidden = false;
   if (!known) body.append(runLoadingView());
   returnTo(scroll);
+  // The tab this entry was left on, when Back, Forward or a reload brings it
+  // back (#766). The run's first draw selects it, and then the position it
+  // was measured at applies to it. A run that no longer has that tab opens
+  // as it opens now, at the top.
+  let pendingTab = tab;
+  let restoredTab = false;
+  const onTab = (view) => {
+    rememberTab(view);
+    if (restoredTab) return;
+    restoredTab = true;
+    if (pendingTab && view !== pendingTab) {
+      // The run no longer has the tab it was left on: open it as it opens
+      // now, at the top.
+      stopReturning();
+      runScroller().scrollTop = 0;
+    } else if (scroll > 0) {
+      // The tab is on screen: the position measured in it goes back now, in
+      // that order.
+      returnTo(scroll);
+    }
+    pendingTab = null;
+  };
   paintHeader({ topic: known?.topic ?? "…", state: known?.state ?? "unknown" });
   paintActions(known?.state ?? "unknown", known?.checkpointing, mayModify(known), known ?? null);
   // A route selected by Back, Forward or a direct link already has its URL.
@@ -1531,7 +1562,7 @@ async function openRun(runId, { known, push = true, scroll } = {}) {
       // artifact names is how they stayed invisible while being computed,
       // stored and returned on every run.
       if (progress.artifacts.length) {
-        result.render(body, runId, progress);
+        result.render(body, runId, progress, { tab: pendingTab, onTab });
       }
     },
     onError(err) {
@@ -4460,8 +4491,9 @@ function routeFromLocation() {
   // The entry on screen: a first load, or one Back or Forward has come to.
   restoreScrollFor(match ? "run" : "other");
   if (match) {
-    // An entry come back to, or reloaded, says where its reader was.
-    openRun(match[1], { push: false, scroll: history.state?.scroll });
+    // An entry come back to, or reloaded, says where its reader was, and on
+    // which tab.
+    openRun(match[1], { push: false, scroll: history.state?.scroll, tab: history.state?.tab });
   } else if (pair) {
     openCompare(pair[1], pair[2]);
   } else {

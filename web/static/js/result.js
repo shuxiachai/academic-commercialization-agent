@@ -2184,7 +2184,7 @@ function reportScrollRoot(panel) {
   return null;
 }
 
-export async function render(container, runId, progress) {
+export async function render(container, runId, progress, { tab = null, onTab = null } = {}) {
   const lifecycle = beginRenderLifecycle(container);
   container.innerHTML = "";
   const artifacts = progress.artifacts ?? [];
@@ -2536,6 +2536,10 @@ export async function render(container, runId, progress) {
     }
     for (const panel of panels.children) panel.hidden = panel.dataset.view !== id;
     hintOverflow();
+    // The entry keeps the tab on screen, so a reload or Back opens it again
+    // (#766). Only the draw on screen writes: a render replaced by another
+    // one has no entry of its own to write to.
+    if (lifecycle.active) onTab?.(id);
 
     if (loaded.has(id)) return opening.get(id);
     loaded.add(id);
@@ -2655,7 +2659,11 @@ export async function render(container, runId, progress) {
     }
   }
 
-  select(pendingSection ? pendingSection.view : views[0].id, { reveal: false });
+  // The tab the entry was left on, when it has one this run still shows; the
+  // first tab otherwise (#766).
+  const wanted = pendingSection ? pendingSection.view
+    : views.some((view) => view.id === tab) ? tab : views[0].id;
+  select(wanted, { reveal: false });
 }
 
 /* ── Citation check ────────────────────────────────────────────────────
