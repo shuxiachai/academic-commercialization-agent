@@ -757,9 +757,15 @@
   transition: border-color var(--duration-base) var(--ease),
               box-shadow var(--duration-base) var(--ease);
 }
+/* The transparent outline draws nothing normally, but forced colours (Windows
+   high contrast) drop the shadow and repaint the border, leaving only the
+   caret; there the outline is painted in a system colour and becomes the
+   focus ring. */
 .composer:focus-within {
   border-color: var(--accent);
   box-shadow: var(--shadow-md), 0 0 0 4px var(--accent-subtle);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
 }
 
 .composer__input {
