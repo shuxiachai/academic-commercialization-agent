@@ -941,7 +941,7 @@
       <!-- Where a code comes from. Without it the field is a dead end for
            anyone who arrived by a link rather than by an invitation. -->
       <p class="gate__hint" id="account-invite-hint" hidden></p>
-      <p class="gate__error" id="account-error" hidden></p>
+      <p class="gate__error" id="account-error" role="alert" hidden></p>
       <button type="submit" class="btn btn--primary" id="account-submit" data-i18n="account_sign_in">Sign in</button>
       <p class="gate__hint" id="account-legal" hidden><a href="/privacy" target="_blank" rel="noopener noreferrer" data-i18n="account_legal">Creating an account means accepting the privacy and terms notes: what is stored, and what never is.</a></p>
       <button type="button" class="gate__switch" id="account-toggle" data-i18n="account_toggle_to_create">No account? Create one</button>
@@ -960,7 +960,7 @@
       <input class="gate__input" id="forgot-email" type="email" autocomplete="username" required
              maxlength="254" data-i18n-placeholder="account_email_placeholder" placeholder="Email">
       <p class="gate__hint" id="forgot-sent" role="status" hidden></p>
-      <p class="gate__error" id="forgot-error" hidden></p>
+      <p class="gate__error" id="forgot-error" role="alert" hidden></p>
       <button type="submit" class="btn btn--primary" id="forgot-submit" data-i18n="forgot_submit">Send the link</button>
       <button type="button" class="gate__switch" id="forgot-back" data-i18n="forgot_back">Back to sign in</button>
     </form>
@@ -972,7 +972,7 @@
       <p class="gate__sub" data-i18n="reset_sub">Once it is set, every device signed in to the account is signed out, and you sign in again with the new password.</p>
       <input class="gate__input" id="reset-password" type="password" autocomplete="new-password" required
              minlength="10" maxlength="200" data-i18n-placeholder="account_new_password" placeholder="New password (at least 10 characters)">
-      <p class="gate__error" id="reset-error" hidden></p>
+      <p class="gate__error" id="reset-error" role="alert" hidden></p>
       <button type="submit" class="btn btn--primary" id="reset-submit" data-i18n="reset_submit">Set the password</button>
       <button type="button" class="gate__switch" id="reset-back" data-i18n="forgot_back">Back to sign in</button>
     </form>
@@ -986,7 +986,7 @@
       <p class="gate__sub" data-i18n="gate_sub">This deployment is invite-only. Enter the access code you were given; if you have none, ask whoever shared this link.</p>
       <input class="gate__input" id="gate-input" type="password" autocomplete="off"
              data-i18n-placeholder="gate_placeholder" placeholder="Access code">
-      <p class="gate__error" id="gate-error" hidden></p>
+      <p class="gate__error" id="gate-error" role="alert" hidden></p>
       <button type="submit" class="btn btn--primary" id="gate-submit" data-i18n="gate_submit">Continue</button>
       <button type="button" class="gate__switch" id="gate-to-byok" data-i18n="gate_no_code">No code? Use your own API keys instead</button>
       <button type="button" class="gate__switch" id="gate-to-account" data-i18n="gate_to_account" hidden>Sign in with an account instead</button>
@@ -1186,7 +1186,7 @@
                  maxlength="200" data-i18n-placeholder="account_current_password" placeholder="Current password">
           <input class="gate__input" id="settings-new-password" type="password" autocomplete="new-password" required
                  minlength="10" maxlength="200" data-i18n-placeholder="account_new_password" placeholder="New password (at least 10 characters)">
-          <p class="gate__error" id="settings-password-error" hidden></p>
+          <p class="gate__error" id="settings-password-error" role="alert" hidden></p>
           <button type="submit" class="btn btn--secondary" id="settings-password-submit" data-i18n="account_password_submit">Change password</button>
         </form>
       </section>
@@ -1196,7 +1196,7 @@
           <p class="gate__sub" data-i18n="account_delete_sub">Deletes this account with every assessment, uploaded paper and receipt recorded under it. This cannot be undone.</p>
           <input class="gate__input" id="settings-delete-password" type="password" autocomplete="current-password" required
                  maxlength="200" data-i18n-placeholder="account_delete_password" placeholder="Password, to confirm">
-          <p class="gate__error" id="settings-delete-error" hidden></p>
+          <p class="gate__error" id="settings-delete-error" role="alert" hidden></p>
           <button type="submit" class="btn gate__danger" id="settings-delete-submit" data-i18n="account_delete_submit">Delete account and all data</button>
         </form>
       </section>
