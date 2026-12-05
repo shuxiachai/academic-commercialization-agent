@@ -66,6 +66,43 @@ Proposals to connect a commercial service, such as a model, search or data
 provider, are outside this process; the maintainer decides those
 separately.
 
+### Writing an issue for others to take
+
+You don't need to write code to help. A clear issue about something wrong
+or missing (a page that breaks at one width or in one language, a guide
+that says something the code doesn't do, a test that lets a mistake
+through) is a contribution in its own right, and it is where the
+`good first issue` and `help wanted` issues come from.
+
+Say in the issue whether you mean to fix it yourself. If you do, it is a
+proposal, as above. If you don't, the maintainer may label it
+`good first issue` or `help wanted` so that someone else can take it; only
+the maintainer adds those labels. A claim on an issue you opened is
+confirmed by the maintainer rather than by the workflow, so it can take
+longer.
+
+An issue someone else can pick up without having to ask you questions
+usually has:
+
+- **what you saw and where**: the page, with its width and interface
+  language; the command; or the file and line. A permalink (on GitHub,
+  "Copy permalink" in a line's menu) keeps pointing at the same code after
+  `main` moves;
+- **how to check it**: the steps, or a test that fails today. The
+  [local UI demo](#local-ui-demo) shows the web client with finished runs
+  and needs no API keys;
+- **what done looks like**: the behaviour after the change, and the test or
+  smoke that would show it;
+- **a size one focused pull request can cover**: split a larger change into
+  several issues.
+
+Search the open and closed issues first; if one already covers it, add what
+you found there. Report a security problem privately, as
+[SECURITY.md](SECURITY.md) describes, not in an issue. A question about how
+something works fits
+[Discussions](https://github.com/shuxiachai/academic-commercialization-agent/discussions)
+better.
+
 ## Setup
 
 Manual setup requires installing Node.js separately and making `node` available
