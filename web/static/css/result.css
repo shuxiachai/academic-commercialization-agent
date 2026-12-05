@@ -996,7 +996,7 @@
   line-height: 1;
   letter-spacing: -0.01em;
 }
-.brief__denom { color: var(--text-tertiary); font-size: var(--text-sm); }
+.brief__denom { color: var(--text-secondary); font-size: var(--text-sm); }
 .brief__band { margin-left: var(--space-2); font-size: var(--text-lg); font-weight: 700; }
 .brief__heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 16em; }
 .brief__title {

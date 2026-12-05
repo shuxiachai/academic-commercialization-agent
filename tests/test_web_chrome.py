@@ -220,29 +220,52 @@ def test_small_text_colours_reach_aa_contrast_in_both_palettes():
         return (lighter + 0.05) / (darker + 0.05)
 
     levels = ("--text-primary", "--text-secondary", "--text-tertiary", "--text-disabled")
-    required = set((*foregrounds, *levels, *surfaces, *(f"{status}-subtle" for status in statuses)))
+    required = set((*foregrounds, *levels, *surfaces, "--bg-hover", *(f"{status}-subtle" for status in statuses)))
     for palette_name, palette in palettes.items():
         assert palette, f"{palette_name} palette parsed no custom properties"
         assert required <= palette.keys(), f"{palette_name} palette misses {sorted(required - palette.keys())}"
         parsed = {token: colour(token, palette) for token in required}
-        for surface in surfaces:
+        for surface in (*surfaces, "--bg-hover"):
             assert parsed[surface][3] == 1.0, f"{palette_name}: {surface} must be opaque to measure text on it"
         for foreground in foregrounds:
             for surface in surfaces:
                 ratio = contrast(parsed[foreground], parsed[surface])
                 assert ratio >= 4.5, f"{palette_name}: {foreground} on {surface}: {ratio:.3f}:1"
+        hover_ratio = contrast(parsed["--text-secondary"], parsed["--bg-hover"])
+        assert hover_ratio >= 4.5, f"{palette_name}: --text-secondary on --bg-hover: {hover_ratio:.3f}:1"
         for status in statuses:
             subtle = f"{status}-subtle"
             for surface in ("--bg-base", "--bg-raised"):
                 background = composite(parsed[subtle], parsed[surface])
                 ratio = contrast(parsed[status], background)
                 assert ratio >= 4.5, f"{palette_name}: {status} on {subtle} over {surface}: {ratio:.3f}:1"
+                secondary_ratio = contrast(parsed["--text-secondary"], background)
+                assert secondary_ratio >= 4.5, (
+                    f"{palette_name}: --text-secondary on {subtle} over {surface}: {secondary_ratio:.3f}:1"
+                )
         for surface in surfaces:
             ratios = [contrast(parsed[level], parsed[surface]) for level in levels]
             assert ratios[0] > ratios[1] > ratios[2] > ratios[3], (
                 f"{palette_name}: text contrast order on {surface}: "
                 + ", ".join(f"{level} {ratio:.3f}" for level, ratio in zip(levels, ratios, strict=True))
             )
+
+
+def test_small_text_on_tinted_backgrounds_uses_text_secondary():
+    """#746: small grey text sitting on a tinted background uses --text-secondary for AA contrast."""
+    expectations = (
+        ("web/static/css/workbench.css", r"\.runitem:hover\s+\.runitem__time"),
+        ("web/static/css/samples.css", r'\.sample-card\[aria-current="page"\]\s+\.sample-card__meta'),
+        ("web/static/css/samples.css", r"\.samples__tech\s*>\s*summary"),
+        ("web/static/css/result.css", r"\.brief__denom"),
+    )
+    for rel_path, selector_pattern in expectations:
+        css = (ROOT / rel_path).read_text(encoding="utf-8")
+        match = re.search(rf"{selector_pattern}\s*\{{([^}}]*)\}}", css, re.S)
+        assert match, f"{rel_path}: missing rule for {selector_pattern}"
+        assert re.search(r"\bcolor\s*:\s*var\(--text-secondary\)\s*;", match.group(1)), (
+            f"{rel_path}: {selector_pattern} must set color: var(--text-secondary)"
+        )
 
 
 def test_choosing_light_beats_a_dark_system():
