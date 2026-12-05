@@ -576,6 +576,7 @@ const HEADER_STRINGS = {
     reader_started_range: "Started {from} – {to}",
     reader_dates_title: "Dates are in UTC.",
     reader_model: "Model: {model}",
+    reader_models: "Models: {models}",
     reader_took: "took {time}",
     reader_took_all: "took {time} in all",
     reader_ran: "ran for {time}",
@@ -734,6 +735,7 @@ const HEADER_STRINGS = {
     reader_started_range: "开始于 {from}至{to}",
     reader_dates_title: "日期按 UTC 计。",
     reader_model: "模型：{model}",
+    reader_models: "模型：{models}",
     reader_took: "用时 {time}",
     reader_took_all: "合计用时 {time}",
     reader_ran: "运行了 {time}",
@@ -1122,7 +1124,15 @@ export function readerHeader({ run_id, state, llm_model, usage, elapsed_seconds,
 
   const configured = typeof llm_model === "string" ? llm_model.trim() : "";
   const recorded = [...new Set((usage?.agents ?? []).map((agent) => agent?.model).filter((name) => typeof name === "string" && name))];
-  const named = configured || recorded.join(", ");
+  const ownModels = configured ? [configured] : recorded;
+  const earlierModels = recovery?.state === "cold_start" ? [] : [...earlier].reverse()
+    .map((row) => (typeof row?.model === "string" ? row.model.trim() : ""))
+    .filter(Boolean);
+  const models = [...new Set([...earlierModels, ...ownModels])];
+  const separator = locale().startsWith("zh") ? "、" : ", ";
+  const modelText = models.length > 1
+    ? say("reader_models", { models: models.join(separator) })
+    : models.length === 1 ? say("reader_model", { model: models[0] }) : "";
 
   const known = (value) => Number.isFinite(value) && value >= 0;
   const all = Boolean(lineage);
@@ -1133,7 +1143,7 @@ export function readerHeader({ run_id, state, llm_model, usage, elapsed_seconds,
   return {
     assessed,
     title: assessed ? headerLabel("reader_dates_title") : "",
-    model: named ? say("reader_model", { model: named }) : "",
+    model: modelText,
     seconds,
     timeKey: all ? `${verb}_all` : verb,
   };

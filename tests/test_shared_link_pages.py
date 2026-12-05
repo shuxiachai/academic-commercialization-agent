@@ -281,14 +281,26 @@ def test_the_readers_header_says_the_same_in_both_languages_and_its_dates_in_utc
         "lineage": {"earlier": [{"run_id": "20261118T120000Z-" + "b" * 32, "record": "available"}],
                     "combined": {"elapsed_seconds": 1768, "elapsed_complete": True}},
     }
+    two_models = {
+        "run_id": late, "state": "completed", "llm_model": "model-b", "elapsed_seconds": 237,
+        "recovery": {"state": "reused", "source_run_id": "20261118T120000Z-" + "b" * 32},
+        "lineage": {"earlier": [{"run_id": "20261118T120000Z-" + "b" * 32, "record": "available", "model": "model-a"}],
+                    "combined": {"elapsed_seconds": 1768, "elapsed_complete": True}},
+    }
     plain = {"run_id": late, "state": "completed", "llm_model": "qwen3.8-2.4t-a95b", "elapsed_seconds": 237}
     going = {**plain, "state": "running", "elapsed_seconds": 75}
-    cases = [[language, facts] for language in ("English", "Simplified Chinese") for facts in (resume, plain, going)]
+    cases = [
+        [language, facts]
+        for language in ("English", "Simplified Chinese")
+        for facts in (resume, two_models, plain, going)
+    ]
     assert _node(tmp_path, _READER_HARNESS, files, json.dumps(cases)) == [
         ["Assessed 18 Nov 2026 – 20 Nov 2026", "Dates are in UTC.", "Model: qwen3.8-2.4t-a95b", "took 29:28 in all"],
+        ["Assessed 18 Nov 2026 – 20 Nov 2026", "Dates are in UTC.", "Models: model-a, model-b", "took 29:28 in all"],
         ["Assessed 20 Nov 2026", "Dates are in UTC.", "Model: qwen3.8-2.4t-a95b", "took 3:57"],
         ["Started 20 Nov 2026", "Dates are in UTC.", "Model: qwen3.8-2.4t-a95b", "running for 1:15"],
         ["评估于 2026年11月18日至2026年11月20日", "日期按 UTC 计。", "模型：qwen3.8-2.4t-a95b", "合计用时 29:28"],
+        ["评估于 2026年11月18日至2026年11月20日", "日期按 UTC 计。", "模型：model-a、model-b", "合计用时 29:28"],
         ["评估于 2026年11月20日", "日期按 UTC 计。", "模型：qwen3.8-2.4t-a95b", "用时 3:57"],
         ["开始于 2026年11月20日", "日期按 UTC 计。", "模型：qwen3.8-2.4t-a95b", "已运行 1:15"],
     ]
