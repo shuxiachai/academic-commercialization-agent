@@ -286,6 +286,19 @@ def test_the_card_is_served_in_its_sign_in_mode():
     assert '    account_password_placeholder: "Password (at least 10 characters)",' in english
 
 
+def test_every_gate_error_is_an_alert():
+    """#697: the reason a sign-in, access-code or settings change failed is
+    read when it appears, not only after the reader goes back to the field.
+
+    `#byok-error` already carried role="alert"; the other six paragraphs are
+    painted as the answer arrives and were silent to a screen reader.
+    """
+    errors = re.findall(r'<p class="gate__error" id="([^"]+)"([^>]*)>', _INDEX)
+    assert len(errors) >= 7, errors
+    for element_id, attributes in errors:
+        assert 'role="alert"' in attributes, element_id
+
+
 def test_the_card_can_be_put_down_again_from_the_landing():
     gate = _INDEX[_INDEX.index('id="gate"'):]
     assert re.search(r'<button type="button"[^>]*id="gate-back"[^>]*hidden>', gate)
