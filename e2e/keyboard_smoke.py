@@ -611,6 +611,35 @@ def _collapsed_rail_resize_journey(browser, scratch: Page, base: str, scheme: st
         expect(workbench).to_have_attribute("data-collapsed", "true")
         assert abs(page.locator("#sidebar").bounding_box()["width"] - 52) <= 1, (
             f"resize/{scheme}: resizing back did not restore the collapsed 52 px rail")
+
+        # A page that loads at phone width must still remember the collapse (#750).
+        page.set_viewport_size(NARROW_RESIZE)
+        _grid_settled(page)
+        page.reload()
+        if page.locator("#gate").is_visible():
+            keys.type(CODE)
+            keys.press("Enter")
+        expect(page.locator("#gate")).to_be_hidden()
+        _grid_settled(page)
+        main_box = page.locator("#main").bounding_box()
+        assert abs(main_box["x"]) <= 1 and abs(main_box["width"] - NARROW_RESIZE["width"]) <= 1, (
+            f"resize/{scheme}: after a reload at {NARROW_RESIZE['width']} px the "
+            f"{main_box['width']} px main pane did not fill the viewport")
+
+        audit.tab_to("#mobile-menu")
+        keys.press("Enter")
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        _slid(page)
+        expect(page.locator("#runlist")).to_be_visible()
+        keys.press("Escape")
+        expect(workbench).to_have_attribute("data-sidebar-open", "false")
+
+        page.set_viewport_size(WIDE)
+        _grid_settled(page)
+        expect(workbench).to_have_attribute("data-collapsed", "true")
+        assert abs(page.locator("#sidebar").bounding_box()["width"] - 52) <= 1, (
+            f"resize/{scheme}: a page loaded at {NARROW_RESIZE['width']} px and then "
+            f"widened did not show the collapsed 52 px rail")
         return {"open_stops": len(open_stops), "rings": audit.rings, "presses": dict(keys.presses)}
     except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
         capture_failure(page)

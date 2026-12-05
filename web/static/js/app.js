@@ -2396,7 +2396,7 @@ $("#collapse-btn").addEventListener("click", () => {
 });
 
 try {
-  if (localStorage.getItem("sidebar-collapsed") === "true" && !NARROW.matches) {
+  if (localStorage.getItem("sidebar-collapsed") === "true") {
     workbench.dataset.collapsed = "true";
   }
 } catch { /* A default-open sidebar must not stop access checks or routing. */ }
