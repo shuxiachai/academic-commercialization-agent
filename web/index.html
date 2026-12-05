@@ -448,8 +448,9 @@
         <option value="English">EN</option>
         <option value="Simplified Chinese">中文</option>
       </select>
-      <!-- Light or dark instead of following the system (theme.js). The label
-           and the icon are set there; the icon shown is the theme it switches to. -->
+      <!-- Light or dark instead of following the system (theme.js). theme.js
+           sets the label; base.css picks the icon from the page's theme, so it
+           is right before the script runs. -->
       <button type="button" class="icon-btn" id="theme-toggle" data-theme-now="light"
               aria-label="Switch to dark theme" title="Switch to dark theme">
         <svg class="theme-icon theme-icon--moon" viewBox="0 0 16 16" fill="none" aria-hidden="true">

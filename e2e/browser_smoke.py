@@ -432,6 +432,34 @@ def _exercise_theme_toggle(page: Page) -> None:
         page.wait_for_function(body_is, arg=paper)
 
 
+def _assert_theme_icon_before_theme_js(browser, base: str) -> None:
+    """#765: the icon follows the page's theme before theme.js runs.
+
+    Block the module on a public page and check the icon for a light system, a
+    dark system and a stored dark choice; the sun/moon must already be right.
+    """
+    cases = (
+        ("light", None, ".theme-icon--moon"),
+        ("dark", None, ".theme-icon--sun"),
+        ("light", "dark", ".theme-icon--sun"),
+    )
+    for color_scheme, stored, visible in cases:
+        context = browser.new_context(color_scheme=color_scheme)
+        page = context.new_page()
+        page.route("**/static/js/theme.js", lambda route: route.abort())
+        try:
+            page.goto(base + "/samples", wait_until="domcontentloaded")
+            if stored is not None:
+                page.evaluate("(value) => localStorage.setItem('aca-theme', value)", stored)
+                page.reload(wait_until="domcontentloaded")
+            toggle = page.locator("#theme-toggle")
+            expect(toggle.locator(visible)).to_be_visible()
+            other = ".theme-icon--sun" if visible.endswith("moon") else ".theme-icon--moon"
+            expect(toggle.locator(other)).to_be_hidden()
+        finally:
+            context.close()
+
+
 def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
     """Catch actions squeezing mobile metadata into columns and hiding the report."""
     title = page.locator("#run-title")
@@ -2499,6 +2527,7 @@ def _exercise_browser(
             expect(gate).to_be_hidden()
             _exercise_phone_menu(page, run_id)
             _exercise_theme_toggle(page)
+            _assert_theme_icon_before_theme_js(browser, base_url)
 
             run_item = page.locator(f'button.runitem[data-run-id="{run_id}"]')
             expect(run_item).to_be_visible()
