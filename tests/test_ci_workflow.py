@@ -85,6 +85,7 @@ _JOURNEYS = tuple(f"uv run --python 3.12 --group e2e python -m e2e.{module}" for
     "browser_smoke", "composer_smoke", "keyboard_smoke", "language_smoke", "saved_source_smoke",
     "saved_source_receipt_smoke", "saved_source_receipt_qwen_canary", "saved_source_usage_smoke",
     "source_locator_production_smoke", "source_locator_production_smoke --proxy", "compare_smoke",
+    "account_smoke",
 ))
 _SMOKE_PARTS = ("browser-smoke-1", "browser-smoke-2")
 _SMOKE_SETUP = (
