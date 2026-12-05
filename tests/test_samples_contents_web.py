@@ -90,6 +90,8 @@ export const passageIn = (blocks, _needle, section) => blocks.findIndex((block) 
     "next_pending:success", "next_pending:failure",
     "decision", "decision_with_scores", "decision_open", "decision_not_asked", "first_card_is_the_decision",
     "skeleton", "skeleton_empty", "skeleton_failed", "notice", "dates", "neighbours", "focus", "marking", "marking_without_observer",
+    "reading_position:remembered", "reading_position:back", "reading_position:overtaken",
+    "reading_position:section", "reading_position:within",
     *(f"decision_unread:{number}" for number in range(3)),
     *(f"next_when_the_question_fails:{number}" for number in range(6)),
 ])
@@ -98,6 +100,7 @@ def test_contents_follow_the_open_sample(scenario):
 
     #539 left shared-section focus on the page body.
     #603 left card and Previous/Next activation focus on the page body after redraw.
+    #698 left a reader who came Back from another sample at the top of this one.
     """
     node = shutil.which("node")
     assert node, "Node is required; missing execution is not a passing seam"

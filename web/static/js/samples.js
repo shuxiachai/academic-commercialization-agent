@@ -61,6 +61,28 @@ let nextLink = null;
 // from the served <title>, which is English whatever the reader chose.
 const defaultTitle = () => i18n.pageTitle(t("samples_title"));
 
+/* Back and Forward return to where the reader was (#698). The browser's own
+ * attempt comes before the report has been read, and left a reader who came
+ * back from the next sample at the top of this one, so it is switched off and
+ * each history entry carries its position instead: written before the page
+ * adds an entry, on every click (a contents link adds one before any timer
+ * fires), when the page is hidden, and at most every 200 ms while the page
+ * scrolls, because an entry left by Back can no longer be written to. Not
+ * while a report loads: the page is short then, and the entry still holds
+ * the position to come back to. */
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+let scrollNote = 0;
+function rememberScroll() {
+  clearTimeout(scrollNote);
+  scrollNote = 0;
+  if (!rendered) return;
+  try { history.replaceState({ ...history.state, scroll: window.scrollY }, ""); }
+  catch { /* the entry keeps the position it last had */ }
+}
+window.addEventListener("scroll", () => { scrollNote ||= setTimeout(rememberScroll, 200); }, { passive: true });
+window.addEventListener("click", rememberScroll, { capture: true });
+window.addEventListener("pagehide", rememberScroll);
+
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -165,6 +187,7 @@ function paintList() {
     card.addEventListener("click", (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
       event.preventDefault();
+      rememberScroll();
       try { history.pushState({}, "", card.href); } catch { /* still render */ }
       open(sample.slug);
       // open() has redrawn the list; keep keyboard focus on the chosen card.
@@ -373,6 +396,7 @@ function neighbours(sample) {
     link.addEventListener("click", (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
       event.preventDefault();
+      rememberScroll();
       try { history.pushState({}, "", link.href); } catch { /* still render */ }
       open(neighbour.slug);
       reader.focus({ preventScroll: true });
@@ -389,7 +413,7 @@ function neighbours(sample) {
   return block;
 }
 
-async function open(slug, focusLinkedSection = false) {
+async function open(slug, focusLinkedSection = false, scroll = null) {
   const sample = samples.find((item) => item.slug === slug);
   current = sample ? slug : null;
   rendered = null;
@@ -419,7 +443,7 @@ async function open(slug, focusLinkedSection = false) {
     // The retry reads the same sample again, through open(): the list and
     // the chosen language stay as they are, and the generation check still
     // drops a slow answer for a sample the reader has since left.
-    if (mine === generation) note("samples_read_failed", () => open(slug, focusLinkedSection));
+    if (mine === generation) note("samples_read_failed", () => open(slug, focusLinkedSection, scroll));
     return;
   }
   const scores = await scoresRead;
@@ -460,7 +484,10 @@ async function open(slug, focusLinkedSection = false) {
   // language switch while reading one.
   const anchor = location.hash ? location.hash.slice(1) : "";
   const target = toc?.headings.find((heading) => heading.id === anchor);
-  target?.scrollIntoView();
+  // An entry the reader has been in says where they were, and that comes
+  // before its section: they may have read on from the heading.
+  if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
+  else target?.scrollIntoView();
   // The report arrives asynchronously. Do not steal focus from a control the
   // reader reached while waiting, and prevent focus from replacing the
   // fragment scroll that has already positioned the heading.
@@ -469,6 +496,9 @@ async function open(slug, focusLinkedSection = false) {
     target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
   }
+  // An entry that is never scrolled has a position too: the top, or where
+  // the lines above put it.
+  rememberScroll();
 }
 
 function route() {
@@ -477,7 +507,8 @@ function route() {
   const slug = slugFromLocation() ?? samples[0]?.slug ?? null;
   const focusLinkedSection = initialRoute;
   initialRoute = false;
-  if (slug) open(slug, focusLinkedSection);
+  // A new entry has no position; one come back to, or reloaded, has its own.
+  if (slug) open(slug, focusLinkedSection, history.state?.scroll);
   else { paintList(); showTitle(null); note("samples_choose"); }
 }
 
@@ -493,8 +524,15 @@ langSelect.addEventListener("change", () => {
 window.addEventListener("popstate", () => {
   // Following a contents link changes only the fragment, and Chromium fires
   // popstate for it. The browser has already scrolled to the heading, so
-  // re-reading the sample would only throw the position away.
-  if (rendered && (slugFromLocation() ?? samples[0]?.slug) === rendered) return;
+  // re-reading the sample would only throw the position away. Its new entry
+  // has no position yet; one that has is Back or Forward inside the sample,
+  // where the browser no longer moves the page itself.
+  if (rendered && (slugFromLocation() ?? samples[0]?.slug) === rendered) {
+    const scroll = history.state?.scroll;
+    if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
+    else rememberScroll();
+    return;
+  }
   route();
 });
 
