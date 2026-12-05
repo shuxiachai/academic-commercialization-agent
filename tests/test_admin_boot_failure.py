@@ -12,10 +12,10 @@ the same way, in both interface languages, and an error with no status
 the server.
 
 Which sentence each boot shows is exercised with the shipped admin.js,
-api.js and i18n.js in tests/js/admin_boot_contract.mjs, and in Chromium
-by e2e/browser_smoke.py. The checks here keep in place what those rely
-on: the choice itself, the strings in both languages, and the limiter's
-answer the fixtures copy.
+api.js and i18n.js in tests/js/admin_boot_contract.mjs, and the signed-out
+and non-admin sentences are exercised in Chromium by e2e/admin_smoke.py.
+The checks here keep in place what those rely on: the choice itself, the
+strings in both languages, and the limiter's answer the fixtures copy.
 
 The same harness also holds #716: the admin's own password and a reset's
 temporary password are cleared when their dialog closes, by Cancel, Escape
