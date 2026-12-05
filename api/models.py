@@ -457,6 +457,7 @@ class EarlierRun(BaseModel):
     record: Literal["available", "missing"] = Field(
         description="`missing`: the earlier run was deleted or has expired; nothing is known of it but its id.")
     state: RunState | None = None
+    model: str | None = None
     elapsed_seconds: int | None = None
     total_tokens: int | None = None
     usage_state: Literal["complete", "lower_bound", "unavailable"] = "unavailable"

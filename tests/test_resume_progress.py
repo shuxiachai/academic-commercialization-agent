@@ -241,7 +241,7 @@ def root(tmp_path: Path):
 
 def _run(root: Path, serial: int, *, state: str = "completed", elapsed: int = 100, usage: dict | None = None,
          usage_state: str | None = None, resumed: str | None = None, reused: tuple[str, ...] = ("retrieval",),
-         topic: str = "sodium-ion storage") -> str:
+         topic: str = "sodium-ion storage", llm_model: str | None = None) -> str:
     run_id = f"202611{serial:02d}T090000Z-" + f"{serial:x}" * 32
     run_dir = root / run_id
     run_dir.mkdir()
@@ -250,6 +250,8 @@ def _run(root: Path, serial: int, *, state: str = "completed", elapsed: int = 10
         recovery = {"state": "reused", "source_run_id": resumed, "reused_nodes": list(reused), "next_node": None}
     status = {"stage": "Done" if state == "completed" else "Error", "done": True, "topic": topic,
               "error": None if state == "completed" else "boom", "recovery": recovery}
+    if llm_model is not None:
+        status["llm_model"] = llm_model
     (run_dir / "status.json").write_text(json.dumps(status), encoding="utf-8")
     if usage_state is None:
         usage_state = "unavailable" if usage is None else "complete" if state == "completed" else "lower_bound"
@@ -278,7 +280,7 @@ def test_a_resume_adds_up_itself_and_the_run_it_continues(root: Path) -> None:
 
     lineage = runs.get_state(child)["lineage"]
     assert lineage["earlier"] == [{
-        "run_id": parent, "record": "available", "state": "failed", "elapsed_seconds": 1531,
+        "run_id": parent, "record": "available", "state": "failed", "model": "model-a", "elapsed_seconds": 1531,
         "total_tokens": 141_193, "usage_state": "lower_bound", "cost_usd": 0.21, "cost_complete": True,
     }]
     assert lineage["combined"] == {
@@ -286,6 +288,24 @@ def test_a_resume_adds_up_itself_and_the_run_it_continues(root: Path) -> None:
         # The failed run's count is a floor (a request in flight is not free), so the sum is one.
         "usage_state": "lower_bound", "cost_usd": 0.26, "cost_complete": True,
     }
+
+
+def test_earlier_row_carries_the_runs_model_or_none(root: Path) -> None:
+    """#771: each available earlier run exposes its model by run_model()'s rule, or None."""
+    named_parent = _run(root, 1, state="failed", llm_model="model-w", usage=_usage(100))
+    child = _run(root, 2, llm_model="model-b", usage=_usage(50), resumed=named_parent)
+    assert runs.get_state(child)["lineage"]["earlier"][0]["model"] == "model-w"
+
+    usage_parent = _run(root, 3, state="failed", usage={
+        "total_tokens": 100, "total_requests": 6, "cost_usd": None, "cost_complete": True,
+        "agents": [{"role": "Report Writer", "model": "model-u", "total_tokens": 100}],
+    })
+    child_from_usage = _run(root, 4, llm_model="model-b", usage=_usage(50), resumed=usage_parent)
+    assert runs.get_state(child_from_usage)["lineage"]["earlier"][0]["model"] == "model-u"
+
+    unnamed_parent = _run(root, 5, state="failed", usage=None)
+    child_from_unnamed = _run(root, 6, llm_model="model-b", usage=_usage(50), resumed=unnamed_parent)
+    assert runs.get_state(child_from_unnamed)["lineage"]["earlier"][0]["model"] is None
 
 
 def test_the_total_is_complete_only_when_every_run_is(root: Path) -> None:
