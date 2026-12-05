@@ -2527,6 +2527,19 @@ export async function render(container, runId, progress) {
         const message = err?.status === 409 ? "sources_unavailable"
           : err?.status === 404 ? "sources_resource_unavailable" : "sources_read_failed";
         panel.append(el("p", "empty-note sources__error", t(message)));
+      } else if (id === "score") {
+        // A refused artifact read is not the scorecard forever. Keep the
+        // rejection shared until the reader asks to retry, then discard it
+        // while the view's opening guard deduplicates the new request.
+        panel.append(el("p", "empty-note", failureText(err)));
+        const retry = el("button", "btn btn--secondary report__retry scorecard__retry", t("runs_retry"));
+        retry.type = "button";
+        retry.addEventListener("click", () => {
+          scoresRequest = null;
+          panel.focus({ preventScroll: true });
+          select("score");
+        });
+        panel.append(retry);
       } else if (id === "report") {
         // A refused display read is not the report forever. Its citation
         // index depends on the same bytes, so neither rejection is reusable.
