@@ -135,6 +135,36 @@ const scenarios = {
     compare.render(unfinished, compare.comparison(run(A, "failed", SCORES_A), run(B, "completed", SCORES_B)));
     assert.deepEqual(unfinished.all((n) => n.className === "empty-note").map((n) => n.textContent),
       ["This run did not finish, so it has no scores to compare."], "a readable unfinished status keeps its explanation");
+
+    // The table-wide note is only for the case it names: neither scorecard was
+    // read. A readable scorecard that cannot be compared is explained by its
+    // own card, and the table note must not contradict it (#782).
+    const notesOf = (left, right) => {
+      const box = new Element("div");
+      compare.render(box, compare.comparison(left, right));
+      return box.all((n) => n.className === "empty-note").map((n) => n.textContent);
+    };
+    assert.deepEqual(
+      notesOf(run(A, "unknown", SCORES_A), run(B, "unknown", SCORES_B)),
+      ["This run's status could not be read, so its scores cannot be compared.",
+        "This run's status could not be read, so its scores cannot be compared."],
+      "two unreadable statuses: the cards say why, the table note is not added");
+    assert.deepEqual(
+      notesOf(run(A, "failed", SCORES_A), run(B, "failed", SCORES_B)),
+      ["This run did not finish, so it has no scores to compare.",
+        "This run did not finish, so it has no scores to compare."],
+      "two failed runs with leftover scorecards: the cards say why");
+    assert.deepEqual(
+      notesOf(run(A, "unknown", SCORES_A), run(B, "failed", SCORES_B)),
+      ["This run's status could not be read, so its scores cannot be compared.",
+        "This run did not finish, so it has no scores to compare."],
+      "one unreadable status, one failed: the cards say why");
+    assert.deepEqual(
+      notesOf(run(A, "completed", null), run(B, "completed", null)),
+      ["This run's scorecard could not be read.",
+        "This run's scorecard could not be read.",
+        "Neither run has a readable scorecard."],
+      "neither scorecard read: the table note is true and added");
   },
   async unreadable_scorecard() {
     for (const failedSide of ["a", "b"]) {
