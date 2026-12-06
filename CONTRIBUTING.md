@@ -176,7 +176,7 @@ parts' data combined, in the `coverage floor` job, not inside any one part.
 The four check names the branch ruleset requires are kept by a job that is
 green only when every part of every cell passed.
 
-The fifteen browser journeys run in two parts on two runners, each part's
+The sixteen browser journeys run in two parts on two runners, each part's
 journeys in turn. The `browser smoke (Chromium, zero-provider)` check the
 ruleset requires is a job that is green only when both parts passed, and
 `tests/test_ci_workflow.py` holds that every journey runs exactly once.
@@ -317,6 +317,7 @@ uv run --group e2e python -m e2e.compare_smoke
 uv run --group e2e python -m e2e.account_smoke
 uv run --group e2e python -m e2e.account_settings_smoke
 uv run --group e2e python -m e2e.account_start_smoke
+uv run --group e2e python -m e2e.history_smoke
 uv run --group e2e python -m e2e.admin_smoke
 ```
 
@@ -388,6 +389,13 @@ mail and calls no provider. In English and Chinese it covers the verified and
 key gates on Start, a remaining trial, verification links and resend replies.
 It also checks that attaching a paper before verification sends no upload.
 Run it when changing those gates or `/api/auth/verify*` requests.
+
+The history journey serves the real static client and answers `/api/runs` from
+a synthetic 460-run history inside Chromium. In English and Chinese (including
+390 px mobile menu width), it covers `Show more` paging and focus transfer,
+client-side search across all pages without leaking query terms on the wire,
+clearing search, and `Try again` recovery after an offset read failure. Run it
+when changing sidebar paging, search or retry handling.
 
 The admin journey serves the real static console and answers every operator
 request inside Chromium, so it changes no account and runs no provider probe.
