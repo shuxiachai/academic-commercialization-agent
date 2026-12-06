@@ -176,7 +176,7 @@ parts' data combined, in the `coverage floor` job, not inside any one part.
 The four check names the branch ruleset requires are kept by a job that is
 green only when every part of every cell passed.
 
-The thirteen browser journeys run in two parts on two runners, each part's
+The fourteen browser journeys run in two parts on two runners, each part's
 journeys in turn. The `browser smoke (Chromium, zero-provider)` check the
 ruleset requires is a job that is green only when both parts passed, and
 `tests/test_ci_workflow.py` holds that every journey runs exactly once.
@@ -315,6 +315,7 @@ uv run --group e2e python -m e2e.source_locator_production_smoke
 uv run --group e2e python -m e2e.source_locator_production_smoke --proxy
 uv run --group e2e python -m e2e.compare_smoke
 uv run --group e2e python -m e2e.account_smoke
+uv run --group e2e python -m e2e.account_settings_smoke
 uv run --group e2e python -m e2e.admin_smoke
 ```
 
@@ -372,6 +373,13 @@ English and Chinese it covers Enter-to-sign-in, sign-up modes and refusals,
 forgotten-password confirmation, a reset-link page and the access-code
 alternative; it also checks the sign-in card at 390 px. Run it when changing
 the account forms, their error mapping or `/api/auth/*` requests.
+
+The account-settings journey serves the real static client and answers its
+signed-in account requests inside Chromium, so it saves no real key, changes
+no account and calls no provider. In English and Chinese it covers saved and
+tab-only keys, run notices, password changes and account deletion; it also
+checks the complete journey at 390 px. Run it when changing those forms or
+their `/api/auth/*` requests.
 
 The admin journey serves the real static console and answers every operator
 request inside Chromium, so it changes no account and runs no provider probe.
