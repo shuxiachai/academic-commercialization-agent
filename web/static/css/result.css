@@ -246,11 +246,18 @@
 .prose li { margin-bottom: var(--space-2); padding-inline-start: var(--space-1); }
 .prose li::marker { color: var(--text-tertiary); }
 
+.prose hr {
+  margin: 0 0 var(--space-5);
+  border: 0;
+  border-top: 1px solid var(--border-default);
+}
+
 .prose blockquote {
   margin: 0 0 var(--space-5);
   padding: var(--space-3) var(--space-5);
-  border-left: 3px solid var(--accent-border);
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  border-inline-start: 3px solid var(--accent-border);
+  border-start-end-radius: var(--radius-md);
+  border-end-end-radius: var(--radius-md);
   background: var(--accent-subtle);
   color: var(--text-primary);
 }

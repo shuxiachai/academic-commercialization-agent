@@ -368,6 +368,24 @@ function renderBlocks(lines) {
 
     if (!line.trim()) { flushAll(); continue; }
 
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
+      flushAll();
+      out.push("<hr>");
+      continue;
+    }
+
+    if (line.startsWith(">")) {
+      flushAll();
+      const quote = [];
+      while (index < lines.length && lines[index].startsWith(">")) {
+        quote.push(lines[index].trimEnd().replace(/^> ?/, ""));
+        index += 1;
+      }
+      out.push(`<blockquote>${renderBlocks(quote)}</blockquote>`);
+      index -= 1;
+      continue;
+    }
+
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
     if (heading) {
       flushAll();
