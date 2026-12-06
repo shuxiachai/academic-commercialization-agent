@@ -797,6 +797,10 @@
             <span id="run-runtime-record"></span>
             <span id="run-step-record" role="status"></span>
             <span id="run-connection" role="status" aria-live="polite"></span>
+            <!-- Said, not drawn: the new stage, once, when a running run moves
+                 on (app.js openRun). #run-current-step is not live because its
+                 neighbours change every second. -->
+            <span id="run-stage-now" class="visually-hidden" role="status" aria-live="polite"></span>
             <span id="run-recovery"></span>
           </div>
           <p class="run-outcome" id="run-current-step" hidden></p>

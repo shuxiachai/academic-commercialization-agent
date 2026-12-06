@@ -536,6 +536,8 @@ const HEADER_STRINGS = {
     eta_missing: "No historical estimate is available yet.",
     deadline_stage: "Current step · {stage}",
     deadline_last_stage: "Last confirmed step · {stage}",
+    // Said once to a screen reader when a running run moves to another stage (stageAnnouncement).
+    stage_now: "Now: {stage}",
     deadline_limit: "Run limit {limit} · up to {left} remaining (min:sec)",
     // After the limit line when the estimate's slow end needs more than is left (deadlineView).
     deadline_near: "Going by past runs, this run may come close to the {minutes}-minute limit",
@@ -699,6 +701,7 @@ const HEADER_STRINGS = {
     eta_missing: "暂时没有可用的历史耗时估算。",
     deadline_stage: "当前阶段 · {stage}",
     deadline_last_stage: "上次确认的阶段 · {stage}",
+    stage_now: "现在：{stage}",
     deadline_limit: "本次运行时限 {limit} · 最多还可运行 {left}（分:秒）",
     deadline_near: "按以往的运行估计，可能接近 {minutes} 分钟时限",
     deadline_pending: "已达到本次运行时限 {limit}（分:秒），正在等待服务器确认结果。",
@@ -923,6 +926,19 @@ export function liveDraftWording(progress) {
 export function currentStep(stage, { lastConfirmed = false } = {}) {
   const known = STAGES[stageIndex(stage)];
   return known ? say(lastConfirmed ? "deadline_last_stage" : "deadline_stage", { stage: t(known.key) }) : "";
+}
+
+/* Where a status string's stage comes in the pipeline (0 for the first), or -1
+ * when it names none the page knows. */
+export function stageOrder(stage) {
+  return stageIndex(stage);
+}
+
+/* What a screen reader is told when a running run moves to this stage:
+ * "Now: Scoring commercialization readiness". Empty for a stage not known. */
+export function stageAnnouncement(stage) {
+  const known = STAGES[stageIndex(stage)];
+  return known ? say("stage_now", { stage: t(known.key) }) : "";
 }
 
 // Only the server can anchor the countdown for this run. Between polls the

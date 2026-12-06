@@ -779,6 +779,25 @@ def _waiting_journey(browser, base: str) -> int:
         # Without a preview advertised, the run button submits as before.
         page.locator("#topic").fill("sodium-ion batteries for grid storage")
         quota.update(used=2, remaining=1)
+        # Watching the stage line starts here, before any stage has changed (#769).
+        page.evaluate("""() => {
+                    // Every write to the line is a record, whatever text it leaves, and every
+                    // read the page draws is a new stage list in the run's body (#769).
+                    const line = document.querySelector('#run-stage-now');
+                    const watch = window.__stageWatch = { writes: [], redraws: 0 };
+                    new MutationObserver((records) => {
+                        for (const record of records) {
+                            watch.writes.push(record.addedNodes.length ? record.addedNodes[0].textContent : "");
+                        }
+                    }).observe(line, { childList: true, characterData: true, subtree: true });
+                    new MutationObserver((records) => {
+                        for (const record of records) {
+                            for (const node of record.addedNodes) {
+                                if (node.classList && node.classList.contains("stages")) watch.redraws += 1;
+                            }
+                        }
+                    }).observe(document.querySelector('#run-body'), { childList: true });
+                }""")
         page.locator("#run-btn").click()
         _wait_requests(page, posts, 1)
         assert "search_plan" not in posts[0].request.post_data_json
@@ -804,6 +823,45 @@ def _waiting_journey(browser, base: str) -> int:
         # The slowest of the recent runs needed more than two minutes from here.
         expect(page.locator("#run-deadline")).to_contain_text(
             "· Going by past runs, this run may come close to the 15-minute limit")
+
+        # A screen reader is told the new stage once (#769). Every write to the line
+        # is recorded, from before the run was submitted, so a line set again with the
+        # same text counts, and so does the write that empties it.
+        stage_line = page.locator("#run-stage-now")
+        expect(stage_line).to_have_attribute("role", "status")
+        expect(stage_line).to_have_attribute("aria-live", "polite")
+        expect(stage_line).to_have_text("Now: Reviewing citations and claims")
+
+        def writes() -> list[str]:
+            return page.evaluate("window.__stageWatch.writes")
+
+        def reads_drawn(count: int) -> None:
+            """Wait until `count` more reads have been drawn: each puts a new stage list on the page."""
+            drawn = page.evaluate("window.__stageWatch.redraws")
+            page.wait_for_function(
+                "drawn => window.__stageWatch.redraws >= drawn", arg=drawn + count, timeout=15_000)
+
+        # The page opened on the writing stage said nothing; the read of review said it once.
+        assert writes() == ["Now: Reviewing citations and claims"], writes()
+        reads_drawn(2)  # reads of the same stage: the line is not written
+        assert writes() == ["Now: Reviewing citations and claims"], writes()
+        # A change of language draws the run again: the line is emptied (a write), and
+        # the stage the page had seen is carried, so the read of it says nothing.
+        drawn = page.evaluate("window.__stageWatch.redraws")
+        page.locator("#ui-lang").select_option("Simplified Chinese")
+        page.wait_for_function("drawn => window.__stageWatch.redraws > drawn", arg=drawn, timeout=15_000)
+        expect(page.locator("#run-current-step")).to_have_text("当前阶段 · 审查引用与论断")
+        assert writes() == ["Now: Reviewing citations and claims", ""], writes()
+        expect(stage_line).to_have_text("")
+        progress["stage"] = "Agent 6 — Scorer"
+        expect(stage_line).to_have_text("现在：评估商业化就绪度")
+        reads_drawn(1)  # a further read of scoring: not said again
+        assert writes() == ["Now: Reviewing citations and claims", "", "现在：评估商业化就绪度"], writes()
+        drawn = page.evaluate("window.__stageWatch.redraws")
+        page.locator("#ui-lang").select_option("English")
+        page.wait_for_function("drawn => window.__stageWatch.redraws > drawn", arg=drawn, timeout=15_000)
+        expect(page.locator("#run-current-step")).to_have_text("Current step · Scoring commercialization readiness")
+        assert writes() == ["Now: Reviewing citations and claims", "", "现在：评估商业化就绪度", ""], writes()
 
         # Asked only from the button; once granted, the button goes away.
         notify = page.locator("#run-notify")

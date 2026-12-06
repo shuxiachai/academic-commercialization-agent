@@ -2466,7 +2466,7 @@ def _exercise_browser(
     page: Page | None = None
     held_progress: list[Route] = []
     held_sources: list[Route] = []
-    faults = {"hold_progress": False, "hold_sources": False,
+    faults = {"hold_progress": False, "scoring_stage": False, "hold_sources": False,
               "fail_sources": False, "history_503": False}
     deadline_api_payload: dict | None = None
     retry_audit: dict[str, int] = {}
@@ -2513,6 +2513,9 @@ def _exercise_browser(
                 response = route.fetch()
                 deadline_api_payload = response.json()
                 body = dict(deadline_api_payload)
+                if faults["scoring_stage"]:
+                    # The worker moving on from review: the stage a read names.
+                    body["stage"] = "Agent 6 — Scorer"
                 body["eta"] = {
                     "remaining_seconds": 150, "low_seconds": 60, "high_seconds": 240,
                     "basis_runs": 6, "basis": "stages", "overdue": True, "few_sample_stages": [],
@@ -2606,9 +2609,42 @@ def _exercise_browser(
             with _live_review_window(near_deadline_id):
                 deadline_item = page.locator(f'button.runitem[data-run-id="{near_deadline_id}"]')
                 expect(deadline_item).to_be_visible()
+                # Watching the stage line starts before the run is opened (#769).
+                page.evaluate("""() => {
+                            // Every write to the line is a record, whatever text it leaves, and every
+                            // read the page draws is a new stage list in the run's body (#769).
+                            const line = document.querySelector('#run-stage-now');
+                            const watch = window.__stageWatch = { writes: [], redraws: 0 };
+                            new MutationObserver((records) => {
+                                for (const record of records) {
+                                    watch.writes.push(record.addedNodes.length ? record.addedNodes[0].textContent : "");
+                                }
+                            }).observe(line, { childList: true, characterData: true, subtree: true });
+                            new MutationObserver((records) => {
+                                for (const record of records) {
+                                    for (const node of record.addedNodes) {
+                                        if (node.classList && node.classList.contains("stages")) watch.redraws += 1;
+                                    }
+                                }
+                            }).observe(document.querySelector('#run-body'), { childList: true });
+                        }""")
                 deadline_item.click()
                 expect(page).to_have_url(f"{base_url}/run/{near_deadline_id}")
                 expect(page.locator("#run-current-step")).to_contain_text("Review")
+                # Opened on a running run: the stage is drawn, and nothing is said for it (#769).
+                stage_line = page.locator("#run-stage-now")
+
+                def writes() -> list[str]:
+                    return page.evaluate("window.__stageWatch.writes")
+
+                def reads_drawn(count: int) -> None:
+                    """Wait until `count` more reads have been drawn: each puts a new stage list on the page."""
+                    drawn = page.evaluate("window.__stageWatch.redraws")
+                    page.wait_for_function(
+                        "drawn => window.__stageWatch.redraws >= drawn", arg=drawn + count, timeout=15_000)
+
+                expect(page.locator("#run-body .stages")).to_be_visible()
+                assert writes() == [], writes()
                 expect(page.locator("#run-deadline")).to_have_text(
                     re.compile(r"Run limit 13:00 · up to [0-2]:[0-5][0-9] remaining"),
                 )
@@ -2642,16 +2678,15 @@ def _exercise_browser(
                 expect(live_draft.locator(".draft-note")).to_contain_text("not the assessment's conclusion")
                 expect(live_draft.locator("article.prose")).to_contain_text("Saved browser smoke writer checkpoint")
                 # The stage list is redrawn on every read; the open draft stays.
-                with page.expect_response(
-                    lambda r: urlsplit(r.url).path == f"/api/runs/{near_deadline_id}/progress",
-                    timeout=10_000,
-                ):
-                    pass
+                reads_drawn(1)
                 expect(live_draft).to_have_attribute("open", "")
                 expect(live_draft.locator("article.prose")).to_contain_text("Saved browser smoke writer checkpoint")
                 expect(live_draft.locator("article.prose")).to_have_attribute("lang", "en")
                 expect(page.locator("#run-body .stages")).to_be_visible()
+                assert writes() == [], writes()  # ...nor for a further read of the same stage
+                drawn = page.evaluate("window.__stageWatch.redraws")
                 page.locator("#ui-lang").select_option("Simplified Chinese")
+                page.wait_for_function("drawn => window.__stageWatch.redraws > drawn", arg=drawn, timeout=15_000)
                 expect(page.locator("#run-current-step")).to_contain_text("审查引用与论断")
                 expect(page.locator("#run-eta")).to_contain_text("后续步骤（评分）合计用时 1–4 分钟")
                 expect(page.locator("#run-deadline")).to_contain_text("本次运行时限 13:00")
@@ -2663,7 +2698,24 @@ def _exercise_browser(
                     live_draft.locator("summary").click()
                 expect(live_draft).to_have_attribute("open", "")
                 expect(live_draft.locator("article.prose")).to_have_attribute("lang", "en")
+                # Nor for the change of language, whose first read shows the stage the page
+                # had. When a read then shows the next stage, the line says it once, in the
+                # interface's language, and a further read of that stage leaves it as it was.
+                assert writes() == [], writes()
+                faults["scoring_stage"] = True
+                expect(stage_line).to_have_text("现在：评估商业化就绪度")
+                expect(page.locator("#run-current-step")).to_contain_text("评估商业化就绪度")
+                expect(stage_line).to_have_attribute("role", "status")
+                expect(stage_line).to_have_attribute("aria-live", "polite")
+                reads_drawn(1)
+                assert writes() == ["现在：评估商业化就绪度"], writes()
+                # The switch back empties the line (a write); scoring is the stage the page had.
+                drawn = page.evaluate("window.__stageWatch.redraws")
                 page.locator("#ui-lang").select_option("English")
+                page.wait_for_function("drawn => window.__stageWatch.redraws > drawn", arg=drawn, timeout=15_000)
+                expect(page.locator("#run-current-step")).to_contain_text("Scoring")
+                assert writes() == ["现在：评估商业化就绪度", ""], writes()
+                faults["scoring_stage"] = False
 
             # Delay the first state response, not the page or the real worker.
             # Before it arrives the old client invented running and offered a
