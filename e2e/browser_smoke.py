@@ -1275,9 +1275,8 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
 
         def hold_read(route: Route) -> None:
             held_reads.append(route)
-
-        page.route(delayed_url, hold_read)
         try:
+            page.route(delayed_url, hold_read)
             delayed.focus()
             page.keyboard.press("Enter")
             page.wait_for_function("(slug) => location.pathname.endsWith(slug)", arg=f"/{slugs[-1]}")
@@ -1297,6 +1296,24 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
             for held in held_reads:
                 held.continue_()
             page.unroute(delayed_url, hold_read)
+        first_slug = slugs[0]
+        second_slug = slugs[1]
+        load(first_slug)
+        second_card = page.locator(".samples__list .sample-card").nth(1)
+        second_card.focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{second_slug}")
+        shown()
+
+        page.go_back()
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{first_slug}")
+        shown()
+        expect(page.locator(f'.samples__list .sample-card[href="/samples/{first_slug}"]')).to_be_focused()
+
+        page.go_forward()
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{second_slug}")
+        shown()
+        expect(page.locator(f'.samples__list .sample-card[href="/samples/{second_slug}"]')).to_be_focused()
 
         # A shared link to a section opens the report at that section.
         load(slugs[0], "#section-4")
