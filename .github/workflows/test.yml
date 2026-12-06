@@ -214,12 +214,13 @@ jobs:
       - name: Apply the measured coverage floor to the total
         run: uv run --python 3.12 coverage report --show-missing --fail-under=85
 
-  # The twelve browser journeys run in two parts on two runners, each part's
+  # The thirteen browser journeys run in two parts on two runners, each part's
   # journeys still one after another on its own. Measured 2026-11-23 on 16
   # runs, the single job took a median 250 s, 208 s of it the journeys, which
   # made it the longest job once the pytest parts were rebalanced. The parts
   # are split by those times (the read-only journey alone is 94 s), and each
-  # pays the same 35 s of setup. Every journey is in exactly one part, every
+  # pays the same 35 s of setup. The admin journey, added later, takes about
+  # 10 s locally and runs in part 2. Every journey is in exactly one part, every
   # step is unconditional, and the job below keeps the name the branch
   # ruleset requires, green only when both parts passed.
   browser-smoke-1:
@@ -332,6 +333,11 @@ jobs:
         # Railway terminates TLS before ASGI. Keep this distinct from direct
         # loopback success; the fixed proxy harness never reaches a provider.
         run: uv run --python 3.12 --group e2e python -m e2e.source_locator_production_smoke --proxy
+
+      - name: Exercise the admin console with browser-fulfilled operator replies
+        # The real static console receives every account and operator reply in
+        # Chromium; no account change or provider probe reaches the server.
+        run: uv run --python 3.12 --group e2e python -m e2e.admin_smoke
 
       - name: Upload the failure screenshot
         if: failure()
