@@ -2649,6 +2649,7 @@ def _exercise_browser(
                     pass
                 expect(live_draft).to_have_attribute("open", "")
                 expect(live_draft.locator("article.prose")).to_contain_text("Saved browser smoke writer checkpoint")
+                expect(live_draft.locator("article.prose")).to_have_attribute("lang", "en")
                 expect(page.locator("#run-body .stages")).to_be_visible()
                 page.locator("#ui-lang").select_option("Simplified Chinese")
                 expect(page.locator("#run-current-step")).to_contain_text("审查引用与论断")
@@ -2658,6 +2659,10 @@ def _exercise_browser(
                 expect(live_draft.locator("summary")).to_have_text("先读草稿（审查中、未评分）")
                 for selector in ("#run-current-step", "#run-eta", "#run-deadline", "#run-deadline-note"):
                     expect(page.locator(selector)).to_be_in_viewport(ratio=1)
+                if live_draft.get_attribute("open") is None:
+                    live_draft.locator("summary").click()
+                expect(live_draft).to_have_attribute("open", "")
+                expect(live_draft.locator("article.prose")).to_have_attribute("lang", "en")
                 page.locator("#ui-lang").select_option("English")
 
             # Delay the first state response, not the page or the real worker.

@@ -1321,7 +1321,11 @@ function paintLiveDraft(body, runId, progress) {
   if (liveDraft?.runId !== runId || liveDraft.label !== wording.label) {
     const wasOpen = liveDraft?.runId === runId && liveDraft.fold.open;
     dropLiveDraft();
-    liveDraft = { runId, label: wording.label, fold: liveDraftFold(runId, wording) };
+    liveDraft = {
+      runId,
+      label: wording.label,
+      fold: liveDraftFold(runId, wording, progress.output_language),
+    };
     // Opening it fires its toggle, which reads the new text.
     if (wasOpen) liveDraft.fold.open = true;
   }
@@ -1333,7 +1337,7 @@ function dropLiveDraft() {
   liveDraft = null;
 }
 
-function liveDraftFold(runId, wording) {
+function liveDraftFold(runId, wording, outputLanguage = null) {
   const fold = document.createElement("details");
   fold.className = "live-draft";
   const summary = document.createElement("summary");
@@ -1356,6 +1360,7 @@ function liveDraftFold(runId, wording) {
       const article = document.createElement("article");
       article.className = "prose prose--draft";
       article.innerHTML = result.renderMarkdown(md);
+      result.markArticleLanguage(article, outputLanguage);
       panel.replaceChildren(line("draft-note", wording.note), article);
     }, () => {
       // Closing and opening the fold again reads it again.
