@@ -28,7 +28,7 @@ _RENDERER = _REPO / "web" / "static" / "js" / "result.js"
 # Tags the renderer is allowed to emit. Anything else in the output came from
 # the input, which means an escape was missed.
 _ALLOWED_TAGS = {
-    "p", "strong", "em", "code", "ul", "ol", "li",
+    "p", "strong", "em", "code", "ul", "ol", "li", "hr", "blockquote",
     "h1", "h2", "h3", "h4",
     "div", "table", "thead", "tbody", "tr", "th", "td",
     "span", "a",
@@ -45,6 +45,7 @@ _PAYLOADS = [
     "| <b>x</b> |\n|---|\n| <i>y</i> |",
     "- <script>alert(1)</script>",
     "1. <script>alert(1)</script>",
+    "> <script>alert(1)</script>",
     "`<script>alert(1)</script>`",
     "[click](javascript:alert(1))",
     "[click](JaVaScRiPt:alert(1))",
@@ -208,6 +209,40 @@ class MarkdownEscapingTests(unittest.TestCase):
         ])
         for fragment in ["<h1>", "<strong>", "<em>", "<code>", "<ul>", "<li>", "<table>"]:
             self.assertIn(fragment, html)
+
+    def test_horizontal_rules_end_the_block_above_them(self):
+        """A rule is a block even without blank lines around it."""
+        for marker in ("---", "***", "___", "----"):
+            with self.subTest(marker=marker):
+                [html] = self._render([f"Before\n{marker}\nAfter"])
+                self.assertEqual(html, "<p>Before</p>\n<hr>\n<p>After</p>")
+
+    def test_a_rule_after_a_table_keeps_the_table_and_its_separator(self):
+        [html] = self._render(["| a | b |\n|---|---|\n| 1 | 2 |\n---"])
+        self.assertEqual(
+            html,
+            "<div class=\"table-wrap\"><table><thead><tr><th>a</th><th>b</th>"
+            "</tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>\n<hr>",
+        )
+
+    def test_consecutive_quotes_render_inline_content_and_end_at_blank(self):
+        [html] = self._render([
+            "> **Legal disclaimer:** This section reviews 8 patent records [P1].\n"
+            "> See [details](https://example.test/p).\n\nAfter"
+        ])
+        self.assertEqual(html.count("<blockquote>"), 1)
+        self.assertIn("<blockquote><p><strong>Legal disclaimer:</strong>", html)
+        self.assertIn('data-cite="P1"', html)
+        self.assertIn('href="https://example.test/p"', html)
+        self.assertTrue(html.endswith("</blockquote>\n<p>After</p>"), html)
+
+    def test_an_unquoted_line_ends_a_quote_without_a_blank(self):
+        [html] = self._render(["> First\n> Second\nOutside"])
+        self.assertEqual(html, "<blockquote><p>First Second</p></blockquote>\n<p>Outside</p>")
+
+    def test_markup_inside_a_quote_remains_escaped(self):
+        [html] = self._render(["> <script>alert(1)</script>"])
+        self.assertEqual(html, "<blockquote><p>&lt;script&gt;alert(1)&lt;/script&gt;</p></blockquote>")
 
     def test_an_escaped_pipe_stays_inside_its_table_cell(self):
         """Every "|" used to split a row, so "R&D \\| licensing" became two
