@@ -31,6 +31,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
 
 @pytest.mark.parametrize("scenario", [
     "composer_drag_highlight", "attach_paper_reopen",
+    "topic_limit_warning", "decision_context_limit_warning",
     "pending_submit", "rejected_submit", "existing_topic_pdf", "empty_topic_pdf", "paper_privacy",
     "topic_enter_shortcut", "plan_topic_enter_shortcut", "missing_suggestion_pdf", "serialized_pdf", "stale_pdf_response", "failed_pdf",
     "replacement_pdf_too_large", "upload_stopped_before_send",
@@ -362,3 +363,22 @@ def test_the_run_heading_takes_its_direction_from_its_topic():
     index = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
     heading = re.search(r'<h1[^>]*id="run-title"[^>]*>', index)[0]
     assert 'dir="auto"' in heading
+
+
+def test_composer_fields_tie_their_counters_and_share_one_polite_live_region():
+    """Topic and every decision-context text field point aria-describedby at
+    their own counter, and the composer has one polite live region for limit notices."""
+    index = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    topic_tag = re.search(r'<textarea[^>]*id="topic"[^>]*>', index)[0]
+    assert 'aria-describedby="topic-count"' in topic_tag
+    live = re.search(r'<p[^>]*id="composer-limit-announcement"[^>]*>', index)
+    assert live is not None
+    assert 'aria-live="polite"' in live[0]
+    for field_id in (
+        "decision-asset", "decision-application", "decision-owner", "decision-type",
+        "decision-jurisdiction", "decision-horizon", "decision-constraints", "decision-success-criteria",
+    ):
+        tag = re.search(rf'<(?:input|textarea)[^>]*id="{field_id}"[^>]*>', index)
+        assert tag is not None, field_id
+        assert f'aria-describedby="{field_id}-count"' in tag[0], field_id
+        assert f'id="{field_id}-count"' in index, field_id

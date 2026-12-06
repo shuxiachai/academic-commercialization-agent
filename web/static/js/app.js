@@ -1774,6 +1774,143 @@ const runBtn = $("#run-btn");
 const composer = $("#composer");
 const planPanel = $("#plan-panel");
 const decisionContextInputs = $$('[data-context-field]');
+const composerLimitAnnouncement = $("#composer-limit-announcement");
+
+// Character limits and counters for composer fields. Each field shows its
+// counter once past 80% of the limit and reports when typing or a cut paste
+// reaches the limit, announcing at most once per reach through one polite
+// live region.
+const FIELD_LIMIT_META = {
+  topic: { limit: 300, counterId: "topic-count", labelKey: "aria_topic" },
+  "decision-asset": { limit: 500, counterId: "decision-asset-count", labelKey: "decision_asset" },
+  "decision-application": { limit: 500, counterId: "decision-application-count", labelKey: "decision_application" },
+  "decision-owner": { limit: 300, counterId: "decision-owner-count", labelKey: "decision_owner" },
+  "decision-type": { limit: 300, counterId: "decision-type-count", labelKey: "decision_type" },
+  "decision-jurisdiction": { limit: 300, counterId: "decision-jurisdiction-count", labelKey: "decision_jurisdiction" },
+  "decision-horizon": { limit: 300, counterId: "decision-horizon-count", labelKey: "decision_horizon" },
+  "decision-constraints": { limit: 1200, counterId: "decision-constraints-count", labelKey: "decision_constraints" },
+  "decision-success-criteria": { limit: 1200, counterId: "decision-success-criteria-count", labelKey: "decision_success_criteria" },
+};
+const fieldLimitState = new WeakMap();
+
+function fieldLimitConfig(field) {
+  if (!field) return null;
+  const meta = FIELD_LIMIT_META[field.id] ?? (field === topic ? FIELD_LIMIT_META.topic : null);
+  const attrLimit = Number(field.getAttribute?.("maxlength"));
+  const propLimit = typeof field.maxLength === "number" && field.maxLength > 0 ? field.maxLength : 0;
+  const limit = (Number.isFinite(attrLimit) && attrLimit > 0 ? attrLimit : 0) || propLimit || meta?.limit || 0;
+  if (!limit) return null;
+  const counterId = meta?.counterId || (field.id ? `${field.id}-count` : "");
+  const counter = field === topic ? count : (counterId ? $(`#${counterId}`) : null);
+  return { limit, counter, labelKey: meta?.labelKey || "" };
+}
+
+function getFieldLimitState(field) {
+  let state = fieldLimitState.get(field);
+  if (!state) {
+    state = { cut: false, announced: false };
+    fieldLimitState.set(field, state);
+  }
+  return state;
+}
+
+function incomingLengthExceedsRoom(field, limit, rawText) {
+  if (!rawText) return false;
+  const value = String(field.value ?? "");
+  const normalized = String(rawText).replace(/\r\n?/g, field.tagName === "INPUT" ? "" : "\n");
+  const start = typeof field.selectionStart === "number" ? field.selectionStart : value.length;
+  const end = typeof field.selectionEnd === "number" ? field.selectionEnd : value.length;
+  const room = Math.max(0, limit - (value.length - Math.max(0, end - start)));
+  return normalized.length > room;
+}
+
+function formatLimitNotice(limit, cut) {
+  return t(cut ? "field_limit_cut" : "field_limit_reached").replace("{limit}", String(limit));
+}
+
+function announceFieldLimit(labelKey, notice) {
+  if (!composerLimitAnnouncement) return;
+  const label = labelKey ? t(labelKey).replace(/\s*\*$/, "") : "";
+  const sep = i18n.language() === "Simplified Chinese" ? "：" : ": ";
+  composerLimitAnnouncement.textContent = label ? `${label}${sep}${notice}` : notice;
+}
+
+function syncFieldLimit(field, { announce = true } = {}) {
+  const cfg = fieldLimitConfig(field);
+  if (!cfg) return;
+  const { limit, counter, labelKey } = cfg;
+  const state = getFieldLimitState(field);
+  const len = String(field.value ?? "").length;
+  const near = Math.floor(limit * 0.8);
+  const atLimit = len >= limit;
+
+  if (!atLimit) {
+    const wasAnnounced = state.announced;
+    state.cut = false;
+    state.announced = false;
+    if (wasAnnounced && composerLimitAnnouncement) composerLimitAnnouncement.textContent = "";
+  }
+
+  let text = "";
+  if (atLimit) {
+    const notice = formatLimitNotice(limit, state.cut);
+    text = `${len} / ${limit} · ${notice}`;
+    if (announce && !state.announced) {
+      state.announced = true;
+      announceFieldLimit(labelKey, notice);
+    }
+  } else if (len > near) {
+    text = `${len} / ${limit}`;
+  }
+
+  if (counter) {
+    counter.textContent = text;
+    if (counter !== count) counter.hidden = !text;
+    counter.classList?.toggle?.(counter === count ? "composer__count--limit" : "decision-context__count--limit", atLimit);
+  }
+}
+
+function trackFieldLimit(field) {
+  const cfg = fieldLimitConfig(field);
+  if (!cfg) return;
+  const notePotentialCut = (rawText) => {
+    if (!incomingLengthExceedsRoom(field, cfg.limit, rawText)) return;
+    const state = getFieldLimitState(field);
+    state.cut = true;
+    // When no room remains, browsers suppress the follow-up `input` event,
+    // so update the visible note (and announce if not already announced) now.
+    const value = String(field.value ?? "");
+    const start = typeof field.selectionStart === "number" ? field.selectionStart : value.length;
+    const end = typeof field.selectionEnd === "number" ? field.selectionEnd : value.length;
+    if (value.length - Math.max(0, end - start) >= cfg.limit) {
+      syncFieldLimit(field, { announce: true });
+    }
+  };
+  field.addEventListener("paste", (event) => {
+    notePotentialCut(event.clipboardData?.getData?.("text") ?? "");
+  });
+  field.addEventListener("beforeinput", (event) => {
+    if (event.inputType && !event.inputType.startsWith("insert")) return;
+    notePotentialCut(event.data ?? event.dataTransfer?.getData?.("text") ?? "");
+  });
+  if (field !== topic) {
+    field.addEventListener("input", () => syncFieldLimit(field, { announce: true }));
+  }
+}
+
+function paintComposerLimits({ announce = false } = {}) {
+  syncFieldLimit(topic, { announce });
+  for (const input of decisionContextInputs) syncFieldLimit(input, { announce });
+  if (composerLimitAnnouncement && ![topic, ...decisionContextInputs].some((field) => {
+    const cfg = fieldLimitConfig(field);
+    return cfg && String(field.value ?? "").length >= cfg.limit;
+  })) {
+    composerLimitAnnouncement.textContent = "";
+  }
+}
+
+trackFieldLimit(topic);
+for (const input of decisionContextInputs) trackFieldLimit(input);
 
 function readDecisionContext() {
   const context = {};
@@ -1825,7 +1962,7 @@ function syncComposer() {
   }
   $$(".starter").forEach((button) => { button.disabled = submitting; });
   attachment.querySelectorAll("button").forEach((button) => { button.disabled = submitting; });
-  count.textContent = topic.value.length > 240 ? `${topic.value.length} / 300` : "";
+  syncFieldLimit(topic, { announce: true });
   autosize();
 }
 
@@ -4513,6 +4650,7 @@ langSelect.addEventListener("change", () => {
   paintCapacityLabel();
   renderCompare();
   topic.placeholder = t("topic_placeholder");
+  paintComposerLimits({ announce: false });
   // Re-render whatever is on screen so switching mid-run does not leave a
   // half-translated pane behind.
   refreshSidebar();

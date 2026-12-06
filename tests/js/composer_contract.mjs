@@ -15,6 +15,7 @@ globalThis.sessionStorage = { getItem: () => null };
 const api = await import("../../web/static/js/api.js");
 const actualRunView = await import("../../web/static/js/run.js");
 const compareView = await import("../../web/static/js/compare.js");
+const realI18n = await import("../../web/static/js/i18n.js");
 const source = fs.readFileSync(new URL("../../web/static/js/app.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "");
 const translations = {
@@ -27,15 +28,29 @@ const translations = {
 // `clock: true` gives app.js a setInterval and a performance.now that only
 // advance(ms) moves; setTimeout stays inert as it is without it.
 // `runReads: true` also lets per-run status reads (/api/runs/<id>) through.
-function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false } = {}) {
+function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false, decisionFields = [], useRealI18n = false } = {}) {
   const elements = new Map();
   let fixtureDocument = null;
   class Element {
     constructor() {
+      const classes = new Set();
       Object.assign(this, { value: "", disabled: false, hidden: false, dataset: {},
-        style: {}, children: [], listeners: {}, textContent: "", scrollHeight: 40 });
+        style: {}, children: [], listeners: {}, _allListeners: {}, attributes: {},
+        textContent: "", scrollHeight: 40,
+        classList: {
+          add: (name) => classes.add(name),
+          remove: (name) => classes.delete(name),
+          toggle: (name, on) => (on === undefined ? (classes.has(name) ? (classes.delete(name), false) : (classes.add(name), true)) : (on ? classes.add(name) : classes.delete(name), Boolean(on))),
+          contains: (name) => classes.has(name),
+        } });
     }
-    addEventListener(event, handler) { this.listeners[event] = handler; }
+    addEventListener(event, handler) {
+      this.listeners[event] = handler;
+      (this._allListeners[event] ??= []).push(handler);
+    }
+    dispatchEvent(event) {
+      for (const handler of this._allListeners[event.type] ?? []) handler(event);
+    }
     set innerHTML(value) { this.children = []; }
     append(...children) { this.children.push(...children); }
     contains(node) {
@@ -46,14 +61,24 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     }
     querySelectorAll() { return []; }
     focus() { fixtureDocument.activeElement = this; }
-    remove() {} reset() {} setAttribute() {}
-    removeAttribute(name) { if (name === "lang") delete this.lang; }
+    remove() {} reset() {}
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+    getAttribute(name) { return this.attributes[name] ?? null; }
+    removeAttribute(name) { delete this.attributes[name]; if (name === "lang") delete this.lang; }
     showModal() { this.open = true; } close() { this.open = false; }
   }
   const get = (selector) => {
     if (!elements.has(selector)) elements.set(selector, new Element());
     return elements.get(selector);
   };
+  const decisionNodes = decisionFields.map(({ id, contextField, maxlength, tagName = "TEXTAREA" }) => {
+    const node = get(`#${id}`);
+    node.id = id;
+    node.tagName = tagName;
+    node.dataset.contextField = contextField;
+    if (maxlength != null) node.setAttribute("maxlength", String(maxlength));
+    return node;
+  });
   const starters = starterTopics.map((starterTopic) => {
     const button = new Element();
     button.dataset.topic = starterTopic;
@@ -82,8 +107,27 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     : { setInterval: () => 1, clearInterval: () => {} };
   fixtureDocument = { querySelector: get, querySelectorAll: (selector) => selector === '[data-resume-run]'
     ? get("#run-actions").children.filter((el) => el.dataset?.resumeRun)
-    : selector === '.starter' ? starters : [], createElement: () => new Element(),
+    : selector === '.starter' ? starters
+    : selector === '[data-context-field]' ? decisionNodes : [], createElement: () => new Element(),
     addEventListener: () => {}, hidden: false, activeElement: null };
+  let activeLang = "English";
+  const applyRealLang = (lang) => {
+    const prevDoc = globalThis.document;
+    globalThis.document = { querySelectorAll: () => [], documentElement: { lang: "en" } };
+    try { realI18n.setLanguage(lang); } finally { globalThis.document = prevDoc; }
+  };
+  const fixtureI18n = useRealI18n
+    ? {
+        t: (key) => realI18n.t(key),
+        language: () => activeLang,
+        setLanguage: (lang) => { activeLang = lang; applyRealLang(lang); },
+        locale: () => (activeLang === "Simplified Chinese" ? "zh-CN" : "en-GB"),
+        apply: () => {},
+        pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full"),
+      }
+    : { t: (key) => translations[key] || key, language: () => "English", locale: () => "en-GB", apply: () => {},
+        pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") };
+  if (useRealI18n) applyRealLang("English");
   const context = vm.createContext({
     createPaidReceipts: () => createPaidReceipts(() => ({
       getItem: key => receiptStore.get(key) ?? null,
@@ -94,8 +138,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
     sidebar: { refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
     result: {}, needsScopeWarning: () => false, markTopicLanguage,
-    i18n: { t: (key) => translations[key] || key, language: () => "English", locale: () => "en-GB", apply: () => {},
-            pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
+    i18n: fixtureI18n,
     document: fixtureDocument,
     window: { matchMedia: () => ({ matches: false }), addEventListener: (name, fn) => { windowEvents[name] = fn; } },
     localStorage: globalThis.localStorage, history: { pushState: () => {} },
@@ -2840,6 +2883,131 @@ const scenarios = {
     assert.equal(f.get("#attachment").hidden, true);
     assert.equal(f.get("#attach-btn").dataset.active, "false");
     assert.equal(f.requests.length, 2, "Removing an attachment sends no request");
+  },
+  async topic_limit_warning() {
+    const f = fixture(new Map(), { useRealI18n: true });
+    const topicEl = f.get("#topic");
+    const counter = f.get("#topic-count");
+    const live = f.get("#composer-limit-announcement");
+    const announcements = [];
+    let liveText = live.textContent;
+    Object.defineProperty(live, "textContent", {
+      get: () => liveText,
+      set: (value) => {
+        liveText = value;
+        if (value) announcements.push(value);
+      },
+    });
+
+    // Typing below the limit announces nothing; counter shows only past 240.
+    f.topic("a".repeat(200));
+    assert.equal(counter.textContent, "");
+    assert.deepEqual(announcements, []);
+    f.topic("a".repeat(260));
+    assert.equal(counter.textContent, "260 / 300");
+    assert.deepEqual(announcements, []);
+
+    // Inserting 420 characters via beforeinput (e.g. paste / Input.insertText) into an empty field.
+    f.topic("");
+    topicEl.selectionStart = 0;
+    topicEl.selectionEnd = 0;
+    topicEl.dispatchEvent({ type: "beforeinput", inputType: "insertText", data: "x".repeat(420) });
+    f.topic("x".repeat(300));
+    assert.match(counter.textContent, /^300 \/ 300 · .*300.*not added/i);
+    assert.equal(counter.classList.contains("composer__count--limit"), true);
+    assert.equal(announcements.length, 1, "Limit cut is announced once");
+    assert.match(announcements[0], /300.*not added/i);
+
+    // Extra keystrokes while already at the limit do not re-announce.
+    topicEl.selectionStart = 300;
+    topicEl.selectionEnd = 300;
+    topicEl.dispatchEvent({ type: "beforeinput", inputType: "insertText", data: "z" });
+    assert.equal(announcements.length, 1, "No repeated announcements per keystroke at the limit");
+
+    // Dropping below the limit clears the warning and resets the one-shot gate.
+    f.topic("x".repeat(299));
+    assert.equal(counter.textContent, "299 / 300");
+    assert.equal(counter.classList.contains("composer__count--limit"), false);
+    assert.equal(live.textContent, "");
+
+    // Typing to the limit announces once in Chinese too after switching UI language.
+    f.get("#ui-lang").value = "Simplified Chinese";
+    f.get("#ui-lang").dispatchEvent({ type: "change" });
+    topicEl.selectionStart = 299;
+    topicEl.selectionEnd = 299;
+    topicEl.dispatchEvent({ type: "beforeinput", inputType: "insertText", data: "超出的文本" });
+    f.topic("x".repeat(300));
+    assert.match(counter.textContent, /^300 \/ 300 · .*300.*未添加/);
+    assert.equal(announcements.length, 2);
+    assert.match(announcements[1], /300.*未添加/);
+  },
+  async decision_context_limit_warning() {
+    const f = fixture(new Map(), {
+      useRealI18n: true,
+      decisionFields: [
+        { id: "decision-asset", contextField: "asset_description", maxlength: 500, tagName: "TEXTAREA" },
+      ],
+    });
+    const asset = f.get("#decision-asset");
+    const counter = f.get("#decision-asset-count");
+    const live = f.get("#composer-limit-announcement");
+    const announcements = [];
+    let liveText = live.textContent;
+    Object.defineProperty(live, "textContent", {
+      get: () => liveText,
+      set: (value) => {
+        liveText = value;
+        if (value) announcements.push(value);
+      },
+    });
+
+    // Below 80% (<= 400): hidden counter and no announcement.
+    asset.value = "a".repeat(300);
+    asset.dispatchEvent({ type: "input" });
+    assert.equal(counter.textContent, "");
+    assert.equal(counter.hidden, true);
+    assert.deepEqual(announcements, []);
+
+    // Near the limit (> 400, < 500): visible counter, still no announcement.
+    asset.value = "a".repeat(420);
+    asset.dispatchEvent({ type: "input" });
+    assert.equal(counter.textContent, "420 / 500");
+    assert.equal(counter.hidden, false);
+    assert.deepEqual(announcements, []);
+
+    // Cut paste via paste event (700 chars pasted into empty field -> 500 kept).
+    asset.value = "";
+    asset.dispatchEvent({ type: "input" });
+    asset.selectionStart = 0;
+    asset.selectionEnd = 0;
+    asset.dispatchEvent({ type: "paste", clipboardData: { getData: () => "b".repeat(700) } });
+    asset.value = "b".repeat(500);
+    asset.dispatchEvent({ type: "input" });
+    assert.match(counter.textContent, /^500 \/ 500 · .*500.*not added/i);
+    assert.equal(counter.hidden, false);
+    assert.equal(counter.classList.contains("decision-context__count--limit"), true);
+    assert.equal(announcements.length, 1);
+    assert.match(announcements[0], /Asset or research output.*500.*not added/i);
+
+    // Another paste while full does not re-announce.
+    asset.selectionStart = 500;
+    asset.selectionEnd = 500;
+    asset.dispatchEvent({ type: "paste", clipboardData: { getData: () => "extra" } });
+    assert.equal(announcements.length, 1);
+
+    // Switching interface language repaints the warning in Chinese without re-announcing.
+    f.get("#ui-lang").value = "Simplified Chinese";
+    f.get("#ui-lang").dispatchEvent({ type: "change" });
+    assert.match(counter.textContent, /^500 \/ 500 · .*500.*未添加/);
+    assert.equal(announcements.length, 1);
+
+    // Dropping below 500 and hitting the limit again announces once in Chinese.
+    asset.value = "b".repeat(499);
+    asset.dispatchEvent({ type: "input" });
+    asset.value = "b".repeat(500);
+    asset.dispatchEvent({ type: "input" });
+    assert.equal(announcements.length, 2);
+    assert.match(announcements[1], /资产或科研成果.*500/);
   },
 };
 assert.ok(scenarios[process.argv[2]], "Unknown contract scenario");
