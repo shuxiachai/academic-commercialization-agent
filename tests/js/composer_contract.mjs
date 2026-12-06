@@ -758,6 +758,83 @@ const scenarios = {
     assert.equal(otherError.get("#attachment").hidden, true,
       "Non-size replacement errors retain the existing clear behavior");
   },
+  // Stopping an upload before it is sent (unverified email, or keys dialog closed without
+  // saving) previously left the "Reading <file>…" row on screen with no remove button.
+  async upload_stopped_before_send() {
+    const paperA = {paper_id: "paper-A", title: "Paper A",
+      commercialization_topic: "Suggested by paper A"};
+    const attachA = async (f) => {
+      const first = f.upload();
+      f.respond(0, paperA); await first;
+      assert.equal(f.run("attachedPaper?.paper_id"), "paper-A");
+    };
+
+    // 1. Unverified account, no paper attached.
+    const unverifiedEmpty = fixture();
+    unverifiedEmpty.run("accountMode = true; accountVerified = false");
+    unverifiedEmpty.topic("Existing topic");
+    unverifiedEmpty.get("#pdf-input").value = "C:\\fakepath\\paper.pdf";
+    await unverifiedEmpty.upload();
+    assert.equal(unverifiedEmpty.requests.length, 0, "Unverified upload sends no request");
+    assert.equal(unverifiedEmpty.run("attachedPaper"), null);
+    assert.equal(unverifiedEmpty.get("#attachment").hidden, true);
+    assert.equal(unverifiedEmpty.get("#attachment").children.length, 0);
+    assert.equal(unverifiedEmpty.get("#attach-btn").dataset.active, "false");
+    assert.equal(unverifiedEmpty.get("#pdf-input").value, "");
+    assert.equal(unverifiedEmpty.get("#topic").value, "Existing topic");
+    assert.equal(unverifiedEmpty.get("#toasts").children.at(-1).textContent, "msg_email_unverified");
+
+    // 2. Unverified account with an already-attached paper restores it without re-suggesting topic.
+    const unverifiedAttached = fixture();
+    await attachA(unverifiedAttached);
+    unverifiedAttached.topic("");
+    unverifiedAttached.run("accountMode = true; accountVerified = false");
+    unverifiedAttached.get("#pdf-input").value = "C:\\fakepath\\second.pdf";
+    await unverifiedAttached.upload();
+    assert.equal(unverifiedAttached.requests.length, 1, "No replacement upload request sent");
+    assert.equal(unverifiedAttached.run("attachedPaper?.paper_id"), "paper-A");
+    assert.equal(unverifiedAttached.get("#attachment").hidden, false);
+    assert.equal(unverifiedAttached.get("#attachment").children[0].textContent, "Paper A");
+    assert.equal(unverifiedAttached.get("#attachment").children.length, 3);
+    assert.equal(unverifiedAttached.get("#attach-btn").dataset.active, "true");
+    assert.equal(unverifiedAttached.get("#pdf-input").value, "");
+    assert.equal(unverifiedAttached.get("#topic").value, "",
+      "Restoring the attached paper must not repeat its topic suggestion");
+    assert.equal(unverifiedAttached.get("#toasts").children.at(-1).textContent, "msg_email_unverified");
+
+    // 3. Account needing keys, keys dialog closed without saving, no paper attached.
+    const noKeysEmpty = fixture();
+    noKeysEmpty.run("accountMode = true; accountVerified = true; accountKeysSaved = false; showGate = async () => {}");
+    noKeysEmpty.topic("Typed topic");
+    noKeysEmpty.get("#pdf-input").value = "C:\\fakepath\\paper.pdf";
+    await noKeysEmpty.upload();
+    assert.equal(noKeysEmpty.requests.length, 0, "Closed keys dialog sends no upload request");
+    assert.equal(noKeysEmpty.run("attachedPaper"), null);
+    assert.equal(noKeysEmpty.get("#attachment").hidden, true);
+    assert.equal(noKeysEmpty.get("#attachment").children.length, 0);
+    assert.equal(noKeysEmpty.get("#attach-btn").dataset.active, "false");
+    assert.equal(noKeysEmpty.get("#pdf-input").value, "");
+    assert.equal(noKeysEmpty.get("#topic").value, "Typed topic");
+    assert.equal(noKeysEmpty.get("#toasts").children.at(-1).textContent, "msg_byok_required");
+
+    // 4. Account needing keys with an attached paper, keys dialog closed without saving.
+    const noKeysAttached = fixture();
+    await attachA(noKeysAttached);
+    noKeysAttached.topic("");
+    noKeysAttached.run("accountMode = true; accountVerified = true; accountKeysSaved = false; showGate = async () => {}");
+    noKeysAttached.get("#pdf-input").value = "C:\\fakepath\\second.pdf";
+    await noKeysAttached.upload();
+    assert.equal(noKeysAttached.requests.length, 1, "Closed keys dialog sends no replacement upload");
+    assert.equal(noKeysAttached.run("attachedPaper?.paper_id"), "paper-A");
+    assert.equal(noKeysAttached.get("#attachment").hidden, false);
+    assert.equal(noKeysAttached.get("#attachment").children[0].textContent, "Paper A");
+    assert.equal(noKeysAttached.get("#attachment").children.length, 3);
+    assert.equal(noKeysAttached.get("#attach-btn").dataset.active, "true");
+    assert.equal(noKeysAttached.get("#pdf-input").value, "");
+    assert.equal(noKeysAttached.get("#topic").value, "",
+      "Restoring the attached paper must not repeat its topic suggestion");
+    assert.equal(noKeysAttached.get("#toasts").children.at(-1).textContent, "msg_byok_required");
+  },
   // "Selected PDF text is sent to the configured model provider…" stood
   // under the composer of every visitor, PDF or not (2026-11-20). Choosing a
   // file starts its extraction at once, so the notice cannot wait for the
