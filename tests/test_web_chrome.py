@@ -50,6 +50,22 @@ def test_keyboard_focus_fixes_load_beside_app_js():
     assert '<button type="button" class="chip-btn" id="attach-btn"' in INDEX
 
 
+def test_topic_box_focus_ring_survives_forced_colors():
+    """#686: forced colours drop the composer's focus shadow and repaint its border.
+
+    The textarea's own outline is off, so without a transparent outline on the
+    container a high-contrast keyboard user saw only the caret.
+    """
+    css = (ROOT / "web/static/css/workbench.css").read_text(encoding="utf-8")
+    rule = re.search(r"\.composer:focus-within\s*\{([^}]*)\}", css)
+    assert rule, ".composer:focus-within rule is missing"
+    declarations = dict(re.findall(r"([\w-]+)\s*:\s*([^;]+);", rule.group(1)))
+    outline = declarations.get("outline", "").split()
+    assert "transparent" in outline and "none" not in outline and "0" not in outline, outline
+    assert declarations.get("outline-offset") == "2px"
+    assert re.search(r"\.composer__input:focus-visible\s*\{\s*outline:\s*none;", css)
+
+
 def test_starter_topics_have_a_chinese_entry_for_every_button():
     """A Chinese reader got English starters, and so English reports under "auto"."""
     buttons = re.findall(r'<button type="button" class="starter" data-topic="([^"]+)">', INDEX)
