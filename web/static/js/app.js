@@ -707,8 +707,8 @@ function copyLinkButton() {
  * read here: a failed export leaves the report on screen and says where the
  * saved Markdown is. Every poll repaints the actions, so what failed is kept
  * here, by run. */
-let pdfDownloadActivation = 0;
 let failedPdfRun = null;
+const pendingPdfDownloads = new Map();
 
 function paintPdfDownloadError(topic) {
   const notice = $("#run-download-error");
@@ -740,26 +740,61 @@ function saveBlob(blob, filename) {
 }
 
 async function downloadPdf(event, link, runId, topic) {
+  const existing = pendingPdfDownloads.get(runId);
+  if (existing) {
+    event.preventDefault();
+    existing.links.add(link);
+    paintPdfDownloadBusy(link, true);
+    return;
+  }
   // Leave modified clicks, middle click and Save link as to the real href.
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  const activation = ++pdfDownloadActivation;
-  failedPdfRun = null;
-  paintPdfDownloadError(topic);
+  const pending = { links: new Set([link]) };
+  pendingPdfDownloads.set(runId, pending);
+  paintPdfDownloadBusy(link, true);
+  if (activeRunId === runId) {
+    failedPdfRun = null;
+    paintPdfDownloadError(topic);
+  }
   let result = null;
   try {
     result = await api.getReportPdf(runId);
   } catch {
-    // Said below, by the notice.
+    // Report below in the still-visible run, or by toast after navigation.
   }
-  // Only the latest activation may act, and only while its run is on screen.
-  if (activation !== pdfDownloadActivation || activeRunId !== runId || !$("#run-gone").hidden) return;
+  pendingPdfDownloads.delete(runId);
+  for (const pendingLink of pending.links) paintPdfDownloadBusy(pendingLink, false);
   if (result) {
     saveBlob(result.blob, result.filename);
+    if (activeRunId !== runId || !$("#run-gone").hidden) {
+      toast(t("pdf_download_saved_for_run").replace("{topic}", pdfRunName(topic, runId)), "success");
+    }
     return;
   }
-  failedPdfRun = runId;
-  paintPdfDownloadError(topic);
+  if (activeRunId === runId && $("#run-gone").hidden) {
+    failedPdfRun = runId;
+    paintPdfDownloadError(topic);
+  } else {
+    toast(t("pdf_download_failed_for_run").replace("{topic}", pdfRunName(topic, runId)), "error");
+  }
+}
+
+function pdfRunName(topic, runId) {
+  return typeof topic === "string" && topic.trim() ? topic.trim() : runId;
+}
+
+function paintPdfDownloadBusy(link, busy) {
+  const label = link.pdfLabel;
+  if (busy) {
+    link.setAttribute("aria-busy", "true");
+    link.setAttribute("aria-disabled", "true");
+    label.textContent = t("pdf_download_preparing");
+  } else {
+    link.removeAttribute("aria-busy");
+    link.removeAttribute("aria-disabled");
+    label.textContent = "PDF";
+  }
 }
 
 /* The two ways a finished report leaves the browser. Markdown first: it is
@@ -779,9 +814,18 @@ function reportDownloads(topic = null) {
     link.href = `/api/runs/${activeRunId}/${path}`;
     link.download = filename;
     link.innerHTML = icon;
-    link.append(label);
+    const text = document.createElement("span");
+    text.className = "run-download__label";
+    text.textContent = label;
+    link.pdfLabel = text;
+    link.append(text);
     if (path === "report.pdf") {
       const runId = activeRunId;
+      const pending = pendingPdfDownloads.get(runId);
+      if (pending) {
+        pending.links.add(link);
+        paintPdfDownloadBusy(link, true);
+      }
       link.addEventListener("click", (event) => downloadPdf(event, link, runId, topic));
     }
     return link;

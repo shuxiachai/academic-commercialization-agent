@@ -49,22 +49,25 @@ if (scenario === "credentials") {
   api.setByok(credentials);
   assert.throws(() => api.setByok({}), err => err.code === 'invalid_byok');
   assert.deepEqual(api.getByok(), credentials, "Rejected changes cannot erase the current payer");
-} else if (["read_timeout", "body_timeout"].includes(scenario)) {
+} else if (["read_timeout", "body_timeout", "report_pdf_timeout"].includes(scenario)) {
   let expire, timeoutMs, cleared = false;
   const originalSet = globalThis.setTimeout, originalClear = globalThis.clearTimeout;
   globalThis.setTimeout = (callback, ms) => { timeoutMs = ms; expire = callback; return 41; };
   globalThis.clearTimeout = id => { assert.equal(id, 41); cleared = true; };
   try {
     globalThis.fetch = (url, options) => new Promise((resolve, reject) => {
-      assert.ok(url.includes('/progress?since=7'));
+      if (scenario === 'report_pdf_timeout') assert.equal(url, '/api/runs/fixture/report.pdf');
+      else assert.ok(url.includes('/progress?since=7'));
       if (scenario === 'body_timeout') resolve({ ok: true, status: 200,
         headers: { get: () => 'application/json' }, json: () => new Promise((yes, no) => {
           options.signal.addEventListener('abort', () => no(new Error('aborted body')));
         }) });
       else options.signal.addEventListener('abort', () => reject(new Error('aborted fixture')));
     });
-    const pending = api.getProgress('fixture', 7);
-    assert.equal(timeoutMs, 15000, 'A stalled progress read must have the documented finite deadline');
+    const pending = scenario === 'report_pdf_timeout' ? api.getReportPdf('fixture') : api.getProgress('fixture', 7);
+    assert.equal(timeoutMs, scenario === 'report_pdf_timeout' ? 120000 : 15000,
+      scenario === 'report_pdf_timeout' ? 'A stalled PDF read must have a finite, measured deadline'
+        : 'A stalled progress read must have the documented finite deadline');
     await Promise.resolve();  // Let the response headers enter the body reader.
     expire();
     await assert.rejects(pending, err => scenario === 'body_timeout' ? err.message === 'aborted body' : err.status === 0);

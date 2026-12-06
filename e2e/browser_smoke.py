@@ -1648,8 +1648,8 @@ def _exercise_shared_link_reader(browser, base_url: str, owned_pair: tuple[str, 
             "reader_health_reads_in_3_5_s": health_while_reading}
 
 
-def _exercise_pdf_downloads(browser, base_url: str, run_id: str) -> dict[str, int]:
-    """One finished-run reader sees PDF failure recovery and a successful retry."""
+def _exercise_pdf_downloads(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
+    """PDF reads stay singular and complete even if the reader changes runs."""
     pdf_routes: list[Route] = []
     refused: list[str] = []
     context = browser.new_context(locale=SMOKE_LOCALE, accept_downloads=True)
@@ -1662,11 +1662,10 @@ def _exercise_pdf_downloads(browser, base_url: str, run_id: str) -> dict[str, in
             route.abort("blockedbyclient")
         elif parsed.path != f"/api/runs/{run_id}/report.pdf":
             route.continue_()
-        elif not pdf_routes:
-            pdf_routes.append(route)
-            route.fulfill(status=500, content_type="application/json", body='{"detail":"fixture failure"}')
         else:
             pdf_routes.append(route)
+            if len(pdf_routes) == 1:
+                route.fulfill(status=500, content_type="application/json", body='{"detail":"fixture failure"}')
 
     context.route("**/*", intercept)
     page = context.new_page()
@@ -1692,16 +1691,53 @@ def _exercise_pdf_downloads(browser, base_url: str, run_id: str) -> dict[str, in
             pdf.press("Enter")
             expect(notice).to_be_hidden()
             wait_for_count(page, pdf_routes, 2, "PDF download requests")
+            expect(pdf).to_have_attribute("aria-busy", "true")
+            expect(pdf).to_contain_text("正在准备 PDF…")
+            pdf.press("Enter")
+            assert len(pdf_routes) == 2, "A second press sent another PDF request."
             pdf_routes[-1].fulfill(status=200, headers={
                 "Content-Type": "application/pdf",
                 "Content-Disposition": "attachment; filename=\"ACA-report.pdf\"; "
                                        "filename*=UTF-8''ACA-%E9%92%99%E9%92%9B%E7%9F%BF.pdf",
             }, body=b"%PDF-1.4\n% fixture\n")
         assert pdf_info.value.suggested_filename == "ACA-钙钛矿.pdf"
+        expect(pdf).not_to_have_attribute("aria-busy", "true")
+
+        # The requested PDF remains tied to its run after another run is opened.
+        with page.expect_download() as moved_pdf_info:
+            pdf.press("Enter")
+            wait_for_count(page, pdf_routes, 3, "PDF download requests")
+            expect(pdf).to_have_attribute("aria-busy", "true")
+            page.locator(f'button.runitem[data-run-id="{other_run_id}"]').click()
+            page.locator('button.tab[data-view="report"]').click()
+            pdf_routes[-1].fulfill(status=200, headers={
+                "Content-Type": "application/pdf",
+                "Content-Disposition": "attachment; filename=\"ACA-report.pdf\"; "
+                                       "filename*=UTF-8''ACA-%E9%92%99%E9%92%9B%E7%9F%BF.pdf",
+            }, body=b"%PDF-1.4\n% fixture\n")
+        assert moved_pdf_info.value.suggested_filename == "ACA-钙钛矿.pdf"
+        expect(page.locator("#toasts")).to_contain_text(f"“{FIXTURE_TOPIC}”的 PDF 已下载。")
+
+        # A failed read after navigation is reported for the requested run,
+        # without replacing the other run's notice or report.
+        page.locator(f'button.runitem[data-run-id="{run_id}"]').click()
+        page.locator('button.tab[data-view="report"]').click()
+        pdf = page.locator(f'#run-actions a[href="/api/runs/{run_id}/report.pdf"]')
+        pdf.press("Enter")
+        wait_for_count(page, pdf_routes, 4, "PDF download requests")
+        expect(pdf).to_have_attribute("aria-busy", "true")
+        page.locator(f'button.runitem[data-run-id="{other_run_id}"]').click()
+        page.locator('button.tab[data-view="report"]').click()
+        pdf_routes[-1].fulfill(status=500, content_type="application/json", body='{"detail":"fixture failure"}')
+        expect(page.locator("#toasts")).to_contain_text(f"无法下载“{FIXTURE_TOPIC}”的 PDF。")
+        expect(page.locator("#run-download-error")).to_be_hidden()
+        expect(page.locator("article.prose")).to_be_visible()
     finally:
         context.close()
     assert not refused, "Requests outside the PDF journey: " + "; ".join(refused)
-    return {"pdf_download_200": 1, "pdf_download_500": 1, "pdf_markdown_recovery_downloads": 1}
+    return {"pdf_download_200": 2, "pdf_download_500": 2, "pdf_duplicate_requests": 0,
+            "pdf_download_after_navigation": 1, "pdf_failure_toast_after_navigation": 1,
+            "pdf_markdown_recovery_downloads": 1}
 
 
 def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
@@ -3431,7 +3467,7 @@ def _exercise_browser(
             # The same runs, and a run and an address that are not there, as
             # someone with no code who was sent the link opens them.
             reader_audit = _exercise_shared_link_reader(browser, base_url, owned_pair, account_pair)
-            pdf_audit = _exercise_pdf_downloads(browser, base_url, run_id)
+            pdf_audit = _exercise_pdf_downloads(browser, base_url, run_id, cap_run_id)
             retry_audit = _exercise_report_retry(browser, base_url, retry_run_id)
             retry_audit.update(_exercise_draft_retry(browser, base_url, draft_retry_run_id))
             retry_audit.update(_exercise_decision_retry(browser, base_url, decision_run_id))
