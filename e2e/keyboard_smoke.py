@@ -15,7 +15,8 @@ Journeys, each in the light and the dark scheme:
 - Phone width: signed in with a code, the closed menu's controls are out of the
   Tab order; opening the menu moves focus into it and keeps it there; Escape
   closes it and focus returns to the menu button, and "New analysis" in it
-  closes it and focuses the topic.
+  closes it and focuses the topic — Enter on its button, or the "n" shortcut
+  from a non-editable control, while an "n" typed into a field stays text.
 - Collapsed rail resize: signed in at desktop width, the rail is collapsed and
   the page is resized to 480 px; the phone menu remains complete and resizing
   back preserves the collapsed desktop rail.
@@ -66,7 +67,7 @@ from e2e.browser_smoke import PROJECT_ROOT, _serve
 from e2e.landing_reads import answer_landing_read
 from e2e.smoke_report import capture_failure
 
-KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowRight", "ArrowLeft"})
+KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowRight", "ArrowLeft", "n"})
 RING_MINIMUM = 0.75
 WIDE = {"width": 1280, "height": 900}
 # A citation card is appended to the end of the page, so the audit's
@@ -576,6 +577,35 @@ def _phone_menu_journey(browser, scratch: Page, base: str, scheme: str, log: dic
         keys.press("Enter")
         expect(workbench).to_have_attribute("data-sidebar-open", "false")
         expect(page.locator("#topic")).to_be_focused()
+
+        # The "n" shortcut makes the same trip from a non-editable control
+        # while the menu is open (#652): the menu closes and the topic takes
+        # the focus, exactly as Enter on the button did.
+        audit.tab_to("#mobile-menu")
+        keys.press("Enter")
+        _slid(page)
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        audit.tab_to("#new-run-btn")
+        keys.press("n")
+        expect(workbench).to_have_attribute("data-sidebar-open", "false")
+        expect(page.locator("#topic")).to_be_focused()
+
+        # An "n" typed into the topic is text entry, not the shortcut: the
+        # field keeps the letter and nothing navigates.
+        keys.type("n")
+        expect(page.locator("#topic")).to_have_value("n")
+        expect(workbench).to_have_attribute("data-sidebar-open", "false")
+
+        # With the menu open, an "n" into its one editable control here, the
+        # language select (the run search needs more history than this fixture
+        # gives), leaves the menu open.
+        audit.tab_to("#mobile-menu")
+        keys.press("Enter")
+        _slid(page)
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        audit.tab_to("#ui-lang")
+        keys.press("n")
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
         return {"closed_stops": len(closed_stops), "open_stops": len(open_stops),
                 "rings": audit.rings, "presses": dict(keys.presses)}
     except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
