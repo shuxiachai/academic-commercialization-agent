@@ -1585,6 +1585,133 @@ const scenarios = {
     assert.ok(f.get("#run-help-contact").children.some((node) => node.textContent === "operator@example.test"),
       "...with the contact the reading published while the run went");
   },
+  // A running run's page says its new stage to a screen reader (#769): one
+  // polite line, set when a read shows a stage further on than any this page
+  // has seen of the run, and nothing on a read of the same stage or on the
+  // first read of a run it has just opened.
+  async a_running_run_says_its_next_stage_once_and_nothing_else() {
+    const progress = `${RUN_API}/progress?since=0`;
+    const running = { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "running",
+      stage: "Agent 4 — Report Writer", steps: [], artifacts: [], elapsed_seconds: 600, viewer_can_modify: true };
+    const replies = { [progress]: running };
+    const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true, replies });
+    const said = () => f.get("#run-stage-now").textContent;
+    const read = async (body) => { replies[progress] = { ...running, ...body }; f.run("follower.poll()"); await settle(); };
+    await settle();
+    assert.equal(f.get("#run-current-step").textContent, runView.currentStep(running.stage), "The page drew the first read");
+    assert.equal(said(), "", "Opened on a running run: nothing is said");
+
+    await read({ elapsed_seconds: 604 });
+    await read({ elapsed_seconds: 608 });
+    assert.equal(said(), "", "Reads of the same stage say nothing, whatever the clock does");
+
+    await read({ stage: "Agent 5 — Quality Review & Citation Check" });
+    assert.equal(said(), "Now: Reviewing citations and claims", "A read of the next stage says it");
+    await read({ stage: "Agent 5 — Quality Review & Citation Check", elapsed_seconds: 700 });
+    assert.equal(said(), "Now: Reviewing citations and claims", "...and a read of that stage again leaves the line as it was");
+    let writes = 0;
+    const line = f.get("#run-stage-now");
+    let text = line.textContent;
+    Object.defineProperty(line, "textContent", { get: () => text, set: (value) => { writes += 1; text = value; } });
+    await read({ stage: "Agent 5 — Quality Review & Citation Check", elapsed_seconds: 704 });
+    await read({ stage: "Agent 5 — Quality Review & Citation Check", elapsed_seconds: 708 });
+    assert.equal(writes, 0, "Same stage: the line is not written, so a screen reader hears nothing");
+
+    // The reader changes the interface language: the run is drawn again. The stage
+    // the page last saw is carried over, so a read of the same stage says nothing...
+    f.get("#ui-lang").value = "Simplified Chinese";
+    f.get("#ui-lang").listeners.change();
+    await settle();
+    assert.ok(!said(), "A change of language says nothing");
+    await read({ stage: "Agent 5 — Quality Review & Citation Check", elapsed_seconds: 712 });
+    assert.ok(!said(), "...nor does the read after it, of the stage the page already had");
+    await read({ stage: "Agent 6 — Scorer" });
+    assert.equal(said(), "Now: Scoring commercialization readiness", "The next stage is said after it");
+
+    // The end of a run is said by its toast, not by this line, which is emptied.
+    const toasts = f.get("#toasts").children.length;
+    writes = 0;
+    await read({ state: "completed", stage: "Done", artifacts: [] });
+    assert.ok(f.get("#toasts").children.length > toasts, "The run's end is said by the toast");
+    assert.equal(said(), "", "A finished run leaves no \"Now\" line beside its result");
+    assert.ok(writes <= 1, "...cleared in one write, with no new words");
+  },
+  // Switching language redraws the run, and a stage that moved on between the last
+  // read in one language and the first in the other is still said (#769).
+  async a_stage_reached_just_as_the_language_changes_is_still_said() {
+    const progress = `${RUN_API}/progress?since=0`;
+    const running = { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "running",
+      stage: "Agent 5 — Quality Review & Citation Check", steps: [], artifacts: [], elapsed_seconds: 600, viewer_can_modify: true };
+    const replies = { [progress]: running };
+    const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true, replies });
+    const said = () => f.get("#run-stage-now").textContent;
+    await settle();
+    assert.equal(said(), "");
+    replies[progress] = { ...running, stage: "Agent 6 — Scorer" };
+    f.get("#ui-lang").value = "Simplified Chinese";
+    f.get("#ui-lang").listeners.change();
+    await settle();
+    // (The words in each language are the other scenario's; the browser journeys read them in Chinese.)
+    assert.equal(said(), "Now: Scoring commercialization readiness", "The first read after the switch shows scoring: said");
+
+    // Another run starts from nothing: its first read is not a move.
+    const other = "20260926T121212Z-" + "b".repeat(32);
+    replies[`/api/runs/${other}/progress?since=0`] = { ...running, run_id: other, stage: "Agent 4 — Report Writer" };
+    f.run(`openRun(${JSON.stringify(other)}, { push: false })`);
+    await settle();
+    assert.equal(said(), "", "Another run: the line is cleared and its first read says nothing, though it is behind scoring");
+  },
+  // Whoever sees the stage list redrawn is told, a shared run's reader included (#769).
+  async a_reader_of_a_shared_running_run_is_told_its_next_stage_too() {
+    const progress = `${RUN_API}/progress?since=0`;
+    const running = { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "running",
+      stage: "Agent 4 — Report Writer", steps: [], artifacts: [], elapsed_seconds: 600, viewer_can_modify: false };
+    const replies = { [progress]: running };
+    const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true, replies });
+    const said = () => f.get("#run-stage-now").textContent;
+    const read = async (body) => { replies[progress] = { ...running, ...body }; f.run("follower.poll()"); await settle(); };
+    await settle();
+    assert.equal(said(), "", "Opened on a running run it may not modify: nothing is said");
+    await read({ stage: "Agent 5 — Quality Review & Citation Check" });
+    assert.equal(said(), "Now: Reviewing citations and claims", "A run the reader may not modify: its stage list moved, so it is said");
+    f.run("viewerMode = true");
+    await read({ stage: "Agent 6 — Scorer" });
+    assert.equal(said(), "Now: Scoring commercialization readiness", "...and for an anonymous reader of a shared link");
+  },
+  // A read from before the last one (the worker's callbacks can reach the
+  // status write out of order) is not a move, and the stage it left is not
+  // said a second time (#769).
+  async a_stale_read_is_not_said_and_does_not_say_the_stage_again() {
+    const progress = `${RUN_API}/progress?since=0`;
+    const running = { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "running",
+      stage: "Phase 1 — Evidence", steps: [], artifacts: [], elapsed_seconds: 600, viewer_can_modify: true };
+    const replies = { [progress]: running };
+    const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true, replies });
+    let writes = [];
+    const line = f.get("#run-stage-now");
+    let text = line.textContent;
+    Object.defineProperty(line, "textContent", { get: () => text, set: (value) => { text = value; if (value) writes.push(value); } });
+    const read = async (stage) => { replies[progress] = { ...running, stage }; f.run("follower.poll()"); await settle(); };
+    await settle();
+    await read("Agent 4 — Report Writer");
+    await read("Phase 1 — Evidence");
+    await read("Agent 4 — Report Writer");
+    assert.deepEqual(writes, ["Now: Writing the report"], "Evidence, Writing, stale Evidence, Writing: one announcement, for Writing");
+    assert.equal(text, "Now: Writing the report");
+  },
+  // The words are in both languages, from the stage's own name (i18n.js).
+  async the_stage_announcement_is_worded_in_both_languages() {
+    globalThis.document = { querySelectorAll: () => [], documentElement: {} };
+    const i18n = await import("../../web/static/js/i18n.js");
+    const heard = (language) => { i18n.setLanguage(language); return runView.stageAnnouncement("Agent 6 — Scorer"); };
+    assert.equal(heard("English"), "Now: Scoring commercialization readiness");
+    assert.equal(heard("Simplified Chinese"), "现在：评估商业化就绪度");
+    assert.equal(runView.stageAnnouncement("Something the page does not know"), "", "A stage it cannot name says nothing");
+    assert.equal(runView.stageOrder("Agent 5 — Quality Review & Citation Check"), 3);
+    assert.ok(runView.stageOrder("Phase 1 — Evidence") < runView.stageOrder("Agent 4 — Report Writer"), "In pipeline order");
+    assert.equal(runView.stageOrder(""), -1);
+    assert.equal(runView.stageOrder("Something the page does not know"), -1);
+  },
   async a_hidden_tab_asks_for_no_health_reading_until_it_is_back() {
     const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true, replies: {
       [`${RUN_API}/progress?since=0`]: { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "running",

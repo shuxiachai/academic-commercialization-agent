@@ -1470,6 +1470,10 @@ for (const type of ["click", "keydown"]) {
 window.addEventListener("click", rememberScroll, { capture: true });
 window.addEventListener("pagehide", rememberScroll);
 
+// The furthest stage the page has seen of the run it is showing, kept across
+// openRun() for the same run drawn again in another language.
+let stageSeen = { runId: null, order: -1 };
+
 async function openRun(runId, { known, push = true, scroll } = {}) {
   stopFollowing();
   // Another run, or this one drawn again in another language.
@@ -1482,6 +1486,8 @@ async function openRun(runId, { known, push = true, scroll } = {}) {
   }
   showRun(runId);
   $("#run-connection").textContent = "";
+  // Another run, or this one in another language: what was said is not said again.
+  $("#run-stage-now").textContent = "";
   $("#run-gone").hidden = true;
   // A run the page has just submitted has a header to draw at once. One
   // opened by its address or its row is read first: its header waits for
@@ -1509,6 +1515,11 @@ async function openRun(runId, { known, push = true, scroll } = {}) {
   // completion this page watched happen. (Errors are still always shown.)
   let watchedActive = false;
   let lastProgress = null;
+  // The furthest stage (in pipeline order) any read of this run has shown, for
+  // the announcement of a move. -1 until a read has shown one, so the first read
+  // of a run says nothing. The same run drawn again in another language starts
+  // from the stage the page had seen (stageSeen); another run starts from none.
+  let furthest = stageSeen.runId === runId ? stageSeen.order : -1;
   follower = runView.follow(runId, {
     onConnection({ state, lastSuccessAt }) {
       // Connectivity is a fact about our read, not a new worker state. Stop
@@ -1541,6 +1552,17 @@ async function openRun(runId, { known, push = true, scroll } = {}) {
       lastProgress = progress;
       $("#run-head").hidden = false;
       paintHeader(progress);
+      // The stage the stage list below marks as current, said to whoever reads
+      // it, a shared run's reader included. Only a stage past the furthest seen
+      // is said, so a stale read neither says an earlier stage nor lets the
+      // later one be said again. The clock beside the step changes every second
+      // and is not said. A run's end is said by its toast.
+      const order = progress.state === "running" ? runView.stageOrder(progress.stage) : -1;
+      if (order > furthest) {
+        if (furthest >= 0) $("#run-stage-now").textContent = runView.stageAnnouncement(progress.stage);
+        furthest = order;
+        stageSeen = { runId, order };
+      }
       paintActions(progress.state, progress.checkpointing, mayModify(progress), progress);
       // The pane is the scroll container, and a reader may be partway down
       // the draft when the stage list is redrawn under it.
@@ -1552,6 +1574,10 @@ async function openRun(runId, { known, push = true, scroll } = {}) {
     },
     onDone(progress) {
       dropLiveDraft();
+      // The run is over: no "Now" line left beside its result, and nothing new said.
+      // A resumed run starts from no stage seen.
+      $("#run-stage-now").textContent = "";
+      stageSeen = { runId: null, order: -1 };
       $("#run-head").hidden = false;
       paintHeader(progress);
       paintActions(progress.state, progress.checkpointing, mayModify(progress), progress);

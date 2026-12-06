@@ -108,6 +108,12 @@ SCENARIOS = (
     "a_reading_that_failed_is_asked_again_until_one_answers",
     "a_running_runs_page_reads_the_health_no_faster_than_its_progress",
     "a_running_runs_page_still_shows_what_the_health_reading_says",
+    # A running run says its next stage to a screen reader, once (#769).
+    "a_running_run_says_its_next_stage_once_and_nothing_else",
+    "a_stage_reached_just_as_the_language_changes_is_still_said",
+    "a_reader_of_a_shared_running_run_is_told_its_next_stage_too",
+    "a_stale_read_is_not_said_and_does_not_say_the_stage_again",
+    "the_stage_announcement_is_worded_in_both_languages",
     "a_hidden_tab_asks_for_no_health_reading_until_it_is_back",
     "nothing_stored_asks_for_no_history",
     # "Get both keys in 3 steps" where the first assessment is free.
