@@ -970,11 +970,14 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
       // What this run had saved when the reader asked: the toast says what the
       // resume does again from it, as the note beside this button did.
       const saved = checkpointing?.committed_nodes;
+      const fromResume = document.activeElement === resume;
       pendingResumes.add(sourceRunId);
       resume.disabled = true;
+      let acceptedRun = false;
       try {
         await performPaidRequest((key) => api.resumeRun(sourceRunId, key), async (accepted) => {
           requirePaidIdentity(accepted, "run_id");
+          acceptedRun = true;
           rememberAcceptedRun(accepted);
           await openRun(accepted.run_id, { known: accepted });
           toast(runView.resumedToast(saved), "success");
@@ -983,12 +986,25 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
         toast(operationErrorMessage(err), "error");
       } finally {
         pendingResumes.delete(sourceRunId);
-        resume.disabled = paidReceipts.state().uncertain;
+        const disabled = paidReceipts.state().uncertain;
+        resume.disabled = disabled;
         // A re-render may have replaced the element while fetch was pending.
         // Unlock only this parent's current controls, never another operation.
+        let currentResume = null;
         $$('[data-resume-run]').forEach((button) => {
-          if (button.dataset.resumeRun === sourceRunId) button.disabled = paidReceipts.state().uncertain;
+          if (button.dataset.resumeRun === sourceRunId) {
+            button.disabled = disabled;
+            currentResume = button;
+          }
         });
+        // If resume was refused and the reader did not move focus elsewhere
+        // while waiting, return focus to the current Resume button.
+        const active = document.activeElement;
+        const focusUnmoved = !active || active === document.body || active === resume || active === currentResume;
+        if (!acceptedRun && fromResume && focusUnmoved) {
+          const target = currentResume || resume;
+          if (!target.disabled) target.focus();
+        }
       }
     });
     actions.append(resume);
@@ -1814,7 +1830,14 @@ function syncComposer() {
     // "Change topic" stays: it starts nothing, and is the way back to the field.
     control.disabled = submitting || paidReceipts.state().uncertain || (busy && control.id === "plan-start");
   });
-  attachBtn.disabled = extracting || submitting || paidReceipts.state().uncertain || busy;
+  // Keep Attach focusable while a paper is read (aria-disabled) so keyboard
+  // focus does not drop to document.body; hard-disable during submit/uncertain/busy.
+  attachBtn.disabled = submitting || paidReceipts.state().uncertain || busy;
+  if (extracting && !attachBtn.disabled) {
+    attachBtn.setAttribute("aria-disabled", "true");
+  } else {
+    attachBtn.removeAttribute("aria-disabled");
+  }
   // What happens to a PDF's text, while there is a PDF: being read, or
   // attached. Before one is chosen it is the Paper button's description.
   $("#paper-privacy").hidden = !(extracting || attachedPaper);
@@ -2283,7 +2306,11 @@ function paintAttachment(paper, { suggestTopic = true } = {}) {
   remove.setAttribute("aria-label", t("remove_paper"));
   remove.textContent = "×";
   remove.addEventListener("click", () => {
-    if (!submitting) clearAttachment();
+    if (submitting) return;
+    const active = document.activeElement;
+    const returnFocus = active === remove || !active || active === document.body;
+    clearAttachment();
+    if (returnFocus && !attachBtn.disabled) attachBtn.focus();
   });
 
   attachment.append(title, remove);

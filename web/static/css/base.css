@@ -85,7 +85,8 @@ button {
   border: none;
   cursor: pointer;
 }
-button:disabled { cursor: not-allowed; }
+button:disabled,
+button[aria-disabled="true"] { cursor: not-allowed; }
 
 textarea {
   resize: vertical;

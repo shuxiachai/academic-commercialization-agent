@@ -33,7 +33,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
   class Element {
     constructor() {
       Object.assign(this, { value: "", disabled: false, hidden: false, dataset: {},
-        style: {}, children: [], listeners: {}, textContent: "", scrollHeight: 40 });
+        attributes: {}, style: {}, children: [], listeners: {}, textContent: "", scrollHeight: 40 });
     }
     addEventListener(event, handler) { this.listeners[event] = handler; }
     set innerHTML(value) { this.children = []; }
@@ -46,8 +46,10 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     }
     querySelectorAll() { return []; }
     focus() { fixtureDocument.activeElement = this; }
-    remove() {} reset() {} setAttribute() {}
-    removeAttribute(name) { if (name === "lang") delete this.lang; }
+    remove() {} reset() {}
+    setAttribute(name, value) { this.attributes[name] = String(value); }
+    getAttribute(name) { return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null; }
+    removeAttribute(name) { delete this.attributes[name]; if (name === "lang") delete this.lang; }
     showModal() { this.open = true; } close() { this.open = false; }
   }
   const get = (selector) => {
@@ -83,7 +85,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
   fixtureDocument = { querySelector: get, querySelectorAll: (selector) => selector === '[data-resume-run]'
     ? get("#run-actions").children.filter((el) => el.dataset?.resumeRun)
     : selector === '.starter' ? starters : [], createElement: () => new Element(),
-    addEventListener: () => {}, hidden: false, activeElement: null };
+    addEventListener: () => {}, hidden: false, activeElement: null, body: new Element() };
   const context = vm.createContext({
     createPaidReceipts: () => createPaidReceipts(() => ({
       getItem: key => receiptStore.get(key) ?? null,
@@ -518,6 +520,90 @@ const scenarios = {
     assert.equal(f.requests.length, 2);
     f.respond(1, { run_id: "child", topic: "Accepted child" }, 202); await retry;
     assert.deepEqual(f.opened, ["child"]);
+  },
+  async keyboard_focus_upload_and_resume() {
+    const f = fixture();
+    const attachBtn = f.get("#attach-btn");
+    const pdfInput = f.get("#pdf-input");
+    let pickerClicks = 0;
+    pdfInput.click = () => { pickerClicks += 1; };
+
+    // 1. Attach stays focusable (aria-disabled, not disabled) while reading, refuses re-open,
+    // and keeps focus when the paper finishes attaching.
+    attachBtn.focus();
+    const reading = f.upload();
+    assert.equal(attachBtn.disabled, false, "Attach stays focusable while reading");
+    assert.equal(attachBtn.getAttribute("aria-disabled"), "true");
+    assert.equal(f.run("document.activeElement === attachBtn"), true);
+    attachBtn.listeners.click();
+    assert.equal(pickerClicks, 0, "Attach refuses a second file while one is read");
+    f.respond(0, paper);
+    await reading;
+    assert.equal(attachBtn.disabled, false);
+    assert.equal(attachBtn.getAttribute("aria-disabled"), null);
+    assert.equal(f.run("document.activeElement === attachBtn"), true);
+
+    // 2. Removing the paper from its Remove button moves focus to Attach.
+    const removeBtn = f.get("#attachment").children[1];
+    removeBtn.focus();
+    removeBtn.listeners.click();
+    assert.equal(f.run("attachedPaper"), null);
+    assert.equal(f.run("document.activeElement === attachBtn"), true,
+      "Removing the paper returns focus to Attach");
+
+    // 2b. If focus was already on another control (e.g., #topic), removing does not steal it.
+    const reading2 = f.upload();
+    f.respond(1, paper);
+    await reading2;
+    const removeBtn2 = f.get("#attachment").children[1];
+    f.get("#topic").focus();
+    removeBtn2.listeners.click();
+    assert.equal(f.run("document.activeElement === topic"), true);
+
+    // 2c. Attach is still hard-disabled while submitting a run.
+    f.topic("Submit disables attach");
+    const submittingRun = f.submit();
+    assert.equal(attachBtn.disabled, true);
+    assert.equal(attachBtn.getAttribute("aria-disabled"), null);
+    f.respond(2, { detail: "fixture rejection" }, 422);
+    await submittingRun;
+
+    // 3. Refused Resume returns focus to the current (possibly re-rendered) Resume button.
+    const f2 = fixture();
+    const initialResume = paintResume(f2);
+    initialResume.focus();
+    const refused = initialResume.listeners.click();
+    // Simulate real browser dropping focus from a disabled button to document.body.
+    f2.run("document.activeElement = document.body");
+    const replacement = paintResume(f2);
+    f2.respond(0, { detail: "rate limited" }, 429, "rate_limited");
+    await refused;
+    assert.equal(replacement.disabled, false);
+    assert.equal(f2.run("document.activeElement"), replacement,
+      "Refused resume returns focus to the current Resume button");
+
+    // 4. If the reader moved focus elsewhere while waiting for Resume, keep it there.
+    const f3 = fixture();
+    const resume3 = paintResume(f3);
+    resume3.focus();
+    const refused3 = resume3.listeners.click();
+    const elsewhere = f3.get("#run-again");
+    elsewhere.focus();
+    f3.respond(0, { detail: "rate limited" }, 429, "rate_limited");
+    await refused3;
+    assert.equal(f3.run("document.activeElement"), elsewhere,
+      "Focus moved elsewhere while waiting stays where the reader put it");
+
+    // 5. Accepted Resume opens the child run without pulling focus back to the old button.
+    const f4 = fixture();
+    const resume4 = paintResume(f4);
+    resume4.focus();
+    const accepted = resume4.listeners.click();
+    f4.run("document.activeElement = document.body");
+    f4.respond(0, { run_id: "child", topic: "Accepted child" }, 202);
+    await accepted;
+    assert.deepEqual(f4.opened, ["child"]);
+    assert.notEqual(f4.run("document.activeElement"), resume4);
   },
   async lost_acknowledgement() {
     for (const kind of ["run", "pdf", "resume"]) {

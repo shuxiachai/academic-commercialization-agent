@@ -35,7 +35,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "topic_enter_shortcut", "plan_topic_enter_shortcut", "missing_suggestion_pdf", "serialized_pdf", "stale_pdf_response", "failed_pdf",
     "replacement_pdf_too_large", "upload_stopped_before_send",
     "upload_during_submit", "classified_errors",
-    "accepted_history_failure", "resume_rerender", "lost_acknowledgement", "malformed_history",
+    "accepted_history_failure", "resume_rerender", "keyboard_focus_upload_and_resume", "lost_acknowledgement", "malformed_history",
     "gate_pending", "gate_finished", "cross_tab_exit", "receipt_handoff", "receipt_storage_failure",
     "receipt_navigation_failure",
 ])
