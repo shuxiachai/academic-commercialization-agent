@@ -35,6 +35,7 @@ def test_malformed_byok_never_selects_operator_billing(operation, raw, valid):
 
 
 @pytest.mark.parametrize("scenario", ["setter", "read_timeout", "body_timeout", "report_pdf_timeout",
+                                      "result_read_timeout",
     "poll_recovery", "poll_initial", "poll_stop", "poll_missing"])
 def test_client_observation_and_identity_boundaries(scenario):
     execute(scenario)
