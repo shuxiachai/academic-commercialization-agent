@@ -217,3 +217,71 @@ class CohortCliTests(unittest.TestCase):
                  self.assertRaises(SystemExit):
                 benchmark.main()
             serial.assert_not_called()
+
+    def test_fixtures_missing_for_cohort_stops_before_prepare_batch(self):
+        """Missing fixtures must fail at CLI validation before any batch folder is written."""
+        import benchmark_identity
+
+        with TemporaryDirectory() as tmp:
+            path = _write(tmp, {
+                "schema_version": 1,
+                "cases": [_case(id="X01", topic="first held-out topic"),
+                          _case(id="X02", topic="second held-out topic")],
+            })
+            stderr = StringIO()
+            with patch.object(sys, "argv", ["benchmark.py", "--cohort", str(path), "--fixtures"]), \
+                 patch.object(benchmark_identity, "prepare_batch", side_effect=AssertionError("prepare_batch should not run")), \
+                 patch.object(benchmark, "_run_serial", side_effect=AssertionError("_run_serial should not run")), \
+                 patch.object(benchmark, "_log"), \
+                 redirect_stderr(stderr), \
+                 self.assertRaises(SystemExit) as raised:
+                benchmark.main()
+            self.assertEqual(raised.exception.code, 2)
+            msg = stderr.getvalue()
+            self.assertIn("X01, X02", msg)
+            self.assertIn("uv run python benchmark.py --freeze --only X01,X02", msg)
+            self.assertIn(f"--cohort {path}", msg)
+
+    def test_fixtures_builtin_topic_with_fixture_passes_preflight(self):
+        """Built-in topics that already have fixtures still reach prepare_batch and run."""
+        import benchmark_identity
+
+        captured: list[list[tuple]] = []
+        fake_batch = {"root": "/tmp/fake-batch"}
+        with patch.object(sys, "argv", ["benchmark.py", "--fixtures", "--only", "01"]), \
+             patch.object(benchmark_identity, "prepare_batch", return_value=fake_batch) as prep, \
+             patch.object(benchmark, "_run_serial", lambda sel, *a, **k: captured.append(sel) or []), \
+             patch.object(benchmark, "_log"):
+            benchmark.main()
+        prep.assert_called_once()
+        self.assertEqual([s[0] for s in captured[0]], ["01"])
+
+    def test_freeze_replay_line_includes_cohort_and_only(self):
+        """After --freeze, the printed replay command reproduces --cohort and --only."""
+        from types import SimpleNamespace
+        import benchmark_fixtures
+
+        with TemporaryDirectory() as tmp:
+            path = _write(tmp, {
+                "schema_version": 1,
+                "cases": [_case(id="X01", topic="first held-out topic"),
+                          _case(id="X02", topic="second held-out topic")],
+            })
+            logged: list[str] = []
+            fake_collection = SimpleNamespace(
+                audit=None,
+                model_dump_json=lambda indent=2: "{}",
+            )
+            fake_entry = {"counts": {"academic": 1, "patent": 0, "market": 1}, "file": "X01.json"}
+            fake_pipeline = SimpleNamespace(collect_source_collection=lambda topic: fake_collection)
+            with patch.object(sys, "argv", ["benchmark.py", "--freeze", "--cohort", str(path), "--only", "X01"]), \
+                 patch.dict(sys.modules, {"academic_agent.source_pipeline": fake_pipeline}), \
+                 patch.object(benchmark, "_openalex_refusals", return_value=[]), \
+                 patch.object(benchmark_fixtures, "freeze", return_value=fake_entry), \
+                 patch.object(benchmark, "_log", side_effect=lambda msg="": logged.append(msg)), \
+                 patch.dict("os.environ", {"OPENALEX_API_KEY": "test-key"}):
+                benchmark.main()
+            replay_lines = [line for line in logged if "Replay them with:" in line]
+            self.assertEqual(len(replay_lines), 1)
+            self.assertIn(f"--cohort {path}", replay_lines[0])
+            self.assertIn("--only X01", replay_lines[0])
