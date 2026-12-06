@@ -311,7 +311,10 @@ def test_theme_toggle_is_in_the_static_pages_headers_too():
     base = (ROOT / "web/static/css/base.css").read_text(encoding="utf-8")
     workbench = (ROOT / "web/static/css/workbench.css").read_text(encoding="utf-8")
     assert re.search(r"^\.icon-btn \{\n  width: 30px; height: 30px;", base, re.M)
-    assert re.search(r'#theme-toggle\[data-theme-now="light"\] \.theme-icon--sun,', base)
+    assert "#theme-toggle .theme-icon--sun { display: none; }" in base
+    assert ':root[data-theme="dark"] #theme-toggle .theme-icon--moon { display: none; }' in base
+    assert ':root[data-theme="dark"] #theme-toggle .theme-icon--sun { display: block; }' in base
+    assert ':root:not([data-theme="light"]) #theme-toggle .theme-icon--sun { display: block; }' in base
     assert ".icon-btn" not in workbench and "#theme-toggle" not in workbench
     for name in ("samples.html", "privacy.html", "not_found.html"):
         html = (ROOT / "web" / name).read_text(encoding="utf-8")
