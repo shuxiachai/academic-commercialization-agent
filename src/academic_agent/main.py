@@ -125,7 +125,13 @@ def _parser() -> argparse.ArgumentParser:
 
 def run() -> None:
     parser = _parser()
-    args, unknown = parser.parse_known_args()
+    # Start from no topic so the left-over word check below can tell whether
+    # --topic was given (argparse only fills in defaults that are missing).
+    args, unknown = parser.parse_known_args(
+        namespace=argparse.Namespace(topic=None))
+    topic_given = args.topic is not None
+    if not topic_given:
+        args.topic = parser.get_default("topic")
     # Before `--`, reject option-shaped leftovers except argparse-style negative
     # numbers, `-`, and single-dash strings containing a space.
     option_boundary = unknown.index("--") if "--" in unknown else len(unknown)
@@ -138,6 +144,22 @@ def run() -> None:
     ]
     if unknown_options:
         parser.error(f"unrecognized arguments: {' '.join(unknown_options)}")
+    # A left-over plain word is usually the rest of an unquoted topic: the
+    # shell splits `--topic solid state batteries` and `--topic` takes only
+    # "solid". Refuse it rather than run, and bill, an assessment of "solid".
+    leftover_words = [
+        value for value in unknown[:option_boundary]
+        if not value.startswith("-")
+    ]
+    if leftover_words:
+        words = " ".join(leftover_words)
+        # Without --topic, args.topic is the default topic: the words alone
+        # are what the user meant.
+        example = f"{args.topic} {words}" if topic_given else words
+        parser.error(
+            f"unrecognized arguments: {words}\n"
+            "A topic of several words must be in quotes, for example: "
+            f'--topic "{example}"')
     if args.paper_json is not None:
         paper_error = _paper_json_path_error(args.paper_json)
         if paper_error is not None:

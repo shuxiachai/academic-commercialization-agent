@@ -264,7 +264,9 @@ class ExitBehaviourTests(TestCase):
     def test_equals_abbreviations_and_positionals_remain_accepted(self):
         run_id = "20260101T000000Z-fixedcli"
         completed = subprocess.CompletedProcess(args=[], returncode=0)
-        argv = ["academic_agent", "--top=valid", "ignored", "--lang=Chinese"]
+        # A plain word is only accepted after `--`; before it, it is refused
+        # as the rest of an unquoted topic (see the test of left-over words).
+        argv = ["academic_agent", "--top=valid", "--lang=Chinese", "--", "ignored"]
         with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
              mock.patch.object(cli, "create_run_id", return_value=run_id), \
              mock.patch.object(sys, "argv", argv), \
@@ -324,6 +326,70 @@ class ExitBehaviourTests(TestCase):
             self.assertNotEqual(exit_ctx.exception.code, 0)
             self.assertIn(unknown_option, stderr.getvalue())
             spawn.assert_not_called()
+
+    def test_leftover_words_of_an_unquoted_topic_are_refused_before_worker(self):
+        # (arguments, left-over words, the quoted --topic the error suggests)
+        cases = (
+            (["--topic", "solid", "state", "batteries"], "state batteries",
+             '--topic "solid state batteries"'),
+            (["--topic", "perovskite", "--language", "Chinese", "tandem"], "tandem",
+             '--topic "perovskite tandem"'),
+            (["--topic", "valid", "-1", "stray"], "stray", '--topic "valid stray"'),
+            (["--top=solid", "state"], "state", '--topic "solid state"'),
+            # Without --topic the default topic must not be joined to the words
+            (["solid", "state"], "solid state", '--topic "solid state"'),
+        )
+        for args, leftover, suggestion in cases:
+            with self.subTest(args=args), \
+                 mock.patch.object(cli.subprocess, "run") as spawn, \
+                 mock.patch.object(sys, "argv", ["academic_agent", *args]), \
+                 mock.patch.object(
+                     sys, "stderr", new_callable=io.StringIO,
+                 ) as stderr, \
+                 self.assertRaises(SystemExit) as exit_ctx:
+                cli.run()
+
+            self.assertNotEqual(exit_ctx.exception.code, 0)
+            message = stderr.getvalue()
+            self.assertIn(leftover, message)
+            self.assertIn("quotes", message)
+            self.assertTrue(message.rstrip().endswith(suggestion), message)
+            self.assertNotIn(cli._DEFAULT_TOPIC, message)
+            spawn.assert_not_called()
+
+    def test_unknown_flag_is_still_named_when_words_are_left_over_too(self):
+        argv = ["academic_agent", "--topic", "solid", "state", "--langauge=Chinese"]
+        with mock.patch.object(cli.subprocess, "run") as spawn, \
+             mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr, \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+
+        self.assertNotEqual(exit_ctx.exception.code, 0)
+        self.assertIn("--langauge=Chinese", stderr.getvalue())
+        spawn.assert_not_called()
+
+    def test_quoted_topic_and_words_after_double_dash_still_start(self):
+        import academic_agent.pipeline_worker as worker
+
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        for args in (
+            ["--topic", "solid state batteries"],
+            ["--topic", "valid", "--", "stray", "words"],
+        ):
+            with self.subTest(args=args), \
+                 mock.patch.object(
+                     cli.subprocess, "run", return_value=completed,
+                 ) as spawn, \
+                 mock.patch.object(sys, "argv", ["academic_agent", *args]), \
+                 self.assertRaises(SystemExit) as exit_ctx:
+                cli.run()
+
+            self.assertEqual(exit_ctx.exception.code, 0)
+            spawn.assert_called_once()
+            command = spawn.call_args.args[0]
+            parsed = worker._parser().parse_args(command[3:])
+            self.assertEqual(parsed.topic, args[1])
 
     def test_double_dash_keeps_flag_shaped_positionals_accepted(self):
         completed = subprocess.CompletedProcess(args=[], returncode=0)
