@@ -70,7 +70,7 @@ function markReportText(node, reportLang) {
   return node;
 }
 
-function markArticleLanguage(article, outputLanguage) {
+export function markArticleLanguage(article, outputLanguage) {
   const reportTag = reportLanguageTag(outputLanguage);
   if (reportTag) article.lang = reportTag;
   if (reportTag === "ar") article.dir = "rtl";
