@@ -105,7 +105,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     querySelectorAll() { return []; }
     focus() { this.focused = (this.focused ?? 0) + 1; }
     click() { this.clicked = (this.clicked ?? 0) + 1; }
-    remove() {} reset() {} select() {} removeAttribute() {} scrollIntoView() {}
+    remove() {} reset() {} select() {} removeAttribute(name) { delete this.attributes?.[name]; } scrollIntoView() {}
     setAttribute(name, value) { (this.attributes ??= {})[name] = String(value); }
     // Enough of the DOM's "put this node before me" to see that it was asked for.
     before(...nodes) { (this.placedBefore ??= []).push(...nodes); }
@@ -1664,8 +1664,8 @@ const scenarios = {
     assert.deepEqual(names(), ["cancel", "run-copy-link"], "A running run has two actions and no More");
     assert.equal(f.get("#run-shared").hidden, true, "Nothing says 'shared with you' on one's own run");
 
-    // Modified activation stays a link. A stalled plain activation does not
-    // block a retry; only the latest activation's reply may act.
+    // Modified activation stays a link. A plain activation is visibly busy,
+    // and another press while its read is pending sends no second request.
     paint("completed", true);
     let pdf = f.get("#run-actions").children.find((node) => node.href === pdfPath);
     let prevented = 0;
@@ -1676,10 +1676,23 @@ const scenarios = {
     plainClick();
     await settle();
     assert.equal(f.asked(pdfPath), 1);
+    assert.equal(pdf.attributes["aria-busy"], "true");
+    assert.equal(pdf.attributes["aria-disabled"], "true");
+    assert.equal(pdf.pdfLabel.textContent, "pdf_download_preparing");
     plainClick();
     await settle();
-    assert.equal(f.asked(pdfPath), 2, "A stalled export does not block a retry");
-    f.release(pdfPath, { status: 500, body: { detail: "fixture renderer failed" } }, 1);
+    assert.equal(f.asked(pdfPath), 1, "A second press while the read is pending does not send another request");
+    f.release(pdfPath, { status: 200, body: "fixture pdf", headers: { "Content-Type": "application/pdf" } });
+    await settle();
+    assert.equal(f.saved.length, 1, "The one completed read saves its file");
+    assert.equal(pdf.attributes["aria-busy"], undefined);
+    assert.equal(pdf.pdfLabel.textContent, "PDF");
+
+    // A failure on the run still shown preserves #575's Markdown recovery.
+    plainClick();
+    await settle();
+    assert.equal(f.asked(pdfPath), 2);
+    f.release(pdfPath, { status: 500, body: { detail: "fixture renderer failed" } });
     await settle();
     const notice = f.get("#run-download-error");
     assert.equal(notice.hidden, false);
@@ -1687,39 +1700,89 @@ const scenarios = {
     assert.equal(notice.children[1].href, "/api/runs/fixture-run/report");
     assert.equal(notice.children[1].download, "fixture-run.md");
     assert.equal(notice.children[1].textContent, "pdf_download_markdown");
-    f.release(pdfPath, { status: 200, body: "stale fixture pdf", headers: { "Content-Type": "application/pdf" } });
-    await settle();
-    assert.equal(f.saved.length, 0, "The older activation's reply saves nothing");
-    assert.equal(notice.hidden, false, "The older activation's reply cannot clear the latest error");
-
-    // Leaving for the composer and reopening the run starts clean.
+    // Leaving for the composer preserves the old notice in its hidden pane;
+    // reopening the run clears it before that run is drawn again.
     f.run("showCompose()");
-    assert.equal(notice.hidden, false, "The VM-sensitive composer does not touch the notice DOM");
+    assert.equal(notice.hidden, false, "The composer does not rewrite the run's failure notice");
     f.run('openRun("fixture-run", {known: {topic: "Fixture topic", state: "completed", viewer_can_modify: true}})');
     assert.equal(notice.hidden, true, "Reopening through openRun clears the stale failure");
-    pdf = f.get("#run-actions").children.find((node) => node.href === pdfPath);
-    plainClick();
-    await settle();
-    plainClick();
-    await settle();
-    f.release(pdfPath, { status: 200, body: "fixture pdf", headers: { "Content-Type": "application/pdf" } }, 1);
-    await settle();
-    assert.equal(f.saved.length, 1, "The latest activation saves one file");
-    assert.equal(notice.hidden, true);
-    f.release(pdfPath, { status: 500, body: { detail: "stale renderer failure" } });
-    await settle();
-    assert.equal(f.saved.length, 1, "The older activation cannot save another file");
-    assert.equal(notice.hidden, true, "The older activation cannot show an error");
 
+    // A successful read is still downloaded when the reader changes runs.
     plainClick();
     await settle();
-    f.run("showGone()");
-    assert.equal(notice.hidden, true, "The gone view clears the notice");
+    assert.equal(f.asked(pdfPath), 3);
+    f.run('activeRunId = "another-run"; failedPdfRun = null; $("#run-download-error").hidden = true; paintActions("completed", null, true)');
+    f.release(pdfPath, { status: 200, body: "fixture pdf", headers: { "Content-Type": "application/pdf" } });
+    await settle();
+    assert.equal(f.saved.length, 2, "A PDF requested before navigation still saves");
+    assert.equal(f.get("#toasts").children.at(-1).textContent, "pdf_download_saved_for_run");
+    assert.equal(notice.hidden, true);
+
+    // A failure after navigation belongs in a toast, not the new run's notice.
+    f.run('activeRunId = "fixture-run"; paintActions("completed", null, true)');
+    pdf = f.get("#run-actions").children.find((node) => node.href === pdfPath);
+    const nextPlainClick = () => pdf.listeners.click({ button: 0, preventDefault: () => { prevented++; } });
+    nextPlainClick();
+    await settle();
+    assert.equal(f.asked(pdfPath), 4);
+    f.run('activeRunId = "another-run"; failedPdfRun = null; $("#run-download-error").hidden = true; paintActions("completed", null, true)');
     f.release(pdfPath, { status: 500, body: { detail: "late renderer failure" } });
     await settle();
-    assert.equal(notice.hidden, true, "A reply cannot put the notice above the gone view");
+    assert.equal(notice.hidden, true, "A failure for a previous run does not replace the current notice");
+    assert.equal(f.get("#toasts").children.at(-1).textContent, "pdf_download_failed_for_run");
+
+    // A failed read after the run is gone cannot paint a notice over that view.
+    f.run('activeRunId = "fixture-run"; $("#run-gone").hidden = true; paintActions("completed", null, true)');
+    pdf = f.get("#run-actions").children.find((node) => node.href === pdfPath);
+    pdf.listeners.click({ button: 0, preventDefault: () => { prevented++; } });
+    await settle();
+    assert.equal(f.asked(pdfPath), 5);
+    f.run("showGone()");
+    f.release(pdfPath, { status: 500, body: { detail: "gone run read failure" } });
+    await settle();
+    assert.equal(f.get("#run-gone").hidden, false, "The missing-run view remains visible");
+    assert.equal(notice.hidden, true, "A late read failure cannot put the notice over the gone view");
+    assert.equal(f.get("#toasts").children.at(-1).textContent, "pdf_download_failed_for_run",
+      "A failed read after showGone is reported in a toast");
     assert.equal(api.reportPdfName(null, "fixture-run.pdf"), "fixture-run.pdf",
       "A missing Content-Disposition uses the run-id fallback");
+  },
+  async a_pdf_read_that_times_out_clears_busy_and_can_be_retried() {
+    const pdfPath = "/api/runs/fixture-run/report.pdf";
+    const originalSetTimeout = globalThis.setTimeout;
+    // Shorten only the PDF read deadline; all other timers keep their real duration.
+    globalThis.setTimeout = (callback, ms, ...args) =>
+      originalSetTimeout(callback, ms === 120_000 ? 20 : ms, ...args);
+    try {
+      const f = fixture({ access: { status: 200, body: { ok: true } }, held: [pdfPath] });
+      await settle();
+      f.run('activeRunId = "fixture-run"; $("#run-gone").hidden = true; paintActions("completed", null, true)');
+      const pdf = f.get("#run-actions").children.find((node) => node.href === pdfPath);
+      const click = () => pdf.listeners.click({ button: 0, preventDefault() {} });
+
+      click();
+      await settle();
+      assert.equal(f.asked(pdfPath), 1);
+      assert.equal(pdf.attributes["aria-busy"], "true");
+      await new Promise((resolve) => originalSetTimeout(resolve, 60));
+      await settle();
+      assert.equal(f.requests.find((request) => request.url === pdfPath).options.signal.aborted, true,
+        "The stalled read is aborted at its deadline");
+      assert.equal(pdf.attributes["aria-busy"], undefined, "A timeout releases the busy state");
+      assert.equal(f.get("#run-download-error").hidden, false, "A timeout is presented as a failed download");
+
+      click();
+      await settle();
+      assert.equal(f.asked(pdfPath), 2, "A later press starts a fresh read after timeout");
+      assert.equal(pdf.attributes["aria-busy"], "true");
+      f.release(pdfPath, { status: 200, body: "fixture pdf", headers: { "Content-Type": "application/pdf" } }, 1);
+      await settle();
+      assert.equal(f.saved.length, 1, "The retry saves its PDF");
+      assert.equal(pdf.attributes["aria-busy"], undefined);
+      assert.equal(f.get("#run-download-error").hidden, true);
+    } finally {
+      globalThis.setTimeout = originalSetTimeout;
+    }
   },
   async a_signed_in_reader_of_someone_elses_run_is_told_so_and_offered_no_owner_action() {
     const f = fixture({ access: { status: 200, body: { ok: true } } });

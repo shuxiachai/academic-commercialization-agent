@@ -563,13 +563,24 @@ export function reportPdfName(disposition, fallback) {
   catch { return fallback; }
 }
 
+// The checked-in CI timing history puts the full tests/test_pdf_for_readers.py
+// file at 1.6 s on Linux and 3.0 s on Windows, including multiple cold builds
+// and reads. A 120 s request deadline is 40 times that Windows suite runtime;
+// it is a wide margin, not a claim about the slowest possible production PDF.
+const REPORT_PDF_READ_TIMEOUT_MS = 120_000;
 export async function getReportPdf(runId) {
   const fallback = `${runId}.pdf`;
-  const response = await request(`/api/runs/${runId}/report.pdf`, {}, "blob");
-  return {
-    blob: response.body,
-    filename: reportPdfName(response.headers.get("Content-Disposition"), fallback),
-  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REPORT_PDF_READ_TIMEOUT_MS);
+  try {
+    const response = await request(`/api/runs/${runId}/report.pdf`, { signal: controller.signal }, "blob");
+    return {
+      blob: response.body,
+      filename: reportPdfName(response.headers.get("Content-Disposition"), fallback),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const getArtifact = (runId, name) =>
