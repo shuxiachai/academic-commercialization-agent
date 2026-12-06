@@ -2508,7 +2508,10 @@ def _lineage(run_id: str, state: dict, *, depth: int) -> dict | None:
         # Deleted by its owner or by retention. Said, not guessed at.
         earlier.append({"run_id": source, "record": "missing"})
     else:
-        earlier.append({"run_id": source, "record": "available", "state": parent["state"], **_spend(parent)})
+        earlier.append({
+            "run_id": source, "record": "available", "state": parent["state"],
+            "model": run_model(parent, parent.get("usage")), **_spend(parent),
+        })
         earlier.extend((parent.get("lineage") or {}).get("earlier", []))
 
     own = _spend(state)
