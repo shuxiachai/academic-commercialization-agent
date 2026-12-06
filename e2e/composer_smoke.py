@@ -405,6 +405,42 @@ def _plan_preview_journey(browser, base: str) -> int:
         assert len(previews) == 1
         panel.locator(".plan-chip").first.locator("button").click()
         expect(panel.locator(".plan-chip")).to_have_text(["evacuated tube transport×"])
+        # The lists follow the phrase as it is edited, as Start will read it, and
+        # the field is not redrawn: it is the same node, still focused, and typing
+        # and an input method's composition go on in it from where the caret was.
+        field = page.locator("#plan-topic")
+        field.evaluate("(el) => { el.dataset.sameNode = 'yes'; }")
+        scroll = page.evaluate("() => [scrollX, scrollY]")
+        field.fill("evacuated tube transport")  # equal to the alias that is left
+        expect(panel.locator(".plan-chip")).to_have_count(0)
+        expect(panel.locator("[data-plan-group=aliases]")).to_have_count(0)
+        field.evaluate("(el) => el.setSelectionRange(8, 8)")
+        page.keyboard.type("s")  # "evacuatesd tube transport": no longer equal
+        expect(panel.locator(".plan-chip")).to_have_text(["evacuated tube transport×"])
+        assert field.evaluate("(el) => [el.selectionStart, el.selectionEnd]") == [9, 9]
+        page.keyboard.press("Backspace")
+        expect(panel.locator(".plan-chip")).to_have_count(0)
+        assert field.evaluate("(el) => [el.selectionStart, el.selectionEnd]") == [8, 8]
+        field.fill("evacuated tube")
+        expect(panel.locator(".plan-chip")).to_have_text(["evacuated tube transport×"])
+        # Composing the rest, as an input method does: the phrase equals the alias
+        # while the text is only composed, and the composition is not cut short.
+        ime = context.new_cdp_session(page)
+        ime.send("Input.imeSetComposition", {"text": " transport", "selectionStart": 10, "selectionEnd": 10})
+        expect(field).to_have_value("evacuated tube transport")
+        expect(panel.locator(".plan-chip")).to_have_count(0)
+        ime.send("Input.imeSetComposition", {"text": " transports", "selectionStart": 11, "selectionEnd": 11})
+        expect(panel.locator(".plan-chip")).to_have_text(["evacuated tube transport×"])
+        ime.send("Input.imeSetComposition", {"text": " transport", "selectionStart": 10, "selectionEnd": 10})
+        expect(panel.locator(".plan-chip")).to_have_count(0)
+        ime.send("Input.insertText", {"text": " transport"})  # commits the composition
+        expect(field).to_have_value("evacuated tube transport")
+        expect(panel.locator(".plan-chip")).to_have_count(0)
+        assert field.evaluate("(el) => el.dataset.sameNode") == "yes", "The phrase field was redrawn"
+        assert field.evaluate("(el) => el === document.activeElement"), "The phrase field lost focus"
+        assert page.evaluate("() => [scrollX, scrollY]") == scroll, "The page scrolled while typing"
+        field.fill("hyperloop transportation system")
+        expect(panel.locator(".plan-chip")).to_have_text(["evacuated tube transport×"])
         # A phrase the run would not search starts nothing: the worker stops
         # on it (topic_not_translated), and the stop counts as the day's run.
         page.locator("#plan-topic").fill("超级高铁")

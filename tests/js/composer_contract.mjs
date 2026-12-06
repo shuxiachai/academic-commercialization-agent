@@ -2026,7 +2026,7 @@ const scenarios = {
     const f = fixture();
     const label = actualRunView.planLabel;
     const descendants = (node) => [node, ...(node?.children ?? []).flatMap(descendants)];
-    const groupFor = (name) => f.get('#plan-panel').children.find(
+    const groupFor = (name) => descendants(f.get('#plan-panel')).find(
       (node) => node.dataset?.planGroup === name,
     );
     api.setAccessCode('fixture-code');
@@ -2078,6 +2078,112 @@ const scenarios = {
     assert.deepEqual(searchPlan.aliases, ['battery-electric aircraft']);
     assert.deepEqual(searchPlan.components,
       kind === 'two' ? [] : ['battery pack', 'electric motor']);
+  },
+  async plan_topic_edit() {
+    // The phrase is editable before Start, and Start works its request out of the
+    // edited phrase: an alias or a part equal to it is dropped, and parts are
+    // searched separately only when two remain. The lists must say the same while
+    // the phrase is typed, without redrawing the field (its caret and any input
+    // method composition would go with it).
+    const kind = process.argv[3];
+    const f = fixture();
+    const label = actualRunView.planLabel;
+    const descendants = (node) => [node, ...(node?.children ?? []).flatMap(descendants)];
+    const panel = () => f.get('#plan-panel');
+    const shown = (name) => {
+      const group = descendants(panel()).find((node) => node.dataset?.planGroup === name);
+      if (!group) return { chips: [], note: false };
+      return {
+        chips: descendants(group).filter((node) => node.className === 'plan-chip')
+          .map((node) => node.children[0].textContent),
+        note: descendants(group).some((node) => node.textContent === label('components_too_few')),
+      };
+    };
+    const plans = {
+      parts_two: { aliases: [], components: ['electric aircraft', 'battery pack'] },
+      parts_three: { aliases: [], components: ['electric aircraft', 'battery pack', 'charging network'] },
+      alias: { aliases: ['e-aviation', 'electric airplane'], components: [] },
+      // The hidden alias comes first, so a × that counted shown chips would remove the wrong one.
+      remove: { aliases: ['electric airplane', 'e-aviation'], components: [] },
+    };
+    api.setAccessCode('fixture-code');
+    f.run('planPreviewEnabled = true');
+    f.topic('commercial prospects for electric aviation');
+    const submitted = f.submit();
+    f.respond(0, { planned: true, resolved: true, search_topic: 'electric aviation', ...plans[kind] });
+    await submitted;
+
+    const input = byId(panel(), 'plan-topic');
+    assert.ok(input, 'Resolved plan renders #plan-topic');
+    const type = (text, caret = 3) => {
+      input.value = text;
+      input.selectionStart = input.selectionEnd = caret;
+      input.listeners.input();
+      assert.equal(byId(panel(), 'plan-topic'), input, 'Typing keeps the same field, not a redrawn copy');
+      assert.equal(input.value, text);
+      assert.equal(input.selectionStart, caret, 'The caret is where it was');
+    };
+    const requestsBefore = f.requests.length;
+
+    // Each row of the issue's table: the phrase is edited to one of the plan's phrases.
+    if (kind === 'parts_two') {
+      assert.deepEqual(shown('components').chips, ['electric aircraft', 'battery pack']);
+      type('battery pack');
+      assert.deepEqual(shown('components').chips, [], 'One part left is not a separate search');
+      assert.equal(shown('components').note, true, 'The panel says why parts are not searched separately');
+      type('  Battery   PACK ');
+      assert.deepEqual(shown('components').chips, [], 'Case and spacing do not change what Start drops');
+      type('electric aviation');
+      assert.deepEqual(shown('components').chips, ['electric aircraft', 'battery pack'],
+        'Changing the phrase back shows the parts again');
+      assert.equal(shown('components').note, false);
+      type('battery pack');
+    } else if (kind === 'parts_three') {
+      type('battery pack');
+      assert.deepEqual(shown('components').chips, ['electric aircraft', 'charging network']);
+      assert.equal(shown('components').note, false);
+      type('electric aviation');
+      assert.deepEqual(shown('components').chips, ['electric aircraft', 'battery pack', 'charging network']);
+      type('battery pack');
+    } else if (kind === 'alias') {
+      type('electric airplane');
+      assert.deepEqual(shown('aliases').chips, ['e-aviation']);
+      type('electric aviation');
+      assert.deepEqual(shown('aliases').chips, ['e-aviation', 'electric airplane']);
+      type('electric airplane');
+    } else {
+      type('electric airplane');
+      assert.deepEqual(shown('aliases').chips, ['e-aviation']);
+      const chip = descendants(panel()).find(
+        (node) => node.className === 'plan-chip' && node.children[0].textContent === 'e-aviation');
+      chip.children[1].listeners.click();
+      assert.deepEqual(Array.from(f.run('planState.plan.aliases')), ['electric airplane'],
+        'The × removes the phrase it sits on, not the one at its place among the shown chips');
+      assert.deepEqual(shown('aliases').chips, []);
+      const field = byId(panel(), 'plan-topic');
+      field.value = 'electric aviation';
+      field.listeners.input();
+      assert.deepEqual(shown('aliases').chips, ['electric airplane']);
+      field.value = 'electric airplane';
+      field.listeners.input();
+    }
+    assert.equal(f.requests.length, requestsBefore, 'Typing sends no request');
+
+    byId(panel(), 'plan-start').listeners.click();
+    const runRequests = f.requests.filter((request) => request.url === '/api/runs');
+    assert.equal(runRequests.length, 1);
+    const searchPlan = JSON.parse(runRequests[0].options.body).search_plan;
+    // What Start sent is what the panel shows.
+    const drawn = { aliases: shown('aliases').chips, components: shown('components').chips };
+    assert.deepEqual(searchPlan.aliases, drawn.aliases);
+    assert.deepEqual(searchPlan.components, drawn.components);
+    const expected = {
+      parts_two: { aliases: [], components: [] },
+      parts_three: { aliases: [], components: ['electric aircraft', 'charging network'] },
+      alias: { aliases: ['e-aviation'], components: [] },
+      remove: { aliases: [], components: [] },
+    }[kind];
+    assert.deepEqual({ aliases: searchPlan.aliases, components: searchPlan.components }, expected);
   },
   async cancel_feedback() {
     // Every poll repaints the run's actions. Until 2026-11-11 that replaced a
