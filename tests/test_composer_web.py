@@ -218,6 +218,20 @@ def test_the_plan_shows_the_parts_start_will_search_separately(kind):
     assert "PASS plan_components" in result.stdout
 
 
+@pytest.mark.parametrize("kind", ["parts_two", "parts_three", "alias", "remove"])
+def test_the_plan_lists_follow_the_phrase_as_it_is_edited(kind):
+    """The lists were redrawn only when a chip was removed, so a phrase edited to equal an
+    alias or a part left it listed (and "searched separately") while Start dropped it.
+    The field must stay the same node: a redraw would take the caret and an input method's
+    composition with it."""
+    node = shutil.which("node")
+    assert node, "Node is required for the plan-phrase-edit seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "plan_topic_edit", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS plan_topic_edit" in result.stdout
+
+
 @pytest.mark.parametrize("kind", ["pending", "done", "failed"])
 def test_a_pressed_cancel_stays_pressed_until_the_run_stops(kind):
     """Each poll repainted Cancel as if it had never been pressed."""

@@ -1812,6 +1812,8 @@ let planState = null;
 let planWaiting = null;
 // The note beside the button that starts the run, while the panel has one.
 let planStartNote = null;
+// The alias and part lists of the open preview, redrawn as the phrase is typed.
+let planLists = null;
 // Paid operations left today: shown when the deployment advertises a cap.
 let quotaEnabled = false;
 let quotaGeneration = 0;
@@ -2103,6 +2105,7 @@ function hidePlan() {
   stopPlanWait();
   planState = null;
   planStartNote = null;
+  planLists = null;
   planPanel.hidden = true;
   planPanel.innerHTML = "";
 }
@@ -2143,20 +2146,28 @@ async function refreshQuota() {
  * (one part on its own is just another alias, and run_spec.py drops it). The
  * preview shows exactly these, so it never lists a search Start will not make. */
 function activeComponents(plan, searchTopic) {
+  const components = otherThanTopic(plan.components, searchTopic);
+  return components.length >= 2 ? components : [];
+}
+
+/* The aliases Start sends: those other than the search phrase, with their
+ * index in the plan. An alias equal to the phrase would be searched twice. */
+function activeAliases(plan, searchTopic) {
+  return otherThanTopic(plan.aliases, searchTopic);
+}
+
+function otherThanTopic(phrases, searchTopic) {
   const topic = searchTopic.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
-  const components = plan.components
+  return phrases
     .map((phrase, index) => ({ phrase, index }))
     .filter(({ phrase }) => phrase.toLowerCase() !== topic);
-  return components.length >= 2 ? components : [];
 }
 
 function readConfirmedPlan() {
   const searchTopic = planState.plan.search_topic.split(/\s+/).filter(Boolean).join(" ");
-  // An edited phrase may now equal an alias; searching it twice adds nothing.
-  const distinct = (phrases) => phrases.filter((p) => p.toLowerCase() !== searchTopic.toLowerCase());
   return {
     search_topic: searchTopic,
-    aliases: distinct(planState.plan.aliases),
+    aliases: activeAliases(planState.plan, searchTopic).map(({ phrase }) => phrase),
     components: activeComponents(planState.plan, searchTopic).map(({ phrase }) => phrase),
   };
 }
@@ -2186,44 +2197,23 @@ function renderPlan() {
     input.type = "text";
     input.maxLength = 200;
     input.value = planState.plan.search_topic;
-    input.addEventListener("input", () => { planState.plan.search_topic = input.value; });
+    input.addEventListener("input", () => {
+      planState.plan.search_topic = input.value;
+      // Only the lists are drawn again: replacing the field would move its
+      // caret and end an input method's composition in it.
+      paintPlanLists();
+    });
     input.addEventListener("keydown", (e) => {
       // Inside the composer form, Enter would otherwise submit it again.
       if (isPlainEnter(e)) { e.preventDefault(); startFromPlan(); }
     });
     field.append(planNode("span", "plan-panel__label", label("search_topic")), input);
     planPanel.append(field);
-    for (const kind of ["aliases", "components"]) {
-      const phrases = planState.plan[kind];
-      if (!phrases.length) continue;
-      const group = planNode("div", "plan-panel__group");
-      group.dataset.planGroup = kind;
-      const labelNode = planNode("span", "plan-panel__label", label(kind));
-      const visible = kind === "components"
-        ? activeComponents(planState.plan, planState.plan.search_topic)
-        : phrases.map((phrase, index) => ({ phrase, index }));
-      if (kind === "components" && !visible.length) {
-        group.append(labelNode,
-          planNode("p", "plan-panel__components-note", label("components_too_few")));
-        planPanel.append(group);
-        continue;
-      }
-      const chips = planNode("ul", "plan-panel__chips");
-      visible.forEach(({ phrase, index }) => {
-        const chip = planNode("li", "plan-chip");
-        const remove = planNode("button", null, "×");
-        remove.type = "button";
-        remove.setAttribute("aria-label", `${label("remove")}: ${phrase}`);
-        remove.addEventListener("click", () => {
-          planState.plan[kind].splice(index, 1);
-          renderPlan();
-        });
-        chip.append(planNode("span", null, phrase), remove);
-        chips.append(chip);
-      });
-      group.append(labelNode, chips);
-      planPanel.append(group);
-    }
+    planLists = planNode("div");
+    planPanel.append(planLists);
+    paintPlanLists();
+  } else {
+    planLists = null;
   }
 
   const actions = planNode("div", "plan-panel__actions");
@@ -2248,6 +2238,50 @@ function renderPlan() {
   planPanel.append(actions);
   paintPlanStartNote();
   syncComposer();
+}
+
+/* The alias and part lists, drawn as Start will send them: what equals the
+ * search phrase is left out, and parts show only while two or more remain.
+ * Drawn again on each keystroke in the phrase field, so it replaces the lists
+ * alone and never the field, which would lose its caret and end an input
+ * method's composition. Aliases left with nothing to show have no group; the
+ * parts keep theirs, with a note on why they are not searched separately. */
+function paintPlanLists() {
+  if (!planLists || !planState?.plan) return;
+  const label = runView.planLabel;
+  planLists.innerHTML = "";
+  for (const kind of ["aliases", "components"]) {
+    const phrases = planState.plan[kind];
+    if (!phrases.length) continue;
+    const visible = kind === "components"
+      ? activeComponents(planState.plan, planState.plan.search_topic)
+      : activeAliases(planState.plan, planState.plan.search_topic);
+    if (!visible.length && kind === "aliases") continue;
+    const group = planNode("div", "plan-panel__group");
+    group.dataset.planGroup = kind;
+    const labelNode = planNode("span", "plan-panel__label", label(kind));
+    if (!visible.length) {
+      group.append(labelNode,
+        planNode("p", "plan-panel__components-note", label("components_too_few")));
+      planLists.append(group);
+      continue;
+    }
+    const chips = planNode("ul", "plan-panel__chips");
+    visible.forEach(({ phrase, index }) => {
+      const chip = planNode("li", "plan-chip");
+      const remove = planNode("button", null, "×");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `${label("remove")}: ${phrase}`);
+      remove.addEventListener("click", () => {
+        planState.plan[kind].splice(index, 1);
+        renderPlan();
+      });
+      chip.append(planNode("span", null, phrase), remove);
+      chips.append(chip);
+    });
+    group.append(labelNode, chips);
+    planLists.append(group);
+  }
 }
 
 /* Beside the button that starts the run: how long a run takes, and that it
