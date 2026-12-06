@@ -533,9 +533,12 @@ window.addEventListener("popstate", () => {
     else rememberScroll();
     return;
   }
+  const focusOnCard = Boolean(document.activeElement?.closest?.(".sample-card"));
   route();
+  if (focusOnCard) {
+    listNode.querySelector('.sample-card[aria-current="page"]')?.focus({ preventScroll: true });
+  }
 });
-
 i18n.apply();
 applySamples();
 placeholders();
