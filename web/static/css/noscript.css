@@ -1,0 +1,12 @@
+/* Loaded only from <noscript> in <head> (style-src 'self' refuses inline
+ * <style> tags). Hides script-only shells, loading placeholders, and inert
+ * controls when JavaScript is disabled, leaving the bilingual notices and
+ * the sample page's static header links and heading visible. */
+
+#workbench,
+.sample-card--placeholder,
+#sample-reader .skeleton,
+#ui-lang,
+#theme-toggle {
+  display: none;
+}

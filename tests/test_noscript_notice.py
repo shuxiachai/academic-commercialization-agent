@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -115,3 +116,50 @@ def test_noscript_notices_keep_their_required_location_languages_and_examples_li
         element.tag == "a" and element.attrs.get("href") == EXAMPLES_URL
         for element in notice.descendants()
     )
+
+
+def test_noscript_stylesheet_loads_last_in_head_and_hides_script_only_ui():
+    """#783: without JavaScript, hide inert shells, placeholders and controls via an external stylesheet."""
+    stylesheet_href = "/static/css/noscript.css"
+    for page_name in ("web/index.html", "web/samples.html"):
+        head = _find(_parse(ROOT / page_name), tag="head")
+        stylesheet_indices = [
+            index
+            for index, child in enumerate(head.children)
+            if child.tag == "link" and child.attrs.get("rel") == "stylesheet"
+        ]
+        assert stylesheet_indices, f"{page_name} has no regular stylesheets in <head>"
+
+        noscript_indices = [
+            index
+            for index, child in enumerate(head.children)
+            if child.tag == "noscript"
+            and any(
+                link.tag == "link"
+                and link.attrs.get("rel") == "stylesheet"
+                and link.attrs.get("href") == stylesheet_href
+                for link in child.descendants()
+            )
+        ]
+        assert len(noscript_indices) == 1, f"{page_name} must load {stylesheet_href} once from <noscript> in <head>"
+        assert noscript_indices[0] > max(stylesheet_indices), (
+            f"{page_name} must load {stylesheet_href} after its other stylesheets"
+        )
+
+    css_path = ROOT / "web/static/css/noscript.css"
+    assert css_path.is_file(), f"missing stylesheet: {css_path}"
+    css = re.sub(r"/\*.*?\*/", "", css_path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    hidden_selectors: set[str] = set()
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]+)\}", css):
+        if re.search(r"\bdisplay\s*:\s*none\b", body):
+            for selector in selectors.split(","):
+                hidden_selectors.add(" ".join(selector.split()))
+
+    expected = {
+        "#workbench",
+        ".sample-card--placeholder",
+        "#sample-reader .skeleton",
+        "#ui-lang",
+        "#theme-toggle",
+    }
+    assert expected.issubset(hidden_selectors), f"missing display:none selectors: {sorted(expected - hidden_selectors)}"
