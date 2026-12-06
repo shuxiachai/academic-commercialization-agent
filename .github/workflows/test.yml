@@ -214,15 +214,17 @@ jobs:
       - name: Apply the measured coverage floor to the total
         run: uv run --python 3.12 coverage report --show-missing --fail-under=85
 
-  # The thirteen browser journeys run in two parts on two runners, each part's
+  # The fourteen browser journeys run in two parts on two runners, each part's
   # journeys still one after another on its own. Measured 2026-11-23 on 16
   # runs, the single job took a median 250 s, 208 s of it the journeys, which
   # made it the longest job once the pytest parts were rebalanced. The parts
   # are split by those times (the read-only journey alone is 94 s), and each
   # pays the same 35 s of setup. The admin journey, added later, takes about
-  # 10 s locally and runs in part 2. Every journey is in exactly one part, every
-  # step is unconditional, and the job below keeps the name the branch
-  # ruleset requires, green only when both parts passed.
+  # 10 s locally and runs in part 2. The account-settings journey, about 11 s
+  # locally, runs in part 1, the shorter part on main on 2026-12-06 (160 s
+  # against 246 s). Every journey is in exactly one part, every step is
+  # unconditional, and the job below keeps the name the branch ruleset
+  # requires, green only when both parts passed.
   browser-smoke-1:
     name: browser smoke (Chromium, zero-provider, part 1 of 2)
     runs-on: ubuntu-latest
@@ -272,6 +274,11 @@ jobs:
         # The real static client receives every account reply in Chromium;
         # no account, mail message or provider request reaches the server.
         run: uv run --python 3.12 --group e2e python -m e2e.account_smoke
+
+      - name: Save keys and exercise signed-in account self-service
+        # The real static client receives every account reply in Chromium; no
+        # key, account change, mail or provider request reaches the server.
+        run: uv run --python 3.12 --group e2e python -m e2e.account_settings_smoke
 
       - name: Upload the failure screenshot
         if: failure()

@@ -1,0 +1,629 @@
+"""Saved keys and account self-service in real Chromium.
+
+The settings forms have offline DOM contracts and their server routes have API
+tests, but this journey joins the shipped page to its fetch layer: it saves,
+changes, checks, removes and tab-holds API keys, keeps the notice preference,
+changes the password and deletes the account.
+
+All API replies are fulfilled in the browser. The loopback server exposes only
+the shipped static files, so no account changes, provider request or mail can
+leave the browser. English and Chinese each walk the complete journey, with
+English at phone width; unexpected requests fail the audit.
+"""
+
+from __future__ import annotations
+
+import json
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from playwright.sync_api import Page, Route, expect, sync_playwright
+
+from e2e.browser_smoke import PROJECT_ROOT, _serve
+from e2e.landing_reads import answer_landing_read
+from e2e.request_wait import wait_for_count
+from e2e.smoke_report import capture_failure
+
+
+EMAIL = "reader@example.test"
+OLD_PASSWORD = "correct-password"
+NEW_PASSWORD = "replacement-password"
+SESSION_TOKEN = "fixture-session-token"
+LLM_KEY = "sk-fixture-model-FULL-9AbC"
+SEARCH_KEY = "tvly-fixture-search-FULL-7XyZ"
+MODEL = "qwen3.8-27b"
+NEW_MODEL = "qwen3.8-max"
+PHONE = {"width": 390, "height": 844}
+WIDE = {"width": 1280, "height": 900}
+
+ACCOUNTS = {
+    "enabled": True,
+    "signup_open": True,
+    "signup": "open",
+    "access_codes": True,
+    "key_check": True,
+    "contact": None,
+    "plan_preview": False,
+    "daily_quota": False,
+    "password_reset": True,
+    "notices": True,
+    "admin_funded": False,
+    "trial_runs": 0,
+}
+
+COPY = {
+    "en-US": {
+        "settings": "Account",
+        "notify": "Notifications",
+        "saved": "Saved with your account",
+        "checked": "Checked at",
+        "tab": "In this tab only, not saved",
+        "wrong_password": "The current password was not accepted.",
+        "credentials": "That email and password were not accepted.",
+        "delete_confirm": "Delete this account and everything in it? This cannot be undone.",
+    },
+    "zh-CN": {
+        "settings": "账号",
+        "notify": "通知",
+        "saved": "保存到你的账号",
+        "checked": "校验",
+        "tab": "仅在当前标签页、未保存",
+        "wrong_password": "当前密码不正确。",
+        "credentials": "邮箱或密码不正确。",
+        "delete_confirm": "确定注销此账号并删除全部数据吗？此操作无法恢复。",
+    },
+}
+
+
+def _json(route: Route, value, *, status: int = 200, code: str | None = None) -> None:
+    route.fulfill(
+        status=status,
+        content_type="application/json",
+        body=json.dumps(value),
+        headers={"X-Error-Code": code} if code else {},
+    )
+
+
+def _body(request, audit: dict) -> dict | None:
+    raw = request.post_data or ""
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        audit["unexpected"].append(f"Unreadable body for {request.method} {urlsplit(request.url).path}: {raw!r}")
+        return None
+    if not isinstance(body, dict):
+        audit["unexpected"].append(
+            f"Non-object body for {request.method} {urlsplit(request.url).path}: {body!r}"
+        )
+        return None
+    return body
+
+
+def _saved(state: dict) -> dict:
+    if not state["saved"]:
+        return {"saved": False}
+    return {
+        "saved": True,
+        "llm_provider": "qwen",
+        "llm_model": state["model"],
+        # api/main.py::_saved_keys_view returns account_keys.hint(), never a key.
+        "llm_key_hint": f"…{LLM_KEY[-4:]}",
+        "search": "tavily",
+        "search_key_hint": f"…{SEARCH_KEY[-4:]}",
+        "saved_at": "2026-12-05T08:00:00Z",
+    }
+
+
+def _session(state: dict) -> dict:
+    return {
+        "token": SESSION_TOKEN,
+        "email": EMAIL,
+        "admin": False,
+        "verified": True,
+        "trial_runs_left": 0,
+        "keys_saved": state["saved"],
+    }
+
+
+def _refusal(route: Route) -> None:
+    _json(
+        route,
+        {"detail": "The current password was not accepted."},
+        status=401,
+        code="invalid_credentials",
+    )
+
+
+def _audit() -> dict[str, list]:
+    return {name: [] for name in (
+        "login", "logout", "save", "model", "typed_check", "check", "remove", "notify",
+        "password", "delete", "dialogs", "unexpected", "page_errors",
+    )}
+
+
+def _routes(context, base: str, audit: dict, state: dict) -> None:
+    netloc = urlsplit(base).netloc
+
+    def intercept(route: Route) -> None:
+        request = route.request
+        url = urlsplit(request.url)
+        path = url.path
+        try:
+            if url.netloc != netloc:
+                audit["unexpected"].append(f"External request: {request.method} {request.url}")
+                route.abort()
+            elif request.method == "GET" and path == "/api/access/check":
+                authorization = request.headers.get("authorization")
+                if authorization == f"Bearer {SESSION_TOKEN}" and state["session_active"]:
+                    _json(route, {
+                        "ok": True,
+                        "plan_preview": False,
+                        "daily_quota": False,
+                        "accounts": ACCOUNTS,
+                        "account": {
+                            "email": EMAIL,
+                            "admin": False,
+                            "verified": True,
+                            "notify_done": state["notify"],
+                            "trial_runs_left": 0,
+                            "keys_saved": state["saved"],
+                        },
+                    })
+                else:
+                    if authorization:
+                        audit["unexpected"].append(
+                            f"Refused invalid session for {request.method} {path}"
+                        )
+                    # api/main.py::_access_gate: no X-Error-Code for an anonymous session.
+                    _json(route, {
+                        "detail": "Sign in, or provide a valid access code.",
+                        "accounts": ACCOUNTS,
+                    }, status=401)
+            elif request.method == "GET" and path == "/api/auth/config":
+                _json(route, ACCOUNTS)
+            elif request.method == "POST" and path == "/api/auth/login":
+                body = _body(request, audit)
+                audit["login"].append(body)
+                if body == {"email": EMAIL, "password": state["password"]} and not state["deleted"]:
+                    state["session_active"] = True
+                    _json(route, _session(state))
+                else:
+                    _json(
+                        route,
+                        {"detail": "That email and password were not accepted."},
+                        status=401,
+                        code="invalid_credentials",
+                    )
+            elif path in {
+                "/api/auth/logout", "/api/auth/me", "/api/auth/keys",
+                "/api/auth/keys/check", "/api/auth/notify", "/api/auth/password",
+                "/api/auth/delete-account", "/api/keys/check", "/api/runs",
+            } and (
+                request.headers.get("authorization") != f"Bearer {SESSION_TOKEN}"
+                or not state["session_active"]
+            ):
+                audit["unexpected"].append(f"Refused invalid session for {request.method} {path}")
+                _json(route, {
+                    "detail": "Sign in, or provide a valid access code.",
+                    "accounts": ACCOUNTS,
+                }, status=401)
+            elif request.method == "GET" and path == "/api/auth/me":
+                _json(route, {
+                    "email": EMAIL,
+                    "admin": False,
+                    "verified": True,
+                    "notify_done": state["notify"],
+                    "trial_runs_left": 0,
+                    "keys_saved": state["saved"],
+                })
+            elif request.method == "GET" and path == "/api/runs":
+                _json(route, {"runs": [], "total": 0, "active_runs": [], "at_capacity": False})
+            elif request.method == "GET" and path == "/health":
+                _json(route, {
+                    "active_runs": 0,
+                    "active_paid_operations": 0,
+                    "max_concurrent": 5,
+                    "retention_days": 30,
+                })
+            elif request.method == "POST" and path == "/api/auth/logout":
+                audit["logout"].append(1)
+                state["session_active"] = False
+                route.fulfill(status=204, body="")
+            elif request.method == "GET" and path == "/api/auth/keys":
+                _json(route, _saved(state))
+            elif request.method == "PUT" and path == "/api/auth/keys":
+                body = _body(request, audit)
+                audit["save"].append(body)
+                expected = {
+                    "llm_provider": "qwen",
+                    "llm_api_key": LLM_KEY,
+                    "llm_model": MODEL,
+                    "tavily_api_key": SEARCH_KEY,
+                }
+                if body != expected:
+                    audit["unexpected"].append(f"Unexpected saved-key body: {body!r}")
+                    _json(route, {"detail": "Fixture key body did not match."}, status=422)
+                else:
+                    state["saved"] = True
+                    state["model"] = MODEL
+                    _json(route, _saved(state))
+            elif request.method == "PATCH" and path == "/api/auth/keys":
+                body = _body(request, audit)
+                audit["model"].append(body)
+                if body != {"llm_model": NEW_MODEL}:
+                    audit["unexpected"].append(f"Unexpected saved-model body: {body!r}")
+                    _json(route, {"detail": "Fixture model body did not match."}, status=422)
+                elif not state["saved"]:
+                    _json(route, {"detail": "No keys are saved with this account."}, status=409,
+                          code="no_saved_keys")
+                else:
+                    state["model"] = NEW_MODEL
+                    _json(route, _saved(state))
+            elif request.method == "POST" and path == "/api/keys/check":
+                body = _body(request, audit)
+                audit["typed_check"].append(body)
+                expected = {
+                    "llm_provider": "qwen",
+                    "llm_api_key": LLM_KEY,
+                    "llm_model": MODEL,
+                    "tavily_api_key": SEARCH_KEY,
+                }
+                if body != expected:
+                    audit["unexpected"].append(f"Unexpected typed-key check body: {body!r}")
+                    _json(route, {"detail": "Fixture key-check body did not match."}, status=422)
+                else:
+                    _json(route, {
+                        "checked": True, "llm": "accepted", "model": "listed", "search": "accepted",
+                    })
+            elif request.method == "POST" and path == "/api/auth/keys/check":
+                audit["check"].append(request.post_data)
+                if not state["saved"]:
+                    _json(route, {"detail": "No keys are saved with this account."}, status=409,
+                          code="no_saved_keys")
+                else:
+                    _json(route, {"checked": True, "llm": "accepted", "model": "listed", "search": "accepted"})
+            elif request.method == "DELETE" and path == "/api/auth/keys":
+                audit["remove"].append(1)
+                state["saved"] = False
+                route.fulfill(status=204, body="")
+            elif request.method == "POST" and path == "/api/auth/notify":
+                body = _body(request, audit)
+                audit["notify"].append(body)
+                if body is None or set(body) != {"enabled"} or not isinstance(body["enabled"], bool):
+                    audit["unexpected"].append(f"Unexpected notify body: {body!r}")
+                    _json(route, {"detail": "Invalid notice preference."}, status=422)
+                else:
+                    state["notify"] = body["enabled"]
+                    route.fulfill(status=204, body="")
+            elif request.method == "POST" and path == "/api/auth/password":
+                body = _body(request, audit)
+                audit["password"].append(body)
+                if body is None or body.get("current_password") != state["password"]:
+                    _refusal(route)
+                elif body != {"current_password": state["password"], "new_password": NEW_PASSWORD}:
+                    audit["unexpected"].append(f"Unexpected password body: {body!r}")
+                    _json(route, {"detail": "The new password was not accepted."}, status=422,
+                          code="weak_password")
+                else:
+                    state["password"] = NEW_PASSWORD
+                    route.fulfill(status=204, body="")
+            elif request.method == "POST" and path == "/api/auth/delete-account":
+                body = _body(request, audit)
+                audit["delete"].append(body)
+                if body != {"password": state["password"]}:
+                    _refusal(route)
+                else:
+                    state["deleted"] = True
+                    state["saved"] = False
+                    state["session_active"] = False
+                    _json(route, {"runs": 2, "uploads": 1})
+            elif request.method == "GET" and answer_landing_read(route):
+                pass
+            elif request.method in {"GET", "HEAD", "OPTIONS"} and (
+                path == "/" or path.startswith("/static/")
+            ):
+                route.continue_()
+            else:
+                audit["unexpected"].append(f"{request.method} {path}")
+                route.abort()
+        except Exception as exc:  # noqa: BLE001 - a route must answer so Chromium cannot hang
+            audit["unexpected"].append(f"Route handler failed for {request.method} {path}: {exc!r}")
+            try:
+                _json(route, {"detail": "The browser fixture could not answer this request."}, status=500)
+            except Exception:  # noqa: BLE001 - the route may already have been answered
+                pass
+
+    context.route("**/*", intercept)
+
+
+def _open_menu_item(page: Page, selector: str) -> None:
+    account_button = page.locator("#account-menu-button")
+    # At phone width the account menu sits in the off-screen sidebar drawer,
+    # which stays "visible" to Playwright, so open the drawer first.
+    mobile_menu = page.locator("#mobile-menu")
+    if mobile_menu.is_visible() and mobile_menu.get_attribute("aria-expanded") != "true":
+        mobile_menu.click()
+        expect(mobile_menu).to_have_attribute("aria-expanded", "true")
+    expect(account_button).to_be_visible()
+    account_button.click()
+    item = page.locator(selector)
+    expect(item).to_be_visible()
+    item.click()
+
+
+def _sign_in(page: Page, password: str) -> None:
+    expect(page.locator("#account-form")).to_be_visible()
+    page.locator("#account-email-input").fill(EMAIL)
+    page.locator("#account-password").fill(password)
+    page.locator("#account-submit").click()
+
+
+def _visible_text(locator, text: str) -> None:
+    expect(locator).to_be_visible()
+    expect(locator).to_contain_text(text)
+
+
+def _assert_keys_absent(page: Page) -> None:
+    page_text = page.locator("body").inner_text()
+    page_html = page.content()
+    input_values = page.locator("input").evaluate_all("fields => fields.map(field => field.value)")
+    textarea_values = page.locator("textarea").evaluate_all("fields => fields.map(field => field.value)")
+    for key in (LLM_KEY, SEARCH_KEY):
+        assert key not in page_text, f"A full key was rendered in page text: {key}"
+        assert key not in page_html, f"A full key remained in the page DOM: {key}"
+        assert all(key not in value for value in input_values), f"A full key remained in an input: {key}"
+        assert all(key not in value for value in textarea_values), f"A full key remained in a textarea: {key}"
+
+
+def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
+    copy = COPY[locale]
+    audit = _audit()
+    state = {
+        "saved": False,
+        "model": MODEL,
+        "notify": False,
+        "password": OLD_PASSWORD,
+        "deleted": False,
+        "session_active": False,
+    }
+    context = browser.new_context(locale=locale, viewport=PHONE if phone else WIDE)
+    _routes(context, base, audit, state)
+    page = context.new_page()
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+
+    def accept_dialog(dialog) -> None:
+        audit["dialogs"].append({"type": dialog.type, "message": dialog.message})
+        dialog.accept()
+
+    page.on("dialog", accept_dialog)
+    try:
+        response = page.goto(f"{base}/#sign-in", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The account-settings fixture page did not load."
+        _sign_in(page, OLD_PASSWORD)
+
+        # An account without saved keys opens this form immediately after sign-in.
+        expect(page.locator("#byok-form")).to_be_visible()
+        save_box = page.locator("#byok-save")
+        expect(save_box).to_be_checked()
+        page.locator("#byok-provider").select_option("qwen")
+        page.locator("#byok-llm-key").fill(LLM_KEY)
+        page.locator("#byok-model").fill(MODEL)
+        page.locator("#byok-search").select_option("tavily")
+        page.locator("#byok-search-key").fill(SEARCH_KEY)
+        page.locator("#byok-submit").click()
+        wait_for_count(page, audit["typed_check"], 1, "typed-key checks")
+        wait_for_count(page, audit["save"], 1, "saved-key requests")
+        expect(page.locator("#gate")).to_be_hidden()
+
+        _open_menu_item(page, "#account-keys")
+        saved = page.locator("#byok-saved-text")
+        _visible_text(saved, copy["saved"])
+        expect(saved).to_contain_text("Qwen")
+        expect(saved).to_contain_text(MODEL)
+        expect(saved).to_contain_text(LLM_KEY[-4:])
+        expect(saved).to_contain_text(SEARCH_KEY[-4:])
+        _assert_keys_absent(page)
+
+        page.locator("#byok-saved-model").fill(NEW_MODEL)
+        page.locator("#byok-saved-model-save").click()
+        wait_for_count(page, audit["model"], 1, "saved-model requests")
+        wait_for_count(page, audit["check"], 1, "automatic saved-key checks")
+        expect(saved).to_contain_text(NEW_MODEL)
+        expect(saved).to_contain_text(LLM_KEY[-4:])
+        expect(saved).to_contain_text(SEARCH_KEY[-4:])
+        _assert_keys_absent(page)
+
+        page.locator("#byok-saved-check-now").click()
+        wait_for_count(page, audit["check"], 2, "saved-key checks")
+        checked = page.locator("#byok-saved-check")
+        _visible_text(checked, copy["checked"])
+        expect(checked).to_contain_text("Qwen")
+        expect(checked).to_contain_text("Tavily")
+
+        page.locator("#byok-saved-remove").click()
+        wait_for_count(page, audit["remove"], 1, "saved-key removals")
+        expect(page.locator("#byok-saved")).to_be_hidden()
+        expect(page.locator("#byok-new")).to_be_visible()
+        expect(page.locator("#byok-llm-key")).to_be_visible()
+        expect(page.locator("#byok-search-key")).to_be_visible()
+
+        expect(save_box).to_be_checked()
+        save_box.uncheck()
+        page.locator("#byok-provider").select_option("qwen")
+        page.locator("#byok-llm-key").fill(LLM_KEY)
+        page.locator("#byok-model").fill(MODEL)
+        page.locator("#byok-search").select_option("tavily")
+        page.locator("#byok-search-key").fill(SEARCH_KEY)
+        page.locator("#byok-submit").click()
+        wait_for_count(page, audit["typed_check"], 2, "typed-key checks")
+        page.wait_for_load_state("networkidle")
+        expect(page.locator("#gate")).to_be_hidden()
+        assert len(audit["save"]) == 1, "Tab-only keys must not be saved with the account."
+
+        _open_menu_item(page, "#account-keys")
+        tab = page.locator("#byok-tab-text")
+        _visible_text(tab, copy["tab"])
+        expect(tab).to_contain_text(MODEL)
+        expect(tab).to_contain_text(LLM_KEY[-4:])
+        expect(tab).to_contain_text(SEARCH_KEY[-4:])
+        _assert_keys_absent(page)
+        page.locator("#byok-tab-clear").click()
+        expect(page.locator("#byok-tab")).to_be_hidden()
+        expect(page.locator("#byok-new")).to_be_visible()
+        page.locator("#byok-skip").click()
+
+        _open_menu_item(page, "#account-manage")
+        _visible_text(page.locator("#account-settings-title"), copy["settings"])
+        _visible_text(page.locator("#settings-notify-title"), copy["notify"])
+        notify = page.locator("#settings-notify")
+        expect(notify).not_to_be_checked()
+        notify.check()
+        wait_for_count(page, audit["notify"], 1, "notice changes")
+        expect(notify).to_be_checked()
+        page.locator("#settings-close").click()
+        _open_menu_item(page, "#account-manage")
+        expect(page.locator("#settings-notify")).to_be_checked()
+        notify.uncheck()
+        wait_for_count(page, audit["notify"], 2, "notice changes")
+        expect(notify).not_to_be_checked()
+        notify.check()
+        wait_for_count(page, audit["notify"], 3, "notice changes")
+        expect(notify).to_be_checked()
+
+        page.locator("#settings-current-password").fill("wrong-password")
+        page.locator("#settings-new-password").fill(NEW_PASSWORD)
+        page.locator("#settings-password-submit").click()
+        password_error = page.locator("#settings-password-error")
+        _visible_text(password_error, copy["wrong_password"])
+        page.locator("#settings-current-password").fill(OLD_PASSWORD)
+        page.locator("#settings-password-submit").click()
+        wait_for_count(page, audit["password"], 2, "password-change attempts")
+        expect(page.locator("#account-settings")).to_be_hidden()
+
+        _open_menu_item(page, "#account-exit")
+        wait_for_count(page, audit["logout"], 1, "sign-out requests")
+        assert not state["session_active"], "Signing out must invalidate the presented bearer token."
+        expect(page.locator("#landing")).to_be_visible()
+        page.locator("#landing-sign-in").click()
+        _sign_in(page, OLD_PASSWORD)
+        _visible_text(page.locator("#account-error"), copy["credentials"])
+        _sign_in(page, NEW_PASSWORD)
+        expect(page.locator("#byok-form")).to_be_visible()
+        page.locator("#byok-skip").click()
+        expect(page.locator("#gate")).to_be_hidden()
+        expect(page.locator("#account-badge")).to_be_visible()
+
+        # A real subsequent page load learns the persisted notice setting from
+        # the signed-in account reply, rather than retaining an in-page value.
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#byok-form")).to_be_visible()
+        page.locator("#byok-skip").click()
+        expect(page.locator("#gate")).to_be_hidden()
+
+        _open_menu_item(page, "#account-manage")
+        expect(page.locator("#settings-notify")).to_be_checked()
+        page.locator("#settings-delete-password").fill("wrong-password")
+        page.locator("#settings-delete-submit").click()
+        wait_for_count(page, audit["dialogs"], 1, "delete confirmations")
+        assert audit["dialogs"][-1] == {"type": "confirm", "message": copy["delete_confirm"]}
+        delete_error = page.locator("#settings-delete-error")
+        _visible_text(delete_error, copy["wrong_password"])
+        page.locator("#settings-delete-password").fill(NEW_PASSWORD)
+        page.locator("#settings-delete-submit").click()
+        wait_for_count(page, audit["dialogs"], 2, "delete confirmations")
+        assert audit["dialogs"][-1] == {"type": "confirm", "message": copy["delete_confirm"]}
+        wait_for_count(page, audit["delete"], 2, "account-deletion attempts")
+        expect(page.locator("#landing")).to_be_visible()
+        expect(page.locator("#account-badge")).to_be_hidden()
+
+        page.locator("#landing-sign-in").click()
+        _sign_in(page, NEW_PASSWORD)
+        _visible_text(page.locator("#account-error"), copy["credentials"])
+
+        assert audit["save"] == [{
+            "llm_provider": "qwen",
+            "llm_api_key": LLM_KEY,
+            "llm_model": MODEL,
+            "tavily_api_key": SEARCH_KEY,
+        }], audit["save"]
+        assert audit["model"] == [{"llm_model": NEW_MODEL}], audit["model"]
+        assert audit["typed_check"] == [audit["save"][0], audit["save"][0]], audit["typed_check"]
+        assert audit["check"] == [None, None], audit["check"]
+        assert audit["remove"] == [1], audit["remove"]
+        assert audit["notify"] == [
+            {"enabled": True}, {"enabled": False}, {"enabled": True},
+        ], audit["notify"]
+        assert audit["password"] == [
+            {"current_password": "wrong-password", "new_password": NEW_PASSWORD},
+            {"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD},
+        ], audit["password"]
+        assert audit["delete"] == [
+            {"password": "wrong-password"},
+            {"password": NEW_PASSWORD},
+        ], audit["delete"]
+        assert audit["dialogs"] == [
+            {"type": "confirm", "message": copy["delete_confirm"]},
+            {"type": "confirm", "message": copy["delete_confirm"]},
+        ], audit["dialogs"]
+        assert audit["login"] == [
+            {"email": EMAIL, "password": OLD_PASSWORD},
+            {"email": EMAIL, "password": OLD_PASSWORD},
+            {"email": EMAIL, "password": NEW_PASSWORD},
+            {"email": EMAIL, "password": NEW_PASSWORD},
+        ], audit["login"]
+        assert audit["logout"] == [1], audit["logout"]
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "phone": phone, "state": state, **audit})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
+def main() -> None:
+    app = FastAPI()
+    reached_server: list[str] = []
+
+    @app.middleware("http")
+    async def static_only(request: Request, call_next):
+        if request.method not in {"GET", "HEAD", "OPTIONS"} or request.url.path.startswith("/api/"):
+            reached_server.append(f"{request.method} {request.url.path}")
+            return JSONResponse({"detail": "No API exists in the account-settings fixture"}, status_code=500)
+        return await call_next(request)
+
+    app.mount("/static", StaticFiles(directory=PROJECT_ROOT / "web/static"), name="static")
+
+    @app.get("/")
+    def index():
+        return FileResponse(PROJECT_ROOT / "web/index.html")
+
+    with _serve(app) as base, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        try:
+            audits = [
+                _journey(browser, base, "en-US", phone=True),
+                _journey(browser, base, "zh-CN", phone=False),
+            ]
+        finally:
+            browser.close()
+
+    assert not reached_server, reached_server
+    print(json.dumps({
+        "status": "passed",
+        "browser": "chromium",
+        "languages": ["en-US", "zh-CN"],
+        "phone_width": PHONE["width"],
+        "saved_key_sets": sum(len(audit["save"]) for audit in audits),
+        "password_attempts": sum(len(audit["password"]) for audit in audits),
+        "deletion_attempts": sum(len(audit["delete"]) for audit in audits),
+        "api_requests_reaching_server": len(reached_server),
+        "paid_provider_requests": 0,
+    }, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
