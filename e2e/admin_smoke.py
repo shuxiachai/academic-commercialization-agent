@@ -39,7 +39,21 @@ COPY = {
         "disabled": "disabled",
         "you": "you",
         "answered": "answered",
+        "funnel_loading": "Loading…",
         "wrong_password": "That is not your password.",
+        "reset_stale_done": (
+            "The password for reader@example.test was reset, but its temporary password was not shown. "
+            "Reset it again to get a new temporary password."
+        ),
+        "enabled_done": "reader@example.test can sign in again.",
+        "action_timeout": (
+            "The server did not answer. The action may have been completed; check the account "
+            "before trying again."
+        ),
+        "reset_timeout": (
+            "The server did not answer. The password may have been reset, but its temporary password "
+            "was not received. Check the account, then repeat the reset to receive a new temporary password."
+        ),
         "non_admin": "This account is not an admin. The console is for the addresses named in ACCOUNTS_ADMIN_EMAILS.",
         "signed_out": "Sign in to the app with an admin account first, then come back here.",
     },
@@ -48,7 +62,18 @@ COPY = {
         "disabled": "已停用",
         "you": "本人",
         "answered": "已应答",
+        "funnel_loading": "正在加载……",
         "wrong_password": "这不是你的密码。",
+        "reset_stale_done": (
+            "reader@example.test 的密码已重置，但临时密码未显示。"
+            "请再次重置以获取新的临时密码。"
+        ),
+        "enabled_done": "reader@example.test 可以重新登录了。",
+        "action_timeout": "服务器没有答复。操作可能已经完成；重试前请先检查账号状态。",
+        "reset_timeout": (
+            "服务器没有答复。密码可能已经重置，但没有收到临时密码。"
+            "请先检查账号，然后再次重置以获取新的临时密码。"
+        ),
         "non_admin": (
             "这个账号不是管理员。管理后台只对 ACCOUNTS_ADMIN_EMAILS 里列出的邮箱开放。"
         ),
@@ -208,6 +233,14 @@ def _routes(context, base: str, audit: dict, state: dict, *, identity: str = "ad
                 route.abort()
                 return
             audit["funnel"].append(values)
+            hold_period = state.get("hold_funnel_period")
+            if values[0] == hold_period:
+                state.pop("hold_funnel_period")
+                state["held_funnel"].append(route)
+                return
+            if int(values[0]) == 7 and state.pop("hold_funnel_7", False):
+                state["held_funnel"].append(route)
+                return
             _json(route, _funnel(int(values[0])))
         elif request.method == "POST" and path == "/api/admin/link-probe":
             audit["probe"].append({"method": request.method, "body": request.post_data})
@@ -215,6 +248,9 @@ def _routes(context, base: str, audit: dict, state: dict, *, identity: str = "ad
         elif request.method == "POST" and path == "/api/admin/accounts/2/password-reset":
             body = _body(request)
             audit["reset"].append({"account_id": 2, "body": body})
+            if state.pop("hold_reset", False):
+                state["held_actions"].append(("reset", route, body))
+                return
             if body == {"password": ADMIN_PASSWORD}:
                 state["sessions"] = 0
                 _json(route, {"email": TARGET_EMAIL, "temporary_password": TEMPORARY_PASSWORD,
@@ -225,6 +261,9 @@ def _routes(context, base: str, audit: dict, state: dict, *, identity: str = "ad
         elif request.method == "POST" and path == "/api/admin/accounts/2/disabled":
             body = _body(request)
             audit["disabled"].append({"account_id": 2, "body": body})
+            if state.pop("hold_disabled", False):
+                state["held_actions"].append(("disabled", route, body))
+                return
             state["disabled"] = body.get("disabled") is True
             route.fulfill(status=204, body="")
         elif request.method in {"GET", "HEAD", "OPTIONS"} and (
@@ -254,11 +293,44 @@ def _expect_status(page: Page, text: str) -> None:
     expect(status).to_contain_text(text)
 
 
+def _release_action(state: dict) -> None:
+    kind, route, body = state["held_actions"].pop(0)
+    if kind == "reset":
+        state["sessions"] = 0
+        _json(route, {"email": TARGET_EMAIL, "temporary_password": TEMPORARY_PASSWORD,
+                      "sessions_ended": 2})
+    else:
+        state["disabled"] = body.get("disabled") is True
+        route.fulfill(status=204, body="")
+
+
+def _settle_reply(page: Page) -> None:
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+
+
+def _abort_held_routes(state: dict) -> None:
+    routes = state.get("held_funnel", [])
+    routes.extend(item[1] for item in state.get("held_actions", []))
+    state["held_funnel"] = []
+    state["held_actions"] = []
+    for route in routes:
+        try:
+            route.abort()
+        except Exception:  # noqa: BLE001 - the page may already have aborted a timed-out request
+            pass
+
+
 def _admin_journey(browser, base: str, locale: str) -> dict:
     copy = COPY[locale]
     audit = _audit()
-    state = {"sessions": 2, "disabled": False}
+    state = {"sessions": 2, "disabled": False, "held_funnel": [], "held_actions": []}
     context = browser.new_context(locale=locale, viewport=WIDE)
+    context.add_init_script("""
+        const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+        AbortSignal.timeout = (milliseconds) => realTimeout(
+            window.__adminSmokeShortDeadline && milliseconds === 20000 ? 1000 : milliseconds
+        );
+    """)
     _routes(context, base, audit, state)
     page = context.new_page()
     page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
@@ -293,10 +365,34 @@ def _admin_journey(browser, base: str, locale: str) -> dict:
 
         initial_funnel = page.locator("#funnel-rows tr").nth(0).locator("td").nth(1)
         expect(initial_funnel).to_have_text("4")
+        state["hold_funnel_7"] = True
         page.locator("#funnel-days").select_option("7")
-        expect(initial_funnel).to_have_text("2")
         wait_for_count(page, audit["funnel"], 2, "funnel requests")
-        assert audit["funnel"] == [["30"], ["7"]], audit["funnel"]
+        expect(initial_funnel).to_have_text(copy["funnel_loading"])
+        expect(page.locator("#funnel-rows")).not_to_contain_text("4")
+        page.locator("#funnel-days").select_option("90")
+        expect(initial_funnel).to_have_text("4")
+        wait_for_count(page, audit["funnel"], 3, "funnel requests")
+        assert audit["funnel"] == [["30"], ["7"], ["90"]], audit["funnel"]
+        with page.expect_response(lambda response: "/api/admin/funnel?" in response.url):
+            _json(state["held_funnel"].pop(), _funnel(7))
+        _settle_reply(page)
+        expect(page.locator("#funnel-days")).to_have_value("90")
+        expect(initial_funnel).to_have_text("4")
+
+        state["hold_funnel_7"] = True
+        page.locator("#funnel-days").select_option("7")
+        expect(initial_funnel).to_have_text(copy["funnel_loading"])
+        wait_for_count(page, audit["funnel"], 4, "held failing funnel request")
+        page.locator("#funnel-days").select_option("30")
+        expect(initial_funnel).to_have_text("4")
+        with page.expect_response(lambda response: "/api/admin/funnel?" in response.url):
+            _json(state["held_funnel"].pop(), {"detail": "held failure"}, status=503)
+        _settle_reply(page)
+        expect(page.locator("#funnel-days")).to_have_value("30")
+        expect(initial_funnel).to_have_text("4")
+        wait_for_count(page, audit["funnel"], 5, "funnel race requests")
+        assert audit["funnel"] == [["30"], ["7"], ["90"], ["7"], ["30"]], audit["funnel"]
 
         page.locator("#link-probe").click()
         probe_row = page.locator("#link-rows tr")
@@ -324,20 +420,65 @@ def _admin_journey(browser, base: str, locale: str) -> dict:
         expect(password).to_have_value("")
         expect(reset).to_be_focused()
 
+        # A held action may finish after Cancel. Its stale answer must not
+        # close or otherwise write into the next dialog, whose button works.
+        state["hold_reset"] = True
         reset.click()
-        password.fill("wrong admin password")
+        password.fill(ADMIN_PASSWORD)
         page.locator("#confirm-go").click()
+        wait_for_count(page, audit["reset"], 1, "held reset request")
+        expect(page.locator("#confirm-go")).to_be_disabled()
+        page.locator("#confirm-cancel").click()
+        _row(page, TARGET_EMAIL).locator("button").nth(1).click()
+        expect(page.locator("#confirm-go")).to_be_enabled()
+        password.fill(ADMIN_PASSWORD)
+        with page.expect_response(lambda response: response.url.endswith("/password-reset")):
+            _release_action(state)
+        _settle_reply(page)
+        expect(page.locator("#confirm-dialog")).to_be_visible()
+        expect(page.locator("#toasts .toast").last).to_have_text(copy["reset_stale_done"])
+        wait_for_count(page, audit["accounts"], 3, "account-list request after stale reset")
+        state["hold_funnel_period"] = "30"
+        page.locator("#confirm-go").click()
+        _expect_status(page, copy["disabled"])
+        wait_for_count(page, audit["accounts"], 4, "account-list requests after disable")
+        wait_for_count(page, state["held_funnel"], 1, "same-period funnel reload")
+        expect(initial_funnel).to_have_text("4")
+        with page.expect_response(lambda response: "/api/admin/funnel?" in response.url):
+            _json(state["held_funnel"].pop(), _funnel(30))
+        _settle_reply(page)
+
+        # Repeat the Cancel boundary with Enter as the next dialog's submit.
+        state["hold_disabled"] = True
+        _row(page, TARGET_EMAIL).locator("button").nth(1).click()
+        password.fill(ADMIN_PASSWORD)
+        page.locator("#confirm-go").click()
+        wait_for_count(page, audit["disabled"], 2, "held enable request")
+        page.locator("#confirm-cancel").click()
+        _row(page, TARGET_EMAIL).locator("button").nth(0).click()
+        expect(page.locator("#confirm-go")).to_be_enabled()
+        password.fill("wrong admin password")
+        state["sessions"] = 2
+        with page.expect_response(lambda response: response.url.endswith("/disabled")):
+            _release_action(state)
+        _settle_reply(page)
+        expect(page.locator("#confirm-dialog")).to_be_visible()
+        expect(page.locator("#toasts .toast").last).to_have_text(copy["enabled_done"])
+        wait_for_count(page, audit["accounts"], 5, "account-list request after stale enable")
+        expect(_row(page, TARGET_EMAIL).locator("td").nth(3)).to_have_text("2")
+        password.press("Enter")
         error = page.locator("#confirm-error")
         expect(error).to_be_visible()
         expect(error).to_have_text(copy["wrong_password"])
 
         password.fill(ADMIN_PASSWORD)
-        page.locator("#confirm-go").click()
+        password.press("Enter")
         result = page.locator("#result-dialog")
         expect(result).to_be_visible()
         expect(page.locator("#result-password")).to_have_text(TEMPORARY_PASSWORD)
         expect(password).to_have_value("")
         assert audit["reset"] == [
+            {"account_id": 2, "body": {"password": ADMIN_PASSWORD}},
             {"account_id": 2, "body": {"password": "wrong admin password"}},
             {"account_id": 2, "body": {"password": ADMIN_PASSWORD}},
         ], audit["reset"]
@@ -345,25 +486,56 @@ def _admin_journey(browser, base: str, locale: str) -> dict:
         expect(result).to_be_hidden()
         expect(page.locator("#result-password")).to_have_text("")
 
-        wait_for_count(page, audit["accounts"], 3, "account-list requests after the reset")
+        wait_for_count(page, audit["accounts"], 6, "account-list requests after the reset")
         expect(_row(page, TARGET_EMAIL).locator("td").nth(3)).to_have_text("0")
         assert audit["accounts"][1]["accounts"][1]["sessions"] == 2
-        assert audit["accounts"][2]["accounts"][1]["sessions"] == 0
+        assert audit["accounts"][4]["accounts"][1]["sessions"] == 2
+        assert audit["accounts"][5]["accounts"][1]["sessions"] == 0
+
+        # Production waits 20 seconds. This page shortens only that deadline,
+        # keeping both uncertain-outcome checks fast without changing api.js.
+        page.evaluate("window.__adminSmokeShortDeadline = true")
+        state["hold_reset"] = True
+        _row(page, TARGET_EMAIL).locator("button").nth(0).click()
+        password.fill(ADMIN_PASSWORD)
+        password.press("Enter")
+        expect(error).to_have_text(copy["reset_timeout"], timeout=3_000)
+        expect(error).to_be_visible()
+        expect(page.locator("#confirm-go")).to_be_enabled()
+        wait_for_count(page, audit["accounts"], 7, "account-list request after reset timeout")
+        _abort_held_routes(state)
+        page.locator("#confirm-cancel").click()
+
+        state["hold_disabled"] = True
+        _row(page, TARGET_EMAIL).locator("button").nth(1).click()
+        expect(password).to_be_focused()
+        password.fill(ADMIN_PASSWORD)
+        password.press("Enter")
+        expect(error).to_have_text(copy["action_timeout"], timeout=3_000)
+        expect(error).to_be_visible()
+        expect(page.locator("#confirm-go")).to_be_enabled()
+        wait_for_count(page, audit["accounts"], 8, "account-list request after disable timeout")
+        _abort_held_routes(state)
+        page.locator("#confirm-cancel").click()
+        page.evaluate("window.__adminSmokeShortDeadline = false")
 
         _row(page, TARGET_EMAIL).locator("button").nth(1).click()
         expect(password).to_be_focused()
         password.fill(ADMIN_PASSWORD)
         page.locator("#confirm-go").click()
         _expect_status(page, copy["disabled"])
-        wait_for_count(page, audit["accounts"], 4, "account-list requests after disable")
+        wait_for_count(page, audit["accounts"], 9, "account-list requests after final disable")
 
         _row(page, TARGET_EMAIL).locator("button").nth(1).click()
         expect(password).to_be_focused()
         password.fill(ADMIN_PASSWORD)
         page.locator("#confirm-go").click()
         _expect_status(page, copy["active"])
-        wait_for_count(page, audit["accounts"], 5, "account-list requests after enable")
+        wait_for_count(page, audit["accounts"], 10, "account-list requests after enable")
         assert audit["disabled"] == [
+            {"account_id": 2, "body": {"password": ADMIN_PASSWORD, "disabled": True}},
+            {"account_id": 2, "body": {"password": ADMIN_PASSWORD, "disabled": False}},
+            {"account_id": 2, "body": {"password": ADMIN_PASSWORD, "disabled": True}},
             {"account_id": 2, "body": {"password": ADMIN_PASSWORD, "disabled": True}},
             {"account_id": 2, "body": {"password": ADMIN_PASSWORD, "disabled": False}},
         ], audit["disabled"]
@@ -373,6 +545,7 @@ def _admin_journey(browser, base: str, locale: str) -> dict:
         capture_failure(page, {"locale": locale, **audit})
         raise
     finally:
+        _abort_held_routes(state)
         context.close()
     return audit
 

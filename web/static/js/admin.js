@@ -33,7 +33,10 @@ const TEXT = {
     reset_next: "Send it to the account's own address, not to whoever asked, and ask them to change it after signing in. It is not shown again.",
     copy: "Copy", close: "Done", copied: "Copied.", copy_failed: "Could not copy. Select the password and copy it yourself.",
     disabled_done: (email) => `${email} is disabled.`, enabled_done: (email) => `${email} can sign in again.`,
+    reset_stale_done: (email) => `The password for ${email} was reset, but its temporary password was not shown. Reset it again to get a new temporary password.`,
     wrong_password: "That is not your password.", locked: "Too many wrong passwords. Wait a quarter of an hour.",
+    action_timeout: "The server did not answer. The action may have been completed; check the account before trying again.",
+    reset_timeout: "The server did not answer. The password may have been reset, but its temporary password was not received. Check the account, then repeat the reset to receive a new temporary password.",
     failed: "That did not work. Reload and try again.",
     backups_on: (hours, keep) => `The service takes one every ${hours} hours and keeps the newest ${keep}. Each file below was opened and checked just now. These copies are on the same volume as the database; a copy elsewhere is still yours to arrange.`,
     backups_off: "The service is not taking backups by itself here (ACCOUNTS_BACKUP_HOURS is 0, or accounts are off).",
@@ -45,6 +48,7 @@ const TEXT = {
     health_unavailable: "could not be read",
     funnel: "Funnel", funnel_note: "Accounts created in the window, administrators apart. Each step is a subset of the one before. Counts come from what is kept: a run that was deleted, by its owner or by retention, is in no number here.",
     col_step: "Step", col_count: "Accounts", col_share: "Of the step before",
+    funnel_loading: "Loading…",
     s_created: "Signed up", s_verified: "Proved the address", s_ran: "Started an assessment", s_completed: "Finished one",
     fn_runs: "Runs started", fn_runs_value: (r) => `${r.started} (${r.completed} completed, ${r.failed} failed, ${r.cancelled} cancelled, ${r.timeout} timed out, ${r.running} running)`,
     fn_failures: "Why runs failed", fn_no_failures: "none failed",
@@ -82,7 +86,10 @@ const TEXT = {
     reset_next: "请发到该账号自己的邮箱，而不是提出请求的人；并请对方登录后立即修改。此密码不会再次显示。",
     copy: "复制", close: "完成", copied: "已复制。", copy_failed: "没能复制。请选中密码自行复制。",
     disabled_done: (email) => `${email} 已停用。`, enabled_done: (email) => `${email} 可以重新登录了。`,
+    reset_stale_done: (email) => `${email} 的密码已重置，但临时密码未显示。请再次重置以获取新的临时密码。`,
     wrong_password: "这不是你的密码。", locked: "密码错误次数过多，请一刻钟后再试。",
+    action_timeout: "服务器没有答复。操作可能已经完成；重试前请先检查账号状态。",
+    reset_timeout: "服务器没有答复。密码可能已经重置，但没有收到临时密码。请先检查账号，然后再次重置以获取新的临时密码。",
     failed: "操作没有成功。请刷新后重试。",
     backups_on: (hours, keep) => `服务每 ${hours} 小时自动备份一次，保留最新的 ${keep} 份。下面每个文件刚刚都已打开并校验。这些副本和数据库在同一个卷上，异地副本仍需你自行安排。`,
     backups_off: "服务当前没有自动备份（ACCOUNTS_BACKUP_HOURS 为 0，或账号功能未开启）。",
@@ -94,6 +101,7 @@ const TEXT = {
     health_unavailable: "无法读取",
     funnel: "转化漏斗", funnel_note: "统计窗口内注册的账号，不含管理员。每一步都是上一步的子集。数字来自仍保留的数据：被用户删除或被保留策略清理的运行不计入任何一项。",
     col_step: "步骤", col_count: "账号数", col_share: "占上一步",
+    funnel_loading: "正在加载……",
     s_created: "注册", s_verified: "验证了邮箱", s_ran: "发起了评估", s_completed: "完成了至少一次",
     fn_runs: "发起的运行", fn_runs_value: (r) => `${r.started} 次（完成 ${r.completed}，失败 ${r.failed}，取消 ${r.cancelled}，超时 ${r.timeout}，运行中 ${r.running}）`,
     fn_failures: "失败原因", fn_no_failures: "没有失败",
@@ -261,6 +269,11 @@ function paintBackups() {
 /* ── The funnel ──────────────────────────────────────────────────────── */
 
 let funnelData = null;
+let funnelPeriod = null;
+// A period is a view choice: an older answer or failure cannot repaint the
+// rows after another choice, including a later choice of the same period.
+let funnelGeneration = 0;
+let funnelLoading = false;
 
 function paintFunnel() {
   for (const option of $("#funnel-days").options) option.textContent = t("days_option", option.value);
@@ -268,6 +281,15 @@ function paintFunnel() {
   const facts = $("#funnel-facts");
   rows.innerHTML = "";
   facts.innerHTML = "";
+  if (funnelLoading) {
+    for (const label of ["s_created", "s_verified", "s_ran", "s_completed"]) {
+      const tr = document.createElement("tr");
+      tr.append(cell(t(label)), cell(t("funnel_loading")), cell(""));
+      rows.append(tr);
+    }
+    $("#funnel-note").textContent = "";
+    return;
+  }
   const data = funnelData;
   if (!data) {
     $("#funnel-note").textContent = t("health_unavailable");
@@ -300,11 +322,26 @@ function paintFunnel() {
 }
 
 async function loadFunnel() {
+  const generation = ++funnelGeneration;
+  const period = $("#funnel-days").value;
+  // A background reload for the period already on screen keeps those rows.
+  // A changed choice must never label the preceding period's rows as current.
+  funnelLoading = funnelData === null || funnelPeriod !== period;
+  if (funnelLoading) paintFunnel();
   try {
-    funnelData = await api.adminFunnel($("#funnel-days").value);
+    const answer = await api.adminFunnel(period);
+    if (generation !== funnelGeneration) return;
+    funnelData = answer;
+    funnelPeriod = period;
   } catch {
-    funnelData = null;
+    if (generation !== funnelGeneration) return;
+    if (funnelPeriod !== period) {
+      funnelData = null;
+      funnelPeriod = null;
+    }
   }
+  if (generation !== funnelGeneration) return;
+  funnelLoading = false;
   paintFunnel();
 }
 
@@ -379,14 +416,18 @@ async function load() {
 
 /* ── The two actions ──────────────────────────────────────────────────── */
 
-let pending = null;   // { kind, account }
+let pending = null;   // { kind, account, generation }
+// Closing the dialog invalidates its request. A late reply must not close,
+// report into or re-enable controls belonging to the next action's dialog.
+let confirmGeneration = 0;
 
 function confirmAction(kind, account) {
-  pending = { kind, account };
+  pending = { kind, account, generation: ++confirmGeneration };
   $("#confirm-title").textContent = t(`${kind}_title`);
   $("#confirm-text").textContent = t(`${kind}_text`, account.email);
   $("#confirm-go").textContent = t("confirm");
   $("#confirm-go").className = kind === "disable" ? "btn btn--danger" : "btn btn--primary";
+  $("#confirm-go").disabled = false;
   $("#confirm-password").value = "";
   $("#confirm-error").hidden = true;
   $("#confirm-dialog").showModal();
@@ -399,37 +440,58 @@ function refusalText(err) {
   return err?.message || t("failed");
 }
 
+function actionTimedOut(err) {
+  return err?.code === "network_unreachable" || err?.name === "TimeoutError" || err?.name === "AbortError";
+}
+
 $("#confirm-cancel").addEventListener("click", () => $("#confirm-dialog").close());
 // On close, not on a button: Escape closes a modal dialog without running any of them.
-$("#confirm-dialog").addEventListener("close", () => { $("#confirm-password").value = ""; });
+$("#confirm-dialog").addEventListener("close", () => {
+  $("#confirm-password").value = "";
+  pending = null;
+  confirmGeneration += 1;
+});
 $("#confirm-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!pending) return;
-  const { kind, account } = pending;
+  const { kind, account, generation } = pending;
   const password = $("#confirm-password").value;
   const go = $("#confirm-go");
   go.disabled = true;
   try {
     if (kind === "reset") {
       const result = await api.adminResetPassword(account.id, password);
+      if (generation !== confirmGeneration) {
+        toast(t("reset_stale_done", account.email), "success");
+        void load();
+        return;
+      }
       $("#confirm-dialog").close();
       $("#result-text").textContent = t("reset_result", result.email, result.sessions_ended);
       $("#result-password").textContent = result.temporary_password;
       $("#result-dialog").showModal();
     } else {
       await api.adminSetDisabled(account.id, password, kind === "disable");
+      if (generation !== confirmGeneration) {
+        toast(t(kind === "disable" ? "disabled_done" : "enabled_done", account.email), "success");
+        void load();
+        return;
+      }
       $("#confirm-dialog").close();
       toast(t(kind === "disable" ? "disabled_done" : "enabled_done", account.email), "success");
     }
     pending = null;
     await load();
   } catch (err) {
+    if (generation !== confirmGeneration) return;
     const error = $("#confirm-error");
-    error.textContent = refusalText(err);
+    const timedOut = actionTimedOut(err);
+    error.textContent = timedOut ? t(kind === "reset" ? "reset_timeout" : "action_timeout") : refusalText(err);
     error.hidden = false;
     $("#confirm-password").select();
+    if (timedOut) void load();
   } finally {
-    go.disabled = false;
+    if (generation === confirmGeneration) go.disabled = false;
   }
 });
 
