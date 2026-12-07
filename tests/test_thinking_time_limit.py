@@ -170,13 +170,26 @@ class ThinkingTimeLimitTests(unittest.TestCase):
         _earlier_run(self.tmp, "2222222222", {"llm_model": THINKING_ONLY, "thinking_required": True})
         run_id, _command, _ = self._launch()
         handle = runs._registry[run_id]
+        # Pinned to a clock like the one this failed on in Windows CI (#839).
+        # There time.monotonic() counts from boot, so a fresh runner reads a
+        # few hundred seconds, and on Python 3.11/3.12 it moves in 15.625 ms
+        # steps, often not once between the launch and the reap. At such a
+        # reading, moving the start back twice in a row rounded twice: the
+        # age came out at 2400.9999999999995 s, `elapsed` truncated it to
+        # 2400, and 2400 is not past the limit. Each step backdates the
+        # launch reading with one subtraction instead, whose one rounding
+        # cannot take the age below 2401 s.
+        launched = 200.006
+        clock = patch.object(runs.time, "monotonic", return_value=launched)
 
-        handle.started -= runs.TIMEOUT_SECONDS + 1
-        self.assertEqual(runs.reap_timeouts(), [])
+        handle.started = launched - (runs.TIMEOUT_SECONDS + 1)
+        with clock:
+            self.assertEqual(runs.reap_timeouts(), [])
         self.assertEqual(self.client.get(f"/api/runs/{run_id}").json()["state"], "running")
 
-        handle.started -= runs.THINKING_TIMEOUT_SECONDS - runs.TIMEOUT_SECONDS
-        self.assertEqual(runs.reap_timeouts(), [run_id])
+        handle.started = launched - (runs.THINKING_TIMEOUT_SECONDS + 1)
+        with clock:
+            self.assertEqual(runs.reap_timeouts(), [run_id])
         status = self.client.get(f"/api/runs/{run_id}").json()
         self.assertEqual(status["state"], "timeout")
         self.assertEqual(status["terminal"]["timeout_seconds"], runs.THINKING_TIMEOUT_SECONDS)
