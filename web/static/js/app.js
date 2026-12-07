@@ -124,7 +124,9 @@ function operationErrorMessage(err) {
   }[err.code];
   // Unknown/legacy 429 responses retain the server's reason. Inferring a
   // capacity error from their status used to hide the daily UTC reset rule.
-  return err.status === 429 && key ? t(key) : errorText(err);
+  // The reset is named in the reader's clock, as the quota line names it.
+  return err.status === 429 && key
+    ? t(key).replace("{time}", () => runView.quotaResetTime(lastQuota)) : errorText(err);
 }
 
 function rememberAcceptedRun(accepted) {

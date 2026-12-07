@@ -19,7 +19,9 @@ const compareView = await import("../../web/static/js/compare.js");
 const source = fs.readFileSync(new URL("../../web/static/js/app.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "");
 const translations = {
-  msg_busy: "capacity", msg_daily_quota: "daily quota resets at 00:00 UTC",
+  msg_busy: "capacity", msg_daily_quota: "daily quota resets at {time}",
+  msg_account_daily_quota: "account allowance resets at {time}",
+  msg_trial_daily_exhausted: "free runs back after {time}",
   msg_rate_limited: "rate limit", msg_submitting: "submitting",
   msg_paid_ack_unknown: "acceptance unknown; check history",
   msg_history_unavailable: "accepted; bookmark this URL",
@@ -975,7 +977,6 @@ const scenarios = {
   async classified_errors() {
     for (const [status, code, message] of [
       [429, "concurrency_limit", "capacity"],
-      [429, "daily_quota_exceeded", "daily quota resets at 00:00 UTC"],
       [429, "rate_limited", "rate limit"],
       [415, "not_a_pdf", "That is not a PDF."],
       [422, "paper_extraction_failed", "This PDF could not be read. Try again or use another PDF."],
@@ -993,6 +994,42 @@ const scenarios = {
         assert.equal(f.get("#toasts").children.at(-1).textContent, message);
       }
     }
+    // The quota line names the reset in the reader's clock; these refusals
+    // used to name it in UTC, so one reader saw two times for one reset.
+    // With no quota reading the toast still names the next 00:00 UTC, as
+    // the reader's clock shows it. 13:30 is not midnight, so the reading's
+    // own resets_at, not a fixed time, has to be what reaches the toast.
+    const clock = (when) => new Date(when).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
+    const midnight = new Date(); midnight.setUTCHours(24, 0, 0, 0);
+    const resetsAt = "2026-12-08T13:30:00Z";
+    for (const [code, said] of [["daily_quota_exceeded", "daily quota resets at"],
+      ["account_daily_quota_exceeded", "account allowance resets at"],
+      ["trial_daily_exhausted", "free runs back after"]]) {
+      for (const [reading, time] of [[null, clock(midnight)],
+        [{ remaining: 0, limit: 3, resets_at: resetsAt }, clock(resetsAt)]]) {
+        for (const kind of ["run", "pdf"]) {
+          const f = fixture(); f.topic("Rejected operation");
+          f.run(`lastQuota = ${JSON.stringify(reading)}`);
+          const pending = kind === "run" ? f.submit() : f.upload();
+          f.respond(0, { detail: "legacy reason" }, 429, code); await pending;
+          assert.equal(f.get("#toasts").children.at(-1).textContent, `${said} ${time}`, `${code}, ${kind}`);
+        }
+      }
+    }
+    // The real strings, in both languages: no UTC is left in them, and each
+    // names the time the quota line does.
+    for (const [language, locale] of [["English", "en"], ["Simplified Chinese", "zh-CN"]]) {
+      for (const code of ["daily_quota_exceeded", "account_daily_quota_exceeded", "trial_daily_exhausted"]) {
+        const f = fixture(new Map(), { language }); f.topic("Rejected operation");
+        f.run(`lastQuota = ${JSON.stringify({ remaining: 0, limit: 3, resets_at: resetsAt })}`);
+        const pending = f.submit();
+        f.respond(0, { detail: "legacy reason" }, 429, code); await pending;
+        const toast = f.get("#toasts").children.at(-1).textContent;
+        const time = new Date(resetsAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+        assert.ok(toast.includes(time) && !toast.includes("UTC") && !toast.includes("{time}"), `${language} ${code}: ${toast}`);
+      }
+    }
+    actualI18n.setLanguage("English");
   },
   async account_keys() {
     // A signed-in account saving keys: the providers are asked first, their

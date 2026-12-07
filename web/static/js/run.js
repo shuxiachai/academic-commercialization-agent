@@ -1219,9 +1219,11 @@ export function needsOperator({ state, error_code, funded_by } = {}) {
   return funded_by !== "own_keys" && FAILURE_NEXT[error_code][1] === null;
 }
 
-/* When the day's allowance resets, in the reader's own clock. */
-function quotaResetTime(quota) {
-  const reset = new Date(quota.resets_at);
+/* When the day's allowance resets, in the reader's own clock. With no quota
+ * reading it is the next 00:00 UTC, the server's reset rule. */
+export function quotaResetTime(quota) {
+  const midnight = new Date(); midnight.setUTCHours(24, 0, 0, 0);
+  const reset = quota ? new Date(quota.resets_at) : midnight;
   return Number.isNaN(reset.getTime()) ? "00:00 UTC"
     : reset.toLocaleTimeString(uiLanguage() === "Simplified Chinese" ? "zh-CN" : "en", { hour: "2-digit", minute: "2-digit" });
 }
