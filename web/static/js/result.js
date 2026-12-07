@@ -137,7 +137,27 @@ function inline(text) {
     .replace(/\[([^\]]+)\]\((https?:\/\/(?:[^()\s\0]|\([^()\s\0]*\))+)\)/g,
              (_, label, url) =>
                `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`)
+    // A bare address, such as the one ending each reference line, is a link
+    // too, as in the PDF (pdf_export._URL). Links made above are skipped
+    // whole, so neither their target nor a label that is itself an address
+    // is linked twice. An address ends at whitespace, a quote or an angle
+    // bracket, which escapeHtml has turned into entities by now.
+    .replace(/<a [^>]*>[\s\S]*?<\/a>|https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<>"'])+/g,
+             (match) => match.startsWith("<") ? match : bareLinkHtml(match))
     .replace(/\0(\d+)\0/g, (_, i) => `<code>${codes[i]}</code>`);
+}
+
+/** An address as matched, linked, with what follows it in a sentence left as
+ *  text: trailing ".,;:!?" (but not the ";" closing an "&amp;") and a ")"
+ *  with no "(" to match, as pdf_export._split_url does. An address that runs
+ *  into a code span is left unlinked, so <code> never lands in an href. */
+function bareLinkHtml(text) {
+  if (text.includes("\0")) return text;
+  let url = text.replace(/(?:[.,;:!?](?<!&amp;))+$/, "");
+  const count = (s, c) => s.split(c).length - 1;
+  while (url.endsWith(")") && count(url, ")") > count(url, "(")) url = url.slice(0, -1);
+  return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>` +
+    text.slice(url.length);
 }
 
 /** "P3–P8" for three or more consecutive IDs of one kind, else "A1, M2". */
