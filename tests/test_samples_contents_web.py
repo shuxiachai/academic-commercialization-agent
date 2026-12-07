@@ -81,6 +81,8 @@ export const passageIn = (blocks, _needle, section) => blocks.findIndex((block) 
 
 @pytest.mark.parametrize("scenario", [
     "each_sample", "rebuilt", "fragment", "failed_read", "failed_read_stale",
+    "sample_read_timeout:report", "sample_read_timeout:scorecard",
+    "sample_read_timeout:decision", "sample_list_timeout",
     "deep_link:initial", "deep_link:back", "deep_link:delayed", "deep_link:retry",
     "deep_link:no_fragment", "deep_link:unknown",
     "wide", "narrow", "no_headings",

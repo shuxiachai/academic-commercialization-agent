@@ -61,6 +61,22 @@ let nextLink = null;
 // from the served <title>, which is English whatever the reader chose.
 const defaultTitle = () => i18n.pageTitle(t("samples_title"));
 
+// The run page's result reads share a 15-second bound (#664, #801), body
+// included. The reader's four reads had no deadline: one that never answered
+// left the loading placeholder up for good, and a stalled scorecard or
+// conclusion also held back a report that had already arrived (#812).
+const SAMPLE_READ_TIMEOUT_MS = 15_000;
+
+async function boundedSampleRead(url, consume) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SAMPLE_READ_TIMEOUT_MS);
+  try {
+    return await consume(await fetch(url, { signal: controller.signal }));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /* Back and Forward return to where the reader was (#698). The browser's own
  * attempt comes before the report has been read, and left a reader who came
  * back from the next sample at the top of this one, so it is switched off and
@@ -265,8 +281,8 @@ function decisionContext(given) {
  * does; an empty space would read as "the report concluded nothing". */
 async function readDecision(slug) {
   try {
-    const response = await fetch(`/api/samples/${encodeURIComponent(slug)}/decision`);
-    return response.ok ? await response.json() : undefined;
+    return await boundedSampleRead(`/api/samples/${encodeURIComponent(slug)}/decision`,
+      async (response) => (response.ok ? await response.json() : undefined));
   } catch {
     return undefined;
   }
@@ -303,8 +319,8 @@ function decisionCard(reply, article, index, lang) {
  * card, never the report, so every failure here is the same null. */
 async function readScores(slug) {
   try {
-    const response = await fetch(`/api/samples/${encodeURIComponent(slug)}/scores`);
-    return response.ok ? await response.json() : null;
+    return await boundedSampleRead(`/api/samples/${encodeURIComponent(slug)}/scores`,
+      async (response) => (response.ok ? await response.json() : null));
   } catch {
     return null;
   }
@@ -436,9 +452,10 @@ async function open(slug, focusLinkedSection = false, scroll = null) {
   const given = decisionOf(sample);
   const decisionRead = given ? readDecision(slug) : null;
   try {
-    const response = await fetch(`/api/samples/${encodeURIComponent(slug)}`);
+    const response = await boundedSampleRead(`/api/samples/${encodeURIComponent(slug)}`,
+      async (reply) => ({ ok: reply.ok, status: reply.status, text: reply.ok ? await reply.text() : "" }));
     if (!response.ok) throw new Error(String(response.status));
-    markdown = await response.text();
+    markdown = response.text;
   } catch {
     // The retry reads the same sample again, through open(): the list and
     // the chosen language stay as they are, and the generation check still
@@ -543,10 +560,12 @@ i18n.apply();
 applySamples();
 placeholders();
 try {
-  const response = await fetch("/api/samples");
-  if (!response.ok) throw new Error(String(response.status));
-  samples = await response.json();
-  if (!Array.isArray(samples)) throw new Error("not a list");
+  samples = await boundedSampleRead("/api/samples", async (response) => {
+    if (!response.ok) throw new Error(String(response.status));
+    const body = await response.json();
+    if (!Array.isArray(body)) throw new Error("not a list");
+    return body;
+  });
   route();
 } catch {
   // No placeholder is left standing for a list that will not come.

@@ -153,15 +153,22 @@ const reads = [];
 // written before scorecards existed sees.
 const scorecards = {};
 const scoreReads = [];
+// Slugs whose scorecard read a scenario holds until its deadline fires (#812).
+const deferredScores = new Set();
 // What a sample's report concludes (/api/samples/<slug>/decision): the served
 // answer, unless a scenario puts "refused" (the request fails) or
 // { status, body } here for a slug.
 const decisionAnswers = {};
 const decisionReads = [];
 globalThis.cited = [];
-globalThis.fetch = async (url, options) => {
-  assert.equal(options, undefined, "The reader sends no header, credential or body with any request");
+globalThis.fetch = async (url, options = {}) => {
+  const { signal } = options;
+  // A bounded read passes its abort signal and nothing else: no header,
+  // credential or body goes with any request (#812).
+  assert.deepEqual(Object.keys(options).filter((key) => key !== "signal"), [],
+    "The reader sends no header, credential or body with any request");
   assert.notEqual(url, "/api/access/check", "The access check refuses a page that sends no credential; it is not asked");
+  const answer = (async () => {
   if (url === "/api/site") {
     accessReads.push(url);
     if (accessHold) await accessHold;
@@ -178,6 +185,8 @@ globalThis.fetch = async (url, options) => {
   if (scores) {
     const slug = decodeURIComponent(scores[1]);
     scoreReads.push(slug);
+    // Held until the deadline fires, as a scorecard that never answers (#812).
+    if (deferredScores.has(slug)) await new Promise(() => {});
     const card = scorecards[slug];
     if (card === "refused") throw new TypeError("network");
     // An answer that is not OK is not a scorecard, whatever its body says.
@@ -190,6 +199,8 @@ globalThis.fetch = async (url, options) => {
     const slug = decodeURIComponent(decided[1]);
     decisionReads.push(slug);
     const answer = decisionAnswers[slug] ?? { status: 200, body: decisions[slug] };
+    // Held until the deadline fires, as a conclusion that never answers (#812).
+    if (answer === "held") await new Promise(() => {});
     if (answer === "refused") throw new TypeError("network");
     return new Response(typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body),
       { status: answer.status, headers: { "Content-Type": "application/json" } });
@@ -200,6 +211,15 @@ globalThis.fetch = async (url, options) => {
   const reply = () => new Response(markdown[slug] ?? "", { status: 200, headers: { "Content-Type": "text/markdown" } });
   if (deferReads) return new Promise((resolve) => pendingReads.push({ slug, release: () => resolve(reply()) }));
   return reply();
+  })();
+  // A read held by a scenario still has to reject when its deadline aborts it:
+  // the signal reaches this fake fetch, and a browser rejects the read.
+  if (!signal) return answer;
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(new DOMException("Aborted", "AbortError")); return; }
+    signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    answer.then(resolve, reject);
+  });
 };
 
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -386,6 +406,115 @@ if (scenario === "each_sample") {
   assert.deepEqual(reads, [first.slug, first.slug, first.slug, first.slug, first.slug],
     "A sample that never rendered is read again");
   expectContents(first);
+} else if (scenario === "sample_read_timeout") {
+  // #812: the reader's four reads share the run page's 15-second bound, body
+  // included. A report read that runs out ends in its message and Try again;
+  // a scorecard or conclusion read that runs out counts as not read, and the
+  // report is drawn without it.
+  const plain = samples.find((sample) => !decidedOf(sample));
+  const decided = samples.find(decidedOf);
+  assert(plain && decided, "The fixtures need one sample of each kind");
+  const originalSet = globalThis.setTimeout, originalClear = globalThis.clearTimeout;
+  const timers = new Map();
+  const ours = new Set();
+  let nextId = 41;
+  let cleared = 0;
+  // Only the 15-second deadline is faked; settle() keeps its real 0ms timers.
+  globalThis.setTimeout = (callback, ms, ...args) => {
+    if (ms !== 15_000) return originalSet(callback, ms, ...args);
+    const id = nextId++;
+    timers.set(id, callback);
+    ours.add(id);
+    return id;
+  };
+  globalThis.clearTimeout = (id) => {
+    if (!ours.has(id)) { originalClear(id); return; }
+    cleared++;
+    timers.delete(id);
+  };
+  const expire = () => {
+    assert.equal(timers.size, 1, "one pending read deadline");
+    const [id, callback] = timers.entries().next().value;
+    timers.delete(id);
+    callback();
+  };
+  try {
+    if (variant === "report") {
+      deferReads = true;
+      await start(pathOf(plain));
+      assert.equal(reader().children[0].className, "skeleton",
+        "the placeholder is up while the read is held");
+      expire();
+      await settle();
+      assert.deepEqual(reader().children.map((c) => c.textContent),
+        ["This report could not be loaded.", "Try again"]);
+      assert.equal(cleared, ours.size, "every read deadline is cleared once it settles");
+      assert.equal(timers.size, 0);
+    } else if (variant === "scorecard") {
+      deferredScores.add(plain.slug);
+      await start(pathOf(plain));
+      assert.equal(reader().children[0].className, "skeleton",
+        "a held scorecard holds back the report too, until its deadline");
+      expire();
+      await settle();
+      assert(article(), "the report is drawn once its scorecard read runs out");
+      assert(!reader().children.some((c) => c.className === "brief" || c.className === "samples__scorecard"),
+        "a scorecard that runs out costs the brief and the card, never the report");
+      assert.equal(cleared, ours.size, "every read deadline is cleared once it settles");
+      assert.equal(timers.size, 0);
+      deferredScores.delete(plain.slug);
+    } else if (variant === "decision") {
+      decisionAnswers[decided.slug] = "held";
+      await start(pathOf(decided));
+      assert.equal(reader().children[0].className, "skeleton");
+      expire();
+      await settle();
+      assert(article(), "the report is drawn once its conclusion read runs out");
+      const card = reader().children.find((c) => c.className === "verdict-card");
+      assert(card && card.dataset.state === "unread",
+        "a conclusion that runs out is the card's could-not-be-read state");
+      assert.equal(cleared, ours.size, "every read deadline is cleared once it settles");
+      assert.equal(timers.size, 0);
+      delete decisionAnswers[decided.slug];
+    } else {
+      assert.fail(`unknown sample_read_timeout variant: ${variant}`);
+    }
+  } finally {
+    globalThis.setTimeout = originalSet;
+    globalThis.clearTimeout = originalClear;
+  }
+} else if (scenario === "sample_list_timeout") {
+  // #812: the list read has the same deadline. A list that runs out leaves no
+  // placeholder standing, and offers its reload.
+  const originalSet = globalThis.setTimeout, originalClear = globalThis.clearTimeout;
+  const deadlines = [];
+  let cleared = 0;
+  globalThis.setTimeout = (callback, ms, ...args) => {
+    if (ms !== 15_000) return originalSet(callback, ms, ...args);
+    deadlines.push(callback);
+    return 41;
+  };
+  globalThis.clearTimeout = (id) => { if (id === 41) cleared++; else originalClear(id); };
+  try {
+    listHold = new Promise(() => {});
+    Object.assign(location, { pathname: "/samples", hash: "" });
+    const loaded = import(pathToFileURL(path.join(dir, "samples.js")).href);
+    await settle();
+    assert.equal(deadlines.length, 1, "the list read has a pending deadline");
+    deadlines.shift()();
+    await loaded;
+    await settle();
+    assert.equal(cleared, 1, "the list read's deadline is cleared once it settles");
+    assert.equal(el("sample-list").children.length, 0,
+      "no placeholder stands for a list that will not come");
+    assert.equal(el("sample-list").attributes["aria-busy"], undefined);
+    assert.deepEqual(reader().children.map((c) => c.textContent),
+      ["The sample list could not be loaded.", "Try again"]);
+  } finally {
+    listHold = null;
+    globalThis.setTimeout = originalSet;
+    globalThis.clearTimeout = originalClear;
+  }
 } else if (scenario === "failed_read_stale") {
   // The retry is open() again, so the generation check still applies: a slow
   // answer for a sample the reader has already left must not paint over the
