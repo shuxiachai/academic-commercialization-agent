@@ -1,0 +1,558 @@
+"""Account start gates, verification links and resend replies in real Chromium.
+
+The account and key forms have offline DOM contracts, but this journey joins
+the shipped page to its fetch layer: it presses Start before verification,
+attaches a paper before verification, starts without keys and on a trial,
+saves keys in the Start-opened dialog, opens verification links and resends one.
+
+All API replies are fulfilled in the browser. The loopback server exposes only
+the shipped static files, so no account or run is created, no mail is sent and
+no provider can be called. English and Chinese each walk every case;
+unexpected requests fail the audit.
+"""
+
+from __future__ import annotations
+
+import json
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from playwright.sync_api import Page, Route, expect, sync_playwright
+
+from e2e.account_smoke import ACCOUNTS, _json, _session
+from e2e.browser_smoke import PROJECT_ROOT, _serve
+from e2e.landing_reads import answer_landing_read
+from e2e.request_wait import wait_for_count
+from e2e.smoke_report import capture_failure
+
+
+SESSION_TOKEN = _session()["token"]
+EMAIL = _session()["email"]
+GOOD_TOKEN = "fixture-good-verification-token"
+EXPIRED_TOKEN = "fixture-expired-verification-token"
+BAD_TOKEN = "fixture-bad-verification-token"
+RUN_ID = "20261206T120000Z-78778778778778778778778778778778"
+TOPIC = "Sodium-ion batteries for grid storage"
+LLM_KEY = "sk-fixture-model-start-9AbC"
+SEARCH_KEY = "tvly-fixture-search-start-7XyZ"
+MODEL = "qwen3.8-27b"
+PHONE = {"width": 390, "height": 844}
+WIDE = {"width": 1280, "height": 900}
+
+COPY = {
+    "en-US": {
+        "unverified": "Verify your email address first: open the link we sent, or send it again from the sidebar.",
+        "keys_title": "Use your own API keys",
+        "keys_required": "Add your API keys before starting: accounts run on their own keys.",
+        "notice": f"Verify your email: a link was sent to {EMAIL}. Assessments start once it is opened.",
+        "verified_sign_in": "Email verified. Sign in to continue.",
+        "expired": "This verification link has expired. Sign in and send a new one.",
+        "invalid": "This verification link is not valid. Sign in and send a new one.",
+        "sent": "Sent. Check your inbox, and the spam folder.",
+        "cooldown": "A message was sent moments ago. Give it a minute.",
+        "verified": "Email verified. You can start assessments now.",
+    },
+    "zh-CN": {
+        "unverified": "请先验证邮箱：打开我们发给你的链接，或在侧栏重新发送。",
+        "keys_title": "使用自己的 API Key",
+        "keys_required": "开始前请先添加你的 API Key：账号运行使用自己的密钥。",
+        "notice": f"请验证邮箱：验证链接已发到 {EMAIL}，打开后即可开始评估。",
+        "verified_sign_in": "邮箱已验证，请登录后继续。",
+        "expired": "这个验证链接已过期。请登录后重新发送。",
+        "invalid": "这个验证链接无效。请登录后重新发送。",
+        "sent": "已发送。请查看收件箱和垃圾邮件文件夹。",
+        "cooldown": "刚刚已发过一封，请一分钟后再试。",
+        "verified": "邮箱已验证，现在可以开始评估了。",
+    },
+}
+
+
+def _body(request, audit: dict) -> dict | None:
+    raw = request.post_data or ""
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        audit["unexpected"].append(
+            f"Unreadable body for {request.method} {urlsplit(request.url).path}: {raw!r}"
+        )
+        return None
+    if not isinstance(body, dict):
+        audit["unexpected"].append(
+            f"Non-object body for {request.method} {urlsplit(request.url).path}: {body!r}"
+        )
+        return None
+    return body
+
+
+def _account(state: dict) -> dict:
+    return {
+        "email": EMAIL,
+        "admin": False,
+        "verified": state["verified"],
+        "notify_done": False,
+        "trial_runs_left": state["trial_runs_left"],
+        "keys_saved": state["keys_saved"],
+    }
+
+
+def _accounts(state: dict) -> dict:
+    return {**ACCOUNTS, "trial_runs": 1 if state["trial_runs_left"] else 0}
+
+
+def _access(state: dict) -> dict:
+    return {
+        "ok": True,
+        "plan_preview": False,
+        "daily_quota": False,
+        "accounts": _accounts(state),
+        "account": _account(state),
+    }
+
+
+def _saved_keys(state: dict) -> dict:
+    if not state["keys_saved"]:
+        return {"saved": False}
+    return {
+        "saved": True,
+        "llm_provider": "qwen",
+        "llm_model": MODEL,
+        "llm_key_hint": f"…{LLM_KEY[-4:]}",
+        "search": "tavily",
+        "search_key_hint": f"…{SEARCH_KEY[-4:]}",
+        "saved_at": "2026-12-06T12:00:00Z",
+    }
+
+
+def _routes(context, base: str, audit: dict, state: dict) -> None:
+    netloc = urlsplit(base).netloc
+
+    def require_session(route: Route, *, paid: bool = False) -> bool:
+        request = route.request
+        if request.headers.get("authorization") == f"Bearer {SESSION_TOKEN}":
+            return True
+        path = urlsplit(request.url).path
+        audit["unexpected"].append(
+            f"Missing or invalid account session for {request.method} {path}"
+        )
+        body = {"detail": "Sign in to use this deployment."}
+        if not paid:
+            body["accounts"] = _accounts(state)
+        _json(route, body, status=401, code="sign_in_required" if paid else None)
+        return False
+
+    def intercept(route: Route) -> None:
+        request = route.request
+        url = urlsplit(request.url)
+        path = url.path
+        try:
+            if url.netloc != netloc:
+                audit["unexpected"].append(f"External request: {request.method} {request.url}")
+                route.abort()
+            elif request.method == "GET" and path == "/api/access/check":
+                if request.headers.get("authorization") == f"Bearer {SESSION_TOKEN}":
+                    _json(route, _access(state))
+                else:
+                    _json(route, {
+                        "detail": "Sign in, or provide a valid access code.",
+                        "accounts": _accounts(state),
+                    }, status=401)
+            elif request.method == "GET" and path == "/api/auth/config":
+                _json(route, _accounts(state))
+            elif request.method == "GET" and path == "/api/auth/me":
+                if require_session(route):
+                    _json(route, _account(state))
+            elif request.method == "GET" and path == "/api/auth/keys":
+                if require_session(route):
+                    _json(route, _saved_keys(state))
+            elif request.method == "GET" and path == "/api/runs":
+                if require_session(route):
+                    _json(route, {
+                        "runs": [], "total": 0, "active_runs": [], "at_capacity": False,
+                    })
+            elif request.method == "GET" and path == "/health":
+                _json(route, {
+                    "active_runs": 0,
+                    "active_paid_operations": 0,
+                    "max_concurrent": 5,
+                    "retention_days": 30,
+                })
+            elif request.method == "GET" and path == f"/api/runs/{RUN_ID}/progress":
+                if require_session(route):
+                    _json(route, {
+                        "run_id": RUN_ID,
+                        "topic": TOPIC,
+                        "state": "running",
+                        "stage": "Agent 1 — Research",
+                        "steps": [],
+                        "steps_next_cursor": 0,
+                        "artifacts": [],
+                        "elapsed_seconds": 0,
+                    })
+            elif request.method == "POST" and path == "/api/auth/verify":
+                body = _body(request, audit)
+                audit["requests"].append({"method": request.method, "path": path, "body": body})
+                token = body.get("token") if body else None
+                if token == GOOD_TOKEN:
+                    state["verified"] = True
+                    _json(route, {"email": EMAIL, "verified": True})
+                elif token == EXPIRED_TOKEN:
+                    _json(route, {"detail": "This verification link has expired."}, status=410,
+                          code="verification_expired")
+                elif token == BAD_TOKEN:
+                    _json(route, {"detail": "This verification link is not valid."}, status=400,
+                          code="verification_invalid")
+                else:
+                    audit["unexpected"].append(f"Unexpected verification token: {token!r}")
+                    _json(route, {"detail": "Fixture token did not match."}, status=400,
+                          code="verification_invalid")
+            elif request.method == "POST" and path == "/api/auth/verify/resend":
+                if not require_session(route):
+                    return
+                audit["requests"].append({"method": request.method, "path": path, "body": None})
+                outcome = state["resend"]
+                if outcome == "sent":
+                    route.fulfill(status=202, body="")
+                elif outcome == "cooldown":
+                    _json(
+                        route,
+                        {"detail": "A verification email was sent moments ago. Wait 60 seconds "
+                                   "before asking for another."},
+                        status=429,
+                        code="verification_cooldown",
+                    )
+                elif outcome == "verified":
+                    state["verified"] = True
+                    _json(route, {"detail": "This address is already verified."}, status=409,
+                          code="already_verified")
+                else:
+                    audit["unexpected"].append(f"Unexpected resend outcome: {outcome!r}")
+                    _json(route, {"detail": "Fixture resend outcome did not match."}, status=500)
+            elif request.method == "PUT" and path == "/api/auth/keys":
+                if not require_session(route):
+                    return
+                body = _body(request, audit)
+                audit["requests"].append({"method": request.method, "path": path, "body": body})
+                expected = {
+                    "llm_provider": "qwen",
+                    "llm_api_key": LLM_KEY,
+                    "llm_model": MODEL,
+                    "tavily_api_key": SEARCH_KEY,
+                }
+                if body != expected:
+                    audit["unexpected"].append(f"Unexpected saved-key body: {body!r}")
+                    _json(route, {"detail": "Fixture key body did not match."}, status=422)
+                else:
+                    state["keys_saved"] = True
+                    _json(route, _saved_keys(state))
+            elif request.method == "POST" and path == "/api/runs":
+                if not require_session(route, paid=True):
+                    return
+                body = _body(request, audit)
+                audit["requests"].append({"method": request.method, "path": path, "body": body})
+                expected = {
+                    "topic": TOPIC,
+                    "language": None,
+                    "weight_profile": None,
+                    "paper_id": None,
+                    "decision_context": None,
+                }
+                if body != expected:
+                    audit["unexpected"].append(f"Unexpected run body: {body!r}")
+                    _json(route, {"detail": "Fixture run body did not match."}, status=422)
+                else:
+                    _json(route, {
+                        "run_id": RUN_ID,
+                        "state": "running",
+                        "topic": TOPIC,
+                        "assessment_mode": "orientation",
+                        "resumed_from": None,
+                    }, status=202)
+            elif request.method == "GET" and answer_landing_read(route):
+                pass
+            elif request.method in {"GET", "HEAD", "OPTIONS"} and (
+                path in {"/", "/verify"} or path.startswith("/static/")
+            ):
+                route.continue_()
+            else:
+                audit["unexpected"].append(f"{request.method} {path}")
+                route.abort()
+        except Exception as exc:  # noqa: BLE001 - a route must answer so Chromium cannot hang
+            audit["unexpected"].append(
+                f"Route handler failed for {request.method} {path}: {exc!r}"
+            )
+            try:
+                _json(route, {"detail": "The browser fixture could not answer this request."}, status=500)
+            except Exception:  # noqa: BLE001 - the route may already have been answered
+                pass
+
+    context.route("**/*", intercept)
+
+
+def _context(browser, base: str, locale: str, *, signed_in: bool):
+    storage_state = None
+    if signed_in:
+        storage_state = {"cookies": [], "origins": [{
+            "origin": base,
+            "localStorage": [{"name": "session-token", "value": SESSION_TOKEN}],
+        }]}
+    return browser.new_context(
+        locale=locale,
+        viewport=PHONE if locale == "en-US" else WIDE,
+        storage_state=storage_state,
+    )
+
+
+def _toast(page: Page, text: str):
+    message = page.locator("#toasts .toast", has_text=text).last
+    expect(message).to_be_visible()
+    expect(message).to_have_text(text)
+    return message
+
+
+def _open(page: Page, base: str, path: str = "/") -> None:
+    response = page.goto(f"{base}{path}", wait_until="domcontentloaded")
+    assert response is not None and response.ok, f"The account-start fixture page did not load: {path}"
+
+
+def _open_phone_sidebar(page: Page) -> None:
+    if page.viewport_size["width"] != PHONE["width"]:
+        return
+    mobile_menu = page.locator("#mobile-menu")
+    expect(mobile_menu).to_be_visible()
+    if mobile_menu.get_attribute("aria-expanded") != "true":
+        mobile_menu.click()
+    expect(mobile_menu).to_have_attribute("aria-expanded", "true")
+
+
+def _close_initial_key_dialog(page: Page, copy: dict) -> None:
+    title = page.locator("#byok-title")
+    expect(title).to_be_visible()
+    expect(title).to_have_text(copy["keys_title"])
+    page.locator("#byok-skip").click()
+    expect(page.locator("#gate")).to_be_hidden()
+
+
+def _start(page: Page) -> None:
+    page.locator("#topic").fill(TOPIC)
+    expect(page.locator("#run-btn")).to_be_enabled()
+    page.locator("#run-btn").click()
+
+
+def _expect_run(page: Page, base: str) -> None:
+    expect(page).to_have_url(f"{base}/run/{RUN_ID}")
+    expect(page.locator("#run-head")).to_be_visible()
+    expect(page.locator("#run-title")).to_have_text(TOPIC)
+
+
+def _case(browser, base: str, locale: str, name: str) -> dict:
+    copy = COPY[locale]
+    signed_in = name not in {"verify_good", "verify_expired", "verify_bad", "verify_missing"}
+    state = {
+        "verified": name not in {"unverified", "unverified_upload", "resend_sent",
+                                 "resend_cooldown", "resend_verified", "verify_stored"},
+        "keys_saved": name in {"unverified", "unverified_upload", "resend_sent",
+                                "resend_cooldown", "resend_verified"},
+        "trial_runs_left": 1 if name == "trial" else 0,
+        "resend": name.removeprefix("resend_"),
+    }
+    audit = {"requests": [], "unexpected": [], "page_errors": []}
+    context = _context(browser, base, locale, signed_in=signed_in)
+    _routes(context, base, audit, state)
+    page = context.new_page()
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    try:
+        if name == "unverified":
+            _open(page, base)
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            before = len(audit["requests"])
+            _start(page)
+            _toast(page, copy["unverified"])
+            assert len(audit["requests"]) == before, audit["requests"]
+        elif name == "unverified_upload":
+            _open(page, base)
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            before = len(audit["requests"])
+            # This reaches performPaidRequest directly; Start's submit check does not cover it.
+            page.locator("#pdf-input").set_input_files({
+                "name": "unverified.pdf",
+                "mimeType": "application/pdf",
+                "buffer": b"%PDF-1.4\n%%EOF\n",
+            })
+            _toast(page, copy["unverified"])
+            expect(page.locator("#attachment")).to_be_hidden()
+            expect(page.locator("#attachment")).not_to_have_attribute("data-loading", "true")
+            assert len(audit["requests"]) == before, audit["requests"]
+        elif name == "keys_close":
+            _open(page, base)
+            _close_initial_key_dialog(page, copy)
+            before = len(audit["requests"])
+            _start(page)
+            expect(page.locator("#byok-title")).to_be_visible()
+            expect(page.locator("#byok-title")).to_have_text(copy["keys_title"])
+            page.locator("#byok-skip").click()
+            _toast(page, copy["keys_required"])
+            assert len(audit["requests"]) == before, audit["requests"]
+        elif name == "keys_save":
+            _open(page, base)
+            _close_initial_key_dialog(page, copy)
+            _start(page)
+            expect(page.locator("#byok-title")).to_be_visible()
+            expect(page.locator("#byok-title")).to_have_text(copy["keys_title"])
+            page.locator("#byok-provider").select_option("qwen")
+            page.locator("#byok-llm-key").fill(LLM_KEY)
+            page.locator("#byok-model").fill(MODEL)
+            page.locator("#byok-search").select_option("tavily")
+            page.locator("#byok-search-key").fill(SEARCH_KEY)
+            expect(page.locator("#byok-save")).to_be_checked()
+            page.locator("#byok-submit").click()
+            wait_for_count(page, audit["requests"], 2, "key-save and run requests")
+            _expect_run(page, base)
+        elif name == "trial":
+            _open(page, base)
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            expect(page.locator("#gate")).to_be_hidden()
+            _start(page)
+            wait_for_count(page, audit["requests"], 1, "trial run requests")
+            _expect_run(page, base)
+        elif name.startswith("verify_") and name != "verify_stored":
+            token = {
+                "verify_good": GOOD_TOKEN,
+                "verify_expired": EXPIRED_TOKEN,
+                "verify_bad": BAD_TOKEN,
+                "verify_missing": None,
+            }[name]
+            path = "/verify" if token is None else f"/verify?token={token}"
+            _open(page, base, path)
+            _toast(page, {
+                "verify_good": copy["verified_sign_in"],
+                "verify_expired": copy["expired"],
+                "verify_bad": copy["invalid"],
+                "verify_missing": copy["invalid"],
+            }[name])
+        elif name.startswith("resend_"):
+            _open(page, base)
+            _open_phone_sidebar(page)
+            notice = page.locator("#verify-notice")
+            expect(notice).to_be_visible()
+            expect(notice).to_be_in_viewport()
+            expect(page.locator("#verify-text")).to_have_text(copy["notice"])
+            page.locator("#verify-resend").click()
+            _toast(page, {
+                "resend_sent": copy["sent"],
+                "resend_cooldown": copy["cooldown"],
+                "resend_verified": copy["verified"],
+            }[name])
+            if name == "resend_verified":
+                expect(notice).to_be_hidden()
+            else:
+                expect(notice).to_be_visible()
+                expect(notice).to_be_in_viewport()
+        elif name == "verify_stored":
+            _open(page, base, f"/verify?token={GOOD_TOKEN}")
+            # The keys dialog opens once the access check has answered, and the
+            # boot waits on it, so the notice is checked while it is open.
+            expect(page.locator("#byok-title")).to_be_visible()
+            expect(page.locator("#verify-notice")).to_be_hidden()
+            _close_initial_key_dialog(page, copy)
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            expect(page.locator("#verify-notice")).to_be_hidden()
+            _start(page)
+            expect(page.locator("#byok-title")).to_be_visible()
+            expect(page.locator("#byok-title")).to_have_text(copy["keys_title"])
+        else:
+            raise AssertionError(f"Unknown account-start case: {name}")
+
+        expected = {
+            "unverified": [],
+            "unverified_upload": [],
+            "keys_close": [],
+            "keys_save": [
+                {"method": "PUT", "path": "/api/auth/keys", "body": {
+                    "llm_provider": "qwen", "llm_api_key": LLM_KEY, "llm_model": MODEL,
+                    "tavily_api_key": SEARCH_KEY,
+                }},
+                {"method": "POST", "path": "/api/runs", "body": {
+                    "topic": TOPIC, "language": None, "weight_profile": None,
+                    "paper_id": None, "decision_context": None,
+                }},
+            ],
+            "trial": [{"method": "POST", "path": "/api/runs", "body": {
+                "topic": TOPIC, "language": None, "weight_profile": None,
+                "paper_id": None, "decision_context": None,
+            }}],
+            "verify_good": [{"method": "POST", "path": "/api/auth/verify",
+                             "body": {"token": GOOD_TOKEN}}],
+            "verify_expired": [{"method": "POST", "path": "/api/auth/verify",
+                                "body": {"token": EXPIRED_TOKEN}}],
+            "verify_bad": [{"method": "POST", "path": "/api/auth/verify",
+                            "body": {"token": BAD_TOKEN}}],
+            "verify_missing": [],
+            "resend_sent": [{"method": "POST", "path": "/api/auth/verify/resend", "body": None}],
+            "resend_cooldown": [{"method": "POST", "path": "/api/auth/verify/resend", "body": None}],
+            "resend_verified": [{"method": "POST", "path": "/api/auth/verify/resend", "body": None}],
+            "verify_stored": [{"method": "POST", "path": "/api/auth/verify",
+                               "body": {"token": GOOD_TOKEN}}],
+        }[name]
+        assert audit["requests"] == expected, (name, audit["requests"])
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "case": name, "state": state, **audit})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
+def main() -> None:
+    app = FastAPI()
+    reached_server: list[str] = []
+
+    @app.middleware("http")
+    async def static_only(request: Request, call_next):
+        if request.method not in {"GET", "HEAD", "OPTIONS"} or request.url.path.startswith("/api/"):
+            reached_server.append(f"{request.method} {request.url.path}")
+            return JSONResponse({"detail": "No API exists in the account-start fixture"}, status_code=500)
+        return await call_next(request)
+
+    app.mount("/static", StaticFiles(directory=PROJECT_ROOT / "web/static"), name="static")
+
+    @app.get("/")
+    @app.get("/verify")
+    def index():
+        return FileResponse(PROJECT_ROOT / "web/index.html")
+
+    cases = (
+        "unverified", "unverified_upload", "keys_close", "keys_save", "trial", "verify_good",
+        "verify_expired", "verify_bad", "verify_missing", "resend_sent", "resend_cooldown",
+        "resend_verified", "verify_stored",
+    )
+    with _serve(app) as base, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        try:
+            audits = [
+                _case(browser, base, locale, name)
+                for locale in ("en-US", "zh-CN")
+                for name in cases
+            ]
+        finally:
+            browser.close()
+
+    assert not reached_server, reached_server
+    print(json.dumps({
+        "status": "passed",
+        "browser": "chromium",
+        "languages": ["en-US", "zh-CN"],
+        "phone_width": PHONE["width"],
+        "cases_per_language": len(cases),
+        "account_mutations": sum(len(audit["requests"]) for audit in audits),
+        "api_requests_reaching_server": len(reached_server),
+        "paid_provider_requests": 0,
+        "mail_sent": 0,
+    }, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
