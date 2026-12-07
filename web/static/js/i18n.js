@@ -157,7 +157,7 @@ const STRINGS = {
     // not text, marked data-i18n-aria-label / data-i18n-title (apply).
     aria_site: "Site",
     aria_ui_language: "Interface language",
-    aria_collapse_sidebar: "Collapse sidebar",
+    aria_collapse_sidebar: "Sidebar",
     title_toggle_sidebar: "Toggle sidebar",
     aria_previous_runs: "Previous runs",
     title_capacity: "Concurrent run slots",
@@ -1127,7 +1127,7 @@ const STRINGS = {
     profile_software_ai: "软件 / AI",
     aria_site: "站点导航",
     aria_ui_language: "界面语言",
-    aria_collapse_sidebar: "收起侧栏",
+    aria_collapse_sidebar: "侧栏",
     title_toggle_sidebar: "展开或收起侧栏",
     aria_previous_runs: "历史评估",
     title_capacity: "可同时运行的评估数",
