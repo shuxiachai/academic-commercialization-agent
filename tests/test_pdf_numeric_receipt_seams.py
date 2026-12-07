@@ -96,9 +96,9 @@ def test_signed_or_unknown_unit_reaches_audit_verdict(claim, source, status):
 
 
 @pytest.mark.parametrize('failure,status,code', [
-    ('provider', 422, None), ('storage', 500, None),
+    ('provider', 422, 'paper_extraction_failed'), ('storage', 500, 'paper_storage_failed'),
     ('concurrency', 429, 'concurrency_limit'), ('quota', 429, 'daily_quota_exceeded'),
-    ('ledger', 503, None),
+    ('ledger', 503, 'paid_accounting_unavailable'),
 ])
 @pytest.mark.parametrize('cancel', [False, True])
 @pytest.mark.parametrize('executor_workers', [None, 1], ids=['default-pool', 'single-worker'])

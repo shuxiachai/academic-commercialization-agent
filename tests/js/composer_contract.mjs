@@ -23,6 +23,11 @@ const translations = {
   msg_rate_limited: "rate limit", msg_submitting: "submitting",
   msg_paid_ack_unknown: "acceptance unknown; check history",
   msg_history_unavailable: "accepted; bookmark this URL",
+  msg_not_pdf: "That is not a PDF.",
+  msg_paper_extraction_failed: "This PDF could not be read. Try again or use another PDF.",
+  msg_paper_storage_failed: "Could not save the paper's summary. Try again later.",
+  msg_paid_accounting_unavailable: "The service is temporarily unavailable. No provider call was started; try again later.",
+  msg_worker_start_failed: "The analysis could not be started. Try again later.",
 };
 
 // `clock: true` gives app.js a setInterval and a performance.now that only
@@ -966,13 +971,23 @@ const scenarios = {
     f.respond(0, { detail: "fixture rejection" }, 422); await sent;
   },
   async classified_errors() {
-    for (const [code, message] of [["concurrency_limit", "capacity"],
-      ["daily_quota_exceeded", "daily quota resets at 00:00 UTC"],
-      ["rate_limited", "rate limit"], [null, "legacy reason"], ["new_code", "legacy reason"]]) {
+    for (const [status, code, message] of [
+      [429, "concurrency_limit", "capacity"],
+      [429, "daily_quota_exceeded", "daily quota resets at 00:00 UTC"],
+      [429, "rate_limited", "rate limit"],
+      [415, "not_a_pdf", "That is not a PDF."],
+      [422, "paper_extraction_failed", "This PDF could not be read. Try again or use another PDF."],
+      [500, "paper_storage_failed", "Could not save the paper's summary. Try again later."],
+      [503, "paid_accounting_unavailable", "The service is temporarily unavailable. No provider call was started; try again later."],
+      [500, "worker_start_failed", "The analysis could not be started. Try again later."],
+      [429, null, "legacy reason"],
+      [429, "new_code", "legacy reason"],
+      [500, "unknown_code", "legacy reason"],
+    ]) {
       for (const kind of ["run", "pdf"]) {
         const f = fixture(); f.topic("Rejected operation");
         const pending = kind === "run" ? f.submit() : f.upload();
-        f.respond(0, { detail: "legacy reason" }, 429, code); await pending;
+        f.respond(0, { detail: "legacy reason" }, status, code); await pending;
         assert.equal(f.get("#toasts").children.at(-1).textContent, message);
       }
     }

@@ -2405,7 +2405,9 @@ def _receipt_body(record: dict) -> dict:
                 raise ValueError("Invalid failed receipt")
             if body.get("error_code") not in {None, "concurrency_limit", "daily_quota_exceeded", "account_busy",
                                               "account_daily_quota_exceeded", "upload_capacity", "rate_limited",
-                                              "trial_daily_exhausted", "byok_required"}:
+                                              "trial_daily_exhausted", "byok_required", "not_a_pdf",
+                                              "paper_extraction_failed", "paper_storage_failed",
+                                              "paid_accounting_unavailable", "worker_start_failed"}:
                 raise ValueError("Invalid failure category")
             body = {"detail": body["detail"], "error_code": body.get("error_code")}
             if record["kind"] == "paper" and record.get("resource_id"):
@@ -2613,12 +2615,14 @@ def _submit_run_without_receipt(request: RunRequest, http_request: Request) -> R
                 "Paid-operation accounting is temporarily unavailable. "
                 "No provider call was started; retry later."
             ),
+            headers={"X-Error-Code": "paid_accounting_unavailable"},
         ) from exc
     except OSError as exc:
         _LOGGER.exception("Failed to start analysis worker")
         raise HTTPException(
             status_code=500,
             detail="The analysis worker could not be started. Retry later.",
+            headers={"X-Error-Code": "worker_start_failed"},
         ) from exc
 
     if trial_claim is not None:
@@ -3189,9 +3193,12 @@ async def _process_uploaded_paper(paper_id: str, pdf_path: str, **credentials) -
                     status = 429
                     code = _admission_code(exc)
                 else:
-                    status = (503 if isinstance(exc, runs.PaidLedgerUnavailable) else
-                              500 if isinstance(exc, _PaperStorageError) else 422)
-                    code = None
+                    if isinstance(exc, runs.PaidLedgerUnavailable):
+                        status, code = 503, "paid_accounting_unavailable"
+                    elif isinstance(exc, _PaperStorageError):
+                        status, code = 500, "paper_storage_failed"
+                    else:
+                        status, code = 422, "paper_extraction_failed"
                 # A cancelled waiter cannot run its HTTP exception mapping.
                 # Record known execution failure here, including local 5xx.
                 # No exception text, refund claim or inferred zero usage.
@@ -3341,7 +3348,11 @@ async def _upload_paper_bytes(buffer: list[bytes], http_request: Request, *, own
     except papers.PaperTooLarge as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
     except papers.PaperNotAPdf as exc:
-        raise HTTPException(status_code=415, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=415,
+            detail=str(exc),
+            headers={"X-Error-Code": "not_a_pdf"},
+        ) from exc
 
     # Keep preprocessing capacity through the bounded spool-to-storage copy,
     # not just multipart parsing. Do not retain another 50 MiB bytes object
@@ -3382,11 +3393,14 @@ async def _uploaded_paper_result(paper_id, pdf_path, *, owner, byok, llm_provide
                 "Paid-operation accounting is temporarily unavailable. "
                 "No provider call was started; retry later."
             ),
+            headers={"X-Error-Code": "paid_accounting_unavailable"},
         ) from exc
     except _PaperStorageError as exc:
         _LOGGER.error("Paper extraction storage failed (%s)", type(exc).__name__)
         raise HTTPException(
-            status_code=500, detail="Could not safely store the paper extraction."
+            status_code=500,
+            detail="Could not safely store the paper extraction.",
+            headers={"X-Error-Code": "paper_storage_failed"},
         ) from exc
     except receipts.ReceiptError:
         # A failed receipt write is an unknown acknowledgement, not malformed
@@ -3406,6 +3420,7 @@ async def _uploaded_paper_result(paper_id, pdf_path, *, owner, byok, llm_provide
                 "The paper could not be converted into a structured contribution. "
                 "Retry or use another PDF."
             ),
+            headers={"X-Error-Code": "paper_extraction_failed"},
         ) from exc
 
     summary = getattr(contribution, "_auxiliary_usage", None)
