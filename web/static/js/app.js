@@ -4616,7 +4616,17 @@ function routeFromLocation() {
   }
 }
 
-window.addEventListener("popstate", routeFromLocation);
+// Back and Forward leave the page the picker was opened over, so its choices
+// no longer belong to what is on screen; close it as Cancel does. Only here,
+// not in routeFromLocation: that also runs on a first load, where the picker
+// need not exist yet (tests/test_saved_source_navigation.py runs the real
+// function against a page without one). Closing first, because it hands focus
+// back to the control that opened it and the page below should have the
+// final say.
+window.addEventListener("popstate", () => {
+  $("#compare-dialog").close();
+  routeFromLocation();
+});
 
 /* ── Boot ──────────────────────────────────────────────────────────── */
 
