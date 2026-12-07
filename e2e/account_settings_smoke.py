@@ -62,6 +62,8 @@ COPY = {
         "tab": "In this tab only, not saved",
         "wrong_password": "The current password was not accepted.",
         "credentials": "That email and password were not accepted.",
+        "network": "Cannot reach the server. Check your connection and try again.",
+        "delete_unknown": "No answer came back, so the account may already be deleted. Reload the page to see whether it was.",
         "delete_confirm": "Delete this account and everything in it? This cannot be undone.",
     },
     "zh-CN": {
@@ -72,6 +74,8 @@ COPY = {
         "tab": "仅在当前标签页、未保存",
         "wrong_password": "当前密码不正确。",
         "credentials": "邮箱或密码不正确。",
+        "network": "连接不上服务器，请检查网络后重试。",
+        "delete_unknown": "没有收到回复，账号可能已经被注销。刷新页面即可确认是否已注销。",
         "delete_confirm": "确定注销此账号并删除全部数据吗？此操作无法恢复。",
     },
 }
@@ -139,7 +143,7 @@ def _refusal(route: Route) -> None:
 def _audit() -> dict[str, list]:
     return {name: [] for name in (
         "login", "logout", "save", "model", "typed_check", "check", "remove", "notify",
-        "password", "delete", "dialogs", "unexpected", "page_errors",
+        "password", "password_held", "delete", "delete_held", "dialogs", "unexpected", "page_errors",
     )}
 
 
@@ -297,6 +301,10 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 else:
                     state["notify"] = body["enabled"]
                     route.fulfill(status=204, body="")
+            elif request.method == "POST" and path == "/api/auth/password" and state["hold_password"]:
+                # Stands in for a request that ran out: the page ends it after 20 s as a lost connection.
+                audit["password_held"].append(_body(request, audit))
+                route.abort()
             elif request.method == "POST" and path == "/api/auth/password":
                 body = _body(request, audit)
                 audit["password"].append(body)
@@ -309,6 +317,9 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 else:
                     state["password"] = NEW_PASSWORD
                     route.fulfill(status=204, body="")
+            elif request.method == "POST" and path == "/api/auth/delete-account" and state["hold_delete"]:
+                audit["delete_held"].append(_body(request, audit))
+                route.abort()
             elif request.method == "POST" and path == "/api/auth/delete-account":
                 body = _body(request, audit)
                 audit["delete"].append(body)
@@ -387,6 +398,8 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         "password": OLD_PASSWORD,
         "deleted": False,
         "session_active": False,
+        "hold_password": False,
+        "hold_delete": False,
     }
     context = browser.new_context(locale=locale, viewport=PHONE if phone else WIDE)
     _routes(context, base, audit, state)
@@ -492,10 +505,19 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         wait_for_count(page, audit["notify"], 3, "notice changes")
         expect(notify).to_be_checked()
 
+        state["hold_password"] = True
+        page.locator("#settings-current-password").fill(OLD_PASSWORD)
+        page.locator("#settings-new-password").fill(NEW_PASSWORD)
+        page.locator("#settings-password-submit").click()
+        wait_for_count(page, audit["password_held"], 1, "held password-change attempts")
+        password_error = page.locator("#settings-password-error")
+        _visible_text(password_error, copy["network"])
+        expect(page.locator("#settings-password-submit")).to_be_enabled()
+        state["hold_password"] = False
+
         page.locator("#settings-current-password").fill("wrong-password")
         page.locator("#settings-new-password").fill(NEW_PASSWORD)
         page.locator("#settings-password-submit").click()
-        password_error = page.locator("#settings-password-error")
         _visible_text(password_error, copy["wrong_password"])
         page.locator("#settings-current-password").fill(OLD_PASSWORD)
         page.locator("#settings-password-submit").click()
@@ -524,15 +546,24 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
 
         _open_menu_item(page, "#account-manage")
         expect(page.locator("#settings-notify")).to_be_checked()
-        page.locator("#settings-delete-password").fill("wrong-password")
+        state["hold_delete"] = True
+        page.locator("#settings-delete-password").fill(NEW_PASSWORD)
         page.locator("#settings-delete-submit").click()
         wait_for_count(page, audit["dialogs"], 1, "delete confirmations")
-        assert audit["dialogs"][-1] == {"type": "confirm", "message": copy["delete_confirm"]}
+        wait_for_count(page, audit["delete_held"], 1, "held account-deletion attempts")
         delete_error = page.locator("#settings-delete-error")
+        _visible_text(delete_error, copy["delete_unknown"])
+        expect(page.locator("#settings-delete-submit")).to_be_enabled()
+        state["hold_delete"] = False
+
+        page.locator("#settings-delete-password").fill("wrong-password")
+        page.locator("#settings-delete-submit").click()
+        wait_for_count(page, audit["dialogs"], 2, "delete confirmations")
+        assert audit["dialogs"][-1] == {"type": "confirm", "message": copy["delete_confirm"]}
         _visible_text(delete_error, copy["wrong_password"])
         page.locator("#settings-delete-password").fill(NEW_PASSWORD)
         page.locator("#settings-delete-submit").click()
-        wait_for_count(page, audit["dialogs"], 2, "delete confirmations")
+        wait_for_count(page, audit["dialogs"], 3, "delete confirmations")
         assert audit["dialogs"][-1] == {"type": "confirm", "message": copy["delete_confirm"]}
         wait_for_count(page, audit["delete"], 2, "account-deletion attempts")
         expect(page.locator("#landing")).to_be_visible()
@@ -559,11 +590,16 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
             {"current_password": "wrong-password", "new_password": NEW_PASSWORD},
             {"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD},
         ], audit["password"]
+        assert audit["password_held"] == [
+            {"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD},
+        ], audit["password_held"]
+        assert audit["delete_held"] == [{"password": NEW_PASSWORD}], audit["delete_held"]
         assert audit["delete"] == [
             {"password": "wrong-password"},
             {"password": NEW_PASSWORD},
         ], audit["delete"]
         assert audit["dialogs"] == [
+            {"type": "confirm", "message": copy["delete_confirm"]},
             {"type": "confirm", "message": copy["delete_confirm"]},
             {"type": "confirm", "message": copy["delete_confirm"]},
         ], audit["dialogs"]

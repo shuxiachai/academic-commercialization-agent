@@ -151,7 +151,7 @@ def test_the_boot_bounds_its_access_check():
     assert "api.checkAccess(api.getAccessCode(), { timeoutMs: BOOT_READ_TIMEOUT_MS })" in decide
     check = _API[_API.index("export const checkAccess"):]
     check = check[:check.index(";\n")]
-    assert "AbortSignal.timeout(timeoutMs)" in check, "Only the boot's check is bounded; the gate's own checks are not"
+    assert "AbortSignal.timeout(timeoutMs)" in check, "The boot passes its own bound; the gate's typed code gets the writes' 20 seconds"
     lists = _API[_API.index("export const listRuns"):]
     assert "AbortSignal.timeout(" in lists[:lists.index(";\n")], "A history read cannot hold the rail's loading rows for ever"
 

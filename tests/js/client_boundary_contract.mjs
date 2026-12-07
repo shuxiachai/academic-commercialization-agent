@@ -145,6 +145,55 @@ if (scenario === "credentials") {
     await api.deleteRun('fixture');
     await api.getReportPdf('fixture');
   } finally { globalThis.setTimeout = originalSet; globalThis.clearTimeout = originalClear; }
+} else if (scenario === "write_timeout") {
+  // Account writes end after 20 seconds as an unreachable server, so each
+  // handler shows its message and gives its control back.
+  const originalTimeout = AbortSignal.timeout;
+  const writes = {
+    login: ['/api/auth/login', () => api.login('a@example.test', 'fixture-password')],
+    register: ['/api/auth/register', () => api.register('a@example.test', 'fixture-password')],
+    checkAccess: ['/api/access/check', () => api.checkAccess('fixture-code')],
+    forgotPassword: ['/api/auth/password/forgot', () => api.forgotPassword('a@example.test')],
+    resendVerification: ['/api/auth/verify/resend', () => api.resendVerification()],
+    setNotify: ['/api/auth/notify', () => api.setNotify(true)],
+    changePassword: ['/api/auth/password', () => api.changePassword('old-fixture', 'new-fixture')],
+    deleteAccount: ['/api/auth/delete-account', () => api.deleteAccount('fixture-password')],
+    removeSavedKeys: ['/api/auth/keys', () => api.removeSavedKeys()],
+  };
+  try {
+    for (const [name, [path, write]] of Object.entries(writes)) {
+      let controller, deadlineMs;
+      AbortSignal.timeout = ms => { deadlineMs = ms; controller = new AbortController(); return controller.signal; };
+      globalThis.fetch = (url, options) => new Promise((resolve, reject) => {
+        assert.equal(url, path);
+        assert.ok(options.signal, `${name} must pass a signal`);
+        options.signal.addEventListener('abort', () => reject(new Error('aborted fixture')));
+      });
+      const pending = write();
+      assert.equal(deadlineMs, 20000, `${name} must end after 20 seconds`);
+      controller.abort();
+      await assert.rejects(pending, err => err.code === 'network_unreachable' && err.status === 0,
+        `${name} that gets no answer must reach its caller as an unreachable server`);
+    }
+    // The boot keeps its own, shorter bound on the same check.
+    let deadlineMs;
+    AbortSignal.timeout = ms => { deadlineMs = ms; return originalTimeout.call(AbortSignal, ms); };
+    globalThis.fetch = async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+    await api.checkAccess('', { timeoutMs: 15000 });
+    assert.equal(deadlineMs, 15000);
+    // A write that answers in time is unchanged, with its method and body.
+    const sent = [];
+    globalThis.fetch = async (url, options) => {
+      sent.push({ url, options });
+      return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+    };
+    await api.changePassword('old-fixture', 'new-fixture');
+    await api.removeSavedKeys();
+    assert.equal(sent[0].options.method, 'POST');
+    assert.deepEqual(JSON.parse(sent[0].options.body), { current_password: 'old-fixture', new_password: 'new-fixture' });
+    assert.equal(sent[0].options.headers['Content-Type'], 'application/json');
+    assert.equal(sent[1].options.method, 'DELETE');
+  } finally { AbortSignal.timeout = originalTimeout; }
 } else if (scenario.startsWith("poll_")) {
   const timers = [], connections = [], updates = [], errors = [], done = [], cursors = [];
   let response, reject;
