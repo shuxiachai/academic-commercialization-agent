@@ -1553,6 +1553,7 @@
   #run-body .panel *:not(.dim__fill) {
     background: white;
     color: black;
+    transition: none;
   }
 
   #run-body .dim__bar { border: 1px solid black; }

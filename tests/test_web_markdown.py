@@ -59,6 +59,11 @@ _PAYLOADS = [
     '[click](https://e.test/" onmouseover="alert(1))',
     "[click](https://e.test/' onmouseover='alert(1))",
     '![x](https://e.test/i.png" onerror="alert(1))',
+    # The same, as bare addresses: one is linked, so its end must hold at
+    # the escaped quote.
+    'https://e.test/" onmouseover="alert(1)',
+    "https://e.test/' onmouseover='alert(1)",
+    "https://e.test/<script>alert(1)</script>",
 ]
 
 # Attributes the renderer legitimately emits.
@@ -397,6 +402,67 @@ class MarkdownEscapingTests(unittest.TestCase):
         html, = self._render(["See [the paper](https://example.com/a)."])
         self.assertIn('href="https://example.com/a"', html)
         self.assertIn('rel="noopener noreferrer"', html)
+
+    def test_a_bare_address_is_linked(self):
+        """A reference line ends with its source's address; the PDF links it."""
+        html, = self._render([
+            "[A1] Hyperloop as an Innovative New Mobility Mode \u2026 "
+            "https://doi.org/10.1007/978-3-031-95284-5_66"
+        ])
+        self.assertTrue(html.endswith(
+            '[A1]</button> Hyperloop as an Innovative New Mobility Mode \u2026 '
+            '<a href="https://doi.org/10.1007/978-3-031-95284-5_66" target="_blank" '
+            'rel="noopener noreferrer">https://doi.org/10.1007/978-3-031-95284-5_66</a></p>'
+        ), html)
+
+    def test_punctuation_after_a_bare_address_stays_text(self):
+        html, = self._render([
+            "The pilot data is at https://example.test/pilot_(2024), "
+            "see also (https://example.test/b)."
+        ])
+        self.assertEqual(
+            html,
+            '<p>The pilot data is at <a href="https://example.test/pilot_(2024)" '
+            'target="_blank" rel="noopener noreferrer">https://example.test/pilot_(2024)</a>, '
+            'see also (<a href="https://example.test/b" target="_blank" '
+            'rel="noopener noreferrer">https://example.test/b</a>).</p>',
+        )
+
+    def test_a_bare_address_ends_at_a_quote_or_angle_bracket(self):
+        cases = [
+            ('"https://a.test/x"', "https://a.test/x"),
+            ("'https://a.test/x'", "https://a.test/x"),
+            ("<https://a.test/x>", "https://a.test/x"),
+            ("https://a.test/?q=1&r=2.", "https://a.test/?q=1&r=2"),
+            ("https://a.test/?q&", "https://a.test/?q&"),
+        ]
+        for source, href in cases:
+            with self.subTest(source=source):
+                html, = self._render([source])
+                self.assertEqual(
+                    [value for _tag, attr, value in _parse_attributes(html) if attr == "href"],
+                    [href],
+                )
+
+    def test_a_markdown_link_is_linked_once(self):
+        for source, href in [
+            ("[Study](https://example.test/paper_(2024))", "https://example.test/paper_(2024)"),
+            ("[https://a.test/x](https://a.test/x)", "https://a.test/x"),
+        ]:
+            with self.subTest(source=source):
+                html, = self._render([source])
+                self.assertEqual(html.count("<a "), 1, html)
+                self.assertEqual(
+                    [value for _tag, attr, value in _parse_attributes(html) if attr == "href"],
+                    [href],
+                )
+
+    def test_other_schemes_and_code_spans_are_not_linked(self):
+        for source in ["ftp://a.test/x", "mailto:a@b.test", "javascript:alert(1)",
+                       "`https://a.test/x`", "https://a.test/`x`"]:
+            with self.subTest(source=source):
+                html, = self._render([source])
+                self.assertNotIn("<a ", html)
 
     def test_balanced_parentheses_in_a_link_url_are_kept(self):
         html, = self._render([

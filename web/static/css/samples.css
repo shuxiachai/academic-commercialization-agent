@@ -423,6 +423,7 @@
   .samples__reader .prose * {
     background: white;
     color: black;
+    transition: none;
   }
 
   .samples__reader .prose {
