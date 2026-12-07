@@ -7,7 +7,8 @@ run's tabs, which are one Tab stop); text goes into fields with
 driving the page from this file. As in composer_smoke, the server has static
 files only and the browser answers every API request, so no paid work can run.
 
-Journeys, each in the light and the dark scheme:
+Journeys, each in the light and the dark scheme. The Desktop and filtered-list
+journeys also run in each scheme with forced colours active:
 
 - Desktop: the access gate keeps focus inside itself, "No code? Use your own
   API keys instead" opens BYOK, the keys are typed in, and a run is submitted
@@ -380,8 +381,12 @@ class Audit:
 
 
 def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
-             runs: dict[str, dict] | None = None, sample: str | None = None):
-    """A fresh browser. `runs` are finished runs its history lists; `sample` is a sample its reader may open.
+             runs: dict[str, dict] | None = None, sample: str | None = None,
+             forced_colors: str | None = None):
+    """A fresh browser, optionally emulating the `forced_colors` media feature.
+
+    `runs` are finished runs its history lists; `sample` is a sample its reader
+    may open.
 
     The sample reader scrolls the window, and base.css makes that scroll smooth
     unless the reader asks for reduced motion. A citation far down the report
@@ -391,7 +396,8 @@ def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
     """
     runs = runs or {}
     context = browser.new_context(locale=SMOKE_LOCALE, color_scheme=scheme, viewport=viewport,
-                                  reduced_motion="reduce" if sample else "no-preference")
+                                  reduced_motion="reduce" if sample else "no-preference",
+                                  forced_colors=forced_colors)
 
     def intercept(route: Route) -> None:
         request = route.request
@@ -451,11 +457,13 @@ def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
     return context, page
 
 
-def _byok_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
+def _byok_journey(browser, scratch: Page, base: str, scheme: str, log: dict, *,
+                  forced_colors: str | None = None) -> dict:
     """Gate, BYOK and a submitted run at desktop width, keyboard only."""
-    context, page = _context(browser, base, scheme, WIDE, log)
+    context, page = _context(browser, base, scheme, WIDE, log, forced_colors=forced_colors)
     keys = Keyboard(page)
-    audit = Audit(page, scratch, keys, f"desktop/{scheme}")
+    mode = "/forced" if forced_colors else ""
+    audit = Audit(page, scratch, keys, f"desktop/{scheme}{mode}")
     try:
         page.goto(base)
         expect(page.locator("#gate")).to_be_visible()
@@ -511,6 +519,7 @@ def _byok_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> 
             page.wait_for_timeout(20)
         assert len(log["posts"]) == 1, log["posts"]
         body = log["posts"].pop()
+        log["submitted"] += 1
         assert body["topic"] == TOPIC, body
         assert body["llm_api_key"] == "fixture-llm-key" and body["llm_model"] == "deepseek-chat-kb", body
         assert body["tavily_api_key"] == "fixture-search-key", body
@@ -520,7 +529,7 @@ def _byok_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> 
         return {"gate_stops": len(gate_stops), "byok_stops": len(byok_stops), "page_stops": len(page_stops),
                 "rings": audit.rings, "presses": dict(keys.presses)}
     except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
-        capture_failure(page)
+        capture_failure(page, {"journey": audit.label})
         raise
     finally:
         context.close()
@@ -937,7 +946,8 @@ def _delete_from_list_journey(browser, scratch: Page, base: str, scheme: str, lo
         context.close()
 
 
-def _delete_while_filtered_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
+def _delete_while_filtered_journey(browser, scratch: Page, base: str, scheme: str, log: dict, *,
+                                   forced_colors: str | None = None) -> dict:
     """Three runs deleted from a list the search box has filtered to them.
 
     The search box is offered from eight runs (sidebar.js SEARCH_FROM). The
@@ -948,9 +958,11 @@ def _delete_while_filtered_journey(browser, scratch: Page, base: str, scheme: st
               "kept topic three", "other topic c", "other topic d", "other topic e"]
     runs = _deletable_runs(topics)
     rows = [run_id for run_id, run in runs.items() if run["listed"]["topic"].startswith("kept")]
-    context, page = _context(browser, base, scheme, WIDE, log, runs=runs)
+    context, page = _context(
+        browser, base, scheme, WIDE, log, runs=runs, forced_colors=forced_colors)
     keys = Keyboard(page)
-    audit = Audit(page, scratch, keys, f"delete-filtered/{scheme}")
+    mode = "/forced" if forced_colors else ""
+    audit = Audit(page, scratch, keys, f"delete-filtered/{scheme}{mode}")
     page.on("dialog", lambda dialog: dialog.accept())
     start = len(log["deletes"])
     try:
@@ -964,7 +976,7 @@ def _delete_while_filtered_journey(browser, scratch: Page, base: str, scheme: st
         assert deleted == [rows[1], rows[2], rows[0]], f"delete-filtered/{scheme}: deleted {deleted}"
         return {"delete_stops": len(landed), "rings": audit.rings, "presses": dict(keys.presses)}
     except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
-        capture_failure(page)
+        capture_failure(page, {"journey": audit.label})
         raise
     finally:
         context.close()
@@ -1034,7 +1046,7 @@ def main() -> None:
     def sample_reader(slug: str):
         return FileResponse(PROJECT_ROOT / "web/samples.html")
 
-    log = {"posts": [], "deletes": [], "unexpected": [], "errors": []}
+    log = {"posts": [], "submitted": 0, "deletes": [], "unexpected": [], "errors": []}
     results = {}
     with _serve(app) as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -1053,6 +1065,10 @@ def main() -> None:
                 results[f"delete_filtered_{scheme}"] = _delete_while_filtered_journey(
                     browser, scratch, base, scheme, log)
                 results[f"sample_{scheme}"] = _sample_reader_journey(browser, scratch, base, scheme, log)
+                results[f"desktop_forced_colors_{scheme}"] = _byok_journey(
+                    browser, scratch, base, scheme, log, forced_colors="active")
+                results[f"delete_filtered_forced_colors_{scheme}"] = _delete_while_filtered_journey(
+                    browser, scratch, base, scheme, log, forced_colors="active")
         finally:
             scratch_context.close()
             browser.close()
@@ -1066,10 +1082,12 @@ def main() -> None:
     assert set(presses) <= KEYS, presses
     print(json.dumps({
         "status": "passed", "browser": "chromium", "schemes": ["light", "dark"],
+        "forced_colors": ["light", "dark"],
         "stops": {name: {key: value for key, value in result.items() if key.endswith("_stops")}
                   for name, result in results.items()},
         "focus_rings_checked": len(rings), "weakest_ring": min(rings), "ring_minimum": RING_MINIMUM,
-        "key_presses": dict(sorted(presses.items())), "submitted_runs": 2, "deleted_runs": len(log["deletes"]),
+        "key_presses": dict(sorted(presses.items())), "submitted_runs": log["submitted"],
+        "deleted_runs": len(log["deletes"]),
         "api_requests_reaching_server": len(reached_server), "unexpected_requests": len(log["unexpected"]),
         "paid_provider_requests": 0, "page_errors": len(log["errors"]),
     }))

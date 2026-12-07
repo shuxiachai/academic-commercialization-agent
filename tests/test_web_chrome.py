@@ -66,6 +66,43 @@ def test_topic_box_focus_ring_survives_forced_colors():
     assert re.search(r"\.composer__input:focus-visible\s*\{\s*outline:\s*none;", css)
 
 
+def test_text_field_focus_rings_survive_forced_colors():
+    """#822: forced colours drop field shadows and repaint their one-pixel borders."""
+    styles = {
+        name: (ROOT / "web/static/css" / name).read_text(encoding="utf-8")
+        for name in ("workbench.css", "result.css")
+    }
+    selectors = {
+        "workbench.css": (
+            ".runsearch:focus-visible",
+            ".plan-panel__group input:focus",
+            ".decision-context__grid input:focus",
+            ".decision-context__grid textarea:focus",
+            ".decision-context__grid select:focus",
+            ".gate__input:focus-visible",
+        ),
+        "result.css": (".sources__search:focus-visible",),
+    }
+    for name, expected in selectors.items():
+        rules = []
+        source = re.sub(r"/\*.*?\*/", "", styles[name], flags=re.S)
+        for selector_list, block in re.findall(r"([^{}]+)\{([^{}]*)\}", source, re.S):
+            normalized = {" ".join(selector.split()) for selector in selector_list.split(",")}
+            declarations = dict(re.findall(r"([\w-]+)\s*:\s*([^;]+);", block))
+            rules.append((normalized, declarations))
+        for selector in expected:
+            matches = [(index, declarations) for index, (normalized, declarations) in enumerate(rules)
+                       if selector in normalized]
+            assert matches, f"{selector} rule is missing from {name}"
+            _, declarations = matches[0]
+            assert declarations.get("outline") == "2px solid transparent", selector
+            assert declarations.get("outline-offset") == "2px", selector
+            for later_index, later in matches[1:]:
+                outline = later.get("outline", "").strip().lower()
+                assert not re.fullmatch(r"(?:none|0(?:[a-z%]+)?)", outline), (
+                    selector, f"later rule {later_index} disables the outline with {outline!r}")
+
+
 def test_starter_topics_have_a_chinese_entry_for_every_button():
     """A Chinese reader got English starters, and so English reports under "auto"."""
     buttons = re.findall(r'<button type="button" class="starter" data-topic="([^"]+)">', INDEX)
