@@ -526,7 +526,31 @@ export const resumeRun = (runId, receiptKey) => {
   }, receiptKey));
 };
 
-export const getRun = (runId) => request(`/api/runs/${runId}`);
+// The run-result reads (run, report, artifact, decision) share getProgress()'s
+// 15-second bound, body included: a read that never answers left its tab on
+// the loading placeholder with nothing to press (#664). A read that runs out
+// reaches its caller as an unreachable server, so the tab shows its existing
+// translated message and retry rather than the raw abort text. getProgress()
+// keeps its own copy because its poller reads the abort as it is.
+const RESULT_READ_TIMEOUT_MS = 15_000;
+async function boundedRead(path) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), RESULT_READ_TIMEOUT_MS);
+  try {
+    return await request(path, { signal: controller.signal });
+  } catch (cause) {
+    // Before the headers, fetch itself rejects and request() already says
+    // network_unreachable; after them, the body reader throws the abort.
+    if (controller.signal.aborted) {
+      throw new ApiError(0, "Cannot reach the server. Check your connection and try again.", "network_unreachable");
+    }
+    throw cause;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const getRun = (runId) => boundedRead(`/api/runs/${runId}`);
 
 export async function getProgress(runId, since = 0) {
   // Bound only this idempotent read, including its response body. Aborting a
@@ -550,7 +574,7 @@ export const deleteRun = (runId) =>
   request(`/api/runs/${runId}?intent=delete`, { method: "DELETE" });
 
 // For display; the Markdown download links to the saved file without ?view.
-export const getReport = (runId) => request(`/api/runs/${runId}/report?view=display`);
+export const getReport = (runId) => boundedRead(`/api/runs/${runId}/report?view=display`);
 
 /* The PDF endpoint emits one exact Content-Disposition shape: an ASCII
  * fallback followed by RFC 5987 UTF-8. This is deliberately not a general
@@ -563,21 +587,32 @@ export function reportPdfName(disposition, fallback) {
   catch { return fallback; }
 }
 
+// The checked-in CI timing history puts the full tests/test_pdf_for_readers.py
+// file at 1.6 s on Linux and 3.0 s on Windows, including multiple cold builds
+// and reads. A 120 s request deadline is 40 times that Windows suite runtime;
+// it is a wide margin, not a claim about the slowest possible production PDF.
+const REPORT_PDF_READ_TIMEOUT_MS = 120_000;
 export async function getReportPdf(runId) {
   const fallback = `${runId}.pdf`;
-  const response = await request(`/api/runs/${runId}/report.pdf`, {}, "blob");
-  return {
-    blob: response.body,
-    filename: reportPdfName(response.headers.get("Content-Disposition"), fallback),
-  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REPORT_PDF_READ_TIMEOUT_MS);
+  try {
+    const response = await request(`/api/runs/${runId}/report.pdf`, { signal: controller.signal }, "blob");
+    return {
+      blob: response.body,
+      filename: reportPdfName(response.headers.get("Content-Disposition"), fallback),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const getArtifact = (runId, name) =>
-  request(`/api/runs/${runId}/${name}`);
+  boundedRead(`/api/runs/${runId}/${name}`);
 
 // The question a decision-support run was asked and what its report states.
 // A read of the saved report, like the two above; nothing is computed by a model.
-export const getDecision = (runId) => request(`/api/runs/${runId}/decision`);
+export const getDecision = (runId) => boundedRead(`/api/runs/${runId}/decision`);
 
 /* ── Papers ────────────────────────────────────────────────────────── */
 

@@ -265,6 +265,7 @@ if (input.scores) {
     figures: block.dataset.figures, scopes: block.dataset.scopes,
     lede: flat(block).find(n => n.className === "market-estimates__lede")?.textContent,
     headings: flat(block).filter(n => n.className === "market-estimates__scope").map(n => n.textContent),
+    years: flat(block).filter(n => n.className === "market-estimates__row").map(n => n.children[2].textContent),
     rows: flat(block).filter(n => n.className === "market-estimates__row").length,
     cites: flat(block).filter(n => n.className === "cite").map(n => n.dataset.cite),
     note: flat(block).find(n => n.className === "market-estimates__note")?.textContent,
@@ -318,13 +319,52 @@ if (input.feedback) {
   const clicks = [];
   const nodes = flat(mod._testFeedbackView(input.feedback, (answer, part) => clicks.push([answer, part])));
   const button = (n) => ({ text: n.textContent, pressed: n.attributes["aria-pressed"] });
+  const title = nodes.find(n => n.className === "feedback__title");
+  const choices = nodes.find(n => n.className === "feedback__choices");
+  const parts = nodes.find(n => n.className === "feedback__parts");
+  const partsLabel = nodes.find(n => n.className === "feedback__parts-label");
+  const status = nodes.find(n => n.className === "feedback__status");
   out.feedback = {
     recorded: nodes[0].dataset.recorded,
-    title: nodes.find(n => n.className === "feedback__title").textContent,
+    title: title.textContent,
+    title_id: title.id ?? "",
+    choices_group: { role: choices.attributes.role ?? "", labelled_by: choices.attributes["aria-labelledby"] ?? "" },
     answers: nodes.filter(n => n.className.includes("feedback__answer")).map(button),
-    parts_hidden: nodes.find(n => n.className === "feedback__parts").hidden,
+    parts_hidden: parts.hidden,
+    parts_label_id: partsLabel.id ?? "",
+    parts_group: { role: parts.attributes.role ?? "", labelled_by: parts.attributes["aria-labelledby"] ?? "" },
     parts: nodes.filter(n => n.className.includes("feedback__part ") || n.className.endsWith("feedback__part")).map(button),
-    status: nodes.find(n => n.className === "feedback__status").textContent,
+    status: status.textContent,
+    status_role: status.attributes.role ?? "",
+    status_live: status.attributes["aria-live"] ?? "",
+  };
+}
+if (input.report_lang_parts) {
+  const { report_lang: reportLang, scores, brief_data, verdict_view } = input.report_lang_parts;
+  const briefNodes = flat(mod.renderDecisionBrief(brief_data, { reportLang }));
+  const cardNodes = flat(mod.renderScorecard(scores, null, { reportLang }));
+  const verdictNodes = flat(mod.renderDecisionVerdict(verdict_view, { reportLang }));
+  const byCls = (nodes, cls) => nodes.filter(n => (n.className ?? "").split(" ").includes(cls));
+  const langOf = (n) => n?.lang ?? "";
+  const dirOf = (n) => n?.dir ?? "";
+  const summaryQ = flat(byCls(briefNodes, "brief__summary")[0]).find(n => n.tagName === "Q");
+  const changerQs = byCls(briefNodes, "brief__changer").flatMap(li => flat(li).filter(n => n.tagName === "Q"));
+  const noteSpan = byCls(cardNodes, "notes__text")[0];
+  const noteChip = flat(noteSpan).find(n => n.className === "cite");
+  const verdictSpans = byCls(verdictNodes, "verdict-card__text");
+  out.report_lang_parts = {
+    summary_q: { lang: langOf(summaryQ), dir: dirOf(summaryQ) },
+    risk_span: { lang: langOf(byCls(briefNodes, "brief__text")[1]), dir: dirOf(byCls(briefNodes, "brief__text")[1]) },
+    next_span: { lang: langOf(byCls(briefNodes, "brief__text")[2]), dir: dirOf(byCls(briefNodes, "brief__text")[2]) },
+    empty_langs: byCls(briefNodes, "brief__empty").map(langOf),
+    brief_label_langs: byCls(briefNodes, "brief__label").map(langOf),
+    changer_q_langs: changerQs.map(langOf),
+    note_span: { lang: langOf(noteSpan), dir: dirOf(noteSpan) },
+    note_chip: { lang: langOf(noteChip), dir: dirOf(noteChip) },
+    note_title_lang: langOf(byCls(cardNodes, "notes__title")[0]),
+    verdict_langs: verdictSpans.map(langOf),
+    verdict_dirs: verdictSpans.map(dirOf),
+    verdict_label_langs: byCls(verdictNodes, "verdict-card__label").map(langOf),
   };
 }
 if (input.gate) {
@@ -402,13 +442,18 @@ if (input.run_article) {
   await mod.render(root, progress.run_id, progress);
   await new Promise(r => setTimeout(r, 0));
   const article = flat(root).find(n => n.tagName === "ARTICLE");
-  out.run_article = article ? { classes: article.className, lang: article.lang ?? null } : null;
+  out.run_article = article ? {
+    classes: article.className, lang: article.lang ?? null, dir: article.dir ?? null,
+  } : null;
 }
 if (input.nested_article_language) {
   const summary = {};
-  const article = { querySelectorAll: () => [summary] };
+  const article = { querySelectorAll: selector => selector === "details.reviewer-notes > summary" ? [summary] : [] };
   mod._testMarkArticleLanguage(article, input.nested_article_language);
-  out.nested_article_language = { article: article.lang ?? null, summary: summary.lang ?? null };
+  out.nested_article_language = {
+    article: article.lang ?? null, article_dir: article.dir ?? null,
+    summary: summary.lang ?? null, summary_dir: summary.dir ?? null,
+  };
 }
 console.log(JSON.stringify(out));
 """
@@ -517,30 +562,33 @@ class ResultReadabilityTests(unittest.TestCase):
             "en", "zh-CN", "zh-TW", "ja", "ko", "de", "fr", "es", "it", "pt", "ru", "ar", "hi",
         ]
         self.assertEqual(self._run(article_languages=names)["article_languages"], expected)
-        self.assertEqual(
-            self._run(run_article={"kind": "report", "output_language": "Simplified Chinese"})["run_article"],
-            {"classes": "prose", "lang": "zh-CN"},
-        )
-        self.assertEqual(
-            self._run(run_article={"kind": "draft", "output_language": "French"})["run_article"],
-            {"classes": "prose prose--draft", "lang": "fr"},
-        )
-        self.assertEqual(
-            self._run(run_article={"kind": "report", "output_language": "English"})["run_article"]["lang"],
-            "en",
-        )
-        self.assertEqual(
-            self._run(nested_article_language="French")["nested_article_language"],
-            {"article": "fr", "summary": "en"},
-        )
-        self.assertEqual(
-            self._run(nested_article_language="French", language="Simplified Chinese")["nested_article_language"],
-            {"article": "fr", "summary": "zh-CN"},
-        )
+        for kind, classes in (("report", "prose"), ("draft", "prose prose--draft")):
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    self._run(run_article={"kind": kind, "output_language": "Arabic"})["run_article"],
+                    {"classes": classes, "lang": "ar", "dir": "rtl"},
+                )
+        for kind, output_language, classes, tag in (
+            ("report", "Simplified Chinese", "prose", "zh-CN"),
+            ("draft", "French", "prose prose--draft", "fr"),
+            ("report", "English", "prose", "en"),
+        ):
+            with self.subTest(output_language=output_language):
+                self.assertEqual(
+                    self._run(run_article={"kind": kind, "output_language": output_language})["run_article"],
+                    {"classes": classes, "lang": tag, "dir": None},
+                )
+        for interface_language, tag in (("English", "en"), ("Simplified Chinese", "zh-CN")):
+            with self.subTest(interface_language=interface_language):
+                self.assertEqual(
+                    self._run(nested_article_language="Arabic", language=interface_language)["nested_article_language"],
+                    {"article": "ar", "article_dir": "rtl", "summary": tag, "summary_dir": "ltr"},
+                )
         for value in (None, "", "Vietnamese", "constructor", "__proto__", "toString"):
             with self.subTest(value=value):
                 article = self._run(run_article={"kind": "report", "output_language": value})["run_article"]
                 self.assertIsNone(article["lang"])
+                self.assertIsNone(article["dir"])
 
     def test_only_one_readable_followed_source_opens_its_saved_excerpt(self):
         """Issue #526: Show in Sources left its sole readable saved excerpt collapsed."""
@@ -714,6 +762,13 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertTrue(all(a["pressed"] == "false" for a in view["answers"]))
         self.assertTrue(view["parts_hidden"])
         self.assertIn("nothing else is collected", view["status"])
+        self.assertEqual(view["status_role"], "status")
+        self.assertEqual(view["status_live"], "polite")
+        self.assertTrue(view["title_id"])
+        self.assertTrue(view["parts_label_id"])
+        self.assertNotEqual(view["title_id"], view["parts_label_id"])
+        self.assertEqual(view["choices_group"], {"role": "group", "labelled_by": view["title_id"]})
+        self.assertEqual(view["parts_group"], {"role": "group", "labelled_by": view["parts_label_id"]})
 
     def test_a_recorded_answer_is_shown_as_pressed_with_the_part_question(self):
         view = self._run(feedback={"recorded": True, "changed_view": "no", "part": "sources",
@@ -734,6 +789,75 @@ class ResultReadabilityTests(unittest.TestCase):
         view = self._run(feedback={"recorded": False}, language="Simplified Chinese")["feedback"]
         self.assertEqual(view["title"], "这份报告改变了你对这项决策的看法吗？")
         self.assertEqual([a["text"] for a in view["answers"]], ["改变了", "没有", "说不准"])
+
+    def test_report_quotes_outside_article_carry_report_language(self):
+        brief_data = {
+            "overall": 68.5,
+            "band": {"name": "Promising", "tone": "warn"},
+            "trl": "TRL 5",
+            "mrl": None,
+            "strongest": None,
+            "strongestTied": [],
+            "weakest": None,
+            "weakestTied": [],
+            "summary": "中文摘要。",
+            "summaryWhole": None,
+            "evidence": None,
+            "risk": "主要风险 [M1]",
+            "next": "下一步建议",
+            "nextWhole": None,
+            "decided": False,
+            "changers": [{"key": "brief_change_report", "text": "证据局限"}],
+        }
+        scores = {
+            "overall_score": 68.5,
+            "trl_score": 5,
+            "key_risks": ["关键风险 [M1]"],
+            "key_opportunities": [],
+        }
+        verdict_view = {
+            "state": "stated",
+            "asked": [],
+            "verdict": "conditional",
+            "shown": "建议有条件推进",
+            "whole": "建议有条件推进",
+            "items": ["补充临床数据"],
+            "ordered": False,
+            "listed": None,
+            "section": None,
+            "needle": None,
+        }
+        zh = self._run(report_lang_parts={
+            "report_lang": "zh-CN", "scores": scores, "brief_data": brief_data, "verdict_view": verdict_view,
+        })["report_lang_parts"]
+        self.assertEqual(zh["summary_q"]["lang"], "zh-CN")
+        self.assertEqual(zh["risk_span"]["lang"], "zh-CN")
+        self.assertEqual(zh["next_span"]["lang"], "zh-CN")
+        self.assertEqual(zh["changer_q_langs"], ["zh-CN"])
+        self.assertEqual(zh["note_span"]["lang"], "zh-CN")
+        self.assertEqual(zh["note_chip"], {"lang": "en", "dir": "ltr"})
+        self.assertEqual(zh["verdict_langs"], ["zh-CN", "zh-CN"])
+        # Interface labels and "none" lines stay without report lang.
+        self.assertTrue(all(lang == "" for lang in zh["empty_langs"]))
+        self.assertTrue(all(lang == "" for lang in zh["brief_label_langs"]))
+        self.assertEqual(zh["note_title_lang"], "")
+        self.assertTrue(all(lang == "" for lang in zh["verdict_label_langs"]))
+        # Unknown report language adds nothing.
+        unknown = self._run(report_lang_parts={
+            "report_lang": None, "scores": scores, "brief_data": brief_data, "verdict_view": verdict_view,
+        })["report_lang_parts"]
+        self.assertEqual(unknown["summary_q"]["lang"], "")
+        self.assertEqual(unknown["risk_span"]["lang"], "")
+        self.assertEqual(unknown["note_span"]["lang"], "")
+        self.assertEqual(unknown["verdict_langs"], ["", ""])
+        # Arabic report quotes also carry dir="rtl", while citation chips stay ltr.
+        ar = self._run(report_lang_parts={
+            "report_lang": "ar", "scores": scores, "brief_data": brief_data, "verdict_view": verdict_view,
+        })["report_lang_parts"]
+        self.assertEqual(ar["summary_q"], {"lang": "ar", "dir": "rtl"})
+        self.assertEqual(ar["note_span"], {"lang": "ar", "dir": "rtl"})
+        self.assertEqual(ar["note_chip"], {"lang": "en", "dir": "ltr"})
+        self.assertEqual(ar["verdict_dirs"], ["rtl", "rtl"])
 
     def test_a_support_label_without_permission_is_not_upgraded(self):
         gate = {"mode": "decision_support", "go_no_go_allowed": False,
@@ -798,6 +922,58 @@ class MarketEstimatesTests(unittest.TestCase):
         ))["estimates"]
         self.assertEqual([r["year"] for r in found["rows"]], ["2030", "2023"])
 
+    def test_a_year_is_not_borrowed_from_another_sentence(self):
+        """In this two-sentence summary both amounts were shown for 2030, and the panel
+        reported a 6x spread within one year between a 2024 figure and a 2030 one."""
+        scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
+        sources = _market(("Sodium-ion Battery Market",
+                           "In 2024 the market was USD 2 billion. In 2030 it could reach USD 12 billion.", "A"))
+        out = self._run(estimates=sources, scores=scores, sources_for_scorecard=sources)
+        self.assertEqual([(r["figure"], r["year"]) for r in out["estimates"]["rows"]],
+                         [("USD 2 billion", "2024"), ("USD 12 billion", "2030")])
+        self.assertIsNone(out["estimates"]["ratio"])
+        self.assertEqual(out["market_block"]["years"], ["2024", "2030"])
+        self.assertEqual(out["market_block"]["lede"],
+                         "2 market-size figures from 1 source, all for one market. "
+                         "No two figures share a market, year and currency, so none are compared.")
+
+    def test_a_year_after_the_amount_in_its_own_sentence_still_wins_and_compares(self):
+        scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
+        sources = _market(
+            ("Sodium-ion Battery Market", "In 2024 analysts expected the market to reach USD 2 billion by 2030.", "A"),
+            ("Sodium-ion Battery Market", "USD 4 billion in 2030", "B"),
+        )
+        out = self._run(estimates=sources, scores=scores, sources_for_scorecard=sources)
+        self.assertEqual(out["market_block"]["years"], ["2030", "2030"])
+        self.assertEqual(out["market_block"]["lede"],
+                         "2 market-size figures from 2 sources, all for one market. "
+                         "For the same market, year and currency, the figures differ by up to 2.0×.")
+
+    def test_only_the_end_of_a_sentence_bounds_the_year_search(self):
+        cases = (
+            # Sentence ends: neither amount may take the other sentence's year.
+            ("In 2024 it was USD 2 billion? In 2030 it may be USD 12 billion", ["2024", "2030"]),
+            ("In 2024 it was USD 2 billion!\nIn 2030 it may be USD 12 billion", ["2024", "2030"]),
+            ("2024 年为 USD 2 billion。2030 年可达 USD 12 billion", ["2024", "2030"]),
+            ("2024 年为 USD 2 billion！2030 年可达 USD 12 billion", ["2024", "2030"]),
+            ("2024 年为 USD 2 billion？2030 年可达 USD 12 billion", ["2024", "2030"]),
+            ("In 2024 it was $4.5B. In 2030 it may be $13.5B", ["2024", "2030"]),
+            ("The forecast ends in 2030. Revenue may reach USD 12 billion", [None]),
+            ("Revenue may reach USD 12 billion. The forecast ends in 2030", [None]),
+            # Other dots: the year on the far side of them is still the amount's.
+            ("In 2024 the U.S. Market was USD 5 billion", ["2024"]),
+            ("In 2025 it was approx. USD 5 billion", ["2025"]),
+            ("In 2025 it was ca. EUR 5 billion", ["2025"]),
+            ("By 2025, A vs. USD 5 billion for B", ["2025"]),
+            ("USD 5 billion by Dec. 2030", ["2030"]),
+            ("USD 5 billion for Acme Inc., by 2030", ["2030"]),
+            ("USD 5 billion at a 7.5% CAGR by 2030", ["2030"]),
+        )
+        for summary, years in cases:
+            with self.subTest(summary=summary):
+                rows = self._run(estimates=_market(("Battery Market", summary, "A")))["estimates"]["rows"]
+                self.assertCountEqual([row["year"] for row in rows], years)
+
     def test_the_only_comparison_is_within_one_market_year_and_currency(self):
         same = self._run(estimates=_market(
             ("Perovskite Solar Cell Market", "US$ 2 billion in 2025", "A"),
@@ -830,6 +1006,44 @@ class MarketEstimatesTests(unittest.TestCase):
                                  [("C$ 2 billion", "CAD"), (figure, currency)])
                 self.assertEqual(found["ratio"], ratio)
                 self.assertTrue(out["market_block"]["lede"].endswith(caption), out["market_block"]["lede"])
+
+    def test_short_b_and_m_units_attached_to_numbers_are_listed_and_sized(self):
+        m6_summary = (
+            "CRISPR-based gene editing market size was valued at $4.5B in 2025 "
+            "and is projected to grow from $5.1B in 2026 to $13.5B by 2033, at a CAGR of 14.8%"
+        )
+        m6 = self._run(estimates=_market(
+            ("CRISPR-based Gene Editing Market Size Report, 2026-2033", m6_summary, "Grandviewresearch"),
+        ))["estimates"]
+        self.assertEqual(
+            [(r["figure"], r["year"], r["currency"]) for r in m6["rows"]],
+            [("$4.5B", "2025", "USD"), ("$5.1B", "2026", "USD"), ("$13.5B", "2033", "USD")],
+        )
+
+        compared = self._run(estimates=_market(
+            ("CRISPR-based Gene Editing Market", "valued at $500M in 2025", "A"),
+            ("CRISPR-based Gene Editing Market", "USD 1 billion in 2025", "B"),
+        ))["estimates"]
+        self.assertEqual(
+            [(r["figure"], r["year"], r["currency"]) for r in compared["rows"]],
+            [("$500M", "2025", "USD"), ("USD 1 billion", "2025", "USD")],
+        )
+        self.assertEqual(compared["ratio"], 2.0)
+
+        spaced_word = self._run(estimates=_market(
+            ("CRISPR-based Gene Editing Market", "$ 3.32 Billion in 2025", "A"),
+        ))["estimates"]
+        self.assertEqual(
+            [(r["figure"], r["year"], r["currency"]) for r in spaced_word["rows"]],
+            [("$ 3.32 Billion", "2025", "USD")],
+        )
+
+        for noise in ("a $40 Mbps link", "500 MW plants", "$3MW", "$4.5 B in 2025"):
+            with self.subTest(noise=noise):
+                ignored = self._run(estimates=_market(
+                    ("CRISPR-based Gene Editing Market", noise, "A"),
+                ))["estimates"]
+                self.assertEqual(ignored["rows"], [])
 
     def test_the_scorecard_explains_the_same_currency_rule_in_both_languages(self):
         scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}

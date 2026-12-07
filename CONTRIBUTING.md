@@ -66,6 +66,43 @@ Proposals to connect a commercial service, such as a model, search or data
 provider, are outside this process; the maintainer decides those
 separately.
 
+### Writing an issue for others to take
+
+You don't need to write code to help. A clear issue about something wrong
+or missing (a page that breaks at one width or in one language, a guide
+that says something the code doesn't do, a test that lets a mistake
+through) is a contribution in its own right, and it is where the
+`good first issue` and `help wanted` issues come from.
+
+Say in the issue whether you mean to fix it yourself. If you do, it is a
+proposal, as above. If you don't, the maintainer may label it
+`good first issue` or `help wanted` so that someone else can take it; only
+the maintainer adds those labels. A claim on an issue you opened is
+confirmed by the maintainer rather than by the workflow, so it can take
+longer.
+
+An issue someone else can pick up without having to ask you questions
+usually has:
+
+- **what you saw and where**: the page, with its width and interface
+  language; the command; or the file and line. A permalink (on GitHub,
+  "Copy permalink" in a line's menu) keeps pointing at the same code after
+  `main` moves;
+- **how to check it**: the steps, or a test that fails today. The
+  [local UI demo](#local-ui-demo) shows the web client with finished runs
+  and needs no API keys;
+- **what done looks like**: the behaviour after the change, and the test or
+  smoke that would show it;
+- **a size one focused pull request can cover**: split a larger change into
+  several issues.
+
+Search the open and closed issues first; if one already covers it, add what
+you found there. Report a security problem privately, as
+[SECURITY.md](SECURITY.md) describes, not in an issue. A question about how
+something works fits
+[Discussions](https://github.com/shuxiachai/academic-commercialization-agent/discussions)
+better.
+
 ## Setup
 
 Manual setup requires installing Node.js separately and making `node` available
@@ -139,7 +176,7 @@ parts' data combined, in the `coverage floor` job, not inside any one part.
 The four check names the branch ruleset requires are kept by a job that is
 green only when every part of every cell passed.
 
-The ten browser journeys run in two parts on two runners, each part's
+The fifteen browser journeys run in two parts on two runners, each part's
 journeys in turn. The `browser smoke (Chromium, zero-provider)` check the
 ruleset requires is a job that is green only when both parts passed, and
 `tests/test_ci_workflow.py` holds that every journey runs exactly once.
@@ -276,6 +313,11 @@ uv run --group e2e python -m e2e.saved_source_receipt_qwen_canary
 uv run --group e2e python -m e2e.saved_source_usage_smoke
 uv run --group e2e python -m e2e.source_locator_production_smoke
 uv run --group e2e python -m e2e.source_locator_production_smoke --proxy
+uv run --group e2e python -m e2e.compare_smoke
+uv run --group e2e python -m e2e.account_smoke
+uv run --group e2e python -m e2e.account_settings_smoke
+uv run --group e2e python -m e2e.account_start_smoke
+uv run --group e2e python -m e2e.admin_smoke
 ```
 
 This uses real Chromium and the real loopback application with fixture runs.
@@ -289,15 +331,21 @@ unexpected requests fail the audit. It does not relax the original journey's
 read-only guard or contact any model/search provider.
 
 The keyboard journey uses the same kind of server and presses only Tab,
-Shift+Tab, Enter, Space and Escape, in the light and the dark scheme. At
-desktop width it opens BYOK from the access gate, types the keys and submits
-a run; at phone width it opens and closes the menu; and a rail collapsed at
-desktop width is narrowed to 480 px, where the page and the full menu must
-show, then widened back to the collapsed rail. Focus must stay inside the
-gate and the open menu, never land on a control that is off screen or covered,
-and every focused control must show a ring that changes at 3:1 contrast. When
-you add a control to these screens, run it: a ring that is too faint, or a
-control the closed menu still lets Tab reach, fails it with the control's name.
+Shift+Tab, Enter, Space and Escape, and Right and Left along a run's tabs, in
+the light and the dark scheme. At desktop width it opens BYOK from the access
+gate, types the keys and submits a run; at phone width it opens and closes the
+menu; and a rail collapsed at desktop width is narrowed to 480 px, where the
+page and the full menu must show, then widened back to the collapsed rail. It
+also reads what a run leaves: a finished run's tabs, its Report tab and a
+citation card; a comparison opened from More and Compare; and a sample report
+in the reader, with every citation in it. It deletes runs from the list, in
+full and filtered by the search box, and focus must land on the next row's
+Delete button, the row above's, or New analysis when none is left. Focus must
+stay inside the gate and the open menu, never land on a control that is off
+screen or covered, and every focused control must show a ring that changes at
+3:1 contrast. When you
+add a control to these screens, run it: a ring that is too faint, or a control
+the closed menu still lets Tab reach, fails it with the control's name.
 `tests/test_keyboard_smoke.py` rejects a click, `fill()` or scripted focus in it.
 
 The language journey opens the landing, the workbench, the sample reader and
@@ -311,6 +359,41 @@ under Playwright takes the system's language unless a context names one, so
 every smoke that opens the main pages passes `locale=SMOKE_LOCALE`
 (`e2e/browser_language.py`); `tests/test_interface_language.py` fails a
 context that does not.
+
+The compare journey writes three finished runs into the same isolated app as
+the read-only journey and opens More, then Compare, on one of them. The picker
+must offer the other two, and Cancel and Escape must give focus back to
+Compare. It then checks `/compare/<a>/<b>`, B minus A, Swap, Back to run A,
+the browser's Back and Forward, the same address opened as a shared link, and
+no sideways scrolling at 390 px in English and Chinese. Run it when changing
+the picker, the `/compare/` route or the comparison's layout.
+
+The account journey serves the real static client and answers its account
+requests inside Chromium, so it creates no account and sends no mail. In
+English and Chinese it covers Enter-to-sign-in, sign-up modes and refusals,
+forgotten-password confirmation, a reset-link page and the access-code
+alternative; it also checks the sign-in card at 390 px. Run it when changing
+the account forms, their error mapping or `/api/auth/*` requests.
+
+The account-settings journey serves the real static client and answers its
+signed-in account requests inside Chromium, so it saves no real key, changes
+no account and calls no provider. In English and Chinese it covers saved and
+tab-only keys, run notices, password changes and account deletion; it also
+checks the complete journey at 390 px. Run it when changing those forms or
+their `/api/auth/*` requests.
+
+The account-start journey serves the real static client and answers its
+signed-in account requests inside Chromium, so it starts no real run, sends no
+mail and calls no provider. In English and Chinese it covers the verified and
+key gates on Start, a remaining trial, verification links and resend replies.
+It also checks that attaching a paper before verification sends no upload.
+Run it when changing those gates or `/api/auth/verify*` requests.
+
+The admin journey serves the real static console and answers every operator
+request inside Chromium, so it changes no account and runs no provider probe.
+In English and Chinese it covers the service, funnel, account, backup and link
+tables; password-reset and disable/enable dialogs; and the non-admin and
+signed-out refusals. Run it when changing the console or `/api/admin/*` requests.
 
 The saved-source and production source-locator journeys cover different browser flows. Run the relevant commands for the changes below:
 

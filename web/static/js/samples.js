@@ -61,6 +61,28 @@ let nextLink = null;
 // from the served <title>, which is English whatever the reader chose.
 const defaultTitle = () => i18n.pageTitle(t("samples_title"));
 
+/* Back and Forward return to where the reader was (#698). The browser's own
+ * attempt comes before the report has been read, and left a reader who came
+ * back from the next sample at the top of this one, so it is switched off and
+ * each history entry carries its position instead: written before the page
+ * adds an entry, on every click (a contents link adds one before any timer
+ * fires), when the page is hidden, and at most every 200 ms while the page
+ * scrolls, because an entry left by Back can no longer be written to. Not
+ * while a report loads: the page is short then, and the entry still holds
+ * the position to come back to. */
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+let scrollNote = 0;
+function rememberScroll() {
+  clearTimeout(scrollNote);
+  scrollNote = 0;
+  if (!rendered) return;
+  try { history.replaceState({ ...history.state, scroll: window.scrollY }, ""); }
+  catch { /* the entry keeps the position it last had */ }
+}
+window.addEventListener("scroll", () => { scrollNote ||= setTimeout(rememberScroll, 200); }, { passive: true });
+window.addEventListener("click", rememberScroll, { capture: true });
+window.addEventListener("pagehide", rememberScroll);
+
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -120,9 +142,16 @@ function committedDate(sample) {
  * the same names `result.js` `sampleFacts` reads for the card. An entry
  * with no recognized language has none, so the article inherits the
  * page's: the interface language, the best guess there is. */
-const REPORT_LANGUAGES = { English: "en", "Simplified Chinese": "zh-CN" };
+const REPORT_LANGUAGES = { English: "en", "Simplified Chinese": "zh-CN", Arabic: "ar" };
 function reportLang(sample) {
   return REPORT_LANGUAGES[sample?.language] ?? null;
+}
+
+function markReportText(node, lang) {
+  if (!lang) return node;
+  node.lang = lang;
+  if (lang === "ar") node.dir = "rtl";
+  return node;
 }
 
 /* Every card is on the page at every width (samples.css): until 2026-11-21 a
@@ -138,7 +167,10 @@ function paintList() {
     // list carried them. The samples run from 48.6 to 74.9; before
     // 2026-11-13 a visitor had to open each one to learn that.
     const facts = sampleFacts(sample);
-    card.append(el("span", "sample-card__title", sampleTitle(sample)));
+    const titleEl = el("span", "sample-card__title", sampleTitle(sample));
+    const translatedTitle = i18n.language() === "Simplified Chinese" && typeof sample?.title_zh === "string" && sample.title_zh.trim();
+    if (!translatedTitle) markReportText(titleEl, reportLang(sample));
+    card.append(titleEl);
     if (facts.verdict) {
       const verdict = el("span", "sample-card__verdict", facts.verdict);
       verdict.dataset.tone = facts.tone;
@@ -155,6 +187,7 @@ function paintList() {
     card.addEventListener("click", (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
       event.preventDefault();
+      rememberScroll();
       try { history.pushState({}, "", card.href); } catch { /* still render */ }
       open(sample.slug);
       // open() has redrawn the list; keep keyboard focus on the chosen card.
@@ -243,11 +276,12 @@ async function readDecision(slug) {
  * a decision context. Its link opens the quoted passage in the report under
  * it: the paragraph, else its section's heading, else the top of the report,
  * as the run page's does in its report tab. */
-function decisionCard(reply, article, index) {
+function decisionCard(reply, article, index, lang) {
   const view = decisionVerdict(reply);
   if (!view) return null;
   let found = null;
   const card = renderDecisionVerdict(view, {
+    reportLang: lang,
     onOpen: (needle, section) => {
       const blocks = [...article.querySelectorAll("p, li, td, h2, h3, h4")];
       const target = blocks[passageIn(blocks, needle, section)] ?? article;
@@ -283,7 +317,7 @@ async function readScores(slug) {
  * dimensions or the reasons for them. A sample keeps no checks and no source
  * registry, so the brief's lines that come from those are absent and its
  * closing note says so; without a readable verdict neither block is shown. */
-function scoreBlocks(scores, markdown, index, given) {
+function scoreBlocks(scores, markdown, index, given, lang) {
   // The report's own reference list rates its sources, so the brief can name
   // the best-rated one the strongest dimension cites, with its title. It is
   // used for that and nothing else: no line that needs the run's checks or
@@ -295,8 +329,8 @@ function scoreBlocks(scores, markdown, index, given) {
   const context = given ? { progress: { decision_gate: { mode: "decision_support" } } } : {};
   const data = scores ? decisionBrief({ scores, markdown, references: index, ...context }) : null;
   if (!data) return [];
-  const brief = renderDecisionBrief(data, { note: t("samples_brief_note") });
-  const card = renderScorecard(scores);
+  const brief = renderDecisionBrief(data, { note: t("samples_brief_note"), reportLang: lang });
+  const card = renderScorecard(scores, null, { reportLang: lang });
   for (const node of [brief, card]) attachCitations(node, () => Promise.resolve(index));
   const block = el("details", "samples__scorecard");
   block.open = wide?.matches ?? false;
@@ -362,6 +396,7 @@ function neighbours(sample) {
     link.addEventListener("click", (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
       event.preventDefault();
+      rememberScroll();
       try { history.pushState({}, "", link.href); } catch { /* still render */ }
       open(neighbour.slug);
       reader.focus({ preventScroll: true });
@@ -378,7 +413,7 @@ function neighbours(sample) {
   return block;
 }
 
-async function open(slug, focusLinkedSection = false) {
+async function open(slug, focusLinkedSection = false, scroll = null) {
   const sample = samples.find((item) => item.slug === slug);
   current = sample ? slug : null;
   rendered = null;
@@ -408,7 +443,7 @@ async function open(slug, focusLinkedSection = false) {
     // The retry reads the same sample again, through open(): the list and
     // the chosen language stay as they are, and the generation check still
     // drops a slow answer for a sample the reader has since left.
-    if (mine === generation) note("samples_read_failed", () => open(slug, focusLinkedSection));
+    if (mine === generation) note("samples_read_failed", () => open(slug, focusLinkedSection, scroll));
     return;
   }
   const scores = await scoresRead;
@@ -421,7 +456,7 @@ async function open(slug, focusLinkedSection = false) {
   // reverse. Set when the catalog names it; without one the article
   // inherits the page root, which follows the interface selector.
   const lang = reportLang(sample);
-  if (lang) article.lang = lang;
+  markReportText(article, lang);
   article.innerHTML = renderMarkdown(markdown);
   // The sample's own reference list feeds the citation cards; there is no
   // source registry behind a sample, so there is no "show in Sources" either.
@@ -430,16 +465,17 @@ async function open(slug, focusLinkedSection = false) {
   const toc = contentsFor(article, {
     label: t("samples_contents"), open: wide?.matches ?? false, className: "samples__toc",
   });
+  if (toc && lang) toc.links.forEach((link) => { markReportText(link, lang); });
   contents = toc?.details ?? null;
   contentsObserver = toc ? watchHeadings(toc.headings, toc.links) : null;
   // Under the notice, in a run page's order: what was asked, the conclusion
   // the report states, then the brief and the scorecard.
-  const verdict = given ? decisionCard(decision, article, index) : null;
+  const verdict = given ? decisionCard(decision, article, index, lang) : null;
   const beside = neighbours(sample);
   reader.replaceChildren(
     historicalNotice(sample), downloadLink(sample),
     ...(given ? [decisionContext(given)] : []), ...(verdict ? [verdict] : []),
-    ...scoreBlocks(scores, markdown, index, given),
+    ...scoreBlocks(scores, markdown, index, given, lang),
     ...(toc ? [toc.nav] : []), article, ...(beside ? [beside] : []), nextStep(),
   );
   rendered = slug;
@@ -448,7 +484,10 @@ async function open(slug, focusLinkedSection = false) {
   // language switch while reading one.
   const anchor = location.hash ? location.hash.slice(1) : "";
   const target = toc?.headings.find((heading) => heading.id === anchor);
-  target?.scrollIntoView();
+  // An entry the reader has been in says where they were, and that comes
+  // before its section: they may have read on from the heading.
+  if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
+  else target?.scrollIntoView();
   // The report arrives asynchronously. Do not steal focus from a control the
   // reader reached while waiting, and prevent focus from replacing the
   // fragment scroll that has already positioned the heading.
@@ -457,6 +496,9 @@ async function open(slug, focusLinkedSection = false) {
     target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
   }
+  // An entry that is never scrolled has a position too: the top, or where
+  // the lines above put it.
+  rememberScroll();
 }
 
 function route() {
@@ -465,7 +507,8 @@ function route() {
   const slug = slugFromLocation() ?? samples[0]?.slug ?? null;
   const focusLinkedSection = initialRoute;
   initialRoute = false;
-  if (slug) open(slug, focusLinkedSection);
+  // A new entry has no position; one come back to, or reloaded, has its own.
+  if (slug) open(slug, focusLinkedSection, history.state?.scroll);
   else { paintList(); showTitle(null); note("samples_choose"); }
 }
 
@@ -481,11 +524,21 @@ langSelect.addEventListener("change", () => {
 window.addEventListener("popstate", () => {
   // Following a contents link changes only the fragment, and Chromium fires
   // popstate for it. The browser has already scrolled to the heading, so
-  // re-reading the sample would only throw the position away.
-  if (rendered && (slugFromLocation() ?? samples[0]?.slug) === rendered) return;
+  // re-reading the sample would only throw the position away. Its new entry
+  // has no position yet; one that has is Back or Forward inside the sample,
+  // where the browser no longer moves the page itself.
+  if (rendered && (slugFromLocation() ?? samples[0]?.slug) === rendered) {
+    const scroll = history.state?.scroll;
+    if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
+    else rememberScroll();
+    return;
+  }
+  const focusOnCard = Boolean(document.activeElement?.closest?.(".sample-card"));
   route();
+  if (focusOnCard) {
+    listNode.querySelector('.sample-card[aria-current="page"]')?.focus({ preventScroll: true });
+  }
 });
-
 i18n.apply();
 applySamples();
 placeholders();

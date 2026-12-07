@@ -255,9 +255,9 @@ _SANS = ("-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, 'Helveti
 _SERIF = ("'Iowan Old Style', Charter, 'Bitstream Charter', 'Palatino Linotype', Palatino, Georgia, "
           "'Songti SC', SimSun, serif")
 # The page's light palette, by hand: tokens.css names these --bg-base, --bg-raised,
-# --border-default (flattened), --text-primary/secondary/tertiary/disabled and --accent.
+# --border-default (flattened), --text-primary/secondary/tertiary and --accent.
 _BG, _CARD, _LINE = "#f5f3ee", "#fdfcf9", "#e3dfd6"
-_INK, _INK2, _INK3, _INK4, _ACCENT = "#1d1b18", "#4a463f", "#77726a", "#a39e94", "#0f6b66"
+_INK, _INK2, _INK3, _ACCENT = "#1d1b18", "#4a463f", "#6e6962", "#0f6b66"
 
 
 def _verification_html(link: str, *, host: str, hours: int) -> str:
@@ -327,7 +327,7 @@ def _card_html(link: str, *, host: str, title: tuple[str, str], body: tuple[str,
         # Below the card
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">'
         f'<tr><td align="center" style="padding:16px 8px 0;font-family:{_SANS};font-size:12px;line-height:1.6;'
-        f'color:{_INK4};">{safe_host} · 自动发送，请勿回复 / Automated message, do not reply</td></tr></table>'
+        f'color:{_INK3};">{safe_host} · 自动发送，请勿回复 / Automated message, do not reply</td></tr></table>'
         "</td></tr></table></body></html>"
     )
 

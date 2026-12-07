@@ -107,6 +107,10 @@ def test_the_smoke_has_no_wait_that_remembers_a_previous_look():
     # open at the moment the browser announced a print, which only a listener on the page can see.
     # The resume journey keeps the stage lists the run view drew, for the same reason: what a
     # resume showed first is gone by the time any look from outside the page could be taken.
+    # The stage announcement check keeps the writes to the hidden "Now" line and a count of
+    # stage-list redraws: a rewrite with the same text is only seen by an observer on the page.
     # None of them is a position looked at earlier and waited on.
-    assert set(re.findall(r"window\.(__\w+)", _SMOKE)) == {"__smokeArticle", "__notesAtPrint", "__stageRenders"}
+    assert set(re.findall(r"window\.(__\w+)", _SMOKE)) == {
+        "__smokeArticle", "__notesAtPrint", "__stageRenders", "__stageWatch"}
     assert "__notesAtPrint" not in journey and "__stageRenders" not in journey
+    assert "__stageWatch" not in journey

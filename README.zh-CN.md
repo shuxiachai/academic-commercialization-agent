@@ -43,7 +43,8 @@
 
 **想参与贡献**？带 [good first issue](https://github.com/shuxiachai/academic-commercialization-agent/labels/good%20first%20issue)
 标签的 issue 不需要任何 API key：测试套件和浏览器 smoke 测试都不发起付费请求。
-先读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+先读 [CONTRIBUTING.md](CONTRIBUTING.md)。不写代码也能参与：发现哪里不对或缺了什么，
+[写成一个别人能接手修的 issue](CONTRIBUTING.md#writing-an-issue-for-others-to-take)，同样欢迎。
 
 **目录速览**：应用代码在 `src/academic_agent/`、`api/`、`web/` 和 `ui/`，测试在
 `tests/` 和 `e2e/`。根目录下的 4 个 Python 文件是基准测试命令（`benchmark*.py`）；

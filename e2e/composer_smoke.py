@@ -405,6 +405,42 @@ def _plan_preview_journey(browser, base: str) -> int:
         assert len(previews) == 1
         panel.locator(".plan-chip").first.locator("button").click()
         expect(panel.locator(".plan-chip")).to_have_text(["evacuated tube transport×"])
+        # The lists follow the phrase as it is edited, as Start will read it, and
+        # the field is not redrawn: it is the same node, still focused, and typing
+        # and an input method's composition go on in it from where the caret was.
+        field = page.locator("#plan-topic")
+        field.evaluate("(el) => { el.dataset.sameNode = 'yes'; }")
+        scroll = page.evaluate("() => [scrollX, scrollY]")
+        field.fill("evacuated tube transport")  # equal to the alias that is left
+        expect(panel.locator(".plan-chip")).to_have_count(0)
+        expect(panel.locator("[data-plan-group=aliases]")).to_have_count(0)
+        field.evaluate("(el) => el.setSelectionRange(8, 8)")
+        page.keyboard.type("s")  # "evacuatesd tube transport": no longer equal
+        expect(panel.locator(".plan-chip")).to_have_text(["evacuated tube transport×"])
+        assert field.evaluate("(el) => [el.selectionStart, el.selectionEnd]") == [9, 9]
+        page.keyboard.press("Backspace")
+        expect(panel.locator(".plan-chip")).to_have_count(0)
+        assert field.evaluate("(el) => [el.selectionStart, el.selectionEnd]") == [8, 8]
+        field.fill("evacuated tube")
+        expect(panel.locator(".plan-chip")).to_have_text(["evacuated tube transport×"])
+        # Composing the rest, as an input method does: the phrase equals the alias
+        # while the text is only composed, and the composition is not cut short.
+        ime = context.new_cdp_session(page)
+        ime.send("Input.imeSetComposition", {"text": " transport", "selectionStart": 10, "selectionEnd": 10})
+        expect(field).to_have_value("evacuated tube transport")
+        expect(panel.locator(".plan-chip")).to_have_count(0)
+        ime.send("Input.imeSetComposition", {"text": " transports", "selectionStart": 11, "selectionEnd": 11})
+        expect(panel.locator(".plan-chip")).to_have_text(["evacuated tube transport×"])
+        ime.send("Input.imeSetComposition", {"text": " transport", "selectionStart": 10, "selectionEnd": 10})
+        expect(panel.locator(".plan-chip")).to_have_count(0)
+        ime.send("Input.insertText", {"text": " transport"})  # commits the composition
+        expect(field).to_have_value("evacuated tube transport")
+        expect(panel.locator(".plan-chip")).to_have_count(0)
+        assert field.evaluate("(el) => el.dataset.sameNode") == "yes", "The phrase field was redrawn"
+        assert field.evaluate("(el) => el === document.activeElement"), "The phrase field lost focus"
+        assert page.evaluate("() => [scrollX, scrollY]") == scroll, "The page scrolled while typing"
+        field.fill("hyperloop transportation system")
+        expect(panel.locator(".plan-chip")).to_have_text(["evacuated tube transport×"])
         # A phrase the run would not search starts nothing: the worker stops
         # on it (topic_not_translated), and the stop counts as the day's run.
         page.locator("#plan-topic").fill("超级高铁")
@@ -743,6 +779,25 @@ def _waiting_journey(browser, base: str) -> int:
         # Without a preview advertised, the run button submits as before.
         page.locator("#topic").fill("sodium-ion batteries for grid storage")
         quota.update(used=2, remaining=1)
+        # Watching the stage line starts here, before any stage has changed (#769).
+        page.evaluate("""() => {
+                    // Every write to the line is a record, whatever text it leaves, and every
+                    // read the page draws is a new stage list in the run's body (#769).
+                    const line = document.querySelector('#run-stage-now');
+                    const watch = window.__stageWatch = { writes: [], redraws: 0 };
+                    new MutationObserver((records) => {
+                        for (const record of records) {
+                            watch.writes.push(record.addedNodes.length ? record.addedNodes[0].textContent : "");
+                        }
+                    }).observe(line, { childList: true, characterData: true, subtree: true });
+                    new MutationObserver((records) => {
+                        for (const record of records) {
+                            for (const node of record.addedNodes) {
+                                if (node.classList && node.classList.contains("stages")) watch.redraws += 1;
+                            }
+                        }
+                    }).observe(document.querySelector('#run-body'), { childList: true });
+                }""")
         page.locator("#run-btn").click()
         _wait_requests(page, posts, 1)
         assert "search_plan" not in posts[0].request.post_data_json
@@ -768,6 +823,45 @@ def _waiting_journey(browser, base: str) -> int:
         # The slowest of the recent runs needed more than two minutes from here.
         expect(page.locator("#run-deadline")).to_contain_text(
             "· Going by past runs, this run may come close to the 15-minute limit")
+
+        # A screen reader is told the new stage once (#769). Every write to the line
+        # is recorded, from before the run was submitted, so a line set again with the
+        # same text counts, and so does the write that empties it.
+        stage_line = page.locator("#run-stage-now")
+        expect(stage_line).to_have_attribute("role", "status")
+        expect(stage_line).to_have_attribute("aria-live", "polite")
+        expect(stage_line).to_have_text("Now: Reviewing citations and claims")
+
+        def writes() -> list[str]:
+            return page.evaluate("window.__stageWatch.writes")
+
+        def reads_drawn(count: int) -> None:
+            """Wait until `count` more reads have been drawn: each puts a new stage list on the page."""
+            drawn = page.evaluate("window.__stageWatch.redraws")
+            page.wait_for_function(
+                "drawn => window.__stageWatch.redraws >= drawn", arg=drawn + count, timeout=15_000)
+
+        # The page opened on the writing stage said nothing; the read of review said it once.
+        assert writes() == ["Now: Reviewing citations and claims"], writes()
+        reads_drawn(2)  # reads of the same stage: the line is not written
+        assert writes() == ["Now: Reviewing citations and claims"], writes()
+        # A change of language draws the run again: the line is emptied (a write), and
+        # the stage the page had seen is carried, so the read of it says nothing.
+        drawn = page.evaluate("window.__stageWatch.redraws")
+        page.locator("#ui-lang").select_option("Simplified Chinese")
+        page.wait_for_function("drawn => window.__stageWatch.redraws > drawn", arg=drawn, timeout=15_000)
+        expect(page.locator("#run-current-step")).to_have_text("当前阶段 · 审查引用与论断")
+        assert writes() == ["Now: Reviewing citations and claims", ""], writes()
+        expect(stage_line).to_have_text("")
+        progress["stage"] = "Agent 6 — Scorer"
+        expect(stage_line).to_have_text("现在：评估商业化就绪度")
+        reads_drawn(1)  # a further read of scoring: not said again
+        assert writes() == ["Now: Reviewing citations and claims", "", "现在：评估商业化就绪度"], writes()
+        drawn = page.evaluate("window.__stageWatch.redraws")
+        page.locator("#ui-lang").select_option("English")
+        page.wait_for_function("drawn => window.__stageWatch.redraws > drawn", arg=drawn, timeout=15_000)
+        expect(page.locator("#run-current-step")).to_have_text("Current step · Scoring commercialization readiness")
+        assert writes() == ["Now: Reviewing citations and claims", "", "现在：评估商业化就绪度", ""], writes()
 
         # Asked only from the button; once granted, the button goes away.
         notify = page.locator("#run-notify")

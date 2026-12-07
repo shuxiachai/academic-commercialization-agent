@@ -278,6 +278,86 @@ class CommandLineTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def test_since_rejects_invalid_dates(self):
+        invalid_dates = (
+            "2026-1-5",
+            "2026/01/05",
+            "20260105",
+            "2026-03",
+            "2026-02-30",
+            "yesterday",
+        )
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "missing-runs"
+            for value in invalid_dates:
+                with self.subTest(value=value):
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            str(self._SCRIPT),
+                            "--root",
+                            str(root),
+                            "--since",
+                            value,
+                        ],
+                        cwd=self._PROJECT_ROOT,
+                        env=self._environment(),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        timeout=30,
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("--since", result.stderr)
+                    self.assertIn("YYYY-MM-DD", result.stderr)
+
+    def test_since_filters_valid_dates_and_no_since_keeps_all_runs(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_ids = [
+                "20260105T041910Z-abc123def0",
+                "20260302T041910Z-abc123def1",
+                "20261110T041910Z-abc123def2",
+            ]
+
+            for run_id in run_ids:
+                folder = root / run_id
+                folder.mkdir()
+                (folder / "status.json").write_text(
+                    json.dumps({"topic": "synthetic test topic", "done": True}),
+                    encoding="utf-8",
+                )
+
+            def run_report(*extra_args):
+                return subprocess.run(
+                    [
+                        sys.executable,
+                        str(self._SCRIPT),
+                        "--root",
+                        str(root),
+                        *extra_args,
+                    ],
+                    cwd=self._PROJECT_ROOT,
+                    env=self._environment(),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=30,
+                    check=False,
+                )
+
+            all_runs = run_report()
+            from_january = run_report("--since", "2026-01-05")
+            from_march = run_report("--since", "2026-03-02")
+
+        self.assertEqual(all_runs.returncode, 0, all_runs.stderr)
+        self.assertIn("3 run(s)", all_runs.stdout)
+        self.assertEqual(from_january.returncode, 0, from_january.stderr)
+        self.assertIn("3 run(s)", from_january.stdout)
+        self.assertEqual(from_march.returncode, 0, from_march.stderr)
+        self.assertIn("2 run(s)", from_march.stdout)
+
     def test_default_root_is_the_project_outputs_directory(self):
         """The moved script must not resolve its default against scripts/."""
         with patch.object(ops_report, "collect", return_value=[]) as collect:

@@ -32,8 +32,8 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
 @pytest.mark.parametrize("scenario", [
     "composer_drag_highlight", "attach_paper_reopen",
     "pending_submit", "rejected_submit", "existing_topic_pdf", "empty_topic_pdf", "paper_privacy",
-    "topic_enter_shortcut", "missing_suggestion_pdf", "serialized_pdf", "stale_pdf_response", "failed_pdf",
-    "replacement_pdf_too_large",
+    "topic_enter_shortcut", "plan_topic_enter_shortcut", "missing_suggestion_pdf", "serialized_pdf", "stale_pdf_response", "failed_pdf",
+    "replacement_pdf_too_large", "upload_stopped_before_send",
     "upload_during_submit", "classified_errors",
     "accepted_history_failure", "resume_rerender", "lost_acknowledgement", "malformed_history",
     "gate_pending", "gate_finished", "cross_tab_exit", "receipt_handoff", "receipt_storage_failure",
@@ -218,6 +218,20 @@ def test_the_plan_shows_the_parts_start_will_search_separately(kind):
     assert "PASS plan_components" in result.stdout
 
 
+@pytest.mark.parametrize("kind", ["parts_two", "parts_three", "alias", "remove"])
+def test_the_plan_lists_follow_the_phrase_as_it_is_edited(kind):
+    """The lists were redrawn only when a chip was removed, so a phrase edited to equal an
+    alias or a part left it listed (and "searched separately") while Start dropped it.
+    The field must stay the same node: a redraw would take the caret and an input method's
+    composition with it."""
+    node = shutil.which("node")
+    assert node, "Node is required for the plan-phrase-edit seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "plan_topic_edit", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS plan_topic_edit" in result.stdout
+
+
 @pytest.mark.parametrize("kind", ["pending", "done", "failed"])
 def test_a_pressed_cancel_stays_pressed_until_the_run_stops(kind):
     """Each poll repainted Cancel as if it had never been pressed."""
@@ -353,3 +367,12 @@ def test_the_paper_buttons_description_is_the_privacy_notice_and_the_paragraph_s
     assert 'aria-describedby="paper-privacy-hint"' in button
     assert re.search(r'<span id="paper-privacy-hint" class="visually-hidden" data-i18n="paper_privacy">', index)
     assert re.search(r'<p class="composer__privacy" id="paper-privacy" data-i18n="paper_privacy" hidden>', index)
+
+
+def test_the_run_heading_takes_its_direction_from_its_topic():
+    """A right-to-left topic inherited the page's left-to-right direction and
+    put trailing punctuation such as '(2030)' at the right edge instead of the
+    logical end."""
+    index = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    heading = re.search(r'<h1[^>]*id="run-title"[^>]*>', index)[0]
+    assert 'dir="auto"' in heading

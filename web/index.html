@@ -347,7 +347,8 @@
         <span class="brand__name" data-i18n="brand">ACA</span>
       </a>
       <button type="button" class="icon-btn sidebar__collapse" id="collapse-btn"
-              aria-label="Collapse sidebar" title="Toggle sidebar"
+              aria-label="Sidebar" title="Toggle sidebar"
+              aria-controls="sidebar" aria-expanded="true"
               data-i18n-aria-label="aria_collapse_sidebar" data-i18n-title="title_toggle_sidebar">
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M6.5 3.5v9M3 2.5h10a.5.5 0 01.5.5v10a.5.5 0 01-.5.5H3a.5.5 0 01-.5-.5V3a.5.5 0 01.5-.5z"
@@ -448,8 +449,9 @@
         <option value="English">EN</option>
         <option value="Simplified Chinese">中文</option>
       </select>
-      <!-- Light or dark instead of following the system (theme.js). The label
-           and the icon are set there; the icon shown is the theme it switches to. -->
+      <!-- Light or dark instead of following the system (theme.js). theme.js
+           sets the label; base.css picks the icon from the page's theme, so it
+           is right before the script runs. -->
       <button type="button" class="icon-btn" id="theme-toggle" data-theme-now="light"
               aria-label="Switch to dark theme" title="Switch to dark theme">
         <svg class="theme-icon theme-icon--moon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -758,7 +760,7 @@
     <section class="pane" id="pane-run" hidden>
       <header class="pane__head" id="run-head">
         <div class="pane__heading">
-          <h1 class="pane__title" id="run-title">—</h1>
+          <h1 class="pane__title" id="run-title" dir="auto">—</h1>
           <div class="pane__meta">
             <span class="pill" id="run-pill"></span>
             <span class="dot-sep"></span>
@@ -796,6 +798,10 @@
             <span id="run-runtime-record"></span>
             <span id="run-step-record" role="status"></span>
             <span id="run-connection" role="status" aria-live="polite"></span>
+            <!-- Said, not drawn: the new stage, once, when a running run moves
+                 on (app.js openRun). #run-current-step is not live because its
+                 neighbours change every second. -->
+            <span id="run-stage-now" class="visually-hidden" role="status" aria-live="polite"></span>
             <span id="run-recovery"></span>
           </div>
           <p class="run-outcome" id="run-current-step" hidden></p>

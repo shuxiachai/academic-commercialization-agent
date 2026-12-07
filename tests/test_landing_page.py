@@ -81,6 +81,7 @@ SCENARIOS = (
     "the_header_folds_what_only_a_maintainer_reads",
     # Whose run it is: the owner's actions, and a signed-in reader's.
     "the_owners_actions_keep_the_rare_ones_behind_more",
+    "a_pdf_read_that_times_out_clears_busy_and_can_be_retried",
     "a_signed_in_reader_of_someone_elses_run_is_told_so_and_offered_no_owner_action",
     "what_the_server_says_decides_and_a_run_with_no_owner_is_this_tabs_or_not",
     # What a reader of a shared link is shown: a header for them, and a page
@@ -107,6 +108,12 @@ SCENARIOS = (
     "a_reading_that_failed_is_asked_again_until_one_answers",
     "a_running_runs_page_reads_the_health_no_faster_than_its_progress",
     "a_running_runs_page_still_shows_what_the_health_reading_says",
+    # A running run says its next stage to a screen reader, once (#769).
+    "a_running_run_says_its_next_stage_once_and_nothing_else",
+    "a_stage_reached_just_as_the_language_changes_is_still_said",
+    "a_reader_of_a_shared_running_run_is_told_its_next_stage_too",
+    "a_stale_read_is_not_said_and_does_not_say_the_stage_again",
+    "the_stage_announcement_is_worded_in_both_languages",
     "a_hidden_tab_asks_for_no_health_reading_until_it_is_back",
     "nothing_stored_asks_for_no_history",
     # "Get both keys in 3 steps" where the first assessment is free.

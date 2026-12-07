@@ -78,6 +78,16 @@ scrim?.addEventListener("click", () => setOpen(false));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && NARROW.matches && isOpen()) setOpen(false);
 });
+// The New analysis shortcut (app.js, bubble phase) calls the same showCompose()
+// as the menu's button, but nothing closed the menu for it, so with the menu
+// lying over the page the topic it focuses was still inert and the menu stayed
+// open (#652). Same head start as the click handler below, in the capture
+// phase, so the menu is closed before app.js hands focus to the topic. Typing
+// an "n" into a field skips both this and app.js's handler, as before.
+document.addEventListener("keydown", (e) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+  if (e.key === "n" && !typing && !e.metaKey && !e.ctrlKey && NARROW.matches && isOpen()) setOpen(false);
+}, true);
 // Choosing a run or starting a new one should show it, not leave the menu
 // lying over it. The delete icon sits beside .runitem, not inside it, so a
 // delete confirmation keeps the menu open. Capture phase: the menu closes

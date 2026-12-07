@@ -63,17 +63,26 @@ export function reportLanguageTag(name) {
   return typeof name === "string" ? REPORT_LANGUAGE_TAGS.get(name) ?? null : null;
 }
 
-function markArticleLanguage(article, outputLanguage) {
+function markReportText(node, reportLang) {
+  if (!reportLang) return node;
+  node.lang = reportLang;
+  if (reportLang === "ar") node.dir = "rtl";
+  return node;
+}
+
+export function markArticleLanguage(article, outputLanguage) {
   const reportTag = reportLanguageTag(outputLanguage);
   if (reportTag) article.lang = reportTag;
+  if (reportTag === "ar") article.dir = "rtl";
 
   // renderMarkdown() adds this interface-language label inside the report.
-  // Override the article language for it; citation-card controls are mounted
-  // on document.body and the translated headings note is outside the article.
+  // Give it the interface's language and direction; citation-card controls
+  // and the translated headings note are outside the article.
   const interfaceTag = reportLanguageTag(language());
   if (interfaceTag) {
     for (const summary of article.querySelectorAll?.("details.reviewer-notes > summary") ?? []) {
       summary.lang = interfaceTag;
+      summary.dir = "ltr";
     }
   }
   return article;
@@ -359,6 +368,24 @@ function renderBlocks(lines) {
 
     if (!line.trim()) { flushAll(); continue; }
 
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
+      flushAll();
+      out.push("<hr>");
+      continue;
+    }
+
+    if (line.startsWith(">")) {
+      flushAll();
+      const quote = [];
+      while (index < lines.length && lines[index].startsWith(">")) {
+        quote.push(lines[index].trimEnd().replace(/^> ?/, ""));
+        index += 1;
+      }
+      out.push(`<blockquote>${renderBlocks(quote)}</blockquote>`);
+      index -= 1;
+      continue;
+    }
+
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
     if (heading) {
       flushAll();
@@ -457,11 +484,20 @@ export function citationIndex(md) {
 
 let openCard = null;
 let cardListeners = false;
+let cardOpenSeq = 0;
+
+function handleCitationScroll() {
+  if (!openCard?.placedAt || window.matchMedia?.("print").matches) return;
+  const { top, left } = openCard.trigger.getBoundingClientRect();
+  if (top !== openCard.placedAt.top || left !== openCard.placedAt.left) closeCitationCard();
+}
 
 function closeCitationCard({ refocus = false } = {}) {
+  cardOpenSeq += 1;
   if (!openCard) return;
-  const { card, trigger } = openCard;
+  const { card, trigger, placedAt } = openCard;
   openCard = null;
+  if (placedAt) document.removeEventListener("scroll", handleCitationScroll, { capture: true });
   card.remove();
   trigger.setAttribute("aria-expanded", "false");
   if (refocus) trigger.focus();
@@ -516,7 +552,8 @@ function renderCitationCard(ids, index, onShowInSources) {
 
 function placeCitationCard(card, trigger) {
   // A narrow screen gets a bottom sheet from CSS; only wide ones follow the chip.
-  if (window.matchMedia?.("(max-width: 640px)").matches) return;
+  // Returns where the chip was when the card was placed beside it, or null.
+  if (window.matchMedia?.("(max-width: 640px)").matches) return null;
   const rect = trigger.getBoundingClientRect();
   const width = card.offsetWidth;
   const height = card.offsetHeight;
@@ -525,6 +562,7 @@ function placeCitationCard(card, trigger) {
   const top = below + height > window.innerHeight - 8 ? Math.max(8, rect.top - height - 6) : below;
   card.style.left = `${left}px`;
   card.style.top = `${top}px`;
+  return rect;
 }
 
 /**
@@ -558,14 +596,21 @@ export function attachCitations(root, getIndex, { onShowInSources = null } = {})
     event.stopPropagation();
     if (openCard?.trigger === trigger) { closeCitationCard(); return; }
     closeCitationCard();
+    const seq = ++cardOpenSeq;
     let index;
     try { index = await getIndex(); } catch { index = new Map(); }
+    if (seq !== cardOpenSeq) return;
     const card = renderCitationCard(trigger.dataset.cite.split(" "), index, onShowInSources);
     listenForCardDismissal();
     document.body.append(card);
-    placeCitationCard(card, trigger);
+    const placedAt = placeCitationCard(card, trigger);
     trigger.setAttribute("aria-expanded", "true");
-    openCard = { card, trigger };
+    openCard = { card, trigger, placedAt };
+    // A card placed beside its chip stays put while the page or the run's
+    // report pane scrolls the chip away; a pane's scroll does not bubble, so
+    // listen in capture while the desktop card is open. Close only once the
+    // chip has moved; printing lays the page out with the card hidden.
+    if (placedAt) document.addEventListener("scroll", handleCitationScroll, { capture: true, passive: true });
     card.querySelector(".cite-card__open, .cite-card__show, .cite-card__close")?.focus({ preventScroll: true });
   });
 }
@@ -609,9 +654,14 @@ function readableMarketCap(scores, signal) {
 // written: pooling every figure gave a median 157× spread, and the same
 // title-scope and year still differ 7× between firms. Grouping is a reading
 // aid that tells a reader what each number is, not a reconciliation.
-const ESTIMATE_RE = /(USD|US\$|\bC\$|\$|€|EUR|£|GBP)\s*(\d[\d,]*(?:\.\d+)?)\s*(trillion|billion|million|bn|mn)\b/giu;
+const ESTIMATE_RE = /(USD|US\$|\bC\$|\$|€|EUR|£|GBP)\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(trillion|billion|million|bn|mn)|([bm]))\b/giu;
 const ESTIMATE_YEAR_RE = /\b(20\d{2})\b/u;
 const ESTIMATE_YEARS_RE = /\b(20\d{2})\b/gu;
+// Where a year stops belonging to an amount: ".", "!" or "?" before a capital,
+// or a Chinese full stop, exclamation or question mark. The dot of one letter
+// ("U.S. Market") or of "approx.", "ca." or "vs." ends nothing: a currency code
+// is a capital too.
+const ESTIMATE_SENTENCE_END_RE = /[.!?](?<!\b(?:[A-Za-z]|[Aa]pprox|ca|vs)\.)\s+(?=[A-Z])|[。！？]/gu;
 const TITLE_SCOPE_RE = /^(?:(?:the|a|an)\s+)?(?:(global|worldwide|u\.s\.|us|north america|europe|china|asia[- ]pacific|india)\s+)?(.+?)\s+market\b/iu;
 const SCOPE_NOISE = new Set(["the", "a", "an", "global", "worldwide"]);
 const ESTIMATE_ROW_LIMIT = 200;
@@ -642,10 +692,18 @@ function titleScope(title) {
 
 const CURRENCY_NAMES = { "$": "USD", "US$": "USD", "USD": "USD", "C$": "CAD", "€": "EUR", "EUR": "EUR", "£": "GBP", "GBP": "GBP" };
 
+// The year within 45 characters of the amount and inside its own sentence: the
+// first one after it, else the last one before it.
 function estimateYear(text, start, end) {
-  const after = text.slice(end, end + 45).match(ESTIMATE_YEAR_RE);
+  let from = Math.max(0, start - 45);
+  let to = end + 45;
+  for (const boundary of text.matchAll(ESTIMATE_SENTENCE_END_RE)) {
+    if (boundary.index < start) from = Math.max(from, boundary.index + boundary[0].length);
+    else { to = Math.min(to, boundary.index); break; }
+  }
+  const after = text.slice(end, to).match(ESTIMATE_YEAR_RE);
   if (after) return after[1];
-  const before = [...text.slice(Math.max(0, start - 45), start).matchAll(ESTIMATE_YEARS_RE)];
+  const before = [...text.slice(from, start).matchAll(ESTIMATE_YEARS_RE)];
   return before.length ? before[before.length - 1][1] : null;
 }
 
@@ -664,8 +722,8 @@ export function marketEstimates(sources) {
     for (const match of text.matchAll(ESTIMATE_RE)) {
       const value = Number(match[2].replace(/,/g, ""));
       if (!Number.isFinite(value) || value <= 0) continue;
-      const unit = match[3].toLowerCase();
-      const billions = value * (unit === "trillion" ? 1000 : unit === "million" || unit === "mn" ? 0.001 : 1);
+      const unit = (match[3] || match[4]).toLowerCase();
+      const billions = value * (unit === "trillion" ? 1000 : unit === "million" || unit === "mn" || unit === "m" ? 0.001 : 1);
       const currency = CURRENCY_NAMES[match[1].toUpperCase()] ?? match[1].toUpperCase();
       const mark = `${currency}|${billions}`;
       if (seen.has(mark)) continue;
@@ -793,7 +851,7 @@ export function renderScoreSummary(scores) {
   return renderScorecard(scores, null, { summary: true });
 }
 
-export function renderScorecard(scores, sources = null, { summary = false, hasSources = sources !== null } = {}) {
+export function renderScorecard(scores, sources = null, { summary = false, hasSources = sources !== null, reportLang = null } = {}) {
   const wrap = el("section", summary ? "scorecard scorecard--summary" : "scorecard");
   if (!detailRecord(scores)) { wrap.append(detailUnavailable()); return wrap; }
   const overall = scores.overall_score;
@@ -921,7 +979,7 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
       // The same citations as in the brief above, so the same buttons: they
       // were plain "(M1, M2, M5)" here and opened nothing.
       const li = el("li");
-      li.append(citedText(item, "notes__text"));
+      li.append(citedText(item, "notes__text", reportLang));
       ul.append(li);
     }
     block.append(ul);
@@ -1081,7 +1139,7 @@ export function verdictLine(view) {
 
 /** The card. `onOpen(needle, section)` shows the passage in the report tab;
  * without it (no report tab) the card names the section and offers no link. */
-export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = {}) {
+export function renderDecisionVerdict(view, { onOpen = null, onRetry = null, reportLang = null } = {}) {
   const wrap = el("section", "verdict-card");
   wrap.dataset.state = view.state;
   wrap.dataset.tone = view.tone;
@@ -1105,7 +1163,7 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = 
     wrap.append(el("strong", "verdict-card__verdict", verdictName(view.verdict)));
     const says = el("p", "verdict-card__says");
     const quote = el("q", "verdict-card__quote");
-    quote.append(citedText(view.shown, "verdict-card__text"));
+    quote.append(citedText(view.shown, "verdict-card__text", reportLang));
     says.append(el("span", "verdict-card__label", t("verdict_says") + " "), quote);
     // What a passage ending with a colon introduces: under the passage, once
     // the passage is shown whole, as the report has it under that sentence.
@@ -1115,7 +1173,7 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = 
         const list = el(view.ordered ? "ol" : "ul", "verdict-card__items");
         for (const item of view.items) {
           const entry = el("li", "verdict-card__item");
-          entry.append(citedText(item, "verdict-card__text"));
+          entry.append(citedText(item, "verdict-card__text", reportLang));
           list.append(entry);
         }
         rest.append(list);
@@ -1129,7 +1187,7 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = 
       more.type = "button";
       more.setAttribute("aria-expanded", "false");
       more.onclick = () => {
-        quote.replaceChildren(citedText(view.whole, "verdict-card__text"));
+        quote.replaceChildren(citedText(view.whole, "verdict-card__text", reportLang));
         more.hidden = true;
         listed();
       };
@@ -1152,7 +1210,7 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null } = 
       li.append(el("span", "verdict-card__label", fillText("verdict_in_section", {
         verdict: verdictName(item.verdict), section: item.section ?? "" }) + " "));
       const quote = el("q", "verdict-card__quote");
-      quote.append(citedText(item.statement, "verdict-card__text"));
+      quote.append(citedText(item.statement, "verdict-card__text", reportLang));
       li.append(quote);
       if (onOpen) li.append(" ", open(item.needle, item.section));
       list.append(li);
@@ -1219,12 +1277,18 @@ const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
-function citedText(text, className = "brief__text") {
-  const span = el("span", className);
+function citedText(text, className = "brief__text", reportLang = null) {
+  const span = markReportText(el("span", className), reportLang);
+  const interfaceTag = reportLang ? reportLanguageTag(language()) : null;
   let last = 0;
   for (const match of text.matchAll(CITATION_RUN)) {
     if (match.index > last) span.append(text.slice(last, match.index));
-    span.append(citeButton(match[1].split(/\s*[,;]\s*/)));
+    const chip = citeButton(match[1].split(/\s*[,;]\s*/));
+    if (interfaceTag) {
+      chip.lang = interfaceTag;
+      chip.dir = "ltr";
+    }
+    span.append(chip);
     last = match.index + match[0].length;
   }
   if (last < text.length) span.append(text.slice(last));
@@ -1828,7 +1892,7 @@ export function expandButton(node, whole) {
 /** The brief's node. `note` is the line under it saying what it was built
  * from: the run page's default names the run's checks and what can be opened
  * below, and the sample reader, which has neither, says its own. */
-export function renderDecisionBrief(data, { note = t("brief_note") } = {}) {
+export function renderDecisionBrief(data, { note = t("brief_note"), reportLang = null } = {}) {
   const wrap = el("section", "brief");
   wrap.dataset.tone = data.band.tone;
   const head = el("div", "brief__head");
@@ -1856,7 +1920,7 @@ export function renderDecisionBrief(data, { note = t("brief_note") } = {}) {
   if (dimsLine) lines.append(el("p", "brief__line brief__dims", dimsLine));
   if (data.summary) {
     const line = el("p", "brief__line brief__summary");
-    const quote = el("q", null, data.summary);
+    const quote = markReportText(el("q", null, data.summary), reportLang);
     line.append(el("span", "brief__label", t("brief_report_says") + " "), quote);
     if (data.summaryWhole) {
       // The sentence was cut to fit; one press shows it as the report has it.
@@ -1895,8 +1959,8 @@ export function renderDecisionBrief(data, { note = t("brief_note") } = {}) {
   } else {
     card("evidence", evidenceLabel, el("p", "brief__text brief__empty", t("brief_evidence_none")));
   }
-  card("risk", t("brief_risk"), data.risk ? citedText(data.risk) : el("p", "brief__text brief__empty", t("brief_risk_none")));
-  const next = data.next ? citedText(data.next) : el("p", "brief__text brief__empty", t("brief_next_none"));
+  card("risk", t("brief_risk"), data.risk ? citedText(data.risk, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_risk_none")));
+  const next = data.next ? citedText(data.next, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_next_none"));
   card("next", t("brief_next"), next, ...(data.nextWhole ? [" ", expandButton(next, data.nextWhole)] : []));
   wrap.append(cards);
 
@@ -1912,7 +1976,7 @@ export function renderDecisionBrief(data, { note = t("brief_note") } = {}) {
     const li = item.key === "brief_change_report" ? el("li", "brief__changer") : el("li", "brief__changer", fillText(item.key, {
       value: item.value, n: item.n, domain: item.domain ? t(DOMAIN_LABELS[item.domain]) : "",
     }));
-    if (item.key === "brief_change_report") li.append(el("q", null, item.text));
+    if (item.key === "brief_change_report") li.append(markReportText(el("q", null, item.text), reportLang));
     li.dataset.reason = item.key.replace("brief_change_", "");
     list.append(li);
   }
@@ -1988,9 +2052,13 @@ export function feedbackView(state, onAnswer = () => {}) {
   const recorded = Boolean(state?.recorded);
   const wrap = el("section", "feedback");
   wrap.dataset.recorded = String(recorded);
-  wrap.append(el("h4", "feedback__title", t("feedback_title")));
+  const title = el("h4", "feedback__title", t("feedback_title"));
+  title.id = "feedback-title";
+  wrap.append(title);
 
   const choices = el("div", "feedback__choices");
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-labelledby", title.id);
   for (const answer of FEEDBACK_ANSWERS) {
     const button = el("button", "btn btn--secondary feedback__answer", t("feedback_" + answer));
     button.type = "button";
@@ -2004,7 +2072,11 @@ export function feedbackView(state, onAnswer = () => {}) {
   // The part question follows an answer; asked first it reads as a form.
   const parts = el("div", "feedback__parts");
   parts.hidden = !recorded;
-  parts.append(el("span", "feedback__parts-label", t("feedback_part_title")));
+  const partsLabel = el("span", "feedback__parts-label", t("feedback_part_title"));
+  partsLabel.id = "feedback-parts-title";
+  parts.setAttribute("role", "group");
+  parts.setAttribute("aria-labelledby", partsLabel.id);
+  parts.append(partsLabel);
   for (const part of FEEDBACK_PARTS) {
     const button = el("button", "btn btn--secondary feedback__part", t("feedback_part_" + part));
     button.type = "button";
@@ -2016,6 +2088,8 @@ export function feedbackView(state, onAnswer = () => {}) {
   wrap.append(parts);
 
   const status = el("p", "feedback__status");
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
   if (state?.failed) status.textContent = t("feedback_failed");
   else if (recorded) status.textContent = `${t("feedback_recorded")} ${t("feedback_change")}`;
   else status.textContent = t("feedback_note");
@@ -2029,8 +2103,24 @@ function renderFeedback(container, runId) {
   const paint = (state) => {
     current = state;
     const next = feedbackView(state, submit);
-    if (node) node.replaceWith(next); else container.append(next);
-    node = next;
+    if (!node) {
+      container.append(next);
+      node = next;
+      return;
+    }
+    // Update the existing block in place so the live-region status line stays
+    // connected in the DOM and screen readers announce each outcome.
+    const status = node.querySelector(".feedback__status");
+    const nextStatus = next.querySelector(".feedback__status");
+    node.dataset.recorded = next.dataset.recorded;
+    if (status && nextStatus) {
+      status.textContent = nextStatus.textContent;
+      while (node.firstChild && node.firstChild !== status) node.firstChild.remove();
+      while (next.firstChild && next.firstChild !== nextStatus) node.insertBefore(next.firstChild, status);
+    } else {
+      node.replaceWith(next);
+      node = next;
+    }
   };
   async function submit(changed_view, part) {
     // The control the reader used, if focus was in the block. Disabling it
@@ -2264,7 +2354,7 @@ export async function render(container, runId, progress) {
     });
     if (!toc) return null;
     const reportTag = reportLanguageTag(progress.output_language);
-    if (reportTag) toc.links.forEach((link) => { link.lang = reportTag; });
+    if (reportTag) toc.links.forEach((link) => { markReportText(link, reportTag); });
 
     let observer = null;
     let disposed = false;
@@ -2303,9 +2393,8 @@ export async function render(container, runId, progress) {
     for (const [heading, link] of toc.headings.map((heading, index) => [heading, toc.links[index]])) {
       link.addEventListener("click", (event) => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        // A run URL is routed by the application. Keep a section fragment out
-        // of that route. Modified clicks keep the browser default; a new tab
-        // opens the run, not a guaranteed position within its report.
+        // A plain click scrolls the pane without changing the address. Modified
+        // clicks keep the browser default so a new tab opens at the linked section.
         event.preventDefault();
         heading.scrollIntoView({ block: "start" });
         heading.tabIndex = -1;
@@ -2322,7 +2411,7 @@ export async function render(container, runId, progress) {
     wide?.addEventListener?.("change", fold);
     phone?.addEventListener?.("change", moveRoot);
     lifecycle.dispose.push(dispose);
-    return toc.nav;
+    return { nav: toc.nav, headings: toc.headings, observe };
   }
 
   if (verdictSlot) {
@@ -2336,7 +2425,9 @@ export async function render(container, runId, progress) {
         if (!view) { slot.remove(); return; }
         const retried = slot !== verdictSlot;
         const onRetry = reply === undefined ? () => readVerdict(node) : null;
-        const node = renderDecisionVerdict(view, { onOpen: showInReport, onRetry });
+        const node = renderDecisionVerdict(view, {
+          onOpen: showInReport, onRetry, reportLang: reportLanguageTag(progress.output_language),
+        });
         slot.replaceWith(node);
         attachCitations(node, indexOnce, { onShowInSources: hasSources ? showInSources : null });
         // Keep keyboard focus at the card the reader asked to read again.
@@ -2357,7 +2448,7 @@ export async function render(container, runId, progress) {
       .then(([scores, markdown, sources]) => {
         const data = decisionBrief({ scores, markdown, sources, progress });
         if (!data) { briefSlot.remove(); return; }
-        const node = renderDecisionBrief(data);
+        const node = renderDecisionBrief(data, { reportLang: reportLanguageTag(progress.output_language) });
         briefSlot.replaceWith(node);
         attachCitations(node, indexOnce, { onShowInSources: hasSources ? showInSources : null });
       })
@@ -2413,6 +2504,39 @@ export async function render(container, runId, progress) {
   // One load a view, and one promise for it: a second call while the first
   // is still reading waits for the same panel instead of returning early.
   const opening = new Map();
+  let activeView = null;
+  function parseSectionFragment(hash) {
+    if (!hash) return null;
+    const id = hash.startsWith("#") ? hash.slice(1) : hash;
+    const match = id.match(/^(report|draft)-section-(\d+)$/);
+    return match ? { view: match[1], id } : null;
+  }
+  const hasSavedScroll = typeof history !== "undefined" && typeof history.state?.scroll === "number";
+  const initialSection = !hasSavedScroll && typeof location !== "undefined"
+    ? parseSectionFragment(location.hash) : null;
+  let pendingSection = initialSection && views.some((view) => view.id === initialSection.view)
+    ? initialSection : null;
+
+  function followPendingSection(id, contents) {
+    if (!pendingSection || pendingSection.view !== id) return;
+    const targetId = pendingSection.id;
+    pendingSection = null;
+    if (!lifecycle.active || activeView !== id) return;
+    const target = contents?.headings.find((heading) => heading.id === targetId);
+    if (!target) {
+      if (views[0].id !== id) select(views[0].id, { reveal: false });
+      return;
+    }
+    target.scrollIntoView?.({ block: "start" });
+    const active = typeof document === "undefined" ? null : document.activeElement;
+    const body = typeof document === "undefined" ? null : document.body;
+    if (!active || active === body) {
+      target.tabIndex = -1;
+      target.focus?.({ preventScroll: true });
+    }
+    contents.observe();
+  }
+
   /* `reveal` brings the chosen tab into view, for a strip that scrolls
    * sideways on a narrow screen. Not for the tab the page opens on: bringing
    * it into view also scrolls the page, and on a phone, where the pane is
@@ -2420,6 +2544,7 @@ export async function render(container, runId, progress) {
    * its reason, its run ID and its draft notice) opened part-way down, past
    * its own header. The first tab is at the strip's start anyway. */
   async function select(id, { reveal = true } = {}) {
+    activeView = id;
     for (const tab of tabs.children) {
       const selected = tab.dataset.view === id;
       tab.dataset.active = String(selected);
@@ -2448,7 +2573,9 @@ export async function render(container, runId, progress) {
         const [scores, sources] = await Promise.all([
           scoresOnce(), hasSources ? sourcesOnce().catch(() => null) : null]);
         panel.innerHTML = "";
-        panel.append(renderScorecard(scores, sources, { hasSources }));
+        panel.append(renderScorecard(scores, sources, {
+          hasSources, reportLang: reportLanguageTag(progress.output_language),
+        }));
         attachCitations(panel, indexOnce, { onShowInSources: hasSources ? showInSources : null });
       } else if (id === "report") {
         const md = await reportOnce();
@@ -2465,9 +2592,10 @@ export async function render(container, runId, progress) {
         article.innerHTML = renderMarkdown(md);
         markArticleLanguage(article, progress.output_language);
         const contents = addContents(panel, article, id);
-        if (contents) panel.append(contents);
+        if (contents) panel.append(contents.nav);
         panel.append(article);
         attachCitations(article, indexOnce, { onShowInSources: hasSources ? showInSources : null });
+        followPendingSection(id, contents);
       } else if (id === "draft") {
         const md = await draftOnce();
         indexRequest ??= Promise.resolve(citationIndex(md));
@@ -2481,9 +2609,10 @@ export async function render(container, runId, progress) {
         article.innerHTML = renderMarkdown(md);
         markArticleLanguage(article, progress.output_language);
         const contents = addContents(panel, article, id);
-        if (contents) panel.append(contents);
+        if (contents) panel.append(contents.nav);
         panel.append(article);
         attachCitations(article, indexOnce, { onShowInSources: hasSources ? showInSources : null });
+        followPendingSection(id, contents);
       } else if (id === "checks") {
         // No request yet: each check's one line comes from the status the
         // page already holds, and its details are read when they are opened.
@@ -2539,11 +2668,12 @@ export async function render(container, runId, progress) {
       } else {
         panel.append(el("p", "empty-note", failureText(err)));
       }
+      if (pendingSection?.view === id) pendingSection = null;
       loaded.delete(id);      // let a retry re-fetch
     }
   }
 
-  select(views[0].id, { reveal: false });
+  select(pendingSection ? pendingSection.view : views[0].id, { reveal: false });
 }
 
 /* ── Citation check ────────────────────────────────────────────────────

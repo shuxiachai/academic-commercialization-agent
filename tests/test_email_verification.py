@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import unittest
 from pathlib import Path
@@ -142,6 +143,38 @@ class SignUpTests(_Case):
         # No mark and no broken image when the deployment has no public URL.
         with patch.dict("os.environ", {"PUBLIC_URL": ""}):
             self.assertNotIn("<img", mail.verification_message("https://x.example/verify?token=t")[2])
+
+    def test_mail_palette_matches_light_tokens_and_below_card_line_uses_tertiary_ink(self):
+        css = (_ROOT / "web" / "static" / "css" / "tokens.css").read_text(encoding="utf-8")
+        root_block = re.search(r":root\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(root_block)
+        tokens = dict(re.findall(r"(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", root_block.group(1)))
+        for attr, token in (
+            ("_BG", "--bg-base"),
+            ("_CARD", "--bg-raised"),
+            ("_INK", "--text-primary"),
+            ("_INK2", "--text-secondary"),
+            ("_INK3", "--text-tertiary"),
+            ("_ACCENT", "--accent"),
+        ):
+            with self.subTest(constant=attr, token=token):
+                self.assertEqual(getattr(mail, attr), tokens[token])
+
+        messages = (
+            mail.verification_message("https://aca.example.com/verify?token=t-1"),
+            mail.reset_message("https://aca.example.com/reset?token=t-2"),
+            mail.run_notice_message(
+                "https://aca.example.com/runs/r-1",
+                topic="Solid-state batteries",
+                state="completed",
+            ),
+        )
+        for _subject, _text, body in messages:
+            self.assertNotIn("#a39e94", body)
+            self.assertRegex(
+                body,
+                rf'color:{re.escape(mail._INK3)};">[^<]*自动发送，请勿回复 / Automated message, do not reply</td>',
+            )
 
     def test_paid_work_is_refused_until_the_link_is_opened_and_previews_are_not(self):
         session = self._signup()

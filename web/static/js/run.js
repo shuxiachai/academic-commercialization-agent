@@ -536,6 +536,8 @@ const HEADER_STRINGS = {
     eta_missing: "No historical estimate is available yet.",
     deadline_stage: "Current step · {stage}",
     deadline_last_stage: "Last confirmed step · {stage}",
+    // Said once to a screen reader when a running run moves to another stage (stageAnnouncement).
+    stage_now: "Now: {stage}",
     deadline_limit: "Run limit {limit} · up to {left} remaining (min:sec)",
     // After the limit line when the estimate's slow end needs more than is left (deadlineView).
     deadline_near: "Going by past runs, this run may come close to the {minutes}-minute limit",
@@ -576,6 +578,7 @@ const HEADER_STRINGS = {
     reader_started_range: "Started {from} – {to}",
     reader_dates_title: "Dates are in UTC.",
     reader_model: "Model: {model}",
+    reader_models: "Models: {models}",
     reader_took: "took {time}",
     reader_took_all: "took {time} in all",
     reader_ran: "ran for {time}",
@@ -698,6 +701,7 @@ const HEADER_STRINGS = {
     eta_missing: "暂时没有可用的历史耗时估算。",
     deadline_stage: "当前阶段 · {stage}",
     deadline_last_stage: "上次确认的阶段 · {stage}",
+    stage_now: "现在：{stage}",
     deadline_limit: "本次运行时限 {limit} · 最多还可运行 {left}（分:秒）",
     deadline_near: "按以往的运行估计，可能接近 {minutes} 分钟时限",
     deadline_pending: "已达到本次运行时限 {limit}（分:秒），正在等待服务器确认结果。",
@@ -734,6 +738,7 @@ const HEADER_STRINGS = {
     reader_started_range: "开始于 {from}至{to}",
     reader_dates_title: "日期按 UTC 计。",
     reader_model: "模型：{model}",
+    reader_models: "模型：{models}",
     reader_took: "用时 {time}",
     reader_took_all: "合计用时 {time}",
     reader_ran: "运行了 {time}",
@@ -921,6 +926,19 @@ export function liveDraftWording(progress) {
 export function currentStep(stage, { lastConfirmed = false } = {}) {
   const known = STAGES[stageIndex(stage)];
   return known ? say(lastConfirmed ? "deadline_last_stage" : "deadline_stage", { stage: t(known.key) }) : "";
+}
+
+/* Where a status string's stage comes in the pipeline (0 for the first), or -1
+ * when it names none the page knows. */
+export function stageOrder(stage) {
+  return stageIndex(stage);
+}
+
+/* What a screen reader is told when a running run moves to this stage:
+ * "Now: Scoring commercialization readiness". Empty for a stage not known. */
+export function stageAnnouncement(stage) {
+  const known = STAGES[stageIndex(stage)];
+  return known ? say("stage_now", { stage: t(known.key) }) : "";
 }
 
 // Only the server can anchor the countdown for this run. Between polls the
@@ -1122,7 +1140,15 @@ export function readerHeader({ run_id, state, llm_model, usage, elapsed_seconds,
 
   const configured = typeof llm_model === "string" ? llm_model.trim() : "";
   const recorded = [...new Set((usage?.agents ?? []).map((agent) => agent?.model).filter((name) => typeof name === "string" && name))];
-  const named = configured || recorded.join(", ");
+  const ownModels = configured ? [configured] : recorded;
+  const earlierModels = recovery?.state === "cold_start" ? [] : [...earlier].reverse()
+    .map((row) => (typeof row?.model === "string" ? row.model.trim() : ""))
+    .filter(Boolean);
+  const models = [...new Set([...earlierModels, ...ownModels])];
+  const separator = locale().startsWith("zh") ? "、" : ", ";
+  const modelText = models.length > 1
+    ? say("reader_models", { models: models.join(separator) })
+    : models.length === 1 ? say("reader_model", { model: models[0] }) : "";
 
   const known = (value) => Number.isFinite(value) && value >= 0;
   const all = Boolean(lineage);
@@ -1133,7 +1159,7 @@ export function readerHeader({ run_id, state, llm_model, usage, elapsed_seconds,
   return {
     assessed,
     title: assessed ? headerLabel("reader_dates_title") : "",
-    model: named ? say("reader_model", { model: named }) : "",
+    model: modelText,
     seconds,
     timeKey: all ? `${verb}_all` : verb,
   };

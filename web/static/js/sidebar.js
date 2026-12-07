@@ -2,6 +2,7 @@
 
 import * as api from "./api.js";
 import { locale, t } from "./i18n.js";
+import { markTopicLanguage } from "./topic.js";
 
 /* Runs are grouped by recency rather than shown as a flat list: with a few
  * dozen entries, "which of these did I run this morning" is the question
@@ -213,6 +214,9 @@ export function render(container, runs, {
 
     const label = document.createElement("span");
     label.className = "runitem__label";
+    label.dir = "auto";
+    // A folded earlier row shows a state word in the interface's language.
+    if (!earlier) markTopicLanguage(label, run.topic);
     const stateWord = STATE_WORDS.has(run.state) ? t(`run_state_${run.state}`) : t("run_state_unknown");
     const lasted = lastedText(run.duration);
     label.textContent = !earlier ? (run.topic || run.run_id)
@@ -446,6 +450,34 @@ const reachable = (container) => [...container.children].flatMap((node) => {
   if (node.className === "runitem-earlier" && node.open) return [...node.children].slice(1).map((row) => row.children[0]);
   return [];
 });
+
+/* Deleting a run from the list redraws it, and the Delete button that had
+ * focus goes with its row: focus fell to the page, the next Tab started from
+ * the top of the list again, and a screen reader heard nothing after the
+ * toast (#719). The caller notes which reachable row held focus before the
+ * delete (rowIndex, -1 when focus was not in the list) and, once the list
+ * is drawn again, hands that position to focusNear. The row now in that
+ * place is the one that followed the deleted run; past the end it is the
+ * row above. Its Delete button takes focus, or the run itself when it has
+ * none (a run in progress). With no row left, focus goes to the list's own
+ * control (a search's retry) or else to `fallback`. Focus that is anywhere
+ * but the page itself by then was moved by the reader while the delete was
+ * answered, and is left where it is. */
+export function rowIndex(container, element) {
+  const row = element?.closest?.(".runitem-row");
+  if (!row || !container.contains(row)) return -1;
+  return reachable(container).findIndex((item) => item.parentElement === row);
+}
+
+export function focusNear(container, index, fallback) {
+  const focused = document.activeElement;
+  if (focused && focused !== document.body) return;
+  const items = reachable(container);
+  const item = items[Math.min(index, items.length - 1)];
+  const target = item ? (item.parentElement.querySelector(".runitem__delete") ?? item)
+    : (container.querySelector("button") ?? fallback);
+  target?.focus();
+}
 
 export async function refresh(container, {
   activeId, onSelect, onDelete, onChange = () => {}, isCurrent = () => true, onActivity = () => {},

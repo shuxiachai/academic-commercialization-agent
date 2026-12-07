@@ -158,12 +158,21 @@ if (scenario === "index") {
   await start(pathOf(chinese));
   assert.equal(document.documentElement.lang, "en", "The page root starts in the interface language");
   expectArticleLang("zh-CN", "A Chinese report has lang=\"zh-CN\" in the English interface");
+  const titleLangOf = (sample) => {
+    const card = el("sample-list").children.find((c) => c.href === pathOf(sample));
+    const title = card?.children.find((c) => c.className === "sample-card__title");
+    return title?.lang ?? "";
+  };
+  assert.equal(titleLangOf(chinese), "zh-CN", "An untranslated Chinese sample title carries lang=\"zh-CN\" in English");
   await click(english);
   expectArticleLang("en", "An English report has lang=\"en\" in the English interface");
   await switchLanguage("Simplified Chinese");
   assert.equal(document.documentElement.lang, "zh-CN", "The switch moves the page root");
   expectArticleLang("en", "The switch keeps the open English report's language");
   expectTitle(titleOf(english, "Simplified Chinese"), "And the tab still follows the switch");
+  if (english.title_zh && english.title_zh.trim()) {
+    assert.equal(titleLangOf(english), "", "A translated sample title uses the interface language, not the report's");
+  }
   await click(chinese);
   expectArticleLang("zh-CN", "A Chinese report has lang=\"zh-CN\" in the Chinese interface");
   await switchLanguage("English");
@@ -177,6 +186,10 @@ if (scenario === "index") {
   const article = articleOf();
   assert(article, "An article is on screen");
   assert(!article.lang, "No recognized language leaves the article without a lang of its own");
+  for (const card of el("sample-list").children) {
+    const title = card.children.find((c) => c.className === "sample-card__title");
+    assert(!title?.lang, "Unknown language leaves the sample title without a lang of its own");
+  }
   assert.equal(document.documentElement.lang, "en", "The page root still follows the interface");
 } else if (scenario === "unknown_slug") {
   await start("/samples/no-such-sample");

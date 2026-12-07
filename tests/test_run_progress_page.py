@@ -834,7 +834,7 @@ def test_every_new_string_is_in_both_languages():
                 "lineage_cold", "lineage_earlier", "lineage_sep", "lineage_total", "lineage_total_running",
                 "lineage_usage", "lineage_usage_before", "lineage_usage_none", "lineage_cost", "lineage_at_least",
                 "lineage_missing", "continued_note", "continued_open", "help_run_id", "help_copy", "help_copied", "help_copy_failed", "help_contact",
-                "help_no_contact"):
+                "help_no_contact", "stage_now"):
         assert english.count(f"    {key}: ") == 1 and chinese.count(f"    {key}: ") == 1, key
     # The wording of a range drawn by model went with it (2026-11-28).
     for key in ("eta_why_others", "eta_why_some", "eta_why_any", "eta_title_others", "eta_title_any",
@@ -848,3 +848,14 @@ def test_every_new_string_is_in_both_languages():
                 "stage_state_done", "stage_state_active", "stage_state_stopped", "stage_state_pending",
                 "stage_state_failed"):
         assert STRINGS.count(f"    {key}: ") == 2, key
+
+
+def test_the_new_stage_is_said_in_a_hidden_polite_status_and_the_step_line_stays_quiet():
+    """A change of stage is announced (#769) by one line nobody sees; the drawn
+    step line, whose neighbours change every second, is not itself live."""
+    line = re.findall(r'<[^>]*\bid="run-stage-now"[^>]*>', INDEX)
+    assert len(line) == 1, line
+    assert 'class="visually-hidden"' in line[0] and 'role="status"' in line[0] and 'aria-live="polite"' in line[0]
+    for quiet in ("run-current-step", "run-deadline", "run-eta", "run-deadline-note", "run-elapsed"):
+        tag = re.search(rf'<[^>]*\bid="{quiet}"[^>]*>', INDEX).group(0)
+        assert "aria-live" not in tag and "role=" not in tag, tag

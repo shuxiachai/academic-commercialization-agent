@@ -6,6 +6,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { createPaidReceipts } from "../../web/static/js/paid_receipts.js";
 import { modelKind } from "../../web/static/js/model_kind.js";
+import { markTopicLanguage } from "../../web/static/js/topic.js";
 
 process.env.TZ = "UTC";
 
@@ -45,7 +46,8 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     }
     querySelectorAll() { return []; }
     focus() { fixtureDocument.activeElement = this; }
-    remove() {} reset() {} setAttribute() {} removeAttribute() {}
+    remove() {} reset() {} setAttribute() {}
+    removeAttribute(name) { if (name === "lang") delete this.lang; }
     showModal() { this.open = true; } close() { this.open = false; }
   }
   const get = (selector) => {
@@ -91,7 +93,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     api, runView: { ...actualRunView }, compareView, Event, modelKind,
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
     sidebar: { refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
-    result: {}, needsScopeWarning: () => false,
+    result: {}, needsScopeWarning: () => false, markTopicLanguage,
     i18n: { t: (key) => translations[key] || key, language: () => "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
     document: fixtureDocument,
@@ -595,6 +597,40 @@ const scenarios = {
     press({});
     assert.equal(submits, 1, "Enter does not submit while Run is disabled");
   },
+  async plan_topic_enter_shortcut() {
+    const f = fixture();
+    const descendants = (node) => [node, ...(node?.children ?? []).flatMap(descendants)];
+    api.setAccessCode("fixture-code");
+    f.run("planPreviewEnabled = true");
+    f.topic("超级高铁的商业潜力");
+    const submitted = f.submit();
+    f.respond(0, { planned: true, resolved: true, search_topic: "hyperloop transportation system",
+      aliases: ["vacuum tube maglev train"], components: [] });
+    await submitted;
+
+    const input = descendants(f.get("#plan-panel")).find((node) => node?.id === "plan-topic");
+    assert.ok(input, "Resolved plan renders #plan-topic");
+    const press = (keys) => {
+      const event = { key: "Enter", keyCode: 13, shiftKey: false, isComposing: false, ...keys,
+        defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      input.listeners.keydown(event);
+      return event;
+    };
+
+    const composing = press({ isComposing: true });
+    assert.equal(composing.defaultPrevented, false, "The input method keeps its Enter");
+    assert.equal(f.requests.length, 1, "Composing Enter must not start a run");
+
+    const safari = press({ keyCode: 229 });
+    assert.equal(safari.defaultPrevented, false, "Safari's input method keeps its Enter");
+    assert.equal(f.requests.length, 1, "Safari's keyCode 229 Enter must not start a run");
+
+    const plain = press({});
+    for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(plain.defaultPrevented, true, "Plain Enter is prevented");
+    assert.equal(f.requests.length, 2, "Plain Enter starts the run once");
+    assert.equal(f.requests[1].url, "/api/runs");
+  },
   async existing_topic_pdf() {
     const f = fixture(); f.topic("My original topic");
     const pending = f.upload();
@@ -721,6 +757,83 @@ const scenarios = {
     assert.equal(otherError.run("attachedPaper"), null);
     assert.equal(otherError.get("#attachment").hidden, true,
       "Non-size replacement errors retain the existing clear behavior");
+  },
+  // Stopping an upload before it is sent (unverified email, or keys dialog closed without
+  // saving) previously left the "Reading <file>…" row on screen with no remove button.
+  async upload_stopped_before_send() {
+    const paperA = {paper_id: "paper-A", title: "Paper A",
+      commercialization_topic: "Suggested by paper A"};
+    const attachA = async (f) => {
+      const first = f.upload();
+      f.respond(0, paperA); await first;
+      assert.equal(f.run("attachedPaper?.paper_id"), "paper-A");
+    };
+
+    // 1. Unverified account, no paper attached.
+    const unverifiedEmpty = fixture();
+    unverifiedEmpty.run("accountMode = true; accountVerified = false");
+    unverifiedEmpty.topic("Existing topic");
+    unverifiedEmpty.get("#pdf-input").value = "C:\\fakepath\\paper.pdf";
+    await unverifiedEmpty.upload();
+    assert.equal(unverifiedEmpty.requests.length, 0, "Unverified upload sends no request");
+    assert.equal(unverifiedEmpty.run("attachedPaper"), null);
+    assert.equal(unverifiedEmpty.get("#attachment").hidden, true);
+    assert.equal(unverifiedEmpty.get("#attachment").children.length, 0);
+    assert.equal(unverifiedEmpty.get("#attach-btn").dataset.active, "false");
+    assert.equal(unverifiedEmpty.get("#pdf-input").value, "");
+    assert.equal(unverifiedEmpty.get("#topic").value, "Existing topic");
+    assert.equal(unverifiedEmpty.get("#toasts").children.at(-1).textContent, "msg_email_unverified");
+
+    // 2. Unverified account with an already-attached paper restores it without re-suggesting topic.
+    const unverifiedAttached = fixture();
+    await attachA(unverifiedAttached);
+    unverifiedAttached.topic("");
+    unverifiedAttached.run("accountMode = true; accountVerified = false");
+    unverifiedAttached.get("#pdf-input").value = "C:\\fakepath\\second.pdf";
+    await unverifiedAttached.upload();
+    assert.equal(unverifiedAttached.requests.length, 1, "No replacement upload request sent");
+    assert.equal(unverifiedAttached.run("attachedPaper?.paper_id"), "paper-A");
+    assert.equal(unverifiedAttached.get("#attachment").hidden, false);
+    assert.equal(unverifiedAttached.get("#attachment").children[0].textContent, "Paper A");
+    assert.equal(unverifiedAttached.get("#attachment").children.length, 3);
+    assert.equal(unverifiedAttached.get("#attach-btn").dataset.active, "true");
+    assert.equal(unverifiedAttached.get("#pdf-input").value, "");
+    assert.equal(unverifiedAttached.get("#topic").value, "",
+      "Restoring the attached paper must not repeat its topic suggestion");
+    assert.equal(unverifiedAttached.get("#toasts").children.at(-1).textContent, "msg_email_unverified");
+
+    // 3. Account needing keys, keys dialog closed without saving, no paper attached.
+    const noKeysEmpty = fixture();
+    noKeysEmpty.run("accountMode = true; accountVerified = true; accountKeysSaved = false; showGate = async () => {}");
+    noKeysEmpty.topic("Typed topic");
+    noKeysEmpty.get("#pdf-input").value = "C:\\fakepath\\paper.pdf";
+    await noKeysEmpty.upload();
+    assert.equal(noKeysEmpty.requests.length, 0, "Closed keys dialog sends no upload request");
+    assert.equal(noKeysEmpty.run("attachedPaper"), null);
+    assert.equal(noKeysEmpty.get("#attachment").hidden, true);
+    assert.equal(noKeysEmpty.get("#attachment").children.length, 0);
+    assert.equal(noKeysEmpty.get("#attach-btn").dataset.active, "false");
+    assert.equal(noKeysEmpty.get("#pdf-input").value, "");
+    assert.equal(noKeysEmpty.get("#topic").value, "Typed topic");
+    assert.equal(noKeysEmpty.get("#toasts").children.at(-1).textContent, "msg_byok_required");
+
+    // 4. Account needing keys with an attached paper, keys dialog closed without saving.
+    const noKeysAttached = fixture();
+    await attachA(noKeysAttached);
+    noKeysAttached.topic("");
+    noKeysAttached.run("accountMode = true; accountVerified = true; accountKeysSaved = false; showGate = async () => {}");
+    noKeysAttached.get("#pdf-input").value = "C:\\fakepath\\second.pdf";
+    await noKeysAttached.upload();
+    assert.equal(noKeysAttached.requests.length, 1, "Closed keys dialog sends no replacement upload");
+    assert.equal(noKeysAttached.run("attachedPaper?.paper_id"), "paper-A");
+    assert.equal(noKeysAttached.get("#attachment").hidden, false);
+    assert.equal(noKeysAttached.get("#attachment").children[0].textContent, "Paper A");
+    assert.equal(noKeysAttached.get("#attachment").children.length, 3);
+    assert.equal(noKeysAttached.get("#attach-btn").dataset.active, "true");
+    assert.equal(noKeysAttached.get("#pdf-input").value, "");
+    assert.equal(noKeysAttached.get("#topic").value, "",
+      "Restoring the attached paper must not repeat its topic suggestion");
+    assert.equal(noKeysAttached.get("#toasts").children.at(-1).textContent, "msg_byok_required");
   },
   // "Selected PDF text is sent to the configured model provider…" stood
   // under the composer of every visitor, PDF or not (2026-11-20). Choosing a
@@ -1913,7 +2026,7 @@ const scenarios = {
     const f = fixture();
     const label = actualRunView.planLabel;
     const descendants = (node) => [node, ...(node?.children ?? []).flatMap(descendants)];
-    const groupFor = (name) => f.get('#plan-panel').children.find(
+    const groupFor = (name) => descendants(f.get('#plan-panel')).find(
       (node) => node.dataset?.planGroup === name,
     );
     api.setAccessCode('fixture-code');
@@ -1965,6 +2078,112 @@ const scenarios = {
     assert.deepEqual(searchPlan.aliases, ['battery-electric aircraft']);
     assert.deepEqual(searchPlan.components,
       kind === 'two' ? [] : ['battery pack', 'electric motor']);
+  },
+  async plan_topic_edit() {
+    // The phrase is editable before Start, and Start works its request out of the
+    // edited phrase: an alias or a part equal to it is dropped, and parts are
+    // searched separately only when two remain. The lists must say the same while
+    // the phrase is typed, without redrawing the field (its caret and any input
+    // method composition would go with it).
+    const kind = process.argv[3];
+    const f = fixture();
+    const label = actualRunView.planLabel;
+    const descendants = (node) => [node, ...(node?.children ?? []).flatMap(descendants)];
+    const panel = () => f.get('#plan-panel');
+    const shown = (name) => {
+      const group = descendants(panel()).find((node) => node.dataset?.planGroup === name);
+      if (!group) return { chips: [], note: false };
+      return {
+        chips: descendants(group).filter((node) => node.className === 'plan-chip')
+          .map((node) => node.children[0].textContent),
+        note: descendants(group).some((node) => node.textContent === label('components_too_few')),
+      };
+    };
+    const plans = {
+      parts_two: { aliases: [], components: ['electric aircraft', 'battery pack'] },
+      parts_three: { aliases: [], components: ['electric aircraft', 'battery pack', 'charging network'] },
+      alias: { aliases: ['e-aviation', 'electric airplane'], components: [] },
+      // The hidden alias comes first, so a × that counted shown chips would remove the wrong one.
+      remove: { aliases: ['electric airplane', 'e-aviation'], components: [] },
+    };
+    api.setAccessCode('fixture-code');
+    f.run('planPreviewEnabled = true');
+    f.topic('commercial prospects for electric aviation');
+    const submitted = f.submit();
+    f.respond(0, { planned: true, resolved: true, search_topic: 'electric aviation', ...plans[kind] });
+    await submitted;
+
+    const input = byId(panel(), 'plan-topic');
+    assert.ok(input, 'Resolved plan renders #plan-topic');
+    const type = (text, caret = 3) => {
+      input.value = text;
+      input.selectionStart = input.selectionEnd = caret;
+      input.listeners.input();
+      assert.equal(byId(panel(), 'plan-topic'), input, 'Typing keeps the same field, not a redrawn copy');
+      assert.equal(input.value, text);
+      assert.equal(input.selectionStart, caret, 'The caret is where it was');
+    };
+    const requestsBefore = f.requests.length;
+
+    // Each row of the issue's table: the phrase is edited to one of the plan's phrases.
+    if (kind === 'parts_two') {
+      assert.deepEqual(shown('components').chips, ['electric aircraft', 'battery pack']);
+      type('battery pack');
+      assert.deepEqual(shown('components').chips, [], 'One part left is not a separate search');
+      assert.equal(shown('components').note, true, 'The panel says why parts are not searched separately');
+      type('  Battery   PACK ');
+      assert.deepEqual(shown('components').chips, [], 'Case and spacing do not change what Start drops');
+      type('electric aviation');
+      assert.deepEqual(shown('components').chips, ['electric aircraft', 'battery pack'],
+        'Changing the phrase back shows the parts again');
+      assert.equal(shown('components').note, false);
+      type('battery pack');
+    } else if (kind === 'parts_three') {
+      type('battery pack');
+      assert.deepEqual(shown('components').chips, ['electric aircraft', 'charging network']);
+      assert.equal(shown('components').note, false);
+      type('electric aviation');
+      assert.deepEqual(shown('components').chips, ['electric aircraft', 'battery pack', 'charging network']);
+      type('battery pack');
+    } else if (kind === 'alias') {
+      type('electric airplane');
+      assert.deepEqual(shown('aliases').chips, ['e-aviation']);
+      type('electric aviation');
+      assert.deepEqual(shown('aliases').chips, ['e-aviation', 'electric airplane']);
+      type('electric airplane');
+    } else {
+      type('electric airplane');
+      assert.deepEqual(shown('aliases').chips, ['e-aviation']);
+      const chip = descendants(panel()).find(
+        (node) => node.className === 'plan-chip' && node.children[0].textContent === 'e-aviation');
+      chip.children[1].listeners.click();
+      assert.deepEqual(Array.from(f.run('planState.plan.aliases')), ['electric airplane'],
+        'The × removes the phrase it sits on, not the one at its place among the shown chips');
+      assert.deepEqual(shown('aliases').chips, []);
+      const field = byId(panel(), 'plan-topic');
+      field.value = 'electric aviation';
+      field.listeners.input();
+      assert.deepEqual(shown('aliases').chips, ['electric airplane']);
+      field.value = 'electric airplane';
+      field.listeners.input();
+    }
+    assert.equal(f.requests.length, requestsBefore, 'Typing sends no request');
+
+    byId(panel(), 'plan-start').listeners.click();
+    const runRequests = f.requests.filter((request) => request.url === '/api/runs');
+    assert.equal(runRequests.length, 1);
+    const searchPlan = JSON.parse(runRequests[0].options.body).search_plan;
+    // What Start sent is what the panel shows.
+    const drawn = { aliases: shown('aliases').chips, components: shown('components').chips };
+    assert.deepEqual(searchPlan.aliases, drawn.aliases);
+    assert.deepEqual(searchPlan.components, drawn.components);
+    const expected = {
+      parts_two: { aliases: [], components: [] },
+      parts_three: { aliases: [], components: ['electric aircraft', 'charging network'] },
+      alias: { aliases: ['e-aviation'], components: [] },
+      remove: { aliases: [], components: [] },
+    }[kind];
+    assert.deepEqual({ aliases: searchPlan.aliases, components: searchPlan.components }, expected);
   },
   async cancel_feedback() {
     // Every poll repaints the run's actions. Until 2026-11-11 that replaced a
@@ -2161,6 +2380,29 @@ const scenarios = {
     ] });
     await third;
     assert.deepEqual(f.get('#compare-choices').children.map((item) => item.children[0].dataset.sameTopic ?? null), [null, null]);
+
+    // Each choice's topic is marked with the language its characters settle
+    // (topic.js); the run id shown for a missing topic is not.
+    f.get('#run-title').textContent = 'Space-based solar power';
+    const fourth = compare.listeners.click();
+    f.respond(3, { total: 3, runs: [
+      { run_id: '20261105T000000Z-other', state: 'completed', topic: '钙钛矿太阳能电池的商业化' },
+      { run_id: '20261104T000000Z-latin', state: 'completed', topic: 'hyperloop for freight' },
+      { run_id: '20261103T000000Z-noname', state: 'completed' },
+    ] });
+    await fourth;
+    assert.deepEqual(f.get('#compare-choices').children.map((item) => {
+      const topic = item.children[0].children.find((node) => node.className === 'picker__topic');
+      return [topic.textContent, topic.lang];
+    }), [['钙钛矿太阳能电池的商业化', 'zh'], ['hyperloop for freight', undefined], ['20261103T000000Z-noname', undefined]]);
+
+    // The run heading is one element every run reuses: a later run's topic
+    // does not keep the mark an earlier one left.
+    f.run('paintHeader({ topic: "페로브스카이트 태양전지", state: "completed" })');
+    assert.equal(f.get('#run-title').textContent, '페로브스카이트 태양전지');
+    assert.equal(f.get('#run-title').lang, 'ko');
+    f.run('paintHeader({ topic: "Hyperloop for freight", state: "completed" })');
+    assert.equal(f.get('#run-title').lang, undefined);
   },
   async compare_pick_byok() {
     const opener = '20261106T000000Z-opener';
@@ -2192,6 +2434,7 @@ const scenarios = {
     await picking;
     const choices = f.get('#compare-choices').children.map((item) => item.children[0]);
     assert.deepEqual(choices.map((choice) => choice.dataset.runId), [other]);
+    assert.equal(choices[0].children.find((node) => node.className === 'picker__topic').dir, 'auto');
     assert.equal(f.get('#compare-older').hidden, true);
     assert.equal(f.get('#compare-older-error').hidden, false);
     assert.equal(f.get('#compare-older-error').textContent, 'compare_tab_unread');

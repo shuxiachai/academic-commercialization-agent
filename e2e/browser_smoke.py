@@ -432,6 +432,34 @@ def _exercise_theme_toggle(page: Page) -> None:
         page.wait_for_function(body_is, arg=paper)
 
 
+def _assert_theme_icon_before_theme_js(browser, base: str) -> None:
+    """#765: the icon follows the page's theme before theme.js runs.
+
+    Block the module on a public page and check the icon for a light system, a
+    dark system and a stored dark choice; the sun/moon must already be right.
+    """
+    cases = (
+        ("light", None, ".theme-icon--moon"),
+        ("dark", None, ".theme-icon--sun"),
+        ("light", "dark", ".theme-icon--sun"),
+    )
+    for color_scheme, stored, visible in cases:
+        context = browser.new_context(locale=SMOKE_LOCALE, color_scheme=color_scheme)
+        page = context.new_page()
+        page.route("**/static/js/theme.js", lambda route: route.abort())
+        try:
+            page.goto(base + "/samples", wait_until="domcontentloaded")
+            if stored is not None:
+                page.evaluate("(value) => localStorage.setItem('aca-theme', value)", stored)
+                page.reload(wait_until="domcontentloaded")
+            toggle = page.locator("#theme-toggle")
+            expect(toggle.locator(visible)).to_be_visible()
+            other = ".theme-icon--sun" if visible.endswith("moon") else ".theme-icon--moon"
+            expect(toggle.locator(other)).to_be_hidden()
+        finally:
+            context.close()
+
+
 def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
     """Catch actions squeezing mobile metadata into columns and hiding the report."""
     title = page.locator("#run-title")
@@ -481,7 +509,7 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
     run_id = urlsplit(page.url).path.rsplit("/", 1)[-1]
     # Every span of the header's line, and the terminal reason, which sits in
     # the "Technical details" fold when the run simply completed.
-    metadata = page.locator("#pane-run .pane__meta > span[id], #pane-run #run-terminal")
+    metadata = page.locator("#pane-run .pane__meta > span[id]:not(.run-assessed--print-only), #pane-run #run-terminal")
     original = dict(metadata.evaluate_all(
         "nodes => nodes.map(node => [node.id, node.textContent])"
     ))
@@ -539,7 +567,7 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
                     const style = getComputedStyle(headNode);
                     const contentWidth = head.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
                     const fields = [...pane.querySelectorAll('.pane__meta > span[id], #run-usage, #run-timing, #run-identity, #run-terminal')]
-                        .filter(element => element.textContent);
+                        .filter(element => element.textContent && !element.classList.contains('run-assessed--print-only'));
                     const textFits = element => {
                         const box = rect(element), range = document.createRange();
                         range.selectNodeContents(element);
@@ -646,6 +674,7 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
     table_rows = 0
     folded_notes = 0
     card_checked = False
+    scroll_checked = False
     download_checked = False
     verdicts_checked = 0
     for slug in slugs:
@@ -749,6 +778,10 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
             # A Chinese report names the record in Chinese (report_display.py).
             ) == ("自动校对记录" if slug == "uhvdc-transmission-zh" else "Reviewer Notes"), (
                 slug, "The heading is not directly above its fold.")
+            if slug == "uhvdc-transmission-zh":
+                expect(page.locator("#sample-reader .brief__summary q")).to_have_attribute("lang", "zh-CN")
+                expect(page.locator("#sample-reader .notes__text").first).to_have_attribute("lang", "zh-CN")
+                expect(page.locator("#sample-reader .samples__toc a").first).to_have_attribute("lang", "zh-CN")
             # Registered after the page's own listener, so it sees what that one did.
             page.evaluate("""() => {
                 window.__notesAtPrint = [];
@@ -768,6 +801,11 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
         citation_open = not card_checked and citation.count() > 0
         if citation_open:
             card_checked = True
+            # base.css scrolls the page smoothly. Click once the chip has come
+            # to rest in view: a scroll still under way would carry it away
+            # from the card placed beside it, which closes the card (#532).
+            citation.scroll_into_view_if_needed()
+            page.evaluate(COMES_TO_REST, None)
             citation.click()
             expect(page.locator("body > .cite-card")).to_be_visible()
 
@@ -872,9 +910,33 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
         after = screen_state()
         assert after == before, f"Print styles changed the screen layout for {slug}: {before!r} -> {after!r}"
 
+        # On a wide screen the card is placed beside its chip. Scrolling inside
+        # a long card leaves it open; scrolling the page moves the chip away
+        # from it, so the card closes (#532). Checked on the first sample
+        # with a chip that cites several sources.
+        long_citation = page.locator('#sample-reader .cite[data-cite*=" "]').first
+        if not scroll_checked and long_citation.count() > 0:
+            scroll_checked = True
+            long_citation.scroll_into_view_if_needed()
+            page.evaluate(COMES_TO_REST, None)
+            long_citation.click()
+            long_card = page.locator("body > .cite-card")
+            expect(long_card).to_be_visible()
+            assert long_card.evaluate("card => card.scrollHeight > card.clientHeight"), (
+                slug, "The citation card is too short to scroll inside.")
+            long_card.hover()
+            page.mouse.wheel(0, 120)
+            page.wait_for_function("() => document.querySelector('body > .cite-card')?.scrollTop > 0")
+            expect(long_card).to_be_visible()
+            expect(long_citation).to_have_attribute("aria-expanded", "true")
+            page.evaluate("() => window.scrollBy({ top: 120, behavior: 'instant' })")
+            expect(long_card).to_have_count(0)
+            expect(long_citation).to_have_attribute("aria-expanded", "false")
+
     assert table_rows > 0, "No committed sample exercised table-row pagination."
     assert folded_notes > 0, "No committed sample has reviewer's notes to fold."
     assert card_checked, "No committed sample exposed a citation chip to print."
+    assert scroll_checked, "No committed sample has a chip citing several sources."
     assert verdicts_checked == len(with_decision), "Not every decision-support sample showed its conclusion."
     page.emulate_media(media="screen", color_scheme="light")
     return len(slugs)
@@ -1057,6 +1119,71 @@ _CONTENTS_STATE = """() => {
 }"""
 
 
+_LARGE_TEXT_FIT = """() => {
+    const root = document.documentElement;
+    const badge = document.querySelector(".brief__badge");
+    const card = badge && badge.closest(".brief");
+    return {
+        clientWidth: root.clientWidth,
+        scrollWidth: root.scrollWidth,
+        badgeInside: Boolean(
+            badge &&
+            card &&
+            badge.getBoundingClientRect().right <= card.getBoundingClientRect().right + 1 &&
+            badge.getBoundingClientRect().left >= card.getBoundingClientRect().left - 1
+        ),
+    };
+}"""
+
+
+# #720: Tab to a citation chip far into a later section moves the page in one
+# step, which carries that section's heading past the contents band (80 px
+# below the top of the scrolling area down to 30% of its height) without the
+# heading ever being inside it. The chip is a screen or more below its
+# heading, so however the browser brings it into view, the heading ends up
+# above the band.
+_FOCUS_BEFORE_CHIP = """({ article, scroller, section }) => {
+    const root = document.querySelector(article);
+    const pane = scroller ? document.querySelector(scroller) : null;
+    const height = pane ? pane.clientHeight : innerHeight;
+    const top = pane ? pane.getBoundingClientRect().top : 0;
+    const headings = [...root.querySelectorAll("h2")];
+    const heading = headings[section - 1];
+    const next = headings[section] ?? null;
+    const inSection = (element) => Boolean(heading.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && (!next || Boolean(next.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING));
+    const tabbable = [...root.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+    const chip = tabbable.find((element) => element.matches(".cite") && inSection(element)
+        && element.getBoundingClientRect().top - heading.getBoundingClientRect().top >= height);
+    if (!chip || tabbable.indexOf(chip) < 1) return null;
+    tabbable[tabbable.indexOf(chip) - 1].focus({ preventScroll: true });
+    return {
+        headingTop: heading.getBoundingClientRect().top - top, height,
+        chip: [...root.querySelectorAll(".cite")].indexOf(chip), heading: heading.id,
+    };
+}"""
+
+
+def _tab_to_later_chip(page: Page, nav, *, article: str, scroller: str | None, section: int) -> None:
+    """Focus the element just before a chip in `section` without scrolling, press Tab,
+    and check that the section's link is the one marked (#720)."""
+    before = page.evaluate(_FOCUS_BEFORE_CHIP, {"article": article, "scroller": scroller, "section": section})
+    assert before is not None, (section, "no citation chip a screen below this section's heading")
+    assert before["headingTop"] > 0.3 * before["height"], (section, "the heading is already above the band", before)
+    page.keyboard.press("Tab")
+    page.wait_for_function(
+        "({ article, chip }) => document.activeElement === document.querySelector(article).querySelectorAll('.cite')[chip]",
+        arg={"article": article, "chip": before["chip"]},
+    )
+    after = page.evaluate("""({ scroller, heading }) => {
+        const pane = scroller ? document.querySelector(scroller) : null;
+        return document.getElementById(heading).getBoundingClientRect().top - (pane ? pane.getBoundingClientRect().top : 0);
+    }""", {"scroller": scroller, "heading": before["heading"]})
+    assert after < 80, (section, "the jump left the heading inside the band, so it would not test #720", after)
+    expect(nav.locator("a").nth(section - 1)).to_have_attribute("aria-current", "location")
+    expect(nav.locator('a[aria-current="location"]')).to_have_count(1)
+
+
 def _exercise_sample_contents(page: Page, base_url: str) -> int:
     """Link every section of every committed sample, beside the report or above it (#285).
 
@@ -1156,8 +1283,9 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
             wide = state(slug)
             assert wide["open"], (slug, "the contents start open beside the report")
             assert wide["toc"]["x"] >= wide["reader"]["right"], (slug, wide["reader"], wide["toc"])
-            # Beside the report, not past the window's edge. (Some reports already
-            # scroll sideways at phone width without contents, so only here.)
+            # Beside the report, not past the window's edge. (No report scrolls
+            # sideways at phone width without contents either; the large-text
+            # pass below checks phone widths directly.)
             assert wide["scrollWidth"] <= wide["clientWidth"], (slug, "horizontal scroll", wide)
             # Keyboard only: Tab from the language menu into the contents, then Enter.
             # Up to 80 presses: the decision sample's card quotes the four
@@ -1195,9 +1323,8 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
 
         def hold_read(route: Route) -> None:
             held_reads.append(route)
-
-        page.route(delayed_url, hold_read)
         try:
+            page.route(delayed_url, hold_read)
             delayed.focus()
             page.keyboard.press("Enter")
             page.wait_for_function("(slug) => location.pathname.endsWith(slug)", arg=f"/{slugs[-1]}")
@@ -1217,11 +1344,45 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
             for held in held_reads:
                 held.continue_()
             page.unroute(delayed_url, hold_read)
+        first_slug = slugs[0]
+        second_slug = slugs[1]
+        load(first_slug)
+        second_card = page.locator(".samples__list .sample-card").nth(1)
+        second_card.focus()
+        page.keyboard.press("Enter")
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{second_slug}")
+        shown()
+
+        page.go_back()
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{first_slug}")
+        shown()
+        expect(page.locator(f'.samples__list .sample-card[href="/samples/{first_slug}"]')).to_be_focused()
+
+        page.go_forward()
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{second_slug}")
+        shown()
+        expect(page.locator(f'.samples__list .sample-card[href="/samples/{second_slug}"]')).to_be_focused()
 
         # A shared link to a section opens the report at that section.
         load(slugs[0], "#section-4")
         settle_at("section-4")
         expect(page.locator("#section-4")).to_be_focused()
+
+        # #720: with reduced motion the page does not scroll smoothly, so Tab to a
+        # chip in a later section moves it in one step. From section 2 to a chip in
+        # section 3, then on to one in section 5.
+        assert "perovskite-silicon-tandem" in slugs, slugs
+        page.emulate_media(reduced_motion="reduce")
+        if not urlsplit(page.url).path.endswith("/perovskite-silicon-tandem"):
+            load("perovskite-silicon-tandem")
+        reader_toc = page.locator("#sample-reader > nav.samples__toc")
+        second = reader_toc.locator('a[href="#section-2"]')
+        second.click()
+        settle_at("section-2")
+        expect(second).to_have_attribute("aria-current", "location")
+        for section in (3, 5):
+            _tab_to_later_chip(page, reader_toc, article="#sample-reader > article.prose", scroller=None, section=section)
+        page.emulate_media(reduced_motion="no-preference")
 
         # Narrow: a closed block above the report, opened from the keyboard.
         page.set_viewport_size({"width": 390, "height": 844})
@@ -1290,10 +1451,118 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
         page.select_option("#ui-lang", "English")
         expect(page.locator(".samples__toc summary")).to_have_text("Contents")
         state(show(1))
+
+        # Large text at phone width: WCAG 1.4.4 asks for text at 200% without
+        # loss of content, so with the font at 32 px the badge must wrap inside
+        # its card and nothing may scroll sideways, in every sample, in English
+        # and in Chinese (#705). (At 320 px the top bar is also too wide; that
+        # is a separate issue.)
+        session = page.context.new_cdp_session(page)
+        session.send("Page.setFontSizes", {"fontSizes": {"standard": 32}})
+        try:
+            for width in (390, 360):
+                page.set_viewport_size({"width": width, "height": 844})
+                # Every sample in every interface language (#705), not in
+                # English with Chinese checked on one sample only: the
+                # per-sample loop runs once per language, Chinese first.
+                for language, summary in (("Simplified Chinese", "目录"), ("English", "Contents")):
+                    page.select_option("#ui-lang", language)
+                    expect(page.locator(".samples__toc summary")).to_have_text(summary)
+                    for index in range(len(slugs)):
+                        slug = show(index)
+                        fit = page.evaluate(_LARGE_TEXT_FIT)
+                        assert fit["scrollWidth"] <= fit["clientWidth"], (
+                            slug, f"horizontal scroll at {width}px and 32px text in {language}", fit)
+                        assert fit["badgeInside"], (
+                            slug, f"badge past its card at {width}px and 32px text in {language}", fit)
+                # Back to English for whatever follows the large-text pass.
+                page.select_option("#ui-lang", "English")
+                expect(page.locator(".samples__toc summary")).to_have_text("Contents")
+        finally:
+            session.send("Page.setFontSizes", {"fontSizes": {"standard": 16}})
+            session.detach()
     finally:
         page.remove_listener("request", record_read)
         page.set_viewport_size({"width": 1280, "height": 720})
     return len(slugs)
+
+
+# A reader who has stopped scrolling takes a moment to reach Back or a link.
+# Both pages write the position into its history entry within 200 ms of a
+# scroll (#698), so the moment is longer than that, and it starts after a
+# frame: the page hears of a scroll in the frame that draws it.
+_READER_PAUSE = "() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 300)))"
+
+
+def _exercise_sample_reading_position(page: Page, base_url: str) -> int:
+    """Back and Forward return to where each sample was left (#698).
+
+    The reader draws a report after its reads answer, and the browser had
+    restored the position before that: 4,000 px into a sample, the next sample
+    and then Back left the page at 40 px.
+    """
+    listed = page.request.get(f"{base_url}/api/samples")
+    assert listed.status == 200, "The sample catalog did not answer."
+    first, second = (item["slug"] for item in listed.json()[:2])
+    checked = 0
+
+    def drawn(slug: str) -> None:
+        # The report on screen goes as soon as another is asked for, so an
+        # article under this address is this sample's.
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{slug}")
+        expect(page.locator("#sample-reader > article.prose")).to_be_visible()
+
+    def read_to(top: int) -> int:
+        page.evaluate("(top) => window.scrollTo({ top, behavior: 'instant' })", top)
+        rested = page.evaluate(COMES_TO_REST, None)
+        page.evaluate(_READER_PAUSE)
+        return rested
+
+    def returned(to: int, what: str) -> None:
+        nonlocal checked
+        rested = page.evaluate(COMES_TO_REST, None)
+        assert abs(rested - to) <= 50, f"{what} left the page at {rested} px, not within 50 px of {to} px."
+        checked += 1
+
+    page.set_viewport_size({"width": 1280, "height": 720})
+    response = page.goto(f"{base_url}/samples/{first}", wait_until="domcontentloaded")
+    assert response is not None and response.ok, f"Sample {first} did not load."
+    drawn(first)
+    left_first = read_to(4000)
+    assert left_first == 4000, f"The first sample is too short to leave at 4,000 px: {left_first}"
+    # The link is at the foot of the report, and a pointer or a key would
+    # bring the page down to it first. The script's click follows it from
+    # where the reader is, which is the position #698 names.
+    page.locator(f'.samples__neighbour[href="/samples/{second}"]').evaluate("link => link.click()")
+    drawn(second)
+    page.evaluate(COMES_TO_REST, None)
+    reader_top = page.locator("#sample-reader").evaluate("node => node.getBoundingClientRect().top")
+    assert 0 <= reader_top < 720, f"A sample opened from a link starts at its top; the reader is at {reader_top} px."
+    left_second = read_to(1500)
+    page.go_back()
+    drawn(first)
+    returned(left_first, "Back to the first sample")
+    page.go_forward()
+    drawn(second)
+    returned(left_second, "Forward to the next sample")
+
+    # A section link still lands on its heading, in an entry of its own. It is
+    # followed straight away, before the 200 ms write: the click writes it.
+    left_second = page.evaluate("""() => {
+        window.scrollTo({ top: 4000, behavior: 'instant' });
+        const left = window.scrollY;
+        document.querySelector('.samples__toc a[href="#section-3"]').click();
+        return left;
+    }""")
+    page.evaluate(COMES_TO_REST, "section-3")
+    page.evaluate(_READER_PAUSE)
+    page.go_back()
+    page.wait_for_function("() => !location.hash")
+    returned(left_second, "Back from a section")
+    page.go_forward()
+    page.wait_for_function("() => location.hash === '#section-3'")
+    page.evaluate(COMES_TO_REST, "section-3")
+    return checked
 
 
 def _day(run_id: str) -> str:
@@ -1443,8 +1712,8 @@ def _exercise_shared_link_reader(browser, base_url: str, owned_pair: tuple[str, 
             "reader_health_reads_in_3_5_s": health_while_reading}
 
 
-def _exercise_pdf_downloads(browser, base_url: str, run_id: str) -> dict[str, int]:
-    """One finished-run reader sees PDF failure recovery and a successful retry."""
+def _exercise_pdf_downloads(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
+    """PDF reads stay singular and complete even if the reader changes runs."""
     pdf_routes: list[Route] = []
     refused: list[str] = []
     context = browser.new_context(locale=SMOKE_LOCALE, accept_downloads=True)
@@ -1457,11 +1726,10 @@ def _exercise_pdf_downloads(browser, base_url: str, run_id: str) -> dict[str, in
             route.abort("blockedbyclient")
         elif parsed.path != f"/api/runs/{run_id}/report.pdf":
             route.continue_()
-        elif not pdf_routes:
-            pdf_routes.append(route)
-            route.fulfill(status=500, content_type="application/json", body='{"detail":"fixture failure"}')
         else:
             pdf_routes.append(route)
+            if len(pdf_routes) == 1:
+                route.fulfill(status=500, content_type="application/json", body='{"detail":"fixture failure"}')
 
     context.route("**/*", intercept)
     page = context.new_page()
@@ -1487,16 +1755,53 @@ def _exercise_pdf_downloads(browser, base_url: str, run_id: str) -> dict[str, in
             pdf.press("Enter")
             expect(notice).to_be_hidden()
             wait_for_count(page, pdf_routes, 2, "PDF download requests")
+            expect(pdf).to_have_attribute("aria-busy", "true")
+            expect(pdf).to_contain_text("正在准备 PDF…")
+            pdf.press("Enter")
+            assert len(pdf_routes) == 2, "A second press sent another PDF request."
             pdf_routes[-1].fulfill(status=200, headers={
                 "Content-Type": "application/pdf",
                 "Content-Disposition": "attachment; filename=\"ACA-report.pdf\"; "
                                        "filename*=UTF-8''ACA-%E9%92%99%E9%92%9B%E7%9F%BF.pdf",
             }, body=b"%PDF-1.4\n% fixture\n")
         assert pdf_info.value.suggested_filename == "ACA-钙钛矿.pdf"
+        expect(pdf).not_to_have_attribute("aria-busy", "true")
+
+        # The requested PDF remains tied to its run after another run is opened.
+        with page.expect_download() as moved_pdf_info:
+            pdf.press("Enter")
+            wait_for_count(page, pdf_routes, 3, "PDF download requests")
+            expect(pdf).to_have_attribute("aria-busy", "true")
+            page.locator(f'button.runitem[data-run-id="{other_run_id}"]').click()
+            page.locator('button.tab[data-view="report"]').click()
+            pdf_routes[-1].fulfill(status=200, headers={
+                "Content-Type": "application/pdf",
+                "Content-Disposition": "attachment; filename=\"ACA-report.pdf\"; "
+                                       "filename*=UTF-8''ACA-%E9%92%99%E9%92%9B%E7%9F%BF.pdf",
+            }, body=b"%PDF-1.4\n% fixture\n")
+        assert moved_pdf_info.value.suggested_filename == "ACA-钙钛矿.pdf"
+        expect(page.locator("#toasts")).to_contain_text(f"“{FIXTURE_TOPIC}”的 PDF 已下载。")
+
+        # A failed read after navigation is reported for the requested run,
+        # without replacing the other run's notice or report.
+        page.locator(f'button.runitem[data-run-id="{run_id}"]').click()
+        page.locator('button.tab[data-view="report"]').click()
+        pdf = page.locator(f'#run-actions a[href="/api/runs/{run_id}/report.pdf"]')
+        pdf.press("Enter")
+        wait_for_count(page, pdf_routes, 4, "PDF download requests")
+        expect(pdf).to_have_attribute("aria-busy", "true")
+        page.locator(f'button.runitem[data-run-id="{other_run_id}"]').click()
+        page.locator('button.tab[data-view="report"]').click()
+        pdf_routes[-1].fulfill(status=500, content_type="application/json", body='{"detail":"fixture failure"}')
+        expect(page.locator("#toasts")).to_contain_text(f"无法下载“{FIXTURE_TOPIC}”的 PDF。")
+        expect(page.locator("#run-download-error")).to_be_hidden()
+        expect(page.locator("article.prose")).to_be_visible()
     finally:
         context.close()
     assert not refused, "Requests outside the PDF journey: " + "; ".join(refused)
-    return {"pdf_download_200": 1, "pdf_download_500": 1, "pdf_markdown_recovery_downloads": 1}
+    return {"pdf_download_200": 2, "pdf_download_500": 2, "pdf_duplicate_requests": 0,
+            "pdf_download_after_navigation": 1, "pdf_failure_toast_after_navigation": 1,
+            "pdf_markdown_recovery_downloads": 1}
 
 
 def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
@@ -1548,6 +1853,13 @@ def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: st
         expect(nav).to_be_visible()
         state = contents_state()
         assert len(state["headings"]) == len(state["links"]) == 8, state
+        # #742: the owner's header hides the assessment date on screen and prints it on paper.
+        expected_date = _assessed(run_id, run_id)
+        expect(page.locator("#run-assessed")).to_have_text(expected_date)
+        assert page.locator("#run-assessed").evaluate("el => getComputedStyle(el).display") == "none"
+        page.emulate_media(media="print")
+        assert page.locator("#run-assessed").evaluate("el => getComputedStyle(el).display") != "none"
+        page.emulate_media(media="screen")
         assert state["open"] is True and state["summary"] == "Contents", state
         assert state["headings"] == [[f"report-section-{index}", text]
                                      for index, (_, text) in enumerate(state["headings"], 1)], state
@@ -1583,6 +1895,14 @@ def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: st
         expect(last).to_have_attribute("aria-current", "location")
         expect(sixth).not_to_have_attribute("aria-current", "location")
 
+        # #720: the pane does not scroll smoothly, so Tab from section 2 to a chip
+        # in section 3 moves it in one step.
+        second = nav.locator("a").nth(1)
+        second.click()
+        expect(second).to_have_attribute("aria-current", "location")
+        _tab_to_later_chip(page, nav, article='.panel[data-view="report"] > article.prose',
+                           scroller="#run-body", section=3)
+
         page.locator("#ui-lang").select_option("Simplified Chinese")
         expect(page.locator('.panel[data-view="report"] .report-toc summary')).to_have_text("目录")
         translated = contents_state()
@@ -1613,6 +1933,69 @@ def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: st
           return { paneTop: pane.top, paneBottom: pane.bottom, headingTop: target.top };
         }""", phone_id)
         assert phone_position["paneTop"] <= phone_position["headingTop"] < phone_position["paneBottom"], phone_position
+
+        # #747: opening a section fragment in a new page opens its tab, scrolls
+        # the heading to the top of the scrolling pane, and moves focus to it.
+        for viewport, pane_selector in (({"width": 1280, "height": 900}, "#run-body"), ({"width": 390, "height": 844}, "#pane-run")):
+            linked_page = context.new_page()
+            try:
+                linked_page.set_viewport_size(viewport)
+                linked_page.on("pageerror", lambda error: errors.append(str(error)))
+                linked_resp = linked_page.goto(f"{base_url}/run/{run_id}#{sixth_id}", wait_until="domcontentloaded")
+                assert linked_resp is not None and linked_resp.ok, f"Linked section page did not load at {viewport}."
+                expect(linked_page.locator('button.tab[data-view="report"]')).to_have_attribute("aria-selected", "true")
+                linked_heading = linked_page.locator(f"#{sixth_id}")
+                expect(linked_heading).to_be_focused()
+                linked_pos = linked_page.evaluate("""({ id, paneSelector }) => {
+                  const pane = document.querySelector(paneSelector).getBoundingClientRect();
+                  const target = document.getElementById(id).getBoundingClientRect();
+                  return { paneTop: pane.top, paneBottom: pane.bottom, headingTop: target.top };
+                }""", {"id": sixth_id, "paneSelector": pane_selector})
+                assert linked_pos["paneTop"] <= linked_pos["headingTop"] < linked_pos["paneBottom"], (viewport, linked_pos)
+
+                # Reading on from a linked section, leaving via New analysis, and
+                # pressing Back must return to where the reader left off, not jump
+                # back to the fragment or focus its heading (#736 + #747).
+                if pane_selector == "#run-body":
+                    initial_top = linked_page.evaluate("() => document.querySelector('#run-body').scrollTop")
+                    left_at = linked_page.evaluate("""() => {
+                      const pane = document.querySelector('#run-body');
+                      pane.scrollTop = pane.scrollHeight;
+                      return pane.scrollTop;
+                    }""")
+                    assert left_at > initial_top + 100, (initial_top, left_at)
+                    linked_page.locator("#new-run-btn").click()
+                    expect(linked_page.locator("#pane-compose")).to_be_visible()
+                    linked_page.go_back()
+                    expect(linked_page.locator('.panel[data-view="report"] > nav.report-toc')).to_be_visible()
+                    linked_page.wait_for_function(
+                        "target => Math.abs(document.querySelector('#run-body').scrollTop - target) <= 20",
+                        arg=left_at,
+                    )
+                    expect(linked_page.locator(f"#{sixth_id}")).not_to_be_focused()
+            finally:
+                linked_page.close()
+
+        # Unknown section fragment or a tab the run does not have: open the run as usual at the top.
+        for missing_fragment in ("#report-section-99", "#draft-section-1"):
+            missing_page = context.new_page()
+            try:
+                missing_page.on("pageerror", lambda error: errors.append(str(error)))
+                missing_resp = missing_page.goto(
+                    f"{base_url}/run/{run_id}{missing_fragment}", wait_until="domcontentloaded",
+                )
+                assert missing_resp is not None and missing_resp.ok, (
+                    f"Missing section fragment {missing_fragment} did not load."
+                )
+                expect(missing_page.locator('.panel[data-view="report"] > nav.report-toc')).to_be_visible()
+                expect(missing_page.locator("button.tab").first).to_have_attribute("aria-selected", "true")
+                scroll_tops = missing_page.evaluate("""() => ({
+                  runBody: document.querySelector('#run-body')?.scrollTop ?? 0,
+                  paneRun: document.querySelector('#pane-run')?.scrollTop ?? 0,
+                })""")
+                assert scroll_tops["runBody"] == 0 and scroll_tops["paneRun"] == 0, (missing_fragment, scroll_tops)
+            finally:
+                missing_page.close()
 
         assert not refused, "The run contents journey attempted an external or mutating request: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the run contents journey: " + "; ".join(errors)
@@ -1696,6 +2079,123 @@ def _exercise_run_history(browser, base_url: str, saved: tuple[tuple[str, str, s
     finally:
         context.close()
     return {"history_navigation_steps": 7, "history_refused_requests": len(refused)}
+
+
+# Whether the focused element shows in the run's scrolling pane and the window.
+_FOCUS_ON_SCREEN = """() => {
+  const at = document.activeElement.getBoundingClientRect();
+  const pane = document.querySelector("#run-body").getBoundingClientRect();
+  return at.height > 0 && at.bottom > Math.max(pane.top, 0) && at.top < Math.min(pane.bottom, innerHeight);
+}"""
+
+
+def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
+    """Back and Forward return a run's pane to where it was left; the rail opens a run at its top (#698).
+
+    Both runs carry a full report. One Back holds the report read, so the pane
+    is put back while the run is drawn in pieces; a later Next on the Sources
+    tab shows that the page's own scroll is not undone. Each entry keeps its
+    own scrollRestoration: the composer's stays the browser's.
+    """
+    refused: list[str] = []
+    errors: list[str] = []
+    held: list[Route] = []
+    hold = {"on": False}
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1280, "height": 720})
+    context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+    # Registered before app.js: the mode of the entry Back or Forward arrives in, before the page touches it.
+    context.add_init_script("addEventListener('popstate', () => { window.arrivedMode = history.scrollRestoration; })")
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+        elif hold["on"] and parsed.path == f"/api/runs/{run_id}/report":
+            held.append(route)
+        else:
+            route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    pane = page.locator("#run-body")
+
+    def drawn(opened: str) -> int:
+        expect(page).to_have_url(f"{base_url}/run/{opened}")
+        expect(page.locator('.panel[data-view="report"] article.prose')).to_be_visible()
+        return pane.evaluate("node => node.scrollTop")
+
+    def arrived(mode: str, what: str) -> None:
+        got = page.evaluate("window.arrivedMode")
+        assert got == mode, f"{what}: the entry came back with scrollRestoration {got!r}, not {mode!r}."
+
+    def near(top: int, to: int, what: str) -> None:
+        assert abs(top - to) <= 50, f"{what} left the pane at {top} px, not within 50 px of {to} px."
+
+    try:
+        response = page.goto(base_url, wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The reading-position page did not load."
+        expect(page.locator("#pane-compose")).to_be_visible()
+        page.locator(f'button.runitem[data-run-id="{run_id}"]').click()
+        assert drawn(run_id) == 0, "A run opened from the rail starts at its top."
+        page.go_back()
+        expect(page.locator("#pane-compose")).to_be_visible()
+        arrived("auto", "Back from a run to the composer")
+        page.go_forward()
+        arrived("manual", "Forward to a run")
+        drawn(run_id)
+
+        # Followed straight away, before the 200 ms write: the click writes it.
+        pane.evaluate("node => { node.scrollTop = 450; }")
+        page.locator(f'button.runitem[data-run-id="{other_run_id}"]').click()
+        assert drawn(other_run_id) == 0, "A run opened from the rail starts at its top."
+        pane.evaluate("node => { node.scrollTop = 900; }")
+        page.evaluate(_READER_PAUSE)
+
+        hold["on"] = True
+        page.go_back()
+        expect(page).to_have_url(f"{base_url}/run/{run_id}")
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held, "The held report read was never asked for."
+        assert pane.evaluate("node => node.scrollTop") < 450, "The run is not drawn in pieces: nothing to put back late."
+        hold["on"] = False
+        held.pop().continue_()
+        near(drawn(run_id), 450, "Back, with the report read late")
+        page.go_forward()
+        near(drawn(other_run_id), 900, "Forward")
+
+        page.locator("#new-run-btn").click()
+        expect(page.locator("#pane-compose")).to_be_visible()
+        page.go_back()
+        arrived("manual", "Back from New analysis to a run")
+        near(drawn(other_run_id), 900, "Back from New analysis")
+
+        # A scroll the page makes ends the return too. Next on the Sources tab
+        # draws its page and focuses its first heading, high above 900 px; with
+        # no scroll of the reader's own since Back, it must stay on screen.
+        page.locator('button.tab[data-view="sources"]').click()
+        page.locator('.panel[data-view="sources"] .sources__next').click()
+        expect(page.locator('.panel[data-view="sources"] .sources__results > :first-child')).to_be_focused()
+        page.evaluate(_READER_PAUSE)
+        assert page.evaluate(_FOCUS_ON_SCREEN), "Next on the Sources tab after Back left its heading off screen."
+
+        # The rail adds an entry: a run opened from it again starts at its top.
+        page.locator(f'button.runitem[data-run-id="{run_id}"]').click()
+        assert drawn(run_id) == 0, "A run opened from the rail again starts at its top."
+
+        assert not refused, "The reading-position journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the reading-position journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"refused": refused, "page_errors": errors})
+        raise
+    finally:
+        context.close()
+    return {"run_reading_positions": 3, "run_reading_position_modes": 3}
 
 
 def _exercise_report_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
@@ -2038,7 +2538,7 @@ def _exercise_browser(
     page: Page | None = None
     held_progress: list[Route] = []
     held_sources: list[Route] = []
-    faults = {"hold_progress": False, "hold_sources": False,
+    faults = {"hold_progress": False, "scoring_stage": False, "hold_sources": False,
               "fail_sources": False, "history_503": False}
     deadline_api_payload: dict | None = None
     retry_audit: dict[str, int] = {}
@@ -2085,6 +2585,9 @@ def _exercise_browser(
                 response = route.fetch()
                 deadline_api_payload = response.json()
                 body = dict(deadline_api_payload)
+                if faults["scoring_stage"]:
+                    # The worker moving on from review: the stage a read names.
+                    body["stage"] = "Agent 6 — Scorer"
                 body["eta"] = {
                     "remaining_seconds": 150, "low_seconds": 60, "high_seconds": 240,
                     "basis_runs": 6, "basis": "stages", "overdue": True, "few_sample_stages": [],
@@ -2133,6 +2636,7 @@ def _exercise_browser(
             sample_print_reports = _exercise_sample_print(page, base_url)
             run_print_pages = _exercise_run_print(page, base_url, print_run_id)
             sample_contents_reports = _exercise_sample_contents(page, base_url)
+            sample_reading_positions = _exercise_sample_reading_position(page, base_url)
             response = page.goto(base_url, wait_until="domcontentloaded")
             assert response is not None and response.ok, "The SPA entry point did not load."
             csp = response.headers.get("content-security-policy", "")
@@ -2151,6 +2655,7 @@ def _exercise_browser(
             expect(gate).to_be_hidden()
             _exercise_phone_menu(page, run_id)
             _exercise_theme_toggle(page)
+            _assert_theme_icon_before_theme_js(browser, base_url)
 
             run_item = page.locator(f'button.runitem[data-run-id="{run_id}"]')
             expect(run_item).to_be_visible()
@@ -2176,9 +2681,42 @@ def _exercise_browser(
             with _live_review_window(near_deadline_id):
                 deadline_item = page.locator(f'button.runitem[data-run-id="{near_deadline_id}"]')
                 expect(deadline_item).to_be_visible()
+                # Watching the stage line starts before the run is opened (#769).
+                page.evaluate("""() => {
+                            // Every write to the line is a record, whatever text it leaves, and every
+                            // read the page draws is a new stage list in the run's body (#769).
+                            const line = document.querySelector('#run-stage-now');
+                            const watch = window.__stageWatch = { writes: [], redraws: 0 };
+                            new MutationObserver((records) => {
+                                for (const record of records) {
+                                    watch.writes.push(record.addedNodes.length ? record.addedNodes[0].textContent : "");
+                                }
+                            }).observe(line, { childList: true, characterData: true, subtree: true });
+                            new MutationObserver((records) => {
+                                for (const record of records) {
+                                    for (const node of record.addedNodes) {
+                                        if (node.classList && node.classList.contains("stages")) watch.redraws += 1;
+                                    }
+                                }
+                            }).observe(document.querySelector('#run-body'), { childList: true });
+                        }""")
                 deadline_item.click()
                 expect(page).to_have_url(f"{base_url}/run/{near_deadline_id}")
                 expect(page.locator("#run-current-step")).to_contain_text("Review")
+                # Opened on a running run: the stage is drawn, and nothing is said for it (#769).
+                stage_line = page.locator("#run-stage-now")
+
+                def writes() -> list[str]:
+                    return page.evaluate("window.__stageWatch.writes")
+
+                def reads_drawn(count: int) -> None:
+                    """Wait until `count` more reads have been drawn: each puts a new stage list on the page."""
+                    drawn = page.evaluate("window.__stageWatch.redraws")
+                    page.wait_for_function(
+                        "drawn => window.__stageWatch.redraws >= drawn", arg=drawn + count, timeout=15_000)
+
+                expect(page.locator("#run-body .stages")).to_be_visible()
+                assert writes() == [], writes()
                 expect(page.locator("#run-deadline")).to_have_text(
                     re.compile(r"Run limit 13:00 · up to [0-2]:[0-5][0-9] remaining"),
                 )
@@ -2212,15 +2750,15 @@ def _exercise_browser(
                 expect(live_draft.locator(".draft-note")).to_contain_text("not the assessment's conclusion")
                 expect(live_draft.locator("article.prose")).to_contain_text("Saved browser smoke writer checkpoint")
                 # The stage list is redrawn on every read; the open draft stays.
-                with page.expect_response(
-                    lambda r: urlsplit(r.url).path == f"/api/runs/{near_deadline_id}/progress",
-                    timeout=10_000,
-                ):
-                    pass
+                reads_drawn(1)
                 expect(live_draft).to_have_attribute("open", "")
                 expect(live_draft.locator("article.prose")).to_contain_text("Saved browser smoke writer checkpoint")
+                expect(live_draft.locator("article.prose")).to_have_attribute("lang", "en")
                 expect(page.locator("#run-body .stages")).to_be_visible()
+                assert writes() == [], writes()  # ...nor for a further read of the same stage
+                drawn = page.evaluate("window.__stageWatch.redraws")
                 page.locator("#ui-lang").select_option("Simplified Chinese")
+                page.wait_for_function("drawn => window.__stageWatch.redraws > drawn", arg=drawn, timeout=15_000)
                 expect(page.locator("#run-current-step")).to_contain_text("审查引用与论断")
                 expect(page.locator("#run-eta")).to_contain_text("后续步骤（评分）合计用时 1–4 分钟")
                 expect(page.locator("#run-deadline")).to_contain_text("本次运行时限 13:00")
@@ -2228,7 +2766,28 @@ def _exercise_browser(
                 expect(live_draft.locator("summary")).to_have_text("先读草稿（审查中、未评分）")
                 for selector in ("#run-current-step", "#run-eta", "#run-deadline", "#run-deadline-note"):
                     expect(page.locator(selector)).to_be_in_viewport(ratio=1)
+                if live_draft.get_attribute("open") is None:
+                    live_draft.locator("summary").click()
+                expect(live_draft).to_have_attribute("open", "")
+                expect(live_draft.locator("article.prose")).to_have_attribute("lang", "en")
+                # Nor for the change of language, whose first read shows the stage the page
+                # had. When a read then shows the next stage, the line says it once, in the
+                # interface's language, and a further read of that stage leaves it as it was.
+                assert writes() == [], writes()
+                faults["scoring_stage"] = True
+                expect(stage_line).to_have_text("现在：评估商业化就绪度")
+                expect(page.locator("#run-current-step")).to_contain_text("评估商业化就绪度")
+                expect(stage_line).to_have_attribute("role", "status")
+                expect(stage_line).to_have_attribute("aria-live", "polite")
+                reads_drawn(1)
+                assert writes() == ["现在：评估商业化就绪度"], writes()
+                # The switch back empties the line (a write); scoring is the stage the page had.
+                drawn = page.evaluate("window.__stageWatch.redraws")
                 page.locator("#ui-lang").select_option("English")
+                page.wait_for_function("drawn => window.__stageWatch.redraws > drawn", arg=drawn, timeout=15_000)
+                expect(page.locator("#run-current-step")).to_contain_text("Scoring")
+                assert writes() == ["现在：评估商业化就绪度", ""], writes()
+                faults["scoring_stage"] = False
 
             # Delay the first state response, not the page or the real worker.
             # Before it arrives the old client invented running and offered a
@@ -2313,24 +2872,33 @@ def _exercise_browser(
             feedback = page.locator(".feedback")
             expect(feedback).to_be_visible()
             expect(feedback.locator(".feedback__parts")).to_be_hidden()
+            status_locator = feedback.locator(".feedback__status")
+            expect(status_locator).to_have_attribute("role", "status")
+            status_handle = status_locator.element_handle()
+            assert status_handle is not None, "The feedback status element was not found."
+            answers_group = feedback.get_by_role("group", name="Did this report change how you see the decision?")
+            expect(answers_group.get_by_role("button", name="Yes", exact=True)).to_be_visible()
             # Answered from the keyboard: one request, and focus moves on to
             # the part question rather than falling to the page body.
             feedback_posts: list[str] = []
             page.on("request", lambda request: feedback_posts.append(request.url) if (
                 request.method == "POST" and urlsplit(request.url).path == f"/api/runs/{run_id}/feedback") else None)
-            feedback.get_by_role("button", name="Yes", exact=True).focus()
+            answers_group.get_by_role("button", name="Yes", exact=True).focus()
             with page.expect_response(
                 lambda response: urlsplit(response.url).path == f"/api/runs/{run_id}/feedback"
                 and response.request.method == "POST",
             ) as answered:
                 page.keyboard.press("Enter")
             assert answered.value.status == 200
-            expect(feedback.locator(".feedback__status")).to_contain_text("Recorded with this run.")
+            expect(status_locator).to_contain_text("Recorded with this run.")
+            assert status_handle.evaluate("el => el.isConnected"), "Feedback status element was replaced on save."
+            assert "Recorded with this run." in status_handle.inner_text()
             expect(feedback.locator(".feedback__parts")).to_be_visible()
-            expect(feedback.get_by_role("button", name="Scorecard", exact=True)).to_be_focused()
+            parts_group = feedback.get_by_role("group", name="Which part mattered most?")
+            expect(parts_group.get_by_role("button", name="Scorecard", exact=True)).to_be_focused()
             assert len(feedback_posts) == 1, feedback_posts
-            feedback.get_by_role("button", name="Report", exact=True).click()
-            expect(feedback.get_by_role("button", name="Report", exact=True)).to_have_attribute("aria-pressed", "true")
+            parts_group.get_by_role("button", name="Report", exact=True).click()
+            expect(parts_group.get_by_role("button", name="Report", exact=True)).to_have_attribute("aria-pressed", "true")
             recorded = page.request.get(f"{base_url}/api/runs/{run_id}/feedback",
                                         headers={"X-Access-Code": ACCESS_CODE}).json()
             assert (recorded["recorded"], recorded["changed_view"], recorded["part"]) == (True, "yes", "report")
@@ -2351,10 +2919,12 @@ def _exercise_browser(
             hold_feedback = False
             page.route(feedback_path, fail_feedback)
             try:
-                no = feedback.get_by_role("button", name="No", exact=True)
+                no = answers_group.get_by_role("button", name="No", exact=True)
                 no.focus()
                 page.keyboard.press("Enter")
-                expect(feedback.locator(".feedback__status")).to_contain_text("Your answer could not be saved.")
+                expect(status_locator).to_contain_text("Your answer could not be saved.")
+                assert status_handle.evaluate("el => el.isConnected"), "Feedback status element was replaced on failure."
+                assert "Your answer could not be saved." in status_handle.inner_text()
                 expect(no).to_be_focused()
                 expect(no).to_be_enabled()
 
@@ -2450,6 +3020,17 @@ def _exercise_browser(
             page.keyboard.press("Escape")
             expect(card).to_have_count(0)
             expect(chip).to_be_focused()
+            # A run's report scrolls in its own pane, not the page. Moving it
+            # under the card closes the card and collapses the chip (#532).
+            chip.press("Enter")
+            expect(card).to_be_visible()
+            assert page.locator("#pane-run .pane__body").evaluate("""pane => {
+                const before = pane.scrollTop;
+                pane.scrollBy({ top: before > 0 ? -40 : 40, behavior: "instant" });
+                return pane.scrollTop !== before;
+            }"""), "The run's report pane did not scroll."
+            expect(card).to_have_count(0)
+            expect(chip).to_have_attribute("aria-expanded", "false")
             chip.press("Enter")
             show_in_sources = page.locator(".cite-card__show")
             show_in_sources.focus()
@@ -3015,7 +3596,7 @@ def _exercise_browser(
             # The same runs, and a run and an address that are not there, as
             # someone with no code who was sent the link opens them.
             reader_audit = _exercise_shared_link_reader(browser, base_url, owned_pair, account_pair)
-            pdf_audit = _exercise_pdf_downloads(browser, base_url, run_id)
+            pdf_audit = _exercise_pdf_downloads(browser, base_url, run_id, cap_run_id)
             retry_audit = _exercise_report_retry(browser, base_url, retry_run_id)
             retry_audit.update(_exercise_draft_retry(browser, base_url, draft_retry_run_id))
             retry_audit.update(_exercise_decision_retry(browser, base_url, decision_run_id))
@@ -3101,6 +3682,7 @@ def _exercise_browser(
         "sample_print_reports": sample_print_reports,
         "run_print_pages": run_print_pages,
         "sample_contents_reports": sample_contents_reports,
+        "sample_reading_positions": sample_reading_positions,
         "console_errors": len(unexpected_console_errors),
         "page_errors": len(page_errors),
         **reader_audit,
@@ -3535,12 +4117,25 @@ def main() -> None:
                 topic="Other contents fixture",
                 report_text="# Other report\n\n## Other section only\n\nThis heading belongs only to the other run.\n",
             )
+            # A second run with a full report: the reading-position journey leaves each one part-way down.
+            reading_run_id = _write_completed_run(
+                output_root,
+                access.owner_id(ACCESS_CODE),
+                topic="Reading position fixture",
+                report_text=samples.read_sample("perovskite-silicon-tandem"),
+            )
+            # Its Sources tab has a second page: Next after Back.
+            save_source_collection(
+                json.dumps(_browser_source_fixture(), ensure_ascii=False), reading_run_id, output_root,
+            )
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
                 try:
                     audit.update(_exercise_run_contents(
                         browser, base_url, contents_run_id, other_contents_run_id))
                     audit.update(_exercise_run_history(browser, base_url, history_saved))
+                    audit.update(_exercise_run_reading_position(
+                        browser, base_url, contents_run_id, reading_run_id))
                     audit.update(_exercise_resume_before_scoring(
                         browser, base_url, time_limit_id, access.owner_id(ACCESS_CODE)))
                 finally:

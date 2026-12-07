@@ -37,15 +37,18 @@ export function contentsFor(article, { label, open, idPrefix = "section-", class
 }
 
 /** Mark the contents link of the section being read, so a reader in a long
- * report can tell where they are. The observer watches a band near the top
- * of the viewport, and the section marked is the last heading in the
- * report's order that is either inside it or has passed it: as the reader
- * scrolls down, each heading passes the band in turn, and between headings
- * the mark stays on the section still on screen — a heading whose top has
- * scrolled above the viewport has been passed, while one that leaves
- * downwards (the reader scrolled back up past it) has not. Marking sets an
- * attribute only — it never scrolls the page or moves focus — and the link's
- * look comes from the page's stylesheet, since the production
+ * report can tell where they are: the last heading, in the report's order,
+ * above a line 30% of the way down the scrolling area, and none while the
+ * first heading is still below it. The observer's band reaches far above the
+ * scrolling area and ends at that line, so a heading is inside it for as long
+ * as it is above the line, and any scroll that carries it across the line
+ * reports it — a jump as well as gradual scrolling. (A band near the top
+ * missed a heading carried past it in one step, by Tab to a link further
+ * down or a restored reading position, and the mark stayed behind.) A heading
+ * that leaves the band upwards, beyond its top edge, still counts as passed;
+ * one that leaves downwards (the reader scrolled back up past it) does not.
+ * Marking sets an attribute only — it never scrolls the page or moves focus —
+ * and the link's look comes from the page's stylesheet, since the production
  * Content-Security-Policy is style-src 'self' and forbids style attributes.
  * Where IntersectionObserver does not exist, there is no marking and nothing
  * else changes. The caller owns the returned observer and disconnects it
@@ -77,7 +80,7 @@ export function watchHeadings(headings, links, { root = null } = {}) {
       if (headings[index] === current) link.setAttribute("aria-current", "location");
       else link.removeAttribute("aria-current");
     });
-  }, { root, rootMargin: "-80px 0px -70% 0px" });
+  }, { root, rootMargin: "1000000px 0px -70% 0px" });
   headings.forEach((heading) => observer.observe(heading));
   return observer;
 }

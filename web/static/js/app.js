@@ -6,7 +6,7 @@ import * as compareView from "./compare.js";
 import * as sidebar from "./sidebar.js";
 import * as result from "./result.js";
 import * as i18n from "./i18n.js";
-import { needsScopeWarning } from "./topic.js";
+import { markTopicLanguage, needsScopeWarning } from "./topic.js";
 import { createPaidReceipts } from "./paid_receipts.js";
 import { modelKind } from "./model_kind.js";
 const t = i18n.t;
@@ -200,12 +200,12 @@ function paintKeyFormDismiss() {
 }
 
 async function performPaidRequest(request, deliver, operation = "run") {
-  if (accountMode && !accountVerified) { toast(t("msg_email_unverified"), "error"); return; }
+  if (accountMode && !accountVerified) { toast(t("msg_email_unverified"), "error"); return false; }
   // An account pays with its own keys. Ask for them here, once, rather than
   // letting the server refuse with byok_required after the intent is recorded.
   if (accountMode && !accountHasKeys() && !operatorPays() && !(operation === "run" && trialPays())) {
     await showGate(null, { keysOnly: true });
-    if (!accountHasKeys()) { toast(t("msg_byok_required"), "error"); return; }
+    if (!accountHasKeys()) { toast(t("msg_byok_required"), "error"); return false; }
   }
   // Decided before the request: whether this one, if accepted, spent a trial.
   const onTrial = operation === "run" && !accountHasKeys() && trialPays();
@@ -231,6 +231,7 @@ async function performPaidRequest(request, deliver, operation = "run") {
       accountTrialLeft = Math.max(0, accountTrialLeft - 1);
       paintTrialNote();
     }
+    return true;
   } catch (err) {
     // A definite client rejection is a known outcome, not proof of no cost
     // (PDF validation may follow extraction). Transport/5xx/timeouts and UI
@@ -291,6 +292,15 @@ function showPane(name) {
   paintViewerNote(false);
 }
 
+/** A run's reading position is put back by the page, once the run is drawn
+ * (returnTo); any other view, the landing among them, is the browser's. The
+ * mode belongs to the entry on screen, so this is called for an entry the
+ * page has just added or come to, never before pushState, which would set it
+ * on the entry being left. */
+function restoreScrollFor(view) {
+  if ("scrollRestoration" in history) history.scrollRestoration = view === "run" ? "manual" : "auto";
+}
+
 /* The sentence on the bar over a shared link (enterViewer). "You are reading
  * a shared assessment" stood above "This assessment can no longer be opened"
  * (2026-11-30); on that page (showGone) the bar keeps only the way in, and any
@@ -313,7 +323,7 @@ function showCompose() {
   syncSourceLocatorLink();
   showPane("compose");
   document.title = currentTitle();
-  try { history.pushState({}, "", "/"); }
+  try { history.pushState({}, "", "/"); restoreScrollFor("compose"); }
   catch { toast(t("msg_history_unavailable"), "error"); }
   refreshSidebar();
   // Re-time capacity polling: the pending timer was scheduled for whichever
@@ -375,7 +385,10 @@ function paintHeader(progress) {
     stage_timings, eta, pipeline_revision, error_code, funded_by, daily_charge,
     llm_model, lineage, run_id, continued_by,
   } = progress;
-  if (topic) $("#run-title").textContent = topic;
+  if (topic) {
+    $("#run-title").textContent = topic;
+    markTopicLanguage($("#run-title"), topic);
+  }
   document.title = currentTitle();
 
   // Whoever may not change this run reads it: someone it was shared with.
@@ -386,16 +399,18 @@ function paintHeader(progress) {
   // took in all (run.js readerHeader); the owner's header is unchanged.
   // What the reads return is not changed either: only what is drawn.
   const reader = viewerMode || !mayModify(progress);
-  const view = reader ? runView.readerHeader(progress) : null;
+  const header = runView.readerHeader(progress);
+  const view = reader ? header : null;
 
   const pill = $("#run-pill");
   pill.className = `pill pill--${state}`;
   pill.textContent = runView.stateLabel(state);
 
   const assessed = $("#run-assessed");
-  assessed.textContent = view?.assessed ?? "";
-  assessed.title = view?.title ?? "";
-  assessed.hidden = !assessed.textContent;
+  assessed.textContent = header.assessed ?? "";
+  assessed.title = header.title ?? "";
+  assessed.classList?.toggle("run-assessed--print-only", !reader && Boolean(assessed.textContent));
+  assessed.hidden = !reader || !assessed.textContent;
   const model = $("#run-model");
   model.textContent = view?.model ? `${view.assessed ? "· " : ""}${view.model}` : "";
   model.hidden = !model.textContent;
@@ -692,8 +707,8 @@ function copyLinkButton() {
  * read here: a failed export leaves the report on screen and says where the
  * saved Markdown is. Every poll repaints the actions, so what failed is kept
  * here, by run. */
-let pdfDownloadActivation = 0;
 let failedPdfRun = null;
+const pendingPdfDownloads = new Map();
 
 function paintPdfDownloadError(topic) {
   const notice = $("#run-download-error");
@@ -725,26 +740,61 @@ function saveBlob(blob, filename) {
 }
 
 async function downloadPdf(event, link, runId, topic) {
+  const existing = pendingPdfDownloads.get(runId);
+  if (existing) {
+    event.preventDefault();
+    existing.links.add(link);
+    paintPdfDownloadBusy(link, true);
+    return;
+  }
   // Leave modified clicks, middle click and Save link as to the real href.
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  const activation = ++pdfDownloadActivation;
-  failedPdfRun = null;
-  paintPdfDownloadError(topic);
+  const pending = { links: new Set([link]) };
+  pendingPdfDownloads.set(runId, pending);
+  paintPdfDownloadBusy(link, true);
+  if (activeRunId === runId) {
+    failedPdfRun = null;
+    paintPdfDownloadError(topic);
+  }
   let result = null;
   try {
     result = await api.getReportPdf(runId);
   } catch {
-    // Said below, by the notice.
+    // Report below in the still-visible run, or by toast after navigation.
   }
-  // Only the latest activation may act, and only while its run is on screen.
-  if (activation !== pdfDownloadActivation || activeRunId !== runId || !$("#run-gone").hidden) return;
+  pendingPdfDownloads.delete(runId);
+  for (const pendingLink of pending.links) paintPdfDownloadBusy(pendingLink, false);
   if (result) {
     saveBlob(result.blob, result.filename);
+    if (activeRunId !== runId || !$("#run-gone").hidden) {
+      toast(t("pdf_download_saved_for_run").replace("{topic}", pdfRunName(topic, runId)), "success");
+    }
     return;
   }
-  failedPdfRun = runId;
-  paintPdfDownloadError(topic);
+  if (activeRunId === runId && $("#run-gone").hidden) {
+    failedPdfRun = runId;
+    paintPdfDownloadError(topic);
+  } else {
+    toast(t("pdf_download_failed_for_run").replace("{topic}", pdfRunName(topic, runId)), "error");
+  }
+}
+
+function pdfRunName(topic, runId) {
+  return typeof topic === "string" && topic.trim() ? topic.trim() : runId;
+}
+
+function paintPdfDownloadBusy(link, busy) {
+  const label = link.pdfLabel;
+  if (busy) {
+    link.setAttribute("aria-busy", "true");
+    link.setAttribute("aria-disabled", "true");
+    label.textContent = t("pdf_download_preparing");
+  } else {
+    link.removeAttribute("aria-busy");
+    link.removeAttribute("aria-disabled");
+    label.textContent = "PDF";
+  }
 }
 
 /* The two ways a finished report leaves the browser. Markdown first: it is
@@ -764,9 +814,18 @@ function reportDownloads(topic = null) {
     link.href = `/api/runs/${activeRunId}/${path}`;
     link.download = filename;
     link.innerHTML = icon;
-    link.append(label);
+    const text = document.createElement("span");
+    text.className = "run-download__label";
+    text.textContent = label;
+    link.pdfLabel = text;
+    link.append(text);
     if (path === "report.pdf") {
       const runId = activeRunId;
+      const pending = pendingPdfDownloads.get(runId);
+      if (pending) {
+        pending.links.add(link);
+        paintPdfDownloadBusy(link, true);
+      }
       link.addEventListener("click", (event) => downloadPdf(event, link, runId, topic));
     }
     return link;
@@ -1262,7 +1321,11 @@ function paintLiveDraft(body, runId, progress) {
   if (liveDraft?.runId !== runId || liveDraft.label !== wording.label) {
     const wasOpen = liveDraft?.runId === runId && liveDraft.fold.open;
     dropLiveDraft();
-    liveDraft = { runId, label: wording.label, fold: liveDraftFold(runId, wording) };
+    liveDraft = {
+      runId,
+      label: wording.label,
+      fold: liveDraftFold(runId, wording, progress.output_language),
+    };
     // Opening it fires its toggle, which reads the new text.
     if (wasOpen) liveDraft.fold.open = true;
   }
@@ -1274,7 +1337,7 @@ function dropLiveDraft() {
   liveDraft = null;
 }
 
-function liveDraftFold(runId, wording) {
+function liveDraftFold(runId, wording, outputLanguage = null) {
   const fold = document.createElement("details");
   fold.className = "live-draft";
   const summary = document.createElement("summary");
@@ -1297,6 +1360,7 @@ function liveDraftFold(runId, wording) {
       const article = document.createElement("article");
       article.className = "prose prose--draft";
       article.innerHTML = result.renderMarkdown(md);
+      result.markArticleLanguage(article, outputLanguage);
       panel.replaceChildren(line("draft-note", wording.note), article);
     }, () => {
       // Closing and opening the fold again reads it again.
@@ -1339,7 +1403,78 @@ function runUnreadNote() {
   return note;
 }
 
-async function openRun(runId, { known, push = true } = {}) {
+/* ── Reading position ──────────────────────────────────────────────────
+ * Back and Forward return a run's page to where its reader was (#698). The
+ * browser's own attempt comes before the run has been read, and left the pane
+ * at the top, so it is switched off for a run's entries (restoreScrollFor)
+ * and each history entry carries its position instead: written before a click
+ * is handled, since a click is how the page adds an entry (a run in the rail,
+ * New analysis, a comparison), when the page is hidden, and at most every
+ * 200 ms while the pane scrolls, because an entry left by Back can no longer
+ * be written to.
+ *
+ * A run is drawn in pieces as its reads answer, the conclusion and the brief
+ * above the tabs among them, so the position is put back after each piece.
+ * That ends when the pane is found anywhere else, which is the reader moving
+ * it, when the reader clicks or presses a key in the pane, since the page may
+ * then change the pane and scroll it in one go (Show in Sources, a Sources
+ * page), or when a run is opened again; until then the entry keeps the
+ * position it has. */
+// workbench.css: on a phone the whole pane scrolls, above that width only its body.
+const PHONE = window.matchMedia("(max-width: 640px)");
+const runScroller = () => $(PHONE.matches ? "#pane-run" : "#run-body");
+let scrollNote = 0;
+// While a position is being put back: what watches the run being drawn, and
+// where the pane was last put.
+let returning = null;
+
+function rememberScroll() {
+  clearTimeout(scrollNote);
+  scrollNote = 0;
+  if (!activeRunId || returning) return;
+  try { history.replaceState({ ...history.state, scroll: runScroller().scrollTop }, ""); }
+  catch { /* the entry keeps the position it last had */ }
+}
+
+function stopReturning() {
+  returning?.watch.disconnect();
+  returning = null;
+}
+
+/** Put the pane back at `top` as the run is drawn. A new entry has no position and starts at the top. */
+function returnTo(top) {
+  stopReturning();
+  if (!(top > 0)) return;
+  const put = () => {
+    const pane = runScroller();
+    pane.scrollTop = top;
+    // As far as the pane goes yet: a run half drawn is shorter than `top`.
+    returning.at = pane.scrollTop;
+  };
+  returning = { watch: new MutationObserver(put), at: runScroller().scrollTop };
+  // The whole pane: on a phone the run's header scrolls with it.
+  returning.watch.observe($("#pane-run"), { childList: true, subtree: true });
+}
+
+for (const pane of ["#pane-run", "#run-body"]) {
+  $(pane).addEventListener("scroll", () => {
+    if (returning && runScroller().scrollTop !== returning.at) stopReturning();
+    scrollNote ||= setTimeout(rememberScroll, 200);
+  }, { passive: true });
+}
+// In capture, before the page acts on it: what the action changes in the pane
+// must not be put back.
+for (const type of ["click", "keydown"]) {
+  $("#pane-run").addEventListener(type, stopReturning, { capture: true });
+}
+window.addEventListener("click", rememberScroll, { capture: true });
+window.addEventListener("pagehide", rememberScroll);
+
+// The furthest stage the page has seen of the run it is showing, kept across
+// openRun() for the same run drawn again in another language.
+let stageSeen = { runId: null, order: -1 };
+
+async function openRun(runId, { known, push = true, scroll } = {}) {
   stopFollowing();
   // Another run, or this one drawn again in another language.
   dropLiveDraft();
@@ -1351,6 +1486,8 @@ async function openRun(runId, { known, push = true } = {}) {
   }
   showRun(runId);
   $("#run-connection").textContent = "";
+  // Another run, or this one in another language: what was said is not said again.
+  $("#run-stage-now").textContent = "";
   $("#run-gone").hidden = true;
   // A run the page has just submitted has a header to draw at once. One
   // opened by its address or its row is read first: its header waits for
@@ -1361,12 +1498,13 @@ async function openRun(runId, { known, push = true } = {}) {
   body.innerHTML = "";
   body.hidden = false;
   if (!known) body.append(runLoadingView());
+  returnTo(scroll);
   paintHeader({ topic: known?.topic ?? "…", state: known?.state ?? "unknown" });
   paintActions(known?.state ?? "unknown", known?.checkpointing, mayModify(known), known ?? null);
   // A route selected by Back, Forward or a direct link already has its URL.
   // Only a deliberate move to a different run adds a history entry.
   if (push && location.pathname !== `/run/${runId}`) {
-    try { history.pushState({}, "", `/run/${runId}`); }
+    try { history.pushState({}, "", `/run/${runId}`); restoreScrollFor("run"); }
     catch {
       // Optional URL persistence cannot strand an accepted run before follow.
       toast(t("msg_history_unavailable"), "error");
@@ -1377,6 +1515,11 @@ async function openRun(runId, { known, push = true } = {}) {
   // completion this page watched happen. (Errors are still always shown.)
   let watchedActive = false;
   let lastProgress = null;
+  // The furthest stage (in pipeline order) any read of this run has shown, for
+  // the announcement of a move. -1 until a read has shown one, so the first read
+  // of a run says nothing. The same run drawn again in another language starts
+  // from the stage the page had seen (stageSeen); another run starts from none.
+  let furthest = stageSeen.runId === runId ? stageSeen.order : -1;
   follower = runView.follow(runId, {
     onConnection({ state, lastSuccessAt }) {
       // Connectivity is a fact about our read, not a new worker state. Stop
@@ -1409,6 +1552,17 @@ async function openRun(runId, { known, push = true } = {}) {
       lastProgress = progress;
       $("#run-head").hidden = false;
       paintHeader(progress);
+      // The stage the stage list below marks as current, said to whoever reads
+      // it, a shared run's reader included. Only a stage past the furthest seen
+      // is said, so a stale read neither says an earlier stage nor lets the
+      // later one be said again. The clock beside the step changes every second
+      // and is not said. A run's end is said by its toast.
+      const order = progress.state === "running" ? runView.stageOrder(progress.stage) : -1;
+      if (order > furthest) {
+        if (furthest >= 0) $("#run-stage-now").textContent = runView.stageAnnouncement(progress.stage);
+        furthest = order;
+        stageSeen = { runId, order };
+      }
       paintActions(progress.state, progress.checkpointing, mayModify(progress), progress);
       // The pane is the scroll container, and a reader may be partway down
       // the draft when the stage list is redrawn under it.
@@ -1420,6 +1574,10 @@ async function openRun(runId, { known, push = true } = {}) {
     },
     onDone(progress) {
       dropLiveDraft();
+      // The run is over: no "Now" line left beside its result, and nothing new said.
+      // A resumed run starts from no stage seen.
+      $("#run-stage-now").textContent = "";
+      stageSeen = { runId: null, order: -1 };
       $("#run-head").hidden = false;
       paintHeader(progress);
       paintActions(progress.state, progress.checkpointing, mayModify(progress), progress);
@@ -1472,6 +1630,11 @@ function _startedAtFromRunId(runId) {
 }
 
 async function handleDeleteRun(runId, topic) {
+  // Which row of the list had focus, read before the confirmation: the list
+  // is drawn again below, and focus goes back to the row now in that place
+  // (sidebar.focusNear). -1 for a delete from the run's own More menu.
+  const list = $("#runlist");
+  const row = sidebar.rowIndex(list, document.activeElement);
   if (!confirm(`${t("confirm_delete_run")}\n\n"${topic}"`)) return;
   try {
     await api.deleteRun(runId);
@@ -1487,8 +1650,12 @@ async function handleDeleteRun(runId, topic) {
   // The follower already stopped polling once this run reached a terminal
   // state (see run.js follow()), so nothing else will notice it vanished —
   // navigate away explicitly rather than leaving a dead run open.
-  if (runId === activeRunId) showCompose();
-  else refreshSidebar();
+  if (runId === activeRunId) {
+    showCompose();
+    return;
+  }
+  await refreshSidebar();
+  if (row >= 0) sidebar.focusNear(list, row, $("#new-run-btn"));
 }
 
 /* ── The account's own run in progress ─────────────────────────────────
@@ -1671,6 +1838,8 @@ let planState = null;
 let planWaiting = null;
 // The note beside the button that starts the run, while the panel has one.
 let planStartNote = null;
+// The alias and part lists of the open preview, redrawn as the phrase is typed.
+let planLists = null;
 // Paid operations left today: shown when the deployment advertises a cap.
 let quotaEnabled = false;
 let quotaGeneration = 0;
@@ -1742,10 +1911,14 @@ function hidePlanForChangedTopic() {
   if (planState && topic.value.trim() !== planState.topic) hidePlan();
 }
 topic.addEventListener("input", hidePlanForChangedTopic);
+// An Enter that confirms an input method's text is not a shortcut;
+// Safari sends it after the composition ends, marked only by keyCode 229.
+function isPlainEnter(event) {
+  return event.key === "Enter" && !event.isComposing && event.keyCode !== 229;
+}
+
 topic.addEventListener("keydown", (e) => {
-  // An Enter that confirms an input method's text is not the submit shortcut;
-  // Safari sends it after the composition ends, marked only by keyCode 229.
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+  if (isPlainEnter(e) && !e.shiftKey) {
     e.preventDefault();
     if (!runBtn.disabled) $("#compose-form").requestSubmit();
   }
@@ -1958,6 +2131,7 @@ function hidePlan() {
   stopPlanWait();
   planState = null;
   planStartNote = null;
+  planLists = null;
   planPanel.hidden = true;
   planPanel.innerHTML = "";
 }
@@ -1998,20 +2172,28 @@ async function refreshQuota() {
  * (one part on its own is just another alias, and run_spec.py drops it). The
  * preview shows exactly these, so it never lists a search Start will not make. */
 function activeComponents(plan, searchTopic) {
+  const components = otherThanTopic(plan.components, searchTopic);
+  return components.length >= 2 ? components : [];
+}
+
+/* The aliases Start sends: those other than the search phrase, with their
+ * index in the plan. An alias equal to the phrase would be searched twice. */
+function activeAliases(plan, searchTopic) {
+  return otherThanTopic(plan.aliases, searchTopic);
+}
+
+function otherThanTopic(phrases, searchTopic) {
   const topic = searchTopic.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
-  const components = plan.components
+  return phrases
     .map((phrase, index) => ({ phrase, index }))
     .filter(({ phrase }) => phrase.toLowerCase() !== topic);
-  return components.length >= 2 ? components : [];
 }
 
 function readConfirmedPlan() {
   const searchTopic = planState.plan.search_topic.split(/\s+/).filter(Boolean).join(" ");
-  // An edited phrase may now equal an alias; searching it twice adds nothing.
-  const distinct = (phrases) => phrases.filter((p) => p.toLowerCase() !== searchTopic.toLowerCase());
   return {
     search_topic: searchTopic,
-    aliases: distinct(planState.plan.aliases),
+    aliases: activeAliases(planState.plan, searchTopic).map(({ phrase }) => phrase),
     components: activeComponents(planState.plan, searchTopic).map(({ phrase }) => phrase),
   };
 }
@@ -2041,44 +2223,23 @@ function renderPlan() {
     input.type = "text";
     input.maxLength = 200;
     input.value = planState.plan.search_topic;
-    input.addEventListener("input", () => { planState.plan.search_topic = input.value; });
+    input.addEventListener("input", () => {
+      planState.plan.search_topic = input.value;
+      // Only the lists are drawn again: replacing the field would move its
+      // caret and end an input method's composition in it.
+      paintPlanLists();
+    });
     input.addEventListener("keydown", (e) => {
       // Inside the composer form, Enter would otherwise submit it again.
-      if (e.key === "Enter") { e.preventDefault(); startFromPlan(); }
+      if (isPlainEnter(e)) { e.preventDefault(); startFromPlan(); }
     });
     field.append(planNode("span", "plan-panel__label", label("search_topic")), input);
     planPanel.append(field);
-    for (const kind of ["aliases", "components"]) {
-      const phrases = planState.plan[kind];
-      if (!phrases.length) continue;
-      const group = planNode("div", "plan-panel__group");
-      group.dataset.planGroup = kind;
-      const labelNode = planNode("span", "plan-panel__label", label(kind));
-      const visible = kind === "components"
-        ? activeComponents(planState.plan, planState.plan.search_topic)
-        : phrases.map((phrase, index) => ({ phrase, index }));
-      if (kind === "components" && !visible.length) {
-        group.append(labelNode,
-          planNode("p", "plan-panel__components-note", label("components_too_few")));
-        planPanel.append(group);
-        continue;
-      }
-      const chips = planNode("ul", "plan-panel__chips");
-      visible.forEach(({ phrase, index }) => {
-        const chip = planNode("li", "plan-chip");
-        const remove = planNode("button", null, "×");
-        remove.type = "button";
-        remove.setAttribute("aria-label", `${label("remove")}: ${phrase}`);
-        remove.addEventListener("click", () => {
-          planState.plan[kind].splice(index, 1);
-          renderPlan();
-        });
-        chip.append(planNode("span", null, phrase), remove);
-        chips.append(chip);
-      });
-      group.append(labelNode, chips);
-      planPanel.append(group);
-    }
+    planLists = planNode("div");
+    planPanel.append(planLists);
+    paintPlanLists();
+  } else {
+    planLists = null;
   }
 
   const actions = planNode("div", "plan-panel__actions");
@@ -2103,6 +2264,50 @@ function renderPlan() {
   planPanel.append(actions);
   paintPlanStartNote();
   syncComposer();
+}
+
+/* The alias and part lists, drawn as Start will send them: what equals the
+ * search phrase is left out, and parts show only while two or more remain.
+ * Drawn again on each keystroke in the phrase field, so it replaces the lists
+ * alone and never the field, which would lose its caret and end an input
+ * method's composition. Aliases left with nothing to show have no group; the
+ * parts keep theirs, with a note on why they are not searched separately. */
+function paintPlanLists() {
+  if (!planLists || !planState?.plan) return;
+  const label = runView.planLabel;
+  planLists.innerHTML = "";
+  for (const kind of ["aliases", "components"]) {
+    const phrases = planState.plan[kind];
+    if (!phrases.length) continue;
+    const visible = kind === "components"
+      ? activeComponents(planState.plan, planState.plan.search_topic)
+      : activeAliases(planState.plan, planState.plan.search_topic);
+    if (!visible.length && kind === "aliases") continue;
+    const group = planNode("div", "plan-panel__group");
+    group.dataset.planGroup = kind;
+    const labelNode = planNode("span", "plan-panel__label", label(kind));
+    if (!visible.length) {
+      group.append(labelNode,
+        planNode("p", "plan-panel__components-note", label("components_too_few")));
+      planLists.append(group);
+      continue;
+    }
+    const chips = planNode("ul", "plan-panel__chips");
+    visible.forEach(({ phrase, index }) => {
+      const chip = planNode("li", "plan-chip");
+      const remove = planNode("button", null, "×");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `${label("remove")}: ${phrase}`);
+      remove.addEventListener("click", () => {
+        planState.plan[kind].splice(index, 1);
+        renderPlan();
+      });
+      chip.append(planNode("span", null, phrase), remove);
+      chips.append(chip);
+    });
+    group.append(labelNode, chips);
+    planLists.append(group);
+  }
 }
 
 /* Beside the button that starts the run: how long a run takes, and that it
@@ -2232,7 +2437,7 @@ async function uploadPaper(file) {
   syncComposer();
 
   try {
-    await performPaidRequest((key) => api.uploadPaper(file, key), (paper) => {
+    const sent = await performPaidRequest((key) => api.uploadPaper(file, key), (paper) => {
       requirePaidIdentity(paper, "paper_id");
       // Explicit attachment removal discards the returned selection, not
       // the knowledge that extraction finished. No automatic re-extraction.
@@ -2241,6 +2446,16 @@ async function uploadPaper(file) {
       paintAttachment(paper);
       toast(t("msg_paper_attached"), "success");
     }, "paper");
+    if (!sent) {
+      if (generation !== uploadGeneration) return;
+      if (attachedPaper) {
+        // Restore the paper that is still attached without repeating its topic suggestion.
+        paintAttachment(attachedPaper, { suggestTopic: false });
+        pdfInput.value = "";
+      } else {
+        clearAttachment();
+      }
+    }
   } catch (err) {
     if (generation !== uploadGeneration) return;
     if (err.status === 413 && attachedPaper) {
@@ -2296,9 +2511,17 @@ pdfInput.addEventListener("change", () => uploadPaper(pdfInput.files?.[0]));
 /* ── Sidebar chrome ────────────────────────────────────────────────── */
 
 const workbench = $("#workbench");
+const collapseBtn = $("#collapse-btn");
 const NARROW = window.matchMedia("(max-width: 860px)");
 
-$("#collapse-btn").addEventListener("click", () => {
+function syncCollapseButton() {
+  const expanded = NARROW.matches
+    ? workbench.dataset.sidebarOpen === "true"
+    : workbench.dataset.collapsed !== "true";
+  collapseBtn.setAttribute("aria-expanded", String(expanded));
+}
+
+collapseBtn.addEventListener("click", () => {
   if (NARROW.matches) {
     workbench.dataset.sidebarOpen = String(workbench.dataset.sidebarOpen !== "true");
   } else {
@@ -2307,13 +2530,22 @@ $("#collapse-btn").addEventListener("click", () => {
     try { localStorage.setItem("sidebar-collapsed", String(next)); }
     catch { /* Sidebar persistence is optional; the current DOM already reflects the click. */ }
   }
+  syncCollapseButton();
 });
 
 try {
-  if (localStorage.getItem("sidebar-collapsed") === "true" && !NARROW.matches) {
+  if (localStorage.getItem("sidebar-collapsed") === "true") {
     workbench.dataset.collapsed = "true";
   }
 } catch { /* A default-open sidebar must not stop access checks or routing. */ }
+syncCollapseButton();
+if (typeof MutationObserver === "function") {
+  new MutationObserver(syncCollapseButton).observe(workbench, {
+    attributes: true,
+    attributeFilter: ["data-sidebar-open", "data-collapsed"],
+  });
+}
+NARROW.addEventListener?.("change", syncCollapseButton);
 
 $("#new-run-btn").addEventListener("click", showCompose);
 
@@ -3695,7 +3927,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
   $("#byok-saved-model").oninput = syncModelSave;
   // The field is inside the key form: Enter there would submit the form for new keys.
   $("#byok-saved-model").onkeydown = (event) => {
-    if (event.key !== "Enter") return;
+    if (!isPlainEnter(event)) return;
     event.preventDefault();
     saveModel();
   };
@@ -4173,6 +4405,8 @@ function renderComparisonChoices(page, focusFrom = null) {
     const when = compareView.startedAt(run.run_id);
     const label = document.createElement("span");
     label.className = "picker__topic";
+    label.dir = "auto";
+    markTopicLanguage(label, run.topic);
     label.textContent = run.topic || run.run_id;
     const meta = document.createElement("span");
     meta.className = "picker__meta tabular";
@@ -4334,7 +4568,7 @@ async function openCompare(a, b, { push = false } = {}) {
   body.innerHTML = "";
   body.append(Object.assign(document.createElement("p"), { className: "empty-note", textContent: t("compare_loading") }));
   if (push) {
-    try { history.pushState({}, "", `/compare/${a}/${b}`); }
+    try { history.pushState({}, "", `/compare/${a}/${b}`); restoreScrollFor("compare"); }
     catch { toast(t("msg_history_unavailable"), "error"); }
   }
   const [left, right] = await Promise.all([compareView.load(a), compareView.load(b)]);
@@ -4360,8 +4594,11 @@ $("#compare-back").addEventListener("click", () => {
 function routeFromLocation() {
   const match = location.pathname.match(/^\/run\/([^/]+)$/);
   const pair = location.pathname.match(/^\/compare\/([^/]+)\/([^/]+)$/);
+  // The entry on screen: a first load, or one Back or Forward has come to.
+  restoreScrollFor(match ? "run" : "other");
   if (match) {
-    openRun(match[1], { push: false });
+    // An entry come back to, or reloaded, says where its reader was.
+    openRun(match[1], { push: false, scroll: history.state?.scroll });
   } else if (pair) {
     openCompare(pair[1], pair[2]);
   } else {

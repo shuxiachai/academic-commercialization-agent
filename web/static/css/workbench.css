@@ -298,6 +298,7 @@
 }
 .runitem__text .runitem__label { flex: none; width: 100%; }
 .runitem__time { color: var(--text-tertiary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.runitem:hover .runitem__time { color: var(--text-secondary); }
 
 /* Only ever rendered for an admin request (RunSummary.owner_label) — which
    code ran this, so a merged multi-code history stays legible instead of
@@ -756,9 +757,15 @@
   transition: border-color var(--duration-base) var(--ease),
               box-shadow var(--duration-base) var(--ease);
 }
+/* The transparent outline draws nothing normally, but forced colours (Windows
+   high contrast) drop the shadow and repaint the border, leaving only the
+   caret; there the outline is painted in a system colour and becomes the
+   focus ring. */
 .composer:focus-within {
   border-color: var(--accent);
   box-shadow: var(--shadow-md), 0 0 0 4px var(--accent-subtle);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
 }
 
 .composer__input {
@@ -2152,6 +2159,11 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   }
 
   #run-head .dot-sep { background: black; }
+
+  #run-assessed.run-assessed--print-only {
+    /* The owner's header hides #run-assessed on screen; paper still shows when it was made (#742). */
+    display: inline !important;
+  }
 
   #pane-run .pane__title {
     display: block;

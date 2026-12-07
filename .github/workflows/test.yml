@@ -214,14 +214,18 @@ jobs:
       - name: Apply the measured coverage floor to the total
         run: uv run --python 3.12 coverage report --show-missing --fail-under=85
 
-  # The ten browser journeys run in two parts on two runners, each part's
+  # The fifteen browser journeys run in two parts on two runners, each part's
   # journeys still one after another on its own. Measured 2026-11-23 on 16
   # runs, the single job took a median 250 s, 208 s of it the journeys, which
   # made it the longest job once the pytest parts were rebalanced. The parts
   # are split by those times (the read-only journey alone is 94 s), and each
-  # pays the same 35 s of setup. Every journey is in exactly one part, every
-  # step is unconditional, and the job below keeps the name the branch
-  # ruleset requires, green only when both parts passed.
+  # pays the same 35 s of setup. The admin journey, added later, takes about
+  # 10 s locally and runs in part 2. The account-settings journey, about 11 s
+  # locally, runs in part 1, the shorter part on main on 2026-12-06 (160 s
+  # against 246 s), and so does the account-start journey, also about 11 s.
+  # Every journey is in exactly one part, every step is unconditional, and
+  # the job below keeps the name the branch ruleset requires, green only when
+  # both parts passed.
   browser-smoke-1:
     name: browser smoke (Chromium, zero-provider, part 1 of 2)
     runs-on: ubuntu-latest
@@ -261,6 +265,26 @@ jobs:
         # Fake-key intercepted HTTP only. The usage page is not mounted in the
         # public app and this smoke cannot authorize a provider request.
         run: uv run --python 3.12 --group e2e python -m e2e.saved_source_usage_smoke
+
+      - name: Compare two finished runs from the picker, Swap, Back and a shared link
+        # The read-only journey's isolated app with three fixture runs; the
+        # browser may only read from the loopback server.
+        run: uv run --python 3.12 --group e2e python -m e2e.compare_smoke
+
+      - name: Sign in, create-account refusals and password recovery
+        # The real static client receives every account reply in Chromium;
+        # no account, mail message or provider request reaches the server.
+        run: uv run --python 3.12 --group e2e python -m e2e.account_smoke
+
+      - name: Save keys and exercise signed-in account self-service
+        # The real static client receives every account reply in Chromium; no
+        # key, account change, mail or provider request reaches the server.
+        run: uv run --python 3.12 --group e2e python -m e2e.account_settings_smoke
+
+      - name: Exercise account start gates, verification links and resend replies
+        # The real static client receives every reply in Chromium; no account,
+        # run, mail message, key check or provider request reaches the server.
+        run: uv run --python 3.12 --group e2e python -m e2e.account_start_smoke
 
       - name: Upload the failure screenshot
         if: failure()
@@ -322,6 +346,11 @@ jobs:
         # Railway terminates TLS before ASGI. Keep this distinct from direct
         # loopback success; the fixed proxy harness never reaches a provider.
         run: uv run --python 3.12 --group e2e python -m e2e.source_locator_production_smoke --proxy
+
+      - name: Exercise the admin console with browser-fulfilled operator replies
+        # The real static console receives every account and operator reply in
+        # Chromium; no account change or provider probe reaches the server.
+        run: uv run --python 3.12 --group e2e python -m e2e.admin_smoke
 
       - name: Upload the failure screenshot
         if: failure()

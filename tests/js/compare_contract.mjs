@@ -13,6 +13,7 @@ class Element {
   append(...nodes) { this.children.push(...nodes); }
   addEventListener(event, handler) { this.listeners[event] = handler; }
   setAttribute(name, value) { (this.attributes ??= {})[name] = value; }
+  removeAttribute(name) { if (name === "lang") delete this.lang; else delete this.attributes?.[name]; }
   set innerHTML(value) { this.children = []; }
   get text() { return this.children.length ? this.children.map((c) => c.text).join("|") : this.textContent; }
   find(pred) {
@@ -134,6 +135,36 @@ const scenarios = {
     compare.render(unfinished, compare.comparison(run(A, "failed", SCORES_A), run(B, "completed", SCORES_B)));
     assert.deepEqual(unfinished.all((n) => n.className === "empty-note").map((n) => n.textContent),
       ["This run did not finish, so it has no scores to compare."], "a readable unfinished status keeps its explanation");
+
+    // The table-wide note is only for the case it names: neither scorecard was
+    // read. A readable scorecard that cannot be compared is explained by its
+    // own card, and the table note must not contradict it (#782).
+    const notesOf = (left, right) => {
+      const box = new Element("div");
+      compare.render(box, compare.comparison(left, right));
+      return box.all((n) => n.className === "empty-note").map((n) => n.textContent);
+    };
+    assert.deepEqual(
+      notesOf(run(A, "unknown", SCORES_A), run(B, "unknown", SCORES_B)),
+      ["This run's status could not be read, so its scores cannot be compared.",
+        "This run's status could not be read, so its scores cannot be compared."],
+      "two unreadable statuses: the cards say why, the table note is not added");
+    assert.deepEqual(
+      notesOf(run(A, "failed", SCORES_A), run(B, "failed", SCORES_B)),
+      ["This run did not finish, so it has no scores to compare.",
+        "This run did not finish, so it has no scores to compare."],
+      "two failed runs with leftover scorecards: the cards say why");
+    assert.deepEqual(
+      notesOf(run(A, "unknown", SCORES_A), run(B, "failed", SCORES_B)),
+      ["This run's status could not be read, so its scores cannot be compared.",
+        "This run did not finish, so it has no scores to compare."],
+      "one unreadable status, one failed: the cards say why");
+    assert.deepEqual(
+      notesOf(run(A, "completed", null), run(B, "completed", null)),
+      ["This run's scorecard could not be read.",
+        "This run's scorecard could not be read.",
+        "Neither run has a readable scorecard."],
+      "neither scorecard read: the table note is true and added");
   },
   async unreadable_scorecard() {
     for (const failedSide of ["a", "b"]) {
@@ -247,6 +278,21 @@ const scenarios = {
     assert.deepEqual(opened, [A], "a middle click leaves in-app navigation alone");
     assert.equal(prevented, 1, "a middle click leaves the real link's default action intact");
   },
+  // Each column's topic is marked with the language its characters settle
+  // (topic.js); the run id that stands in for a missing topic is not.
+  topic_language() {
+    const on = (id, topic) => ({ ...run(id, "completed", SCORES_A), status: { state: "completed", topic } });
+    const marks = (left, right) => {
+      const container = new Element("div");
+      compare.render(container, compare.comparison(left, right));
+      return container.all((n) => n.className === "compare__topic").map((n) => [n.textContent, n.lang]);
+    };
+    assert.deepEqual(marks(on(A, "钙钛矿太阳能电池的商业化"), on(B, "Perovskite solar cells")),
+      [["钙钛矿太阳能电池的商业化", "zh"], ["Perovskite solar cells", undefined]]);
+    const [unnamed, korean] = marks(on(A, undefined), on(B, "페로브스카이트 태양전지"));
+    assert.deepEqual(unnamed, [A, undefined], "The run id stands in for a missing topic, unmarked");
+    assert.equal(korean[1], "ko");
+  },
   topics() {
     // Two runs on different topics can be laid side by side, and until
     // 2026-11-18 nothing said that their scores are not two readings of one thing.
@@ -263,6 +309,10 @@ const scenarios = {
       text: "These two assessments are on different topics; the score differences are for reference only.", role: "note" },
       "said first, above the cards and the table");
     assert.deepEqual(notice(on(A, "hyperloop"), on(B, "hyperloop")), { same: true, first: "compare__heads", text: null, role: null });
+    const heads = new Element("div");
+    compare.render(heads, compare.comparison(on(A, "hyperloop"), on(B, "space-based solar power")));
+    assert.deepEqual(heads.all((n) => n.className === "compare__topic").map((n) => n.dir), ["auto", "auto"],
+      "both column topics take their direction from their own letters");
     // The same topic typed a little differently is the same topic.
     for (const [left, right] of [["Hyperloop", "hyperloop."], ["  solid-state   batteries ", "Solid-State Batteries"],
       ["特高压直流输电", "特高压直流输电。"], ["ＣＧＭ for diabetes", "cgm for diabetes"]]) {

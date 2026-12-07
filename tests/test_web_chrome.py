@@ -50,6 +50,22 @@ def test_keyboard_focus_fixes_load_beside_app_js():
     assert '<button type="button" class="chip-btn" id="attach-btn"' in INDEX
 
 
+def test_topic_box_focus_ring_survives_forced_colors():
+    """#686: forced colours drop the composer's focus shadow and repaint its border.
+
+    The textarea's own outline is off, so without a transparent outline on the
+    container a high-contrast keyboard user saw only the caret.
+    """
+    css = (ROOT / "web/static/css/workbench.css").read_text(encoding="utf-8")
+    rule = re.search(r"\.composer:focus-within\s*\{([^}]*)\}", css)
+    assert rule, ".composer:focus-within rule is missing"
+    declarations = dict(re.findall(r"([\w-]+)\s*:\s*([^;]+);", rule.group(1)))
+    outline = declarations.get("outline", "").split()
+    assert "transparent" in outline and "none" not in outline and "0" not in outline, outline
+    assert declarations.get("outline-offset") == "2px"
+    assert re.search(r"\.composer__input:focus-visible\s*\{\s*outline:\s*none;", css)
+
+
 def test_starter_topics_have_a_chinese_entry_for_every_button():
     """A Chinese reader got English starters, and so English reports under "auto"."""
     buttons = re.findall(r'<button type="button" class="starter" data-topic="([^"]+)">', INDEX)
@@ -220,29 +236,52 @@ def test_small_text_colours_reach_aa_contrast_in_both_palettes():
         return (lighter + 0.05) / (darker + 0.05)
 
     levels = ("--text-primary", "--text-secondary", "--text-tertiary", "--text-disabled")
-    required = set((*foregrounds, *levels, *surfaces, *(f"{status}-subtle" for status in statuses)))
+    required = set((*foregrounds, *levels, *surfaces, "--bg-hover", *(f"{status}-subtle" for status in statuses)))
     for palette_name, palette in palettes.items():
         assert palette, f"{palette_name} palette parsed no custom properties"
         assert required <= palette.keys(), f"{palette_name} palette misses {sorted(required - palette.keys())}"
         parsed = {token: colour(token, palette) for token in required}
-        for surface in surfaces:
+        for surface in (*surfaces, "--bg-hover"):
             assert parsed[surface][3] == 1.0, f"{palette_name}: {surface} must be opaque to measure text on it"
         for foreground in foregrounds:
             for surface in surfaces:
                 ratio = contrast(parsed[foreground], parsed[surface])
                 assert ratio >= 4.5, f"{palette_name}: {foreground} on {surface}: {ratio:.3f}:1"
+        hover_ratio = contrast(parsed["--text-secondary"], parsed["--bg-hover"])
+        assert hover_ratio >= 4.5, f"{palette_name}: --text-secondary on --bg-hover: {hover_ratio:.3f}:1"
         for status in statuses:
             subtle = f"{status}-subtle"
             for surface in ("--bg-base", "--bg-raised"):
                 background = composite(parsed[subtle], parsed[surface])
                 ratio = contrast(parsed[status], background)
                 assert ratio >= 4.5, f"{palette_name}: {status} on {subtle} over {surface}: {ratio:.3f}:1"
+                secondary_ratio = contrast(parsed["--text-secondary"], background)
+                assert secondary_ratio >= 4.5, (
+                    f"{palette_name}: --text-secondary on {subtle} over {surface}: {secondary_ratio:.3f}:1"
+                )
         for surface in surfaces:
             ratios = [contrast(parsed[level], parsed[surface]) for level in levels]
             assert ratios[0] > ratios[1] > ratios[2] > ratios[3], (
                 f"{palette_name}: text contrast order on {surface}: "
                 + ", ".join(f"{level} {ratio:.3f}" for level, ratio in zip(levels, ratios, strict=True))
             )
+
+
+def test_small_text_on_tinted_backgrounds_uses_text_secondary():
+    """#746: small grey text sitting on a tinted background uses --text-secondary for AA contrast."""
+    expectations = (
+        ("web/static/css/workbench.css", r"\.runitem:hover\s+\.runitem__time"),
+        ("web/static/css/samples.css", r'\.sample-card\[aria-current="page"\]\s+\.sample-card__meta'),
+        ("web/static/css/samples.css", r"\.samples__tech\s*>\s*summary"),
+        ("web/static/css/result.css", r"\.brief__denom"),
+    )
+    for rel_path, selector_pattern in expectations:
+        css = (ROOT / rel_path).read_text(encoding="utf-8")
+        match = re.search(rf"{selector_pattern}\s*\{{([^}}]*)\}}", css, re.S)
+        assert match, f"{rel_path}: missing rule for {selector_pattern}"
+        assert re.search(r"\bcolor\s*:\s*var\(--text-secondary\)\s*;", match.group(1)), (
+            f"{rel_path}: {selector_pattern} must set color: var(--text-secondary)"
+        )
 
 
 def test_choosing_light_beats_a_dark_system():
@@ -272,7 +311,10 @@ def test_theme_toggle_is_in_the_static_pages_headers_too():
     base = (ROOT / "web/static/css/base.css").read_text(encoding="utf-8")
     workbench = (ROOT / "web/static/css/workbench.css").read_text(encoding="utf-8")
     assert re.search(r"^\.icon-btn \{\n  width: 30px; height: 30px;", base, re.M)
-    assert re.search(r'#theme-toggle\[data-theme-now="light"\] \.theme-icon--sun,', base)
+    assert "#theme-toggle .theme-icon--sun { display: none; }" in base
+    assert ':root[data-theme="dark"] #theme-toggle .theme-icon--moon { display: none; }' in base
+    assert ':root[data-theme="dark"] #theme-toggle .theme-icon--sun { display: block; }' in base
+    assert ':root:not([data-theme="light"]) #theme-toggle .theme-icon--sun { display: block; }' in base
     assert ".icon-btn" not in workbench and "#theme-toggle" not in workbench
     for name in ("samples.html", "privacy.html", "not_found.html"):
         html = (ROOT / "web" / name).read_text(encoding="utf-8")

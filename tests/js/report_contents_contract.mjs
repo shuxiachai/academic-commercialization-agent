@@ -67,24 +67,41 @@ if (scenario === "prefix") {
   const root = new Element("main");
   const observer = watchHeadings(toc.headings, toc.links, { root });
   assert.equal(observer.options.root, root);
-  assert.equal(observer.options.rootMargin, "-80px 0px -70% 0px");
+  assert.equal(observer.options.rootMargin, "1000000px 0px -70% 0px");
   assert.deepEqual(observer.targets, toc.headings);
 } else if (scenario === "marking") {
+  // The band reaches far above the scrolling area and ends 30% of the way
+  // down it, so "inside" means "above that line": the mark is on the last
+  // heading above it, and on none while the first heading is below it.
   const toc = build([heading("One"), heading("Two"), heading("Three")]);
   const observer = watchHeadings(toc.headings, toc.links);
-  const bounds = { top: 80 };
+  const bounds = { top: -1000000 };
+  const marked = () => toc.links.map((link) => link.attributes["aria-current"] ?? null);
   observer.fire([{ target: toc.headings[0], isIntersecting: true, rootBounds: bounds }]);
-  assert.equal(toc.links[0].attributes["aria-current"], "location");
-  observer.fire([
-    { target: toc.headings[0], isIntersecting: false, boundingClientRect: { top: 20 }, rootBounds: bounds },
-    { target: toc.headings[1], isIntersecting: true, rootBounds: bounds },
-  ]);
-  assert.equal(toc.links[0].attributes["aria-current"], undefined);
-  assert.equal(toc.links[1].attributes["aria-current"], "location");
+  assert.deepEqual(marked(), ["location", null, null]);
+  observer.fire([{ target: toc.headings[1], isIntersecting: true, rootBounds: bounds }]);
+  assert.deepEqual(marked(), [null, "location", null], "Heading one is still inside; the last one above the line wins");
   observer.fire([{ target: toc.headings[1], isIntersecting: false,
-    boundingClientRect: { top: 200 }, rootBounds: bounds }]);
-  assert.equal(toc.links[1].attributes["aria-current"], undefined);
-  assert.equal(toc.links[0].attributes["aria-current"], "location");
+    boundingClientRect: { top: 400 }, rootBounds: bounds }]);
+  assert.deepEqual(marked(), ["location", null, null], "Scrolled back up below heading two");
+  observer.fire([{ target: toc.headings[0], isIntersecting: false,
+    boundingClientRect: { top: 300 }, rootBounds: bounds }]);
+  assert.deepEqual(marked(), [null, null, null], "Back above the first heading, nothing is marked");
+} else if (scenario === "jump") {
+  // Tab to a link further down moves the page in one step. With the band
+  // reaching far above the scrolling area, the heading carried past the line
+  // is reported as inside: the third link is marked although the second
+  // heading was never reported inside.
+  const toc = build([heading("One"), heading("Two"), heading("Three")]);
+  const observer = watchHeadings(toc.headings, toc.links);
+  const [top, , bottom] = observer.options.rootMargin.split(" ");
+  assert.ok(parseFloat(top) >= 100000 && top.endsWith("px"), `The band reaches far above (${top})`);
+  assert.equal(bottom, "-70%", "and ends 30% of the way down");
+  const bounds = { top: -1000000 };
+  const marked = () => toc.links.map((link) => link.attributes["aria-current"] ?? null);
+  observer.fire([{ target: toc.headings[0], isIntersecting: true, rootBounds: bounds }]);
+  observer.fire([{ target: toc.headings[2], isIntersecting: true, rootBounds: bounds }]);
+  assert.deepEqual(marked(), [null, null, "location"]);
 } else if (scenario === "no_observer") {
   delete globalThis.IntersectionObserver;
   const toc = build([heading("One")]);

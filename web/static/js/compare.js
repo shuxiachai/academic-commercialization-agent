@@ -14,6 +14,7 @@ import { locale, t } from "./i18n.js";
 import { DIMENSIONS, comparedDimensions, decisionAsked, decisionBrief, decisionVerdict, expandButton, verdictLine }
   from "./result.js";
 import { stateLabel } from "./run.js";
+import { markTopicLanguage } from "./topic.js";
 
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const number = (value, max) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max;
@@ -184,6 +185,9 @@ function runCard(s, letter, onOpen) {
   card.dataset.side = letter.toLowerCase();
   card.append(el("span", "compare__letter", letter));
   const title = el("a", "compare__topic", s.topic);
+  title.dir = "auto";
+  // An id standing in for a missing topic is not in any language.
+  markTopicLanguage(title, s.named ? s.topic : null);
   title.href = `/run/${s.id}`;
   title.addEventListener("click", (event) => {
     // Modified clicks keep the real link so the browser can open another tab or window.
@@ -280,7 +284,11 @@ export function render(container, model, { onOpen = () => {} } = {}) {
   const wrap = el("div", "table-wrap");
   wrap.append(table);
   container.append(wrap);
-  if (model.rows.length === 1 && model.rows[0].values.every(value => value === null)) {
+  // A readable scorecard that cannot be compared (an unreadable status, a run
+  // that did not finish) is explained by its own card; the table-wide note is
+  // only for the case it names: neither scorecard was read (#782).
+  if (model.rows.length === 1 && model.rows[0].values.every(value => value === null)
+      && model.sides.every(side => !side.hasScorecard)) {
     container.append(el("p", "empty-note", t("compare_no_scores")));
   }
 
