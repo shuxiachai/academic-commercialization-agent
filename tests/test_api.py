@@ -392,6 +392,7 @@ class SubmitRunTests(_ApiTestCase):
     def test_spawn_failure_returns_500(self, _mock_popen):
         r = self.client.post("/api/runs", json={"topic": "valid topic here"})
         self.assertEqual(r.status_code, 500)
+        self.assertEqual(r.headers.get("X-Error-Code"), "worker_start_failed")
         self.assertEqual(
             r.json()["detail"],
             "The analysis worker could not be started. Retry later.",
@@ -405,6 +406,7 @@ class SubmitRunTests(_ApiTestCase):
     def test_paid_ledger_failure_returns_safe_503(self, _start_run):
         r = self.client.post("/api/runs", json={"topic": "valid topic here"})
         self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.headers.get("X-Error-Code"), "paid_accounting_unavailable")
         self.assertIn("accounting is temporarily unavailable", r.json()["detail"])
         self.assertNotIn("wallet.json", r.text)
 

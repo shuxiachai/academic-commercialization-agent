@@ -166,6 +166,7 @@ class DiscardTests(_PapersTestBase):
                 )
 
         self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.headers.get("X-Error-Code"), "paper_extraction_failed")
         self.assertEqual(
             response.json()["detail"],
             "The paper could not be converted into a structured contribution. Retry or use another PDF.",
@@ -194,12 +195,50 @@ class DiscardTests(_PapersTestBase):
                 )
 
         self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers.get("X-Error-Code"), "paid_accounting_unavailable")
         self.assertIn(
             "accounting is temporarily unavailable", response.json()["detail"]
         )
         self.assertNotIn("wallet.json", response.text)
         remaining = list(self.root.iterdir()) if self.root.exists() else []
         self.assertEqual(remaining, [])
+
+    def test_non_pdf_upload_returns_415_with_error_code(self):
+        from fastapi.testclient import TestClient
+
+        from api.main import app
+
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/papers",
+                files={"file": ("notes.txt", b"not a pdf", "application/pdf")},
+            )
+
+        self.assertEqual(response.status_code, 415)
+        self.assertEqual(response.headers.get("X-Error-Code"), "not_a_pdf")
+        self.assertIn("missing %PDF- header", response.json()["detail"])
+
+    def test_storage_failure_returns_500_with_error_code(self):
+        from fastapi.testclient import TestClient
+
+        from api.main import _PaperStorageError, app
+
+        with patch(
+            "api.main._process_uploaded_paper",
+            side_effect=_PaperStorageError("disk full"),
+        ):
+            with TestClient(app) as client:
+                response = client.post(
+                    "/api/papers",
+                    files={"file": ("p.pdf", b"%PDF-1.4 body", "application/pdf")},
+                )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.headers.get("X-Error-Code"), "paper_storage_failed")
+        self.assertEqual(
+            response.json()["detail"],
+            "Could not safely store the paper extraction.",
+        )
 
     def test_a_successful_extraction_deletes_only_the_raw_upload(self):
         """Runs consume extraction.json, so retaining paper.pdf after this

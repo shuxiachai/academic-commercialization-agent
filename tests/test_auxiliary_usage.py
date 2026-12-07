@@ -274,9 +274,9 @@ def test_failed_pdf_replay_preserves_usage_without_dispatch_or_writes(paid_api, 
         assert replay.status_code == 422
         assert replay.headers["Idempotency-Replayed"] == "true"
         assert replay.headers["Cache-Control"] == "no-store"
-        assert "X-Error-Code" not in replay.headers
+        assert replay.headers["X-Error-Code"] == "paper_extraction_failed"
         assert replay.json()["detail"] == receipt["response"]["detail"]
-        assert replay.json()["error_code"] is None
+        assert replay.json()["error_code"] == "paper_extraction_failed"
         assert replay.json()["auxiliary_usage"] == summary
         observed = client.get("/api/receipts", headers=auth)
         assert observed.status_code == 200 and observed.headers["Cache-Control"] == "no-store"

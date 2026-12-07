@@ -107,6 +107,11 @@ function operationErrorMessage(err) {
   if (err.code === "email_unverified") return t("msg_email_unverified");
   if (err.code === "paid_ack_unknown") return t("msg_paid_ack_unknown");
   if (err.code === "paid_receipt_pending") return t("paid_receipt_unknown");
+  if (err.code === "not_a_pdf") return t("msg_not_pdf");
+  if (err.code === "paper_extraction_failed") return t("msg_paper_extraction_failed");
+  if (err.code === "paper_storage_failed") return t("msg_paper_storage_failed");
+  if (err.code === "paid_accounting_unavailable") return t("msg_paid_accounting_unavailable");
+  if (err.code === "worker_start_failed") return t("msg_worker_start_failed");
   const key = {
     concurrency_limit: "msg_busy",
     daily_quota_exceeded: "msg_daily_quota",
