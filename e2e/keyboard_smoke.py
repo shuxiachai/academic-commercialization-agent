@@ -68,7 +68,7 @@ from e2e.browser_smoke import PROJECT_ROOT, _serve
 from e2e.landing_reads import answer_landing_read
 from e2e.smoke_report import capture_failure
 
-KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowRight", "ArrowLeft", "n"})
+KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowRight", "ArrowLeft", "n", "Alt+n"})
 RING_MINIMUM = 0.75
 WIDE = {"width": 1280, "height": 900}
 # A citation card is appended to the end of the page, so the audit's
@@ -589,12 +589,17 @@ def _phone_menu_journey(browser, scratch: Page, base: str, scheme: str, log: dic
 
         # The "n" shortcut makes the same trip from a non-editable control
         # while the menu is open (#652): the menu closes and the topic takes
-        # the focus, exactly as Enter on the button did.
+        # the focus, exactly as Enter on the button did. Alt+n does nothing
+        # (#838).
         audit.tab_to("#mobile-menu")
         keys.press("Enter")
         _slid(page)
         expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        expect(page.locator("#shortcut-toggle")).to_have_attribute("aria-checked", "true")
         audit.tab_to("#new-run-btn")
+        keys.press("Alt+n")
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        expect(page.locator("#new-run-btn")).to_be_focused()
         keys.press("n")
         expect(workbench).to_have_attribute("data-sidebar-open", "false")
         expect(page.locator("#topic")).to_be_focused()
@@ -615,6 +620,32 @@ def _phone_menu_journey(browser, scratch: Page, base: str, scheme: str, log: dic
         audit.tab_to("#ui-lang")
         keys.press("n")
         expect(workbench).to_have_attribute("data-sidebar-open", "true")
+
+        # Turning the N shortcut switch off with the keyboard hides the hint,
+        # stops N and Alt+N from leaving or closing the menu, and survives a
+        # reload (#838).
+        audit.tab_to("#shortcut-toggle")
+        keys.press("Enter")
+        expect(page.locator("#shortcut-toggle")).to_have_attribute("aria-checked", "false")
+        expect(page.locator("#new-run-btn .kbd")).to_have_attribute("hidden", "")
+        keys.press("n")
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        expect(page.locator("#shortcut-toggle")).to_be_focused()
+        keys.press("Alt+n")
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        expect(page.locator("#shortcut-toggle")).to_be_focused()
+
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#shortcut-toggle")).to_have_attribute("aria-checked", "false")
+        expect(page.locator("#new-run-btn .kbd")).to_have_attribute("hidden", "")
+        audit.tab_to("#mobile-menu")
+        keys.press("Enter")
+        _slid(page)
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        audit.tab_to("#new-run-btn")
+        keys.press("n")
+        expect(workbench).to_have_attribute("data-sidebar-open", "true")
+        expect(page.locator("#new-run-btn")).to_be_focused()
         return {"closed_stops": len(closed_stops), "open_stops": len(open_stops),
                 "rings": audit.rings, "presses": dict(keys.presses)}
     except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion

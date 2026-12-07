@@ -55,7 +55,8 @@
   .workbench[data-collapsed="true"] .new-run .kbd,
   .workbench[data-collapsed="true"] .runlist,
   .workbench[data-collapsed="true"] .capacity__label,
-  .workbench[data-collapsed="true"] .bare-select { display: none; }
+  .workbench[data-collapsed="true"] .bare-select,
+  .workbench[data-collapsed="true"] .shortcut-toggle { display: none; }
   .workbench[data-collapsed="true"] .sidebar__head { padding: 0 var(--space-2); justify-content: center; }
   .workbench[data-collapsed="true"] .brand { display: none; }
   .workbench[data-collapsed="true"] .new-run { justify-content: center; margin-inline: var(--space-2); padding-inline: 0; }
@@ -155,6 +156,7 @@
 @media (hover: hover) and (pointer: fine) {
   .kbd { display: inline-block; }
 }
+.kbd[hidden] { display: none; }
 .kbd {
   margin-left: auto;
   padding: 0 6px;
@@ -440,6 +442,37 @@
   padding: var(--space-3) var(--space-5);
   border-top: 1px solid var(--border-subtle);
   flex-shrink: 0;
+}
+
+.shortcut-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1;
+  transition: background var(--duration-fast) var(--ease),
+              border-color var(--duration-fast) var(--ease),
+              color var(--duration-fast) var(--ease);
+}
+.shortcut-toggle:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.shortcut-toggle[aria-checked="false"] {
+  background: transparent;
+  border-color: var(--border-subtle);
+  color: var(--text-tertiary);
+}
+.shortcut-toggle[aria-checked="false"] .shortcut-toggle__key {
+  text-decoration: line-through;
 }
 
 /* Injected by api/main.py only when the saved-source locator is enabled.
