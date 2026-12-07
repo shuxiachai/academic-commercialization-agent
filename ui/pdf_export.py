@@ -68,7 +68,8 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: lists indent per depth.
 #: v6 (2026-11-30): h4-h6 headings keep their text and inline formatting in
 #: the PDF body and are drawn in the level-three style.
-DISPLAY_MARK = "report-display:v6"
+#: v7 (2026-12-06): citation codes link to their named reference destinations.
+DISPLAY_MARK = "report-display:v7"
 
 # The marks live in the document information's Keywords. Until v3 they were
 # its Subject, which a reader's document properties show as the PDF's subject:
@@ -270,6 +271,14 @@ _URL = re.compile(r"https?://[^\s<>\"]+")
 _URL_TAIL = ".,;:!?'\""
 _PLACEHOLDER = re.compile("\x00(\\d+)\x00")
 _TRAILING_PLACEHOLDER = re.compile("\x00(\\d+)\x00\\s*$")
+# The same marker shape the web report links (result.js renderInline): ASCII
+# square brackets around one code or comma-separated codes, e.g. [A1] or
+# [A1, P2]. Parentheses, semicolons, full-width brackets and lower-case codes
+# stay plain text, as they do on the web.
+_CITATION_RUN = re.compile(r"\[([APM]\d+(?:\s*,\s*[APM]\d+)*)\]")
+_CITATION_CODE = re.compile(r"[APM]\d+")
+# evidence.py writes one reference per Markdown line in this form.
+_REFERENCE_ENTRY_START = re.compile(r"^\[([APM]\d+)\]\s+")
 # Where an address may be broken across lines: after "/", "-" or "?". A run of
 # them stays together ("https://").
 _URL_PIECES = re.compile(r"[^/?-]*[/?-]+|[^/?-]+")
@@ -314,7 +323,12 @@ def wrap_url(url: str, font_name: str, font_size: float, width: float) -> list[s
     return lines
 
 
-def _make_story_parser(styles: dict):
+def _make_story_parser(
+    styles: dict,
+    reference_codes=(),
+    anchored_references=None,
+    discovered_references=None,
+):
     """Return an _HtmlToStory instance bound to the given styles.
 
     The parser class is defined here rather than at module scope because it
@@ -357,6 +371,33 @@ def _make_story_parser(styles: dict):
     def link(url: str, shown: str) -> str:
         return f'<a href="{_html.escape(url, quote=True)}" color="{styles["LINK"]}">{shown}</a>'
 
+    reference_codes = frozenset(reference_codes)
+    anchored_references = anchored_references if anchored_references is not None else set()
+
+    def citation_link(code: str) -> str:
+        return f'<a href="#reference-{code}" color="{styles["LINK"]}">{code}</a>'
+
+    def cited_text(text: str) -> str:
+        """Escape text and link only known codes inside web-shaped markers."""
+        pieces: list[str] = []
+        last = 0
+        for marker in _CITATION_RUN.finditer(text):
+            pieces.append(_html.escape(text[last:marker.start()]))
+            codes_start, codes_end = marker.span(1)
+            pieces.append(_html.escape(text[marker.start():codes_start]))
+            inner = marker.group(1)
+            inner_last = 0
+            for found in _CITATION_CODE.finditer(inner):
+                pieces.append(_html.escape(inner[inner_last:found.start()]))
+                code = found.group()
+                pieces.append(citation_link(code) if code in reference_codes else code)
+                inner_last = found.end()
+            pieces.append(_html.escape(inner[inner_last:]))
+            pieces.append(_html.escape(text[codes_end:marker.end()]))
+            last = marker.end()
+        pieces.append(_html.escape(text[last:]))
+        return "".join(pieces)
+
     class _HtmlToStory(HTMLParser):
         """Parse markdown-generated HTML into a reportlab Platypus story.
 
@@ -383,6 +424,7 @@ def _make_story_parser(styles: dict):
             # their block is flushed, when it is known whether one ends it.
             self._urls: list[str] = []
             self._in_link: bool = False
+            self._anchored_references = anchored_references
 
         # -- buffer routing -------------------------------------------
 
@@ -571,15 +613,34 @@ def _make_story_parser(styles: dict):
             if self._in_link:
                 self._write(_html.escape(data))
                 return
+
+            # A reference marker is a destination, not a link back to itself.
+            # The saved evidence format puts it at the start of its paragraph;
+            # duplicate codes remain plain and only the first owns the name.
+            reference = _REFERENCE_ENTRY_START.match(data)
+            ctx = self._ctx()
+            if ctx == "p" and not self._block_buf and reference:
+                code = reference.group(1)
+                if discovered_references is not None:
+                    discovered_references.setdefault(code, None)
+                if code in reference_codes and code not in self._anchored_references:
+                    self._write(f'<a name="reference-{code}"/>')
+                    self._anchored_references.add(code)
+                if code in reference_codes:
+                    marker_end = data.find("]") + 1
+                    self._write(_html.escape(data[:marker_end]))
+                    data = data[marker_end:]
+
+            text_markup = _html.escape if "code" in self._stk else cited_text
             last = 0
             for match in _URL.finditer(data):
                 url, tail = _split_url(match.group())
-                self._write(_html.escape(data[last:match.start()]))
+                self._write(text_markup(data[last:match.start()]))
                 self._urls.append(url)
                 self._write(f"\x00{len(self._urls) - 1}\x00")
                 self._write(_html.escape(tail))
                 last = match.end()
-            self._write(_html.escape(data[last:]))
+            self._write(text_markup(data[last:]))
 
         def _build_table(self):
             if not self._tbl:
@@ -626,12 +687,32 @@ def _make_story_parser(styles: dict):
     return _HtmlToStory()
 
 
-def markdown_to_story(report_md: str, styles: dict) -> list:
+def _reference_codes_from_story_parser(html_parts: tuple[str, ...], styles: dict) -> tuple[str, ...]:
+    """Use the story parser itself to discover destinations it can emit."""
+    codes: dict[str, None] = {}
+    for html_body in html_parts:
+        parser = _make_story_parser(styles, discovered_references=codes)
+        parser.feed(html_body)
+    return tuple(codes)
+
+
+def markdown_to_story(
+    report_md: str,
+    styles: dict,
+    *,
+    reference_codes=None,
+    anchored_references=None,
+    rendered_html=None,
+) -> list:
     """Convert a markdown report into a list of reportlab flowables."""
     import markdown as md_lib
 
-    html_body = md_lib.markdown(report_md, extensions=["tables", "fenced_code"])
-    parser = _make_story_parser(styles)
+    html_body = rendered_html
+    if html_body is None:
+        html_body = md_lib.markdown(report_md, extensions=["tables", "fenced_code"])
+    if reference_codes is None:
+        reference_codes = _reference_codes_from_story_parser((html_body,), styles)
+    parser = _make_story_parser(styles, reference_codes, anchored_references)
     parser.feed(html_body)
     return parser.story
 
@@ -947,6 +1028,7 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
 
     font_name = _resolve_font(output_language)
     styles = _build_styles(font_name, cjk_wrap=output_language in _CJK_WRAP)
+    anchored_references: set[str] = set()
     inserted: list = []
     if status_notice:
         inserted += notice_story(status_notice, styles)
@@ -957,7 +1039,22 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
     if summary is not None:
         inserted += summary_story(summary, styles, chinese=output_language == "Simplified Chinese")
     if inserted:
-        story = markdown_to_story(report_md[:card_at], styles) + inserted + markdown_to_story(report_md[card_at:], styles)
+        import markdown as md_lib
+
+        before, after = report_md[:card_at], report_md[card_at:]
+        # Render each piece once, then let the story parser discover exactly
+        # the destinations it can emit. Sharing the discovered and owned sets
+        # keeps links valid across the inserted-card split.
+        before_html = md_lib.markdown(before, extensions=["tables", "fenced_code"])
+        after_html = md_lib.markdown(after, extensions=["tables", "fenced_code"])
+        reference_codes = _reference_codes_from_story_parser((before_html, after_html), styles)
+        story = (markdown_to_story(before, styles, reference_codes=reference_codes,
+                                   anchored_references=anchored_references,
+                                   rendered_html=before_html)
+                 + inserted
+                 + markdown_to_story(after, styles, reference_codes=reference_codes,
+                                     anchored_references=anchored_references,
+                                     rendered_html=after_html))
     else:
         story = markdown_to_story(report_md, styles)
     for index, flowable in enumerate(item for item in story if hasattr(item, "_outline_title")):
