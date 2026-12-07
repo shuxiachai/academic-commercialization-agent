@@ -284,7 +284,11 @@ export function render(container, model, { onOpen = () => {} } = {}) {
   const wrap = el("div", "table-wrap");
   wrap.append(table);
   container.append(wrap);
-  if (model.rows.length === 1 && model.rows[0].values.every(value => value === null)) {
+  // A readable scorecard that cannot be compared (an unreadable status, a run
+  // that did not finish) is explained by its own card; the table-wide note is
+  // only for the case it names: neither scorecard was read (#782).
+  if (model.rows.length === 1 && model.rows[0].values.every(value => value === null)
+      && model.sides.every(side => !side.hasScorecard)) {
     container.append(el("p", "empty-note", t("compare_no_scores")));
   }
 
