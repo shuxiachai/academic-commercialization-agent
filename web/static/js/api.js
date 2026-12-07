@@ -398,21 +398,22 @@ export const sampleScores = (slug) => boundedRead(`/api/samples/${encodeURICompo
 
 // Verifies a code without storing it — the gate calls this with a candidate
 // before persisting it, and once at boot with whatever is already stored (or
-// none) to find out whether the deployment is gated at all. `timeoutMs` bounds
-// the boot's call only (app.js BOOT_READ_TIMEOUT_MS): the page shows a loading
-// view until it answers, and a check that never answers ends as one that could
-// not reach the server. A code typed into the gate is checked without a bound.
-export const checkAccess = (code, { timeoutMs } = {}) =>
+// none) to find out whether the deployment is gated at all. `timeoutMs` is the
+// boot's bound (app.js BOOT_READ_TIMEOUT_MS): the page shows a loading view
+// until it answers, and a check that never answers ends as one that could not
+// reach the server. A code typed into the gate gets the 20 seconds of a write.
+export const checkAccess = (code, { timeoutMs = 20000 } = {}) =>
   request("/api/access/check", { headers: code ? { "X-Access-Code": code } : {},
-    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}) });
+    signal: AbortSignal.timeout(timeoutMs) });
 
 /* ── Accounts ─────────────────────────────────────────────────────────
  * Ungated: tells the gate what to offer. Sign-up and sign-in return the
  * session token once; the caller stores it with setSessionToken. */
 export const authConfig = () => boundedRead("/api/auth/config");
 export const register = (email, password, invite = null) =>
-  request("/api/auth/register", json({ email, password, ...(invite ? { invite } : {}) }));
-export const login = (email, password) => request("/api/auth/login", json({ email, password }));
+  request("/api/auth/register", { ...json({ email, password, ...(invite ? { invite } : {}) }), signal: AbortSignal.timeout(20000) });
+export const login = (email, password) =>
+  request("/api/auth/login", { ...json({ email, password }), signal: AbortSignal.timeout(20000) });
 // Bounded, so a server that never answers cannot keep the page signed in:
 // exitCredentials() forgets the token however this request ends.
 export const logout = () => request("/api/auth/logout", {
@@ -423,15 +424,18 @@ export const me = () => boundedRead("/api/auth/me");
 // The token from a verification link; ungated, since the browser that opens
 // the link need not be the one that signed up.
 export const verifyEmail = (token) => request("/api/auth/verify", json({ token }));
-export const resendVerification = () => request("/api/auth/verify/resend", { method: "POST" });
+export const resendVerification = () =>
+  request("/api/auth/verify/resend", { method: "POST", signal: AbortSignal.timeout(20000) });
 /* The two halves of a password reset by email: the address, answered the
  * same way whether or not an account has it; then the token from the link
  * with the new password. Neither needs a session. */
-export const forgotPassword = (email) => request("/api/auth/password/forgot", json({ email }));
+export const forgotPassword = (email) =>
+  request("/api/auth/password/forgot", { ...json({ email }), signal: AbortSignal.timeout(20000) });
 export const resetPassword = (token, new_password) =>
   request("/api/auth/password/reset", json({ token, new_password }));
 /* Whether the account wants an email when one of its runs ends. */
-export const setNotify = (enabled) => request("/api/auth/notify", json({ enabled }));
+export const setNotify = (enabled) =>
+  request("/api/auth/notify", { ...json({ enabled }), signal: AbortSignal.timeout(20000) });
 // What the providers say about a key set an account is about to save. One
 // unbilled read per service; the answer carries no key. Bounded here as well
 // as on the server, so a silent network cannot hold the form open.
@@ -447,7 +451,8 @@ export const saveKeys = (creds) => request("/api/auth/keys", {
   method: "PUT",
   signal: AbortSignal.timeout(20000),
 });
-export const removeSavedKeys = () => request("/api/auth/keys", { method: "DELETE" });
+export const removeSavedKeys = () =>
+  request("/api/auth/keys", { method: "DELETE", signal: AbortSignal.timeout(20000) });
 // Another model for the saved keys. The model alone: the keys are not sent, and the page has none to send.
 export const changeSavedModel = (model) => request("/api/auth/keys", {
   ...json({ llm_model: model }),
@@ -474,8 +479,9 @@ export const adminSetDisabled = (userId, password, disabled) =>
     ...json({ password, disabled }), signal: AbortSignal.timeout(20000),
   });
 export const changePassword = (current_password, new_password) =>
-  request("/api/auth/password", json({ current_password, new_password }));
-export const deleteAccount = (password) => request("/api/auth/delete-account", json({ password }));
+  request("/api/auth/password", { ...json({ current_password, new_password }), signal: AbortSignal.timeout(20000) });
+export const deleteAccount = (password) =>
+  request("/api/auth/delete-account", { ...json({ password }), signal: AbortSignal.timeout(20000) });
 
 // The first page keeps the address it always had; later pages add an offset.
 // Bounded as a progress read is: the rail shows loading rows until it answers

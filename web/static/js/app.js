@@ -3099,7 +3099,8 @@ function showAccountSettings() {
     try {
       await api.deleteAccount($("#settings-delete-password").value);
     } catch (err) {
-      deleteError.textContent = message(err);
+      // Whether a delete that got no answer took effect is unknown; "try again" would be a guess.
+      deleteError.textContent = err.code === "network_unreachable" ? t("account_delete_unknown") : message(err);
       deleteError.hidden = false;
       submit.disabled = false;
       return;
