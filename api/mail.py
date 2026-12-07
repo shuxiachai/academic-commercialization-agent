@@ -194,7 +194,7 @@ def reset_message(link: str, *, minutes: int = 60) -> tuple[str, str, str]:
               f"链接 {minutes} 分钟内有效，只能使用一次。",
               f"Someone asked to reset the password of the account at {{host}} that uses this address. "
               f"Open the link to choose a new one; it works once, for {minutes} minutes."),
-        button="设置新密码 · Set a new password",
+        button=("设置新密码","Set a new password"),
         note=("如果不是你申请的，忽略这封邮件即可，密码不会改变。",
               "If this was not you, ignore this message and the password stays as it is."))
     return subject, text, html_body
@@ -221,14 +221,14 @@ def run_notice_message(link: str, *, topic: str, state: str, minutes: int | None
         subject = f"评估完成 / Assessment finished · {host}" if host else "评估完成 / Assessment finished"
         body_zh = f"你在 {{host}} 发起的评估「{{topic}}」已完成{took_zh}。点击下面的按钮查看报告。"
         body_en = f"Your assessment at {{host}}, “{{topic}}”, has finished{took_en}. Open the report below."
-        button = "查看报告 · Open the report"
+        button = ("查看报告","Open the report")
     else:
         title = ("评估未完成", "Assessment did not finish")
         subject = f"评估未完成 / Assessment did not finish · {host}" if host else "评估未完成 / Assessment did not finish"
         body_zh = f"你在 {{host}} 发起的评估「{{topic}}」未能完成{took_zh}。打开运行页可以看到原因；如果有检查点，可以从那里续跑。"
         body_en = (f"Your assessment at {{host}}, “{{topic}}”, did not finish{took_en}. The run page says why; "
                    "where there is a checkpoint, it can resume from there.")
-        button = "查看运行 · Open the run"
+        button = ("查看运行", "Open the run")
     note = ("不想再收到这类邮件？在账号面板里关掉“评估结束后发邮件给我”即可。",
             "To stop these messages, turn off the notice in the Account panel.")
     plain = lambda paragraph: paragraph.replace("{host}", host).replace("{topic}", shown)  # noqa: E731
@@ -242,7 +242,7 @@ def run_notice_message(link: str, *, topic: str, state: str, minutes: int | None
         f"{note[0]}\n{note[1]}\n\n"
         f"— {host} · 自动发送，请勿回复 / Automated message, do not reply\n"
     )
-    safe_topic = html.escape(shown)
+    safe_topic = f'<span lang="">{html.escape(shown)}</span>'
     html_body = _card_html(link, host=host, title=title,
                            body=(body_zh.replace("{topic}", safe_topic), body_en.replace("{topic}", safe_topic)),
                            button=button, note=note)
@@ -266,19 +266,19 @@ def _verification_html(link: str, *, host: str, hours: int) -> str:
         body=(f"你在 {{host}} 创建了账号。点击下面的按钮验证这个邮箱，之后就可以开始评估。链接 {hours} 小时内有效，只能使用一次。",
               f"You created an account at {{host}}. Open the link to verify this address and start assessments; "
               f"it works once, for {hours} hours."),
-        button="验证邮箱 · Verify email",
+        button=("验证邮箱", "Verify email"),
         note=("如果不是你创建的，忽略这封邮件即可，不会有任何事情发生。",
               "If this was not you, ignore this message and nothing will happen."))
 
 
-def _card_html(link: str, *, host: str, title: tuple[str, str], body: tuple[str, str], button: str,
+def _card_html(link: str, *, host: str, title: tuple[str, str], body: tuple[str, str], button: tuple[str, str],
                note: tuple[str, str]) -> str:
     """One card, two languages: wordmark, title, a paragraph each, the button, the
     address as text for a client that drops links, and the note for the reader
     who did not ask. `{host}` in a paragraph becomes the deployment's host in
     bold; the paragraphs are this module's own words, the host is escaped."""
     safe_link, safe_host = html.escape(link, quote=True), html.escape(host)
-    strong_host = f'<strong style="color:{_INK};font-weight:600;">{safe_host}</strong>'
+    strong_host = f'<strong lang="" style="color:{_INK};font-weight:600;">{safe_host}</strong>'
     body_zh, body_en = (paragraph.replace("{host}", strong_host) for paragraph in body)
     mark = mark_url()
     mark_cell = (f'<td style="padding-right:10px;vertical-align:middle;"><img src="{html.escape(mark, quote=True)}" '
@@ -289,7 +289,7 @@ def _card_html(link: str, *, host: str, title: tuple[str, str], body: tuple[str,
         '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">'
-        f"<title>{html.escape(_WORDMARK)}</title></head>"
+        f'<title lang="en">{html.escape(_WORDMARK)}</title></head>'
         f'<body style="margin:0;padding:0;background:{_BG};">'
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{_BG};">'
         '<tr><td align="center" style="padding:32px 16px;">'
@@ -298,36 +298,36 @@ def _card_html(link: str, *, host: str, title: tuple[str, str], body: tuple[str,
         # Wordmark
         f'<tr><td style="{cell}padding-top:28px;">'
         '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
-        f'{mark_cell}<td style="font-family:{_SANS};font-size:14px;font-weight:600;color:{_INK};'
+        f'{mark_cell}<td lang="en" style="font-family:{_SANS};font-size:14px;font-weight:600;color:{_INK};'
         f'letter-spacing:-0.01em;vertical-align:middle;">{html.escape(_WORDMARK)}</td>'
         "</tr></table></td></tr>"
         # Title
         f'<tr><td style="padding:28px 32px 0;font-family:{_SERIF};font-size:26px;font-weight:600;color:{_INK};'
         f'letter-spacing:-0.018em;line-height:1.25;">{title[0]}'
-        f'<br><span style="font-size:19px;font-weight:500;color:{_INK2};">{title[1]}</span></td></tr>'
+        f'<br><span lang="en" style="font-size:19px;font-weight:500;color:{_INK2};">{title[1]}</span></td></tr>'
         # Body
         f'<tr><td style="{cell}padding-top:18px;font-size:15px;line-height:1.65;color:{_INK2};">{body_zh}</td></tr>'
-        f'<tr><td style="{cell}padding-top:10px;font-size:15px;line-height:1.65;color:{_INK2};">{body_en}</td></tr>'
+        f'<tr><td lang="en" style="{cell}padding-top:10px;font-size:15px;line-height:1.65;color:{_INK2};">{body_en}</td></tr>'
         # Button
         f'<tr><td style="{cell}padding-top:26px;">'
         f'<a href="{safe_link}" style="display:inline-block;background:{_ACCENT};color:#ffffff;text-decoration:none;'
         f'font-family:{_SANS};font-size:15px;font-weight:600;line-height:1;padding:14px 24px;border-radius:8px;">'
-        f"{button}</a></td></tr>"
+        f'<span>{button[0]}</span> · <span lang="en">{button[1]}</span></a></td></tr>'
         # Fallback link
         f'<tr><td style="{cell}padding-top:22px;font-size:12px;line-height:1.6;color:{_INK3};">'
-        "按钮打不开？把这个地址复制到浏览器 / If the button does not open, paste this address into your browser:<br>"
+        '按钮打不开？把这个地址复制到浏览器 / <span lang="en">If the button does not open, paste this address into your browser:</span><br>'
         f'<a href="{safe_link}" style="color:{_ACCENT};word-break:break-all;">{safe_link}</a></td></tr>'
         # Footer inside the card
         f'<tr><td style="padding:26px 32px 28px;">'
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
         f'<td style="border-top:1px solid {_LINE};padding-top:16px;font-family:{_SANS};font-size:12px;'
         f'line-height:1.6;color:{_INK3};">{note[0]}<br>'
-        f"{note[1]}</td></tr></table></td></tr>"
+        f'<span lang="en">{note[1]}</span></td></tr></table></td></tr>'
         "</table>"
         # Below the card
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;">'
         f'<tr><td align="center" style="padding:16px 8px 0;font-family:{_SANS};font-size:12px;line-height:1.6;'
-        f'color:{_INK3};">{safe_host} · 自动发送，请勿回复 / Automated message, do not reply</td></tr></table>'
+        f'color:{_INK3};">{safe_host} · 自动发送，请勿回复 / <span lang="en">Automated message, do not reply</span></td></tr></table>'
         "</td></tr></table></body></html>"
     )
 
