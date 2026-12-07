@@ -574,12 +574,216 @@ def test_a_reference_s_address_starts_its_own_line_and_is_a_link():
                               "Read https://example.test/a, then go on.\n", _build_styles("Helvetica"))
     entry, prose = (paragraph.text for paragraph in story)
     before, link = entry.split("<br/>", 1)
-    assert before == "[P1] A title. A publisher. Published: 2024-01-02."
+    assert before == '<a name="reference-P1"/>[P1] A title. A publisher. Published: 2024-01-02.'
     assert link.startswith(f'<a href="{url}"') and link.endswith("</a>")
     shown = re.sub(r"<[^>]+>", "\n", link).split()
     assert "".join(shown) == url and len(shown) > 1 and all(line[-1] in "/-?" for line in shown[:-1])
     # Inside a sentence an address is a link where it stands, its comma outside it.
     assert prose == 'Read <a href="https://example.test/a" color="#1d4ed8">https://example.test/a</a>, then go on.'
+
+
+def test_citation_codes_link_to_the_first_matching_reference_entry():
+    """Citation markers link only to the first matching reference destination."""
+    from ui.pdf_export import _build_styles, markdown_to_story
+
+    url = "https://example.test/source?left=1&right=2"
+    story = markdown_to_story(
+        "Claim [A1], combined [A1, P2,M3], and absent [A9]. "
+        "Parenthetical (A1; P2), semicolon [A1; P2], full-width ［A1］, literal `[A1]`, "
+        "and linked [A1](https://example.test/already).\n\n"
+        "[A1] A & B. " + url + "\n\n"
+        "[P2] Patent. https://example.test/patent\n\n"
+        "[M3] Market. https://example.test/market\n\n"
+        "[A1] Duplicate. https://example.test/duplicate\n",
+        _build_styles("Helvetica"),
+    )
+
+    claim, academic, patent, market, duplicate = (paragraph.text for paragraph in story)
+    a1 = '<a href="#reference-A1" color="#1d4ed8">A1</a>'
+    p2 = '<a href="#reference-P2" color="#1d4ed8">P2</a>'
+    m3 = '<a href="#reference-M3" color="#1d4ed8">M3</a>'
+    assert claim.startswith(f"Claim [{a1}], combined [{a1}, {p2},{m3}], and absent [A9].")
+    assert "Parenthetical (A1; P2), semicolon [A1; P2], full-width ［A1］" in claim
+    assert "<font face='Courier' size='8'>[A1]</font>" in claim
+    assert '<a href="https://example.test/already" color="#1d4ed8">A1</a>' in claim
+    assert academic.startswith('<a name="reference-A1"/>[A1] A &amp; B.<br/>')
+    assert patent.startswith('<a name="reference-P2"/>[P2] Patent.<br/>')
+    assert market.startswith('<a name="reference-M3"/>[M3] Market.<br/>')
+    assert duplicate.startswith("[A1] Duplicate.<br/>") and "<a name=" not in duplicate
+    assert f'<a href="{url.replace("&", "&amp;")}" color="#1d4ed8">' in academic
+
+
+def _story_reference_targets(story):
+    """Return citation links and destinations from paragraphs, including table cells."""
+    markup = []
+    pending = list(story)
+    while pending:
+        flowable = pending.pop()
+        text = getattr(flowable, "text", None)
+        if isinstance(text, str):
+            markup.append(text)
+        cells = getattr(flowable, "_cellvalues", None)
+        if cells:
+            pending.extend(cell for row in cells for cell in row)
+    joined = "\n".join(markup)
+    return (
+        set(re.findall(r'href="#reference-([APM]\d+)"', joined)),
+        set(re.findall(r'<a name="reference-([APM]\d+)"', joined)),
+    )
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "Claim [A1].\n\n- [A1] one\n\n- [A2] two\n",
+        "Claim [A1].\n\n- item\n\n    more\n\n    [A1] x https://x.test/a",
+        "- x\n\n    > [A1] quoted",
+    ],
+    ids=["reference-list-items", "lazy-list-continuation", "blockquote-in-list"],
+)
+def test_nested_list_reference_shapes_never_create_dangling_links(report, tmp_path):
+    """Only a paragraph the story parser can anchor may make citations clickable."""
+    from ui.pdf_export import _build_styles, _generate_pdf, markdown_to_story
+
+    story = markdown_to_story(report, _build_styles("Helvetica"))
+    links, destinations = _story_reference_targets(story)
+    assert links <= destinations
+    assert _generate_pdf(report, tmp_path).read_bytes().startswith(b"%PDF-")
+
+
+@pytest.mark.parametrize("title", ["*In vivo* study.", "<i>In vivo</i> study."])
+def test_a_reference_title_may_start_with_inline_markup(title):
+    """Text after the marker may begin in a later inline-markup HTML chunk."""
+    from ui.pdf_export import _build_styles, markdown_to_story
+
+    story = markdown_to_story(
+        f"Claim [A1].\n\n[A1] {title} Pub. https://x.test/a",
+        _build_styles("Helvetica"),
+    )
+    links, destinations = _story_reference_targets(story)
+    assert links == destinations == {"A1"}
+    assert story[-1].text.startswith('<a name="reference-A1"/>[A1] <i>In vivo</i> study.')
+
+
+@pytest.mark.parametrize("slug", [sample.slug for sample in samples.SAMPLES])
+def test_every_sample_story_citation_link_has_a_destination(slug):
+    """The committed report corpus cannot produce an unresolved story link."""
+    from ui.pdf_export import _build_styles, markdown_to_story
+
+    story = markdown_to_story(samples.read_sample(slug), _build_styles("Helvetica"))
+    links, destinations = _story_reference_targets(story)
+    assert links <= destinations
+
+
+def test_reference_discovery_reuses_the_markdown_render():
+    """Destination discovery must not render the same Markdown a second time."""
+    import markdown
+
+    from ui.pdf_export import _build_styles, markdown_to_story
+
+    with patch.object(markdown, "markdown", wraps=markdown.markdown) as render:
+        markdown_to_story("Claim [A1].\n\n[A1] Title", _build_styles("Helvetica"))
+    assert render.call_count == 1
+
+
+def test_the_built_pdf_links_citations_to_named_reference_destinations(root):
+    """Built PDFs carry working citation links to named reference destinations."""
+    import fitz
+
+    _english(root)
+    reply = _get(_EN_RUN)
+    document = fitz.open(stream=reply.content, filetype="pdf")
+    try:
+        links = [(page.number, link) for page in document for link in page.get_links()]
+        internal = [(page, link) for page, link in links if link["kind"] == fitz.LINK_GOTO]
+        references_page = dict(_outline(reply.content))["References"]
+        assert b"/Dest [" in reply.content
+        assert internal and all(link["page"] >= references_page for _page, link in internal)
+        assert any(page < references_page <= link["page"] for page, link in internal)
+    finally:
+        document.close()
+
+
+def test_a_named_reference_destination_survives_paragraph_split(root):
+    """A split reference paragraph keeps its named destination in the built PDF."""
+    import fitz
+
+    from ui.pdf_export import _generate_pdf
+
+    report = ("Claim [A1].\n\n## References\n\n[A1] " + "long reference text " * 800
+              + "https://example.test/source")
+    page = {"header": "Header", "page": "Page {page} of {pages}", "link_text": "Run",
+            "link": None, "footer": "Footer", "title": "Title", "author": "Author", "subject": "Subject"}
+    path = _generate_pdf(report, root, page=page)
+    document = fitz.open(path)
+    try:
+        internal = [link for pdf_page in document for link in pdf_page.get_links()
+                    if link["kind"] == fitz.LINK_GOTO]
+        assert len(document) > 2 and len(internal) == 1 and internal[0]["page"] == 0
+    finally:
+        document.close()
+
+
+def test_a_cached_v6_export_is_regenerated_with_citation_links(root):
+    """Cached v6 exports are regenerated instead of omitting citation links."""
+    run_dir = _english(root)
+    stale = b"%PDF-1.4 /Keywords (report-display:v6 decision-card:v1) old pages\n%%EOF"
+    (run_dir / "commercialization_report.pdf").write_bytes(stale)
+    reply = _get(_EN_RUN)
+    assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
+    again = _get(_EN_RUN)
+    assert again.content == reply.content, "once drawn, the linked export is served as cached"
+
+
+def test_a_fenced_code_reference_shape_does_not_create_a_dangling_link(tmp_path):
+    """A reference-shaped fenced-code line cannot crash PDF destination resolution."""
+    from ui.pdf_export import _generate_pdf
+
+    path = _generate_pdf("Claim [A1].\n\n```\n[A1] example in code\n```", tmp_path)
+    assert path.read_bytes().startswith(b"%PDF-")
+
+
+def test_an_indented_code_reference_shape_does_not_create_a_dangling_link(tmp_path):
+    """A reference-shaped indented-code line cannot crash PDF destination resolution."""
+    from ui.pdf_export import _generate_pdf
+
+    path = _generate_pdf("Claim [A1].\n\n    [A1] x", tmp_path)
+    assert path.read_bytes().startswith(b"%PDF-")
+
+
+def test_a_lazy_continuation_reference_shape_does_not_create_a_dangling_link(tmp_path):
+    """A lazy reference-shaped continuation cannot crash PDF destination resolution."""
+    from ui.pdf_export import _generate_pdf
+
+    path = _generate_pdf("Claim [A1].\n\nIntro line\n[A1] Title https://x.test/a", tmp_path)
+    assert path.read_bytes().startswith(b"%PDF-")
+
+
+def test_a_body_list_reference_shape_does_not_steal_the_reference_anchor():
+    """A body-list citation label cannot steal the real reference destination."""
+    from ui.pdf_export import _build_styles, markdown_to_story
+
+    story = markdown_to_story(
+        "- [A1] supports it\n\nClaim [A1].\n\n## References\n\n[A1] Title https://x.test/a",
+        _build_styles("Helvetica"),
+    )
+    paragraphs = [flowable.text for flowable in story if hasattr(flowable, "text")]
+    assert paragraphs[0].startswith("• [") and '<a name="reference-A1"/>' not in paragraphs[0]
+    assert paragraphs[-1].startswith('<a name="reference-A1"/>[A1] Title')
+
+
+def test_an_inline_code_address_remains_a_link():
+    """Skipping citations in inline code cannot remove its address link."""
+    from ui.pdf_export import _build_styles, markdown_to_story
+
+    paragraph = markdown_to_story(
+        "See `https://x.test/a` here.", _build_styles("Helvetica")
+    )[0]
+    assert paragraph.text == (
+        "See <font face='Courier' size='8'>"
+        '<a href="https://x.test/a" color="#1d4ed8">https://x.test/a</a>'
+        "</font> here."
+    )
 
 
 def test_chinese_lines_run_to_the_margin():
