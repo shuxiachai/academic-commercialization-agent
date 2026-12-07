@@ -2840,12 +2840,14 @@ def delete_run(
         except runs.RunStillActive as exc:
             # A second stop (including legacy DELETE) cannot fall through to
             # deletion while the first owns process exit or terminal writes.
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise HTTPException(status_code=409, detail=str(exc),
+                                headers={"X-Error-Code": "run_cancel_pending"}) from exc
         except runs.RunStopFailed as exc:
             _LOGGER.exception("Failed to stop run %s", run_id)
             raise HTTPException(
                 status_code=503,
                 detail="The run could not be stopped. Refresh its status before trying again.",
+                headers={"X-Error-Code": "run_cancel_failed"},
             ) from exc
         except runs.RunNotFound:
             if intent == "cancel":
@@ -2857,10 +2859,12 @@ def delete_run(
                 try:
                     runs.get_state(run_id)
                 except runs.RunNotFound as exc:
-                    raise HTTPException(status_code=404, detail=str(exc)) from exc
+                    raise HTTPException(status_code=404, detail=str(exc),
+                                        headers={"X-Error-Code": "run_not_found"}) from exc
                 raise HTTPException(
                     status_code=409,
                     detail="Run is no longer active. Refresh its status; no artifacts were deleted.",
+                    headers={"X-Error-Code": "run_not_active"},
                 ) from None
             # Legacy callers explicitly retain the old cancel-or-delete route.
 
@@ -2869,14 +2873,17 @@ def delete_run(
         # delete must never route through cancel_run, even if its UI is stale.
         runs.delete_run(run_id)
     except runs.RunNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=str(exc),
+                            headers={"X-Error-Code": "run_not_found"}) from exc
     except runs.RunStillActive as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=str(exc),
+                            headers={"X-Error-Code": "run_delete_active"}) from exc
     except OSError as exc:
         _LOGGER.exception("Failed to delete run %s", run_id)
         raise HTTPException(
             status_code=500,
             detail="The run could not be deleted. Retry later.",
+            headers={"X-Error-Code": "run_delete_failed"},
         ) from exc
     return {"run_id": run_id, "action": "deleted"}
 

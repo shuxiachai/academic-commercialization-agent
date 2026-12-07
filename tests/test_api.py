@@ -800,6 +800,36 @@ class DeleteRunTests(_ApiTestCase):
     remove its directory and every artifact in it for good.
     """
 
+    def test_each_cancel_and_delete_refusal_delivers_its_code_and_original_detail(self):
+        """The browser needs stable refusal codes without changing API callers' detail."""
+        rid = self._make_run(status={"done": True}, report="# Retained")
+        cases = [
+            ("cancel", "cancel_run", runs.RunStillActive("Run is starting or already stopping. Refresh its status."),
+             409, "run_cancel_pending", "Run is starting or already stopping. Refresh its status."),
+            ("cancel", "cancel_run", runs.RunStopFailed("private worker failure"),
+             503, "run_cancel_failed", "The run could not be stopped. Refresh its status before trying again."),
+            ("cancel", "cancel_run", runs.RunNotFound("not active"),
+             409, "run_not_active", "Run is no longer active. Refresh its status; no artifacts were deleted."),
+            ("delete", "delete_run", runs.RunStillActive(f"Run {rid} is still active — cancel it first"),
+             409, "run_delete_active", f"Run {rid} is still active — cancel it first"),
+            ("delete", "delete_run", OSError("private filesystem path"),
+             500, "run_delete_failed", "The run could not be deleted. Retry later."),
+        ]
+        for intent, method, error, status, code, detail in cases:
+            with self.subTest(intent=intent, code=code), patch.object(runs, method, side_effect=error):
+                response = self.client.delete(f"/api/runs/{rid}?intent={intent}")
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json(), {"detail": detail})
+                self.assertEqual(response.headers.get("X-Error-Code"), code)
+                self.assertEqual(self.client.get(f"/api/runs/{rid}/report").text, "# Retained")
+        for intent in ("cancel", "delete", None):
+            missing = _run_id("ffffffffff")
+            with self.subTest(intent=intent, missing=True):
+                response = self.client.delete(f"/api/runs/{missing}" + (f"?intent={intent}" if intent else ""))
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.json(), {"detail": f"No run with id {missing}"})
+                self.assertEqual(response.headers.get("X-Error-Code"), "run_not_found")
+
     def test_cancel_intent_after_completion_keeps_the_paid_report(self):
         """A stale Cancel click used to fall through to permanent deletion."""
         rid = self._make_run(status={"done": True}, report="# Keep this report")

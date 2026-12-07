@@ -243,7 +243,7 @@ def test_the_plan_lists_follow_the_phrase_as_it_is_edited(kind):
     assert "PASS plan_topic_edit" in result.stdout
 
 
-@pytest.mark.parametrize("kind", ["pending", "done", "failed"])
+@pytest.mark.parametrize("kind", ["pending", "done", "failed", "unavailable", "moved", "left"])
 def test_a_pressed_cancel_stays_pressed_until_the_run_stops(kind):
     """Each poll repainted Cancel as if it had never been pressed."""
     node = shutil.which("node")
@@ -252,6 +252,20 @@ def test_a_pressed_cancel_stays_pressed_until_the_run_stops(kind):
         "cancel_feedback", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS cancel_feedback" in result.stdout
+
+
+@pytest.mark.parametrize("scenario,language", [
+    ("mutation_refusals", "English"), ("mutation_refusals", "Simplified Chinese"),
+    ("terminal_toasts", "English"),
+])
+def test_run_mutations_report_refusals_and_cancellations_in_the_interface(scenario, language):
+    """Cancel/Delete refusals leaked English IDs; cancelled runs toasted an error."""
+    node = shutil.which("node")
+    assert node, "Node is required for the run mutation feedback seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+                             scenario, language], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"PASS {scenario}" in result.stdout
 
 
 @pytest.mark.parametrize("scenario", ["asks_now", "not_twice_at_once", "not_after_stop"])
