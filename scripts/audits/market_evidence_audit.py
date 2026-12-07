@@ -654,6 +654,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--page-date-probes", type=Path, nargs="+", metavar="PROBE.json",
                         help="saved page-date probes to check against the datelines in saved excerpts")
     args = parser.parse_args(argv)
+    if not args.root.is_dir():
+        print(f"not a directory: {args.root}", file=sys.stderr)
+        return 2
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 

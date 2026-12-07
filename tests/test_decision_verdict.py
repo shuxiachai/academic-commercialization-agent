@@ -924,6 +924,20 @@ def test_the_audit_counts_modes_lines_and_what_the_rule_finds(tmp_path, capsys):
     assert "FOUND in a decision_support report" in printed
 
 
+def test_decision_conclusion_audit_exits_2_when_root_is_not_a_directory(tmp_path, capsys):
+    from scripts.audits import decision_conclusion_audit as audit
+
+    missing = tmp_path / "missing"
+    file_path = tmp_path / "file.txt"
+    file_path.write_text("x", encoding="utf-8")
+
+    for target in (missing, file_path):
+        assert audit.main([str(target)]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert f"not a directory: {target}" in captured.err
+
+
 def test_the_scores_and_the_applicability_rule_are_not_touched_by_reading_the_conclusion():
     source = (_ROOT / "src" / "academic_agent" / "decision_verdict.py").read_text(encoding="utf-8")
     imports = re.findall(r"^(?:from|import) (\S+)", source, re.MULTILINE)

@@ -159,6 +159,20 @@ def test_the_command_prints_each_window_and_writes_the_figures(tmp_path, capsys)
     assert figures["2026-10-01"]["runs"] == 1 and figures["2026-12-01"]["runs"] == 0
 
 
+def test_the_command_exits_2_and_writes_nothing_when_root_is_not_a_directory(tmp_path, capsys):
+    missing = tmp_path / "missing"
+    file_path = tmp_path / "file.txt"
+    file_path.write_text("x", encoding="utf-8")
+    out = tmp_path / "figures.json"
+
+    for target in (missing, file_path):
+        assert audit.main([str(target), "--since", "2026-10-01", "--json", str(out)]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert f"not a directory: {target}" in captured.err
+        assert not out.exists()
+
+
 # ── one issuer on several sites ────────────────────────────────────────────
 
 _HELIO = ('Berkeley, California--(Newsfile Corp. - February 4, 2026) - Helio Corporation (OTCID: HLEO) ("Helio" or the '
