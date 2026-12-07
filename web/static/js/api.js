@@ -466,9 +466,13 @@ export const adminBackups = () => boundedRead("/api/admin/backups");
 export const adminFunnel = (days) => boundedRead(`/api/admin/funnel?days=${encodeURIComponent(days)}`);
 export const adminLinkProbe = () => request("/api/admin/link-probe", { method: "POST" });
 export const adminResetPassword = (userId, password) =>
-  request(`/api/admin/accounts/${encodeURIComponent(userId)}/password-reset`, json({ password }));
+  request(`/api/admin/accounts/${encodeURIComponent(userId)}/password-reset`, {
+    ...json({ password }), signal: AbortSignal.timeout(20000),
+  });
 export const adminSetDisabled = (userId, password, disabled) =>
-  request(`/api/admin/accounts/${encodeURIComponent(userId)}/disabled`, json({ password, disabled }));
+  request(`/api/admin/accounts/${encodeURIComponent(userId)}/disabled`, {
+    ...json({ password, disabled }), signal: AbortSignal.timeout(20000),
+  });
 export const changePassword = (current_password, new_password) =>
   request("/api/auth/password", json({ current_password, new_password }));
 export const deleteAccount = (password) => request("/api/auth/delete-account", json({ password }));
