@@ -2558,6 +2558,7 @@ $("#new-run-btn").addEventListener("click", showCompose);
 document.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
   if (e.key === "n" && !typing && !e.metaKey && !e.ctrlKey) {
+    if (document.querySelector("dialog:modal")) return;
     e.preventDefault();
     showCompose();
   }

@@ -154,6 +154,9 @@ def _exercise_compare(browser, base_url: str, runs: list[tuple[str, str, float]]
         # close the picker and hand focus back to the control that opened it.
         offered = _pick_from(page, first=True)
         assert sorted(offered) == sorted([b[0], c[0]]), f"The picker offered {offered}, not B and C."
+        page.keyboard.press("n")
+        _expect_run(page, base_url, a[0], a[1])
+        expect(page.locator("#compare-dialog")).to_be_visible()
         page.locator("#compare-cancel").click()
         expect(page.locator("#compare-dialog")).to_be_hidden()
         expect(page.locator("#run-compare")).to_be_focused()
