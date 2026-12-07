@@ -65,6 +65,9 @@ COPY = {
         "to_account": "Sign in with an account instead",
         "reset_title": "Choose a new password",
         "reset_done": "Password set. Sign in with the new one.",
+        "reset_load_failed_title": "Could not open the password-reset page",
+        "reset_load_failed_text": "The server could not answer just now. Try again in a moment to open your reset link.",
+        "retry": "Try again",
     },
     "zh-CN": {
         "sign_in": "登录",
@@ -81,6 +84,9 @@ COPY = {
         "to_account": "改用账号登录",
         "reset_title": "设置新密码",
         "reset_done": "密码已设置，请用新密码登录。",
+        "reset_load_failed_title": "暂时无法打开重置密码页面",
+        "reset_load_failed_text": "服务器暂时没有答复。请稍后重试以打开你的重置链接。",
+        "retry": "重试",
     },
 }
 
@@ -105,10 +111,12 @@ def _session() -> dict:
     }
 
 
-def _routes(context, base: str, audit: dict[str, list]) -> None:
+def _routes(context, base: str, audit: dict[str, list], *, fail_auth_config: int = 0) -> None:
     netloc = urlsplit(base).netloc
+    remaining_config_failures = fail_auth_config
 
     def intercept(route: Route) -> None:
+        nonlocal remaining_config_failures
         request = route.request
         url = urlsplit(request.url)
         path = url.path
@@ -119,7 +127,11 @@ def _routes(context, base: str, audit: dict[str, list]) -> None:
             _json(route, {"detail": "Sign in, or provide a valid access code.", "accounts": ACCOUNTS},
                   status=401)
         elif request.method == "GET" and path == "/api/auth/config":
-            _json(route, ACCOUNTS)
+            if remaining_config_failures > 0:
+                remaining_config_failures -= 1
+                _json(route, {"detail": "Temporarily unavailable."}, status=503)
+            else:
+                _json(route, ACCOUNTS)
         elif request.method == "GET" and path == "/api/runs":
             _json(route, {"runs": [], "total": 0, "active_runs": [], "at_capacity": False})
         elif request.method == "GET" and path == "/health":
@@ -331,6 +343,44 @@ def _reset_journey(browser, base: str, locale: str) -> dict:
     return audit
 
 
+def _reset_retry_journey(browser, base: str, locale: str) -> dict:
+    copy = COPY[locale]
+    audit = {"login": [], "register": [], "forgot": [], "reset": [], "unexpected": [], "page_errors": []}
+    context = browser.new_context(locale=locale, viewport=WIDE)
+    _routes(context, base, audit, fail_auth_config=1)
+    page = context.new_page()
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    try:
+        response = page.goto(f"{base}/reset?token={RESET_TOKEN}", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The reset-link page did not load."
+        expect(page.locator("#boot-failure")).to_be_visible()
+        expect(page.locator("#boot-failure-title")).to_have_text(copy["reset_load_failed_title"])
+        expect(page.locator("#boot-failure-text")).to_have_text(copy["reset_load_failed_text"])
+        expect(page.locator("#boot-failure-retry")).to_have_text(copy["retry"])
+        expect(page).to_have_url(f"{base}/")
+        expect(page.locator("#reset-form")).to_be_hidden()
+
+        page.locator("#boot-failure-retry").click()
+        expect(page.locator("#boot-failure")).to_be_hidden()
+        expect(page.locator("#reset-form")).to_be_visible()
+        expect(page.locator("#reset-form .gate__title")).to_have_text(copy["reset_title"])
+        new_password = page.locator("#reset-password")
+        expect(new_password).to_be_focused()
+        new_password.fill("replacement-password")
+        page.locator("#reset-submit").click()
+        expect(page.locator("#toasts")).to_contain_text(copy["reset_done"])
+        page.wait_for_load_state("networkidle")
+        assert audit["reset"] == [{"token": RESET_TOKEN, "new_password": "replacement-password"}], audit["reset"]
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, **audit})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
 def main() -> None:
     app = FastAPI()
     reached_server: list[str] = []
@@ -356,7 +406,11 @@ def main() -> None:
                 _account_journey(browser, base, "en-US", phone=True),
                 _account_journey(browser, base, "zh-CN", phone=False),
             ]
-            reset_audits = [_reset_journey(browser, base, locale) for locale in ("en-US", "zh-CN")]
+            reset_audits = [
+                journey(browser, base, locale)
+                for locale in ("en-US", "zh-CN")
+                for journey in (_reset_journey, _reset_retry_journey)
+            ]
         finally:
             browser.close()
 

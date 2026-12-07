@@ -91,8 +91,9 @@ class ContractTests(unittest.TestCase):
         self.assertIn('markBoot("scripts");', app_js)
         self.assertIn('markBoot("ready");', app_js)
         self.assertLess(app_js.index('markBoot("scripts")'), app_js.index("const $ = "), "set before anything can fail")
-        boot = app_js[app_js.index("\nensureAccess().then("):]
+        boot = app_js[app_js.index("function finishBoot() {"):app_js.index("\nensureAccess().then(")]
         self.assertIn('markBoot("ready")', boot, "ready means the boot decided who the visitor is")
+        self.assertIn("\nensureAccess().then(() => {\n  finishBoot();\n});", app_js)
         smoke = (_ROOT / "e2e" / "browser_smoke.py").read_text(encoding="utf-8")
         # The reload in the BYOK history journey, where the two failures were.
         journey = smoke[smoke.index('faults["history_503"] = True'):]
