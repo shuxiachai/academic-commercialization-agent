@@ -86,6 +86,20 @@ function errorText(err) {
   return err?.code === "network_unreachable" ? t("msg_network") : err.message;
 }
 
+// Mutation refusals keep their original API detail for older clients, while
+// this interface uses stable codes and never repeats a run capability id.
+function runMutationErrorMessage(err) {
+  const key = {
+    run_cancel_pending: "msg_run_cancel_pending",
+    run_cancel_failed: "msg_run_cancel_failed",
+    run_not_active: "msg_run_not_active",
+    run_not_found: "msg_run_not_found",
+    run_delete_active: "msg_run_delete_active",
+    run_delete_failed: "msg_run_delete_failed",
+  }[err.code];
+  return key ? t(key) : errorText(err);
+}
+
 function operationErrorMessage(err) {
   if (err.code === "invalid_byok") return t("invalid_byok");
   if (err.code === "byok_required") return t("msg_byok_required");
@@ -846,7 +860,7 @@ let liveCancel = null;
 function paintCancel() {
   if (!liveCancel) return;
   const pressed = cancelling.has(liveCancel.runId);
-  liveCancel.button.disabled = pressed;
+  liveCancel.button.setAttribute("aria-disabled", String(pressed));
   liveCancel.button.textContent = t(pressed ? "cancelling" : "cancel");
 }
 
@@ -900,6 +914,11 @@ function behindMore(actions, items) {
 
 function paintActions(state, checkpointing = null, canModify = true, facts = null) {
   const actions = $("#run-actions");
+  // A poll replaces this button even while Cancel is awaiting its reply.
+  // Preserve the reader's place only if it is still on this run's Cancel;
+  // neither another run nor a control they moved to may lose focus to it.
+  const keepCancelFocus = liveCancel?.runId === activeRunId
+    && document.activeElement === liveCancel.button;
   actions.innerHTML = "";
   // What the run's record says, for the choice of main action below. Without
   // it (a run first seen by its state alone) the page offers what it always did.
@@ -950,10 +969,14 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
       } catch (err) {
         cancelling.delete(runId);
         paintCancel();
-        toast(errorText(err), "error");
+        toast(runMutationErrorMessage(err), "error");
+        // A refusal can race completion too. Ask now instead of leaving a
+        // stale Running header and asking the reader to refresh it by hand.
+        if (activeRunId === runId && (err.status === 409 || err.status === 503)) follower?.poll?.();
       }
     });
     actions.append(cancel, copyLinkButton());
+    if (keepCancelFocus) cancel.focus();
     return;
   }
 
@@ -1517,7 +1540,7 @@ async function openRun(runId, { known, push = true, scroll } = {}) {
   }
 
   // A run first seen already finished is history, not news: announce only a
-  // completion this page watched happen. (Errors are still always shown.)
+  // completion this page watched happen. (Failures are still always shown.)
   let watchedActive = false;
   let lastProgress = null;
   // The furthest stage (in pipeline order) any read of this run has shown, for
@@ -1561,7 +1584,8 @@ async function openRun(runId, { known, push = true, scroll } = {}) {
       // it, a shared run's reader included. Only a stage past the furthest seen
       // is said, so a stale read neither says an earlier stage nor lets the
       // later one be said again. The clock beside the step changes every second
-      // and is not said. A run's end is said by its toast.
+      // and is not said. Completion and failure have their toasts; a
+      // cancellation keeps its reason in the header.
       const order = progress.state === "running" ? runView.stageOrder(progress.stage) : -1;
       if (order > furthest) {
         if (furthest >= 0) $("#run-stage-now").textContent = runView.stageAnnouncement(progress.stage);
@@ -1592,8 +1616,10 @@ async function openRun(runId, { known, push = true, scroll } = {}) {
 
       if (progress.state === "completed") {
         if (watchedActive) toast(t("msg_complete"), "success");
-      } else if (progress.error) {
-        // The same wording as the line that stays with the run.
+      } else if (progress.state !== "cancelled" && progress.error) {
+        // Cancel already acknowledged the request; the header keeps its
+        // cancellation reason for everyone, including a later reader.
+        // Failed and timed-out runs still say why they stopped.
         toast(runView.failureText(progress), "error");
       }
       if (watchedActive) announceFinish(progress);
@@ -1644,7 +1670,7 @@ async function handleDeleteRun(runId, topic) {
   try {
     await api.deleteRun(runId);
   } catch (err) {
-    toast(errorText(err), "error");
+    toast(runMutationErrorMessage(err), "error");
     return;
   }
   // BYOK history is a client-only list (see api.getByokRuns) — the server

@@ -14,6 +14,7 @@ globalThis.localStorage = { getItem: () => null, removeItem: () => {} };
 globalThis.sessionStorage = { getItem: () => null };
 const api = await import("../../web/static/js/api.js");
 const actualRunView = await import("../../web/static/js/run.js");
+const actualI18n = await import("../../web/static/js/i18n.js");
 const compareView = await import("../../web/static/js/compare.js");
 const source = fs.readFileSync(new URL("../../web/static/js/app.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "");
@@ -27,7 +28,11 @@ const translations = {
 // `clock: true` gives app.js a setInterval and a performance.now that only
 // advance(ms) moves; setTimeout stays inert as it is without it.
 // `runReads: true` also lets per-run status reads (/api/runs/<id>) through.
-function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false, healthReads = false } = {}) {
+function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false, healthReads = false, language = null } = {}) {
+  if (language) {
+    globalThis.document = { querySelectorAll: () => [], documentElement: {} };
+    actualI18n.setLanguage(language);
+  }
   const elements = new Map();
   let fixtureDocument = null;
   class Element {
@@ -46,8 +51,13 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     }
     querySelectorAll() { return []; }
     focus() { fixtureDocument.activeElement = this; }
-    remove() {} reset() {} setAttribute() {}
-    removeAttribute(name) { if (name === "lang") delete this.lang; }
+    remove() {} reset() {}
+    setAttribute(name, value) { (this.attributes ??= {})[name] = String(value); }
+    getAttribute(name) { return this.attributes?.[name] ?? null; }
+    removeAttribute(name) {
+      if (name === "lang") delete this.lang;
+      if (this.attributes) delete this.attributes[name];
+    }
     showModal() { this.open = true; } close() { this.open = false; }
   }
   const get = (selector) => {
@@ -63,7 +73,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
   globalThis.fetch = (url, options) => {
     // Access boot deliberately waits; it cannot start history/capacity timers.
     if (url === "/api/access/check") return new Promise(() => {});
-    assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/quota"].includes(url)
+    assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/runs/running-one?intent=delete", "/api/quota"].includes(url)
       || (healthReads && url === "/health")
       || (runReads && /^\/api\/runs\/[^/?]+$/.test(url))
       || /^\/api\/runs\?limit=200(?:&offset=\d+)?$/.test(url), `Unexpected HTTP: ${url}`);
@@ -95,7 +105,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
     sidebar: { refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
     result: {}, needsScopeWarning: () => false, markTopicLanguage,
-    i18n: { t: (key) => translations[key] || key, language: () => "English", locale: () => "en-GB", apply: () => {},
+    i18n: { t: language ? actualI18n.t : (key) => translations[key] || key, language: () => language ?? "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
     document: fixtureDocument,
     window: { matchMedia: () => ({ matches: false }), addEventListener: (name, fn) => { windowEvents[name] = fn; } },
@@ -2302,10 +2312,8 @@ const scenarios = {
     assert.deepEqual({ aliases: searchPlan.aliases, components: searchPlan.components }, expected);
   },
   async cancel_feedback() {
-    // Every poll repaints the run's actions. Until 2026-11-11 that replaced a
-    // Cancel that had just been pressed with a fresh, enabled one: for the
-    // seconds the server takes to stop a worker the page looked as if the
-    // press had not registered, and invited a second.
+    // A poll replaces the button, but neither a pending request nor its
+    // refusal may lose the keyboard user's place or send a second DELETE.
     const kind = process.argv[3];
     const f = fixture();
     f.run(`activeRunId = "running-one";
@@ -2313,47 +2321,129 @@ const scenarios = {
       paintActions("running")`);
     const button = () => f.get('#run-actions').children.find((el) => ['cancel', 'cancelling'].includes(el.textContent));
     const first = button();
-    assert.equal(first.textContent, 'cancel');
+    first.focus();
     assert.equal(first.disabled, false);
     const pressed = first.listeners.click();
-    assert.equal(first.disabled, true, 'Pressed once, it cannot be pressed again');
-    assert.equal(first.textContent, 'cancelling', '...and it says what is happening');
+    assert.equal(first.disabled, false, 'Pending Cancel stays natively focusable');
+    assert.equal(first.getAttribute('aria-disabled'), 'true');
+    assert.equal(f.run('document.activeElement'), first);
+    assert.equal(first.textContent, 'cancelling');
     assert.equal(f.requests.length, 1);
     assert.equal(f.requests[0].url, '/api/runs/running-one?intent=cancel');
     assert.equal(f.requests[0].options.method, 'DELETE');
 
     f.run('paintActions("running")');
     const repainted = button();
-    assert.notEqual(repainted, first, 'A poll replaced the button');
-    assert.equal(repainted.disabled, true, '...and the replacement still knows it was pressed');
+    assert.notEqual(repainted, first);
+    assert.equal(repainted.disabled, false);
+    assert.equal(repainted.getAttribute('aria-disabled'), 'true');
     assert.equal(repainted.textContent, 'cancelling');
-    // A disabled button takes no clicks in a browser; the handler does not rely on it.
+    assert.equal(f.run('document.activeElement'), repainted, 'A poll preserves focus on the current Cancel');
     first.listeners.click();
     repainted.listeners.click();
-    assert.equal(f.requests.length, 1, 'One cancel is sent, however often it is pressed');
-    f.run('activeRunId = "another-run"; paintActions("running")');
-    assert.equal(button().disabled, false, 'Another run\'s Cancel is its own');
-    assert.equal(button().textContent, 'cancel');
-    f.run('activeRunId = "running-one"; paintActions("running")');
+    assert.equal(f.requests.length, 1, 'Repeated activation still sends one cancel');
     if (kind === 'pending') return;
+    if (kind === 'moved') {
+      f.get('#topic').focus();
+      f.run('paintActions("running")');
+    }
+    if (kind === 'left') {
+      f.get('#topic').focus();
+      f.run('activeRunId = "another-run"; paintActions("running")');
+      assert.equal(button().getAttribute('aria-disabled'), 'false');
+      assert.equal(button().textContent, 'cancel');
+    }
 
     if (kind === 'done') {
       f.respond(0, {});
       await pressed;
-      assert.equal(f.run('globalThis.polled'), 1, 'The header is asked for now, not at the next poll');
-      assert.equal(f.requests.length, 1);
+      assert.equal(f.run('globalThis.polled'), 1);
+      assert.equal(f.get('#toasts').children.length, 1);
+      assert.equal(f.get('#toasts').children[0].textContent, 'msg_cancelled');
+      assert.equal(f.get('#toasts').children[0].className, 'toast');
       f.run('paintActions("running")');
-      assert.equal(button().disabled, true, 'Until the run is seen to have stopped, it stays pressed');
+      assert.equal(button().getAttribute('aria-disabled'), 'true');
       f.run('paintActions("cancelled")');
-      assert.equal(button(), undefined, 'A stopped run has no Cancel');
-      assert.equal(f.run('cancelling.size'), 0, 'What was pressed is forgotten once the run is seen to have stopped');
+      assert.equal(button(), undefined);
+      assert.equal(f.run('cancelling.size'), 0);
     } else {
-      f.respond(0, { detail: 'The run already finished.' }, 409);
+      const unavailable = kind === 'unavailable';
+      f.respond(0, { detail: 'Server words with running-one' }, unavailable ? 503 : 409,
+                unavailable ? 'run_cancel_failed' : 'run_not_active');
       await pressed;
-      const again = button();
-      assert.equal(again.disabled, false, 'A cancel the server refused can be tried again');
-      assert.equal(again.textContent, 'cancel');
-      assert.equal(f.run('globalThis.polled'), undefined);
+      assert.equal(button().disabled, false);
+      assert.equal(button().getAttribute('aria-disabled'), 'false');
+      assert.equal(button().textContent, 'cancel');
+      assert.equal(f.run('globalThis.polled'), kind === 'left' ? undefined : 1,
+                   'Refusal refreshes only the run still on screen');
+      assert.equal(f.get('#toasts').children.at(-1).textContent,
+                   unavailable ? 'msg_run_cancel_failed' : 'msg_run_not_active');
+      assert.equal(f.run('document.activeElement'),
+                   ['moved', 'left'].includes(kind) ? f.get('#topic') : button(),
+                   'Refusal preserves focus without stealing it from another control');
+      if (kind !== 'left') {
+        const retry = button().listeners.click();
+        assert.equal(f.requests.length, 2, 'A refused request unlocks one deliberate retry');
+        f.respond(1, {}); await retry;
+      }
+    }
+  },
+  async mutation_refusals() {
+    // Exercise the real fetch error/header seam and both shipped languages,
+    // including the server-word fallback for unknown and missing codes.
+    const language = process.argv[3];
+    const chinese = language === 'Simplified Chinese';
+    const cases = [
+      ['cancel', 409, 'run_cancel_pending', 'msg_run_cancel_pending'],
+      ['cancel', 503, 'run_cancel_failed', 'msg_run_cancel_failed'],
+      ['cancel', 409, 'run_not_active', 'msg_run_not_active'],
+      ['cancel', 404, 'run_not_found', 'msg_run_not_found'],
+      ['delete', 409, 'run_delete_active', 'msg_run_delete_active'],
+      ['delete', 500, 'run_delete_failed', 'msg_run_delete_failed'],
+      ['delete', 404, 'run_not_found', 'msg_run_not_found'],
+      ['cancel', 409, null, null], ['delete', 500, 'future_code', null],
+    ];
+    for (const [operation, status, code, key] of cases) {
+      const f = fixture(new Map(), { language });
+      f.run('sidebar.rowIndex = () => -1; activeRunId = "running-one"; follower = {poll(){}, stop(){}}; paintActions("running")');
+      const pending = operation === 'cancel'
+        ? f.get('#run-actions').children[0].listeners.click()
+        : f.run('handleDeleteRun("running-one", "fixture")');
+      assert.equal(f.requests[0].url, `/api/runs/running-one?intent=${operation}`);
+      assert.equal(f.requests[0].options.method, 'DELETE');
+      const detail = 'Server words with running-one';
+      f.respond(0, { detail }, status, code);
+      await pending;
+      const toast = f.get('#toasts').children.at(-1);
+      assert.equal(toast.className, 'toast toast--error');
+      assert.equal(toast.textContent, key ? actualI18n.t(key) : detail);
+      if (key) {
+        assert.notEqual(toast.textContent, key, 'The translation exists');
+        assert.equal(toast.textContent.includes('running-one'), false);
+        assert.equal(/[\u3400-\u9fff]/u.test(toast.textContent), chinese);
+      }
+    }
+  },
+  async terminal_toasts() {
+    // Call the shipped openRun follower callbacks, with display-only painters
+    // stubbed. A saved cancellation is history; failure/timeout still warn.
+    for (const state of ['cancelled', 'failed', 'timeout']) {
+      for (const watched of [false, true]) {
+        const f = fixture();
+        f.run(`showRun = id => { activeRunId = id; }; returnTo = () => {};
+          paintHeader = () => {}; paintActions = () => {}; paintLiveDraft = () => {};
+          refreshSidebar = () => {}; refreshCapacity = () => {};
+          runView.renderStages = () => {};
+          runView.follow = (id, callbacks) => { globalThis.callbacks = callbacks; return { stop() {} }; };
+          openRun = originalOpenRun`);
+        await f.run('openRun("running-one", {known:{state:"running",topic:"fixture"}, push:false})');
+        const progress = {state, stage:'Done', steps:[], artifacts:[], error:'fixture failure'};
+        if (watched) f.run(`callbacks.onUpdate(${JSON.stringify({...progress, state:'running'})})`);
+        f.run(`callbacks.onDone(${JSON.stringify(progress)})`);
+        const toasts = f.get('#toasts').children;
+        assert.equal(toasts.length, state === 'cancelled' ? 0 : 1, `${state}, watched=${watched}`);
+        if (toasts.length) assert.equal(toasts[0].className, 'toast toast--error');
+      }
     }
   },
   async invite_hint() {
