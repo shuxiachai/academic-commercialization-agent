@@ -622,7 +622,8 @@
               box-shadow var(--duration-fast) var(--ease);
 }
 .sources__search:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-subtle);
 }
