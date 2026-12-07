@@ -70,3 +70,15 @@ def test_blocks_are_paired_before_and_after_and_unmatched_blocks_are_named(tmp_p
     assert result["first_failed_on_reason"] == {"before_only": 1, "after_only": 0, "both": 0, "neither": 1}
     assert result["first_failed"] == {"before_only": 1, "after_only": 1, "both": 0, "neither": 0}
     assert result["terminal"] == {"before_only": 1, "after_only": 0, "both": 0, "neither": 1}
+
+
+def test_main_exits_2_when_experiment_is_not_a_directory(tmp_path, capsys):
+    missing = tmp_path / "missing"
+    file_path = tmp_path / "file.txt"
+    file_path.write_text("x", encoding="utf-8")
+
+    for target in (missing, file_path):
+        assert audit.main([str(target)]) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert f"not a directory: {target}" in captured.err

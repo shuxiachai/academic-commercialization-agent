@@ -100,6 +100,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("root", type=Path, help="a directory of saved runs, searched at any depth")
     parser.add_argument("--lines", action="store_true", help="print the lines that are neither a negation nor a name")
     args = parser.parse_args(argv)
+    if not args.root.is_dir():
+        print(f"not a directory: {args.root}", file=sys.stderr)
+        return 2
     result = audit(args.root)
     out = sys.stdout
     print(f"{result['reports']} reports", file=out)

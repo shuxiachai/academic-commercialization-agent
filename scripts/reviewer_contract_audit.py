@@ -147,6 +147,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("experiment", type=Path)
     parser.add_argument("--baseline", type=Path, help="also pair each block with this earlier experiment")
     args = parser.parse_args(argv)
+    if not args.experiment.is_dir():
+        print(f"not a directory: {args.experiment}", file=sys.stderr)
+        return 2
     report = audit(args.experiment)
     if args.baseline:
         report["paired_with_baseline"] = {"baseline": args.baseline.name, **paired(args.baseline, args.experiment)}
