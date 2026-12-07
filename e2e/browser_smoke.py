@@ -2743,17 +2743,34 @@ def _exercise_browser(
                 # The writer's report is saved and the review is under way:
                 # the page offers it, closed, and says what it is once opened.
                 live_draft = page.locator("#run-body details.live-draft")
-                expect(live_draft.locator("summary")).to_have_text("Read the draft now (in review, not scored)")
+                summary = live_draft.locator("summary")
+                expect(summary).to_have_text("Read the draft now (in review, not scored)")
                 expect(live_draft.locator("article.prose")).to_be_hidden()
+                summary.focus()
+                expect(summary).to_be_focused()
                 with page.expect_response(lambda r: urlsplit(r.url).path == f"/api/runs/{near_deadline_id}/draft"):
-                    live_draft.locator("summary").click()
+                    summary.press("Enter")
                 expect(live_draft.locator(".draft-note")).to_contain_text("not the assessment's conclusion")
                 expect(live_draft.locator("article.prose")).to_contain_text("Saved browser smoke writer checkpoint")
-                # The stage list is redrawn on every read; the open draft stays.
+                # The stage list is redrawn on every read; the open draft, its focus,
+                # and any selected text inside it stay (#768).
                 reads_drawn(1)
                 expect(live_draft).to_have_attribute("open", "")
+                expect(summary).to_be_focused()
                 expect(live_draft.locator("article.prose")).to_contain_text("Saved browser smoke writer checkpoint")
                 expect(live_draft.locator("article.prose")).to_have_attribute("lang", "en")
+                selected = page.evaluate("""() => {
+                    const el = document.querySelector('#run-body details.live-draft article.prose p');
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    const sel = window.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    return sel.toString();
+                }""")
+                assert selected.strip(), selected
+                reads_drawn(1)
+                assert page.evaluate("() => window.getSelection().toString()") == selected
                 expect(page.locator("#run-body .stages")).to_be_visible()
                 assert writes() == [], writes()  # ...nor for a further read of the same stage
                 drawn = page.evaluate("window.__stageWatch.redraws")
@@ -2774,9 +2791,14 @@ def _exercise_browser(
                 # had. When a read then shows the next stage, the line says it once, in the
                 # interface's language, and a further read of that stage leaves it as it was.
                 assert writes() == [], writes()
+                # When the fold's name changes (review -> scoring) while focus is inside it,
+                # the rebuilt fold moves focus to its new summary (#768).
+                live_draft.locator("summary").focus()
+                expect(live_draft.locator("summary")).to_be_focused()
                 faults["scoring_stage"] = True
                 expect(stage_line).to_have_text("现在：评估商业化就绪度")
                 expect(page.locator("#run-current-step")).to_contain_text("评估商业化就绪度")
+                expect(live_draft.locator("summary")).to_be_focused()
                 expect(stage_line).to_have_attribute("role", "status")
                 expect(stage_line).to_have_attribute("aria-live", "polite")
                 reads_drawn(1)

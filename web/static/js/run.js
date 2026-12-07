@@ -1876,7 +1876,6 @@ const STAGE_STATE_KEYS = {
 };
 
 export function renderStages(container, stages) {
-  container.innerHTML = "";
   const list = document.createElement("div");
   list.className = "stages";
 
@@ -1914,5 +1913,11 @@ export function renderStages(container, stages) {
     }
     list.append(row);
   }
-  container.append(list);
+  const existing = container.querySelector?.(":scope > .stages");
+  if (existing) {
+    existing.replaceWith(list);
+  } else {
+    container.innerHTML = "";
+    container.append(list);
+  }
 }
