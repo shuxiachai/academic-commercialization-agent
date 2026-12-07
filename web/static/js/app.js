@@ -2751,7 +2751,9 @@ async function consumeVerificationLink() {
   try {
     await api.verifyEmail(token);
   } catch (err) {
-    return { key: err.code === "verification_expired" ? "verify_expired" : "verify_invalid", variant: "error" };
+    if (err.code === "verification_expired") return { key: "verify_expired", variant: "error" };
+    if (err.code === "verification_invalid") return { key: "verify_invalid", variant: "error" };
+    return { retryable: true, token, err };
   }
   return { key: "verify_done", variant: "success" };
 }
@@ -3531,12 +3533,24 @@ function paintBootFailure(err) {
     : err.code === "network_unreachable" ? "msg_network"
     : "boot_failure_server";
   $("#workbench").hidden = true;
-  $("#boot-failure-title").textContent = t("boot_failure_title");
-  $("#boot-failure-text").textContent = t(key);
-  $("#boot-failure-retry").onclick = () => location.reload();
+  $("#boot-failure-title").textContent = t(err.titleKey ?? "boot_failure_title");
+  $("#boot-failure-text").textContent = t(err.textKey ?? key);
+  const retry = $("#boot-failure-retry");
+  retry.disabled = false;
+  retry.onclick = err.onRetry ?? (() => location.reload());
   $("#boot-failure").hidden = false;
-  $("#boot-failure-retry").focus();
+  retry.focus();
   markBoot("failed");
+}
+
+function finishBoot() {
+  if (bootFailure) return;
+  if (api.storageDegraded()) showStorageNotice();
+  routeFromLocation();
+  refreshSidebar();
+  refreshCapacity();
+  scheduleCapacity();
+  markBoot("ready");
 }
 
 async function decideAccess() {
@@ -3547,9 +3561,40 @@ async function decideAccess() {
     // own request, since the boot's access check is skipped. A deployment
     // without accounts has no such page and falls through to its usual boot.
     const token = takeResetToken();
-    authConfig = await api.authConfig().catch(() => null);
-    if (authConfig?.enabled) {
-      await showGate(null, { reset: token });
+    const openReset = async () => {
+      authConfig = await api.authConfig();
+      if (authConfig?.enabled) {
+        $("#boot-failure").hidden = true;
+        $("#workbench").hidden = false;
+        await showGate(null, { reset: token });
+        return true;
+      }
+      return false;
+    };
+    try {
+      if (await openReset()) return;
+    } catch (err) {
+      bootFailure = {
+        status: err?.status,
+        code: err?.code,
+        titleKey: "reset_load_failed_title",
+        textKey: "reset_load_failed_text",
+        onRetry: async () => {
+          const retry = $("#boot-failure-retry");
+          retry.disabled = true;
+          try {
+            const opened = await openReset();
+            bootFailure = null;
+            $("#boot-failure").hidden = true;
+            if (!opened) await ensureAccess();
+            finishBoot();
+            if (opened) $("#reset-password").focus();
+          } catch {
+            retry.disabled = false;
+            retry.focus();
+          }
+        },
+      };
       return;
     }
   }
@@ -3560,6 +3605,38 @@ async function decideAccess() {
     // after the token was spent, so the notice is already gone when the
     // page appears.
     const verified = await consumeVerificationLink();
+    if (verified.retryable) {
+      bootFailure = {
+        status: verified.err?.status,
+        code: verified.err?.code,
+        titleKey: "verify_retry_title",
+        textKey: "verify_retry_text",
+        onRetry: async () => {
+          const retry = $("#boot-failure-retry");
+          retry.disabled = true;
+          try {
+            await api.verifyEmail(verified.token);
+            bootFailure = null;
+            $("#boot-failure").hidden = true;
+            toast(t(api.getSessionToken() ? "verify_done" : "verify_done_sign_in"), "success");
+            await ensureAccess();
+            finishBoot();
+          } catch (err) {
+            if (err.code === "verification_expired" || err.code === "verification_invalid") {
+              bootFailure = null;
+              $("#boot-failure").hidden = true;
+              toast(t(err.code === "verification_expired" ? "verify_expired" : "verify_invalid_after_retry"), "error");
+              await ensureAccess();
+              finishBoot();
+              return;
+            }
+            retry.disabled = false;
+            retry.focus();
+          }
+        },
+      };
+      return;
+    }
     const key = verified.key === "verify_done" && !api.getSessionToken() ? "verify_done_sign_in" : verified.key;
     toast(t(key), verified.variant);
   }
@@ -4867,12 +4944,5 @@ document.addEventListener("visibilitychange", () => {
 // (routeFromLocation). What does not wait on that answer is asked for first.
 startBootReads();
 ensureAccess().then(() => {
-  // Nobody was let in: nothing of the workbench starts behind the notice.
-  if (bootFailure) return;
-  if (api.storageDegraded()) showStorageNotice();
-  routeFromLocation();
-  refreshSidebar();
-  refreshCapacity();
-  scheduleCapacity();
-  markBoot("ready");
+  finishBoot();
 });

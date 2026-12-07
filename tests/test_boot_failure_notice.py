@@ -99,9 +99,11 @@ def test_only_an_answer_or_its_absence_is_said_as_a_failed_boot():
     thrown = decide.index('if (typeof err?.status !== "number") throw err;')
     kept = decide.index("bootFailure = err;")
     assert refused < thrown < kept, "Asked in this order: sign in; not the server's doing; the server's doing"
-    boot = _APP[_APP.index("\nensureAccess().then("):]
+    boot = _APP[_APP.index("function finishBoot() {"):]
+    boot = boot[:boot.index("\n}\n")]
     assert boot.index("if (bootFailure) return;") < boot.index("routeFromLocation();"), (
         "Nothing of the workbench starts behind the notice")
+    assert "\nensureAccess().then(() => {\n  finishBoot();\n});" in _APP
 
 
 def test_the_notice_is_styled_where_the_page_loads_it_and_can_be_hidden():

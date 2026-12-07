@@ -50,9 +50,19 @@ COPY = {
         "verified_sign_in": "Email verified. Sign in to continue.",
         "expired": "This verification link has expired. Sign in and send a new one.",
         "invalid": "This verification link is not valid. Sign in and send a new one.",
+        "invalid_after_retry": (
+            "This verification link is not valid — it may already have been used. "
+            "Sign in to see whether your address is confirmed, or send a new one."
+        ),
         "sent": "Sent. Check your inbox, and the spam folder.",
         "cooldown": "A message was sent moments ago. Give it a minute.",
         "verified": "Email verified. You can start assessments now.",
+        "verify_retry_title": "Could not confirm your email link",
+        "verify_retry_text": (
+            "The server could not answer just now, so your link may not have been checked yet "
+            "or may already have been used. Try again to confirm."
+        ),
+        "retry": "Try again",
     },
     "zh-CN": {
         "unverified": "请先验证邮箱：打开我们发给你的链接，或在侧栏重新发送。",
@@ -62,9 +72,13 @@ COPY = {
         "verified_sign_in": "邮箱已验证，请登录后继续。",
         "expired": "这个验证链接已过期。请登录后重新发送。",
         "invalid": "这个验证链接无效。请登录后重新发送。",
+        "invalid_after_retry": "这个验证链接无效，可能已经使用过了。请登录查看邮箱是否已确认，或重新发送验证链接。",
         "sent": "已发送。请查看收件箱和垃圾邮件文件夹。",
         "cooldown": "刚刚已发过一封，请一分钟后再试。",
         "verified": "邮箱已验证，现在可以开始评估了。",
+        "verify_retry_title": "暂时无法确认验证链接",
+        "verify_retry_text": "服务器暂时没有答复，你的链接可能尚未完成验证，也可能已经验证过了。请重试以确认。",
+        "retry": "重试",
     },
 }
 
@@ -194,7 +208,13 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 body = _body(request, audit)
                 audit["requests"].append({"method": request.method, "path": path, "body": body})
                 token = body.get("token") if body else None
-                if token == GOOD_TOKEN:
+                if state.get("verify_failures", 0) > 0:
+                    state["verify_failures"] -= 1
+                    _json(route, {"detail": "Temporarily unavailable."}, status=503)
+                elif state.get("verify_invalid_after_retry"):
+                    _json(route, {"detail": "This verification link is not valid."}, status=400,
+                          code="verification_invalid")
+                elif token == GOOD_TOKEN:
                     state["verified"] = True
                     _json(route, {"email": EMAIL, "verified": True})
                 elif token == EXPIRED_TOKEN:
@@ -348,7 +368,7 @@ def _expect_run(page: Page, base: str) -> None:
 
 def _case(browser, base: str, locale: str, name: str) -> dict:
     copy = COPY[locale]
-    signed_in = name not in {"verify_good", "verify_expired", "verify_bad", "verify_missing"}
+    signed_in = name not in {"verify_good", "verify_expired", "verify_bad", "verify_missing", "verify_retry", "verify_retry_invalid"}
     state = {
         "verified": name not in {"unverified", "unverified_upload", "resend_sent",
                                  "resend_cooldown", "resend_verified", "verify_stored"},
@@ -356,6 +376,8 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
                                 "resend_cooldown", "resend_verified"},
         "trial_runs_left": 1 if name == "trial" else 0,
         "resend": name.removeprefix("resend_"),
+        "verify_failures": 1 if name in {"verify_retry", "verify_retry_invalid"} else 0,
+        "verify_invalid_after_retry": name == "verify_retry_invalid",
     }
     audit = {"requests": [], "unexpected": [], "page_errors": []}
     context = _context(browser, base, locale, signed_in=signed_in)
@@ -416,6 +438,16 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
             _start(page)
             wait_for_count(page, audit["requests"], 1, "trial run requests")
             _expect_run(page, base)
+        elif name in {"verify_retry", "verify_retry_invalid"}:
+            _open(page, base, f"/verify?token={GOOD_TOKEN}")
+            expect(page.locator("#boot-failure")).to_be_visible()
+            expect(page.locator("#boot-failure-title")).to_have_text(copy["verify_retry_title"])
+            expect(page.locator("#boot-failure-text")).to_have_text(copy["verify_retry_text"])
+            expect(page.locator("#boot-failure-retry")).to_have_text(copy["retry"])
+            expect(page).to_have_url(f"{base}/")
+            page.locator("#boot-failure-retry").click()
+            expect(page.locator("#boot-failure")).to_be_hidden()
+            _toast(page, copy["invalid_after_retry"] if name == "verify_retry_invalid" else copy["verified_sign_in"])
         elif name.startswith("verify_") and name != "verify_stored":
             token = {
                 "verify_good": GOOD_TOKEN,
@@ -488,6 +520,14 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
                                 "body": {"token": EXPIRED_TOKEN}}],
             "verify_bad": [{"method": "POST", "path": "/api/auth/verify",
                             "body": {"token": BAD_TOKEN}}],
+            "verify_retry": [
+                {"method": "POST", "path": "/api/auth/verify", "body": {"token": GOOD_TOKEN}},
+                {"method": "POST", "path": "/api/auth/verify", "body": {"token": GOOD_TOKEN}},
+            ],
+            "verify_retry_invalid": [
+                {"method": "POST", "path": "/api/auth/verify", "body": {"token": GOOD_TOKEN}},
+                {"method": "POST", "path": "/api/auth/verify", "body": {"token": GOOD_TOKEN}},
+            ],
             "verify_missing": [],
             "resend_sent": [{"method": "POST", "path": "/api/auth/verify/resend", "body": None}],
             "resend_cooldown": [{"method": "POST", "path": "/api/auth/verify/resend", "body": None}],
@@ -526,7 +566,7 @@ def main() -> None:
 
     cases = (
         "unverified", "unverified_upload", "keys_close", "keys_save", "trial", "verify_good",
-        "verify_expired", "verify_bad", "verify_missing", "resend_sent", "resend_cooldown",
+        "verify_expired", "verify_bad", "verify_retry", "verify_retry_invalid", "verify_missing", "resend_sent", "resend_cooldown",
         "resend_verified", "verify_stored",
     )
     with _serve(app) as base, sync_playwright() as playwright:
