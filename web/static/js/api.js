@@ -390,11 +390,11 @@ export async function getPaidReceipt(key) {
 
 /* ── Runs ──────────────────────────────────────────────────────────── */
 
-export const health = () => request("/health");
+export const health = () => boundedRead("/health");
 // Committed example reports; readable by anyone, so the landing can list them.
-export const listSamples = () => request("/api/samples");
+export const listSamples = () => boundedRead("/api/samples");
 /** One sample's scorecard, as its run wrote it. Needs no credentials. */
-export const sampleScores = (slug) => request(`/api/samples/${encodeURIComponent(slug)}/scores`);
+export const sampleScores = (slug) => boundedRead(`/api/samples/${encodeURIComponent(slug)}/scores`);
 
 // Verifies a code without storing it — the gate calls this with a candidate
 // before persisting it, and once at boot with whatever is already stored (or
@@ -409,12 +409,12 @@ export const checkAccess = (code, { timeoutMs } = {}) =>
 /* ── Accounts ─────────────────────────────────────────────────────────
  * Ungated: tells the gate what to offer. Sign-up and sign-in return the
  * session token once; the caller stores it with setSessionToken. */
-export const authConfig = () => request("/api/auth/config");
+export const authConfig = () => boundedRead("/api/auth/config");
 export const register = (email, password, invite = null) =>
   request("/api/auth/register", json({ email, password, ...(invite ? { invite } : {}) }));
 export const login = (email, password) => request("/api/auth/login", json({ email, password }));
 export const logout = () => request("/api/auth/logout", { method: "POST" });
-export const me = () => request("/api/auth/me");
+export const me = () => boundedRead("/api/auth/me");
 // The token from a verification link; ungated, since the browser that opens
 // the link need not be the one that signed up.
 export const verifyEmail = (token) => request("/api/auth/verify", json({ token }));
@@ -436,7 +436,7 @@ export const checkKeys = (creds) => request("/api/keys/check", {
 });
 // The keys saved with the signed-in account: what the server says about them
 // (never a key), saving a set in place of any saved before, and removing them.
-export const savedKeys = () => request("/api/auth/keys");
+export const savedKeys = () => boundedRead("/api/auth/keys");
 export const saveKeys = (creds) => request("/api/auth/keys", {
   ...json(byokBody(validateByok(creds))),
   method: "PUT",
@@ -456,9 +456,9 @@ export const checkSavedKeys = () => request("/api/auth/keys/check", {
 });
 // Both need the password again: a session alone cannot change or erase an account.
 // The operator's console: answered only to an admin account (404 to anyone else).
-export const adminAccounts = () => request("/api/admin/accounts");
-export const adminBackups = () => request("/api/admin/backups");
-export const adminFunnel = (days) => request(`/api/admin/funnel?days=${encodeURIComponent(days)}`);
+export const adminAccounts = () => boundedRead("/api/admin/accounts");
+export const adminBackups = () => boundedRead("/api/admin/backups");
+export const adminFunnel = (days) => boundedRead(`/api/admin/funnel?days=${encodeURIComponent(days)}`);
 export const adminLinkProbe = () => request("/api/admin/link-probe", { method: "POST" });
 export const adminResetPassword = (userId, password) =>
   request(`/api/admin/accounts/${encodeURIComponent(userId)}/password-reset`, json({ password }));
@@ -475,9 +475,9 @@ export const listRuns = (limit = 50, offset = 0) =>
   request(`/api/runs?limit=${limit}${offset ? `&offset=${offset}` : ""}`, { signal: AbortSignal.timeout(15_000) });
 
 // Paid operations left today for the stored code; null when uncapped.
-export const getQuota = () => request("/api/quota");
+export const getQuota = () => boundedRead("/api/quota");
 // Reader feedback on a delivered report: the caller's own answer, and one click to set it.
-export const getFeedback = (runId) => request(`/api/runs/${runId}/feedback`);
+export const getFeedback = (runId) => boundedRead(`/api/runs/${runId}/feedback`);
 export const sendFeedback = (runId, answer) => request(`/api/runs/${runId}/feedback`, json(answer));
 
 // How the planner reads a topic. One small model call, outside the daily run
@@ -526,16 +526,15 @@ export const resumeRun = (runId, receiptKey) => {
   }, receiptKey));
 };
 
-// The run-result reads (run, report, artifact, decision) share getProgress()'s
-// 15-second bound, body included: a read that never answers left its tab on
-// the loading placeholder with nothing to press (#664). A read that runs out
-// reaches its caller as an unreachable server, so the tab shows its existing
-// translated message and retry rather than the raw abort text. getProgress()
-// keeps its own copy because its poller reads the abort as it is.
-const RESULT_READ_TIMEOUT_MS = 15_000;
+// Run-result and main-page reads share getProgress()'s 15-second bound,
+// including the body: a read that never answers leaves a page waiting forever
+// (#664, #818). A timeout reaches callers as an unreachable server so they
+// show their existing failed-read state instead of the raw abort text.
+// getProgress() keeps its own copy because its poller reads the abort as it is.
+const READ_TIMEOUT_MS = 15_000;
 async function boundedRead(path) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), RESULT_READ_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
   try {
     return await request(path, { signal: controller.signal });
   } catch (cause) {

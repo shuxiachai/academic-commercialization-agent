@@ -322,6 +322,7 @@ const input=JSON.parse(fs.readFileSync(0,'utf8'));
 const map=new Map(); const storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k)};
 const source=fs.readFileSync(input.root+'/web/static/js/api.js','utf8').replace(/^import .*;\r?\n/gm,'').replace(/export /g,'');
 const ctx=vm.createContext({localStorage:storage,sessionStorage:storage,document:{},AbortSignal,
+ AbortController, setTimeout, clearTimeout,
  fetch:async()=>{throw new TypeError('Failed to fetch');}});
 vm.runInContext(source,ctx);
 (async()=>{const out={};

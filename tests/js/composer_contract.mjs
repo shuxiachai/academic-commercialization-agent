@@ -27,7 +27,7 @@ const translations = {
 // `clock: true` gives app.js a setInterval and a performance.now that only
 // advance(ms) moves; setTimeout stays inert as it is without it.
 // `runReads: true` also lets per-run status reads (/api/runs/<id>) through.
-function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false } = {}) {
+function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false, healthReads = false } = {}) {
   const elements = new Map();
   let fixtureDocument = null;
   class Element {
@@ -64,6 +64,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     // Access boot deliberately waits; it cannot start history/capacity timers.
     if (url === "/api/access/check") return new Promise(() => {});
     assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/quota"].includes(url)
+      || (healthReads && url === "/health")
       || (runReads && /^\/api\/runs\/[^/?]+$/.test(url))
       || /^\/api\/runs\?limit=200(?:&offset=\d+)?$/.test(url), `Unexpected HTTP: ${url}`);
     return new Promise((resolve, reject) => {
@@ -152,6 +153,68 @@ function paintResume(f) {
 
 const paper = { paper_id: "paper-one", title: "Fixture paper", commercialization_topic: "Suggested topic" };
 const scenarios = {
+  async capacity_read_timeout() {
+    // #818: a held second /health read must become offline, then schedule a
+    // fresh read 10 seconds later instead of keeping the first reading forever.
+    const f = fixture(new Map(), { healthReads: true });
+    const reading = { active_runs: 2, active_paid_operations: 2, max_concurrent: 2, retention_days: 7 };
+    // The landing's retention line asks once at startup; answer that unrelated read.
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].url, "/health");
+    f.respond(0, reading);
+    await new Promise((resolve) => setImmediate(resolve));
+    f.get("#run-gone").hidden = true;
+    f.run(`globalThis.capacityTimers = [];
+      setTimeout = (fn, ms) => { capacityTimers.push({ fn, ms }); return capacityTimers.length; };
+      clearTimeout = () => {};`);
+    const originalSet = globalThis.setTimeout, originalClear = globalThis.clearTimeout;
+    const deadlines = [];
+    globalThis.setTimeout = (fn, ms) => {
+      assert.equal(ms, 15_000);
+      deadlines.push({ fn, cleared: false });
+      return deadlines.length;
+    };
+    globalThis.clearTimeout = (id) => { deadlines[id - 1].cleared = true; };
+    try {
+      const first = f.run("refreshCapacity()");
+      assert.equal(f.requests.length, 2);
+      f.respond(1, reading);
+      await first;
+      assert.equal(deadlines.length, 1, "The first capacity read must be bounded");
+      assert.equal(deadlines[0].cleared, true);
+      assert.equal(f.get("#capacity").hidden, false);
+      assert.equal(f.get("#capacity-label").textContent, "capacity_busy");
+
+      f.run("scheduleCapacity()");
+      const next = f.run("capacityTimers.shift()");
+      assert.equal(next.ms, 10_000);
+      const held = next.fn();
+      assert.equal(f.requests.length, 3);
+      assert.equal(f.requests[2].url, "/health");
+      assert.equal(f.get("#capacity-label").textContent, "capacity_busy");
+      assert.equal(f.run("capacityTimers.length"), 0, "The next poll waits for this read to finish");
+      assert.equal(deadlines[1].cleared, false);
+      deadlines[1].fn();
+      await held;
+      assert.equal(deadlines[1].cleared, true);
+      assert.equal(f.get("#capacity-label").textContent, "offline");
+      assert.equal(f.get("#capacity").hidden, false);
+      assert.equal(f.get("#capacity-dots").hidden, true);
+
+      const retry = f.run("capacityTimers.shift()");
+      assert.equal(retry.ms, 10_000, "A failed reading schedules the next one");
+      const recovered = retry.fn();
+      assert.equal(f.requests.length, 4);
+      assert.equal(f.requests[3].url, "/health");
+      f.respond(3, reading);
+      await recovered;
+      assert.equal(f.get("#capacity-label").textContent, "capacity_busy");
+      assert.equal(f.run("capacityTimers.at(-1).ms"), 10_000);
+    } finally {
+      globalThis.setTimeout = originalSet;
+      globalThis.clearTimeout = originalClear;
+    }
+  },
   async composer_drag_highlight() {
     // Catches the drag highlight flickering off when dragleave bubbles between parts of the composer.
     const f = fixture();

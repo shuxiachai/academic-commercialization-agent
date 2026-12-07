@@ -15,8 +15,9 @@ const shared = {
 };
 function tab() {
   const requests = [], session = new Map();
-  // AbortSignal: the history read is bounded (api.js listRuns).
+  // Bounded history and health reads use browser abort and timer globals.
   const context = vm.createContext({localStorage: shared, FormData, File, AbortSignal,
+    AbortController, setTimeout, clearTimeout,
     sessionStorage: {getItem: key => session.get(key) ?? null,
       setItem: (key, value) => session.set(key, value), removeItem: key => session.delete(key)},
     fetch: (path, options) => new Promise(resolve => requests.push({path, options, resolve})),
