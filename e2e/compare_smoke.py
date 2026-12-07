@@ -193,6 +193,20 @@ def _exercise_compare(browser, base_url: str, runs: list[tuple[str, str, float]]
         page.go_forward()
         _expect_comparison(page, base_url, b, a)
 
+        # Back and Forward close an open picker.
+        page.locator(f'button.runitem[data-run-id="{a[0]}"]').click()
+        _expect_run(page, base_url, a[0], a[1])
+        page.locator(f'button.runitem[data-run-id="{b[0]}"]').click()
+        _expect_run(page, base_url, b[0], b[1])
+        _pick_from(page)
+        page.go_back()
+        expect(page.locator("#compare-dialog")).to_be_hidden()
+        _expect_run(page, base_url, a[0], a[1])
+        _pick_from(page)
+        page.go_forward()
+        expect(page.locator("#compare-dialog")).to_be_hidden()
+        _expect_run(page, base_url, b[0], b[1])
+
         # The address alone, in a page that never saw the picker.
         shared = context.new_page()
         shared.on("pageerror", lambda error: errors.append(str(error)))
@@ -208,7 +222,7 @@ def _exercise_compare(browser, base_url: str, runs: list[tuple[str, str, float]]
         raise
     finally:
         context.close()
-    return {"compare_history_steps": 6, "compare_refused_requests": len(refused)}
+    return {"compare_history_steps": 8, "compare_refused_requests": len(refused)}
 
 
 def _exercise_narrow(browser, base_url: str, a: tuple[str, str, float], b: tuple[str, str, float]) -> list[str]:
