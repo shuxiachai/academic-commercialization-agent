@@ -99,6 +99,7 @@ def test_an_account_saving_keys_is_told_what_the_providers_said(outcome):
 
 @pytest.mark.parametrize("kind", ["saved", "checked", "signed_in", "tab_only", "declined_here", "listed", "removed",
                                   "replaced_untick", "save_failed", "refused_later", "visitor", "leftover", "sign_out",
+                                  "sign_out_unanswered",
                                   "check_ok", "check_rejected", "check_model", "check_unverified", "check_off",
                                   "check_failed", "check_limited", "check_unreachable", "check_gone",
                                   "tab_listed", "needed", "needed_gate", "dismiss",

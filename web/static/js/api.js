@@ -413,7 +413,12 @@ export const authConfig = () => boundedRead("/api/auth/config");
 export const register = (email, password, invite = null) =>
   request("/api/auth/register", json({ email, password, ...(invite ? { invite } : {}) }));
 export const login = (email, password) => request("/api/auth/login", json({ email, password }));
-export const logout = () => request("/api/auth/logout", { method: "POST" });
+// Bounded, so a server that never answers cannot keep the page signed in:
+// exitCredentials() forgets the token however this request ends.
+export const logout = () => request("/api/auth/logout", {
+  method: "POST",
+  signal: AbortSignal.timeout(5000),
+});
 export const me = () => boundedRead("/api/auth/me");
 // The token from a verification link; ungated, since the browser that opens
 // the link need not be the one that signed up.

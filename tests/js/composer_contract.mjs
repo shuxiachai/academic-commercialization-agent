@@ -1682,6 +1682,28 @@ const scenarios = {
       account();
       assert.equal(api.getByok(), null);
       assert.equal(f.run('accountHasKeys()'), false);
+    } else if (kind === 'sign_out_unanswered') {
+      // A server that never answers the sign-out request does not keep the
+      // page signed in: the request has a deadline, and running out of it
+      // signs out as a refused request does.
+      account(true);
+      local.set(LEFTOVER, JSON.stringify({ owner: 'a@example.com', creds: keys }));
+      f.run('location.replace = (url) => { globalThis.wentTo = url; }');
+      const deadline = new AbortController(), timeout = AbortSignal.timeout, asked = [];
+      AbortSignal.timeout = (ms) => { asked.push(ms); return deadline.signal; };
+      try {
+        const exit = f.run('exitCredentials()');
+        await turn();
+        assert.deepEqual(f.requests.map((request) => request.url), ['/api/auth/logout']);
+        assert.deepEqual(asked, [5000], 'The sign-out request has a short deadline');
+        assert.equal(f.run('globalThis.wentTo'), undefined, 'Before the deadline the page waits for the answer');
+        deadline.abort(); await exit;
+      } finally {
+        AbortSignal.timeout = timeout;
+      }
+      assert.equal(f.run('globalThis.wentTo'), '/', 'An unanswered sign-out still starts over at the front door');
+      assert.equal(local.size, 0, 'Nothing of the account is left in this browser');
+      assert.equal(session.size, 0, '...in either storage');
     } else {
       assert.equal(kind, 'sign_out');
       account(true);
