@@ -166,7 +166,7 @@ const scenarios = {
 
     let prevented = 0;
     const dispatch = (type, relatedTarget, files) => composer.listeners[type]({
-      preventDefault() { prevented += 1; }, relatedTarget, dataTransfer: {files},
+      preventDefault() { prevented += 1; }, relatedTarget, dataTransfer: {files, types: ["Files"]},
     });
 
     dispatch("dragenter");
@@ -194,6 +194,37 @@ const scenarios = {
     assert.equal(f.run("uploadedFiles.length"), 1);
     assert.equal(f.run("uploadedFiles[0]"), first, "Drop passes only the first file to the existing uploader");
     assert.equal(prevented, 11, "Every shipped drag handler still prevents the browser default");
+  },
+  async composer_text_drag() {
+    const f = fixture();
+    const composer = f.get("#composer");
+    const file = new File(["%PDF-text-drag"], "paper.pdf", {type: "application/pdf"});
+    f.run("globalThis.uploadedFiles = []; uploadPaper = (item) => uploadedFiles.push(item)");
+
+    let prevented = 0;
+    const dispatch = (type, types, files) => composer.listeners[type]({
+      preventDefault() { prevented += 1; },
+      dataTransfer: {types, files},
+    });
+
+    dispatch("dragenter", ["text/plain"]);
+    assert.notEqual(composer.dataset.dragging, "true", "Text dragenter does not highlight the composer");
+    dispatch("dragover", ["text/plain"]);
+    assert.notEqual(composer.dataset.dragging, "true", "Text dragover does not highlight the composer");
+    dispatch("dragleave", ["text/plain"]);
+    assert.notEqual(composer.dataset.dragging, "true");
+    dispatch("drop", ["text/plain"]);
+    assert.equal(prevented, 0, "Text drags are not prevented");
+    assert.equal(f.run("uploadedFiles.length"), 0, "Text drop does not trigger uploadPaper");
+
+    dispatch("dragenter", ["Files"], [file]);
+    assert.equal(composer.dataset.dragging, "true", "File drag highlights the composer");
+    dispatch("dragover", ["Files"], [file]);
+    assert.equal(composer.dataset.dragging, "true");
+    dispatch("drop", ["Files"], [file]);
+    assert.equal(composer.dataset.dragging, "false");
+    assert.equal(prevented, 3);
+    assert.equal(f.run("uploadedFiles.length"), 1);
   },
   async auxiliary_attachment_and_receipt() {
     const mode = process.argv[3];
