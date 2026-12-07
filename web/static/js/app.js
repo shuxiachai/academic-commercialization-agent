@@ -1303,13 +1303,14 @@ function paintGone() {
  *
  * The text is read when the fold is opened, not on every poll, and the
  * notice above it says what it is before a line of it can be read as the
- * assessment. The stage list is redrawn on every poll (renderStages empties
- * the pane), so the same fold is put back each time: one that is open stays
- * open with what it read. When what it is called changes (the reviewer's text
+ * assessment. Each poll replaces only the stage list (renderStages) so the
+ * fold stays in the page untouched, keeping keyboard focus and any selected
+ * text in the draft. When what it is called changes (the reviewer's text
  * replacing the writer's, or scoring starting on a text the review did not
- * revise), the fold is built again under its new name, and read again if it
- * was open. It goes when the run ends: a stopped run's draft is its own
- * tab (result.js), and a finished run has its report. */
+ * revise), the fold is built again under its new name, read again if it was
+ * open, and focused on its summary if focus was inside it. It goes when the
+ * run ends: a stopped run's draft is its own tab (result.js), and a finished
+ * run has its report. */
 let liveDraft = null;
 
 function paintLiveDraft(body, runId, progress) {
@@ -1320,6 +1321,7 @@ function paintLiveDraft(body, runId, progress) {
   }
   if (liveDraft?.runId !== runId || liveDraft.label !== wording.label) {
     const wasOpen = liveDraft?.runId === runId && liveDraft.fold.open;
+    const hadFocus = liveDraft?.runId === runId && liveDraft.fold.contains(document.activeElement);
     dropLiveDraft();
     liveDraft = {
       runId,
@@ -1328,8 +1330,11 @@ function paintLiveDraft(body, runId, progress) {
     };
     // Opening it fires its toggle, which reads the new text.
     if (wasOpen) liveDraft.fold.open = true;
+    body.append(liveDraft.fold);
+    if (hadFocus) liveDraft.fold.querySelector("summary")?.focus();
+  } else if (liveDraft.fold.parentElement !== body) {
+    body.append(liveDraft.fold);
   }
-  body.append(liveDraft.fold);
 }
 
 function dropLiveDraft() {
