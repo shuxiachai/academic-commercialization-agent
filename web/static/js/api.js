@@ -26,6 +26,12 @@ export class ApiError extends Error {
  * out a newer one. Existing documents do not adopt another tab's payer. */
 
 const ACCESS_KEY = "access-code";
+const sessionEndedListeners = new Set();
+
+export function onSessionEnded(listener) {
+  sessionEndedListeners.add(listener);
+  return () => sessionEndedListeners.delete(listener);
+}
 
 // Storage is an optional persistence mechanism, not the authority to send a
 // request. Latch a failing slot into page-local memory: retrying a failed
@@ -308,8 +314,11 @@ async function request(path, options = {}, responseBody = "auto") {
     // A 401 that names a reason other than the session (an account without
     // keys, say) is a refusal of this request, not a sign-out.
     const reason = response.headers.get("X-Error-Code");
-    if (response.status === 401 && session && headers.Authorization === `Bearer ${session}`
-      && sessionAt === sessionSelection && !reason) setSessionToken(null);
+    const sessionDropped = Boolean(
+      response.status === 401 && session && headers.Authorization === `Bearer ${session}`
+      && sessionAt === sessionSelection && !reason
+    );
+    if (sessionDropped) setSessionToken(null);
     let detail = "";
     let auxiliary = null;
     let parsed = null;
@@ -323,7 +332,11 @@ async function request(path, options = {}, responseBody = "auto") {
     }
     // Additive response metadata keeps the legacy string detail contract.
     // Status 429 alone cannot distinguish daily quota from transient capacity.
-    throw new ApiError(response.status, detail, response.headers.get("X-Error-Code"), auxiliary, parsed);
+    const code = sessionDropped ? "session_ended" : reason;
+    if (sessionDropped) {
+      for (const listener of sessionEndedListeners) listener();
+    }
+    throw new ApiError(response.status, detail, code, auxiliary, parsed);
   }
 
   if (response.status === 204) return null;

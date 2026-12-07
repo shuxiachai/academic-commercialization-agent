@@ -63,6 +63,7 @@ COPY = {
             "or may already have been used. Try again to confirm."
         ),
         "retry": "Try again",
+        "session_ended": "Your sign-in has ended. Sign in again to continue.",
     },
     "zh-CN": {
         "unverified": "请先验证邮箱：打开我们发给你的链接，或在侧栏重新发送。",
@@ -79,6 +80,7 @@ COPY = {
         "verify_retry_title": "暂时无法确认验证链接",
         "verify_retry_text": "服务器暂时没有答复，你的链接可能尚未完成验证，也可能已经验证过了。请重试以确认。",
         "retry": "重试",
+        "session_ended": "你的登录已失效，请重新登录后继续。",
     },
 }
 
@@ -266,7 +268,18 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 else:
                     state["keys_saved"] = True
                     _json(route, _saved_keys(state))
+            elif request.method == "POST" and path == "/api/auth/login":
+                body = _body(request, audit)
+                audit["requests"].append({"method": request.method, "path": path, "body": {"email": (body or {}).get("email")}})
+                state["expired_session"] = False
+                _json(route, {
+                    "token": SESSION_TOKEN,
+                    **_account(state),
+                })
             elif request.method == "POST" and path == "/api/runs":
+                if state.get("expired_session"):
+                    _json(route, {"detail": "Sign in, or provide a valid access code."}, status=401)
+                    return
                 if not require_session(route, paid=True):
                     return
                 body = _body(request, audit)
@@ -373,11 +386,12 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
         "verified": name not in {"unverified", "unverified_upload", "resend_sent",
                                  "resend_cooldown", "resend_verified", "verify_stored"},
         "keys_saved": name in {"unverified", "unverified_upload", "resend_sent",
-                                "resend_cooldown", "resend_verified"},
+                                "resend_cooldown", "resend_verified", "session_ended"},
         "trial_runs_left": 1 if name == "trial" else 0,
         "resend": name.removeprefix("resend_"),
         "verify_failures": 1 if name in {"verify_retry", "verify_retry_invalid"} else 0,
         "verify_invalid_after_retry": name == "verify_retry_invalid",
+        "expired_session": name == "session_ended",
     }
     audit = {"requests": [], "unexpected": [], "page_errors": []}
     context = _context(browser, base, locale, signed_in=signed_in)
@@ -448,6 +462,23 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
             page.locator("#boot-failure-retry").click()
             expect(page.locator("#boot-failure")).to_be_hidden()
             _toast(page, copy["invalid_after_retry"] if name == "verify_retry_invalid" else copy["verified_sign_in"])
+        elif name == "session_ended":
+            _open(page, base)
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            expect(page.locator("#gate")).to_be_hidden()
+            _start(page)
+            _toast(page, copy["session_ended"])
+            expect(page.locator("#account-badge")).to_be_hidden()
+            expect(page.locator("#gate")).to_be_visible()
+            expect(page.locator("#topic")).to_have_value(TOPIC)
+            page.locator("#account-email-input").fill(EMAIL)
+            page.locator("#account-password").fill("secret-pass-123")
+            page.locator("#account-submit").click()
+            expect(page.locator("#gate")).to_be_hidden()
+            expect(page.locator("#topic")).to_have_value(TOPIC)
+            page.locator("#run-btn").click()
+            wait_for_count(page, audit["requests"], 2, "sign-in and run requests")
+            _expect_run(page, base)
         elif name.startswith("verify_") and name != "verify_stored":
             token = {
                 "verify_good": GOOD_TOKEN,
@@ -514,6 +545,13 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
                 "topic": TOPIC, "language": None, "weight_profile": None,
                 "paper_id": None, "decision_context": None,
             }}],
+            "session_ended": [
+                {"method": "POST", "path": "/api/auth/login", "body": {"email": EMAIL}},
+                {"method": "POST", "path": "/api/runs", "body": {
+                    "topic": TOPIC, "language": None, "weight_profile": None,
+                    "paper_id": None, "decision_context": None,
+                }},
+            ],
             "verify_good": [{"method": "POST", "path": "/api/auth/verify",
                              "body": {"token": GOOD_TOKEN}}],
             "verify_expired": [{"method": "POST", "path": "/api/auth/verify",
@@ -565,9 +603,9 @@ def main() -> None:
         return FileResponse(PROJECT_ROOT / "web/index.html")
 
     cases = (
-        "unverified", "unverified_upload", "keys_close", "keys_save", "trial", "verify_good",
-        "verify_expired", "verify_bad", "verify_retry", "verify_retry_invalid", "verify_missing", "resend_sent", "resend_cooldown",
-        "resend_verified", "verify_stored",
+        "unverified", "unverified_upload", "keys_close", "keys_save", "trial", "session_ended",
+        "verify_good", "verify_expired", "verify_bad", "verify_retry", "verify_retry_invalid",
+        "verify_missing", "resend_sent", "resend_cooldown", "resend_verified", "verify_stored",
     )
     with _serve(app) as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)

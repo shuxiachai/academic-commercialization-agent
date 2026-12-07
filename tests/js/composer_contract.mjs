@@ -28,6 +28,8 @@ const translations = {
   msg_paper_storage_failed: "Could not save the paper's summary. Try again later.",
   msg_paid_accounting_unavailable: "The service is temporarily unavailable. No provider call was started; try again later.",
   msg_worker_start_failed: "The analysis could not be started. Try again later.",
+  msg_sign_in_required: "Sign in to continue.",
+  msg_session_ended: "Your sign-in has ended. Sign in again to continue.",
 };
 
 // `clock: true` gives app.js a setInterval and a performance.now that only
@@ -3167,6 +3169,67 @@ const scenarios = {
     assert.equal(f.get("#attachment").hidden, true);
     assert.equal(f.get("#attach-btn").dataset.active, "false");
     assert.equal(f.requests.length, 2, "Removing an attachment sends no request");
+  },
+  async session_ended_on_start() {
+    const f = fixture();
+    f.run(`authConfig = { enabled: true };
+      api.setSessionToken("sess-live");
+      applyAccountMode({ email: "a@example.com", verified: true, keys_saved: true });`);
+    f.get("#gate").hidden = true;
+    f.get("#landing").hidden = true;
+    assert.equal(f.get("#account-badge").hidden, false);
+
+    f.topic("Keep this topic on expired sign-in");
+    const pending = f.submit();
+    assert.equal(f.requests[0].url, "/api/runs");
+    f.respond(0, { detail: "Sign in, or provide a valid access code." }, 401);
+    await pending;
+
+    assert.equal(api.getSessionToken(), null, "expired session token should be cleared");
+    assert.equal(f.get("#account-badge").hidden, true, "account badge should hide");
+    assert.equal(f.get("#gate").hidden, false, "sign-in card should open");
+    assert.equal(f.get("#topic").value, "Keep this topic on expired sign-in", "typed topic should remain");
+    assert.equal(f.get("#toasts").children.at(-1).textContent, "Your sign-in has ended. Sign in again to continue.");
+  },
+  async session_ended_on_plan_preview() {
+    const f = fixture();
+    f.run(`authConfig = { enabled: true };
+      planPreviewEnabled = true;
+      api.setSessionToken("sess-live");
+      applyAccountMode({ email: "a@example.com", verified: true, keys_saved: true });`);
+    f.get("#gate").hidden = true;
+    f.get("#landing").hidden = true;
+
+    f.topic("Keep this topic on preview 401");
+    const pending = f.submit();
+    assert.equal(f.requests[0].url, "/api/plan");
+    f.respond(0, { detail: "Sign in, or provide a valid access code." }, 401);
+    await pending;
+
+    assert.equal(api.getSessionToken(), null, "expired session token should be cleared");
+    assert.equal(f.get("#account-badge").hidden, true, "account badge should hide");
+    assert.equal(f.get("#gate").hidden, false, "sign-in card should open");
+    assert.equal(f.get("#topic").value, "Keep this topic on preview 401", "typed topic should remain");
+    assert.equal(f.get("#toasts").children.length, 1, "session_ended should toast once");
+    assert.equal(f.get("#toasts").children[0].textContent, translations.msg_session_ended);
+  },
+  async coded_401_not_session_ended() {
+    const f = fixture();
+    f.run(`authConfig = { enabled: true };
+      api.setSessionToken("sess-still-valid");
+      applyAccountMode({ email: "a@example.com", verified: true, keys_saved: true });`);
+    f.get("#gate").hidden = true;
+    f.get("#landing").hidden = true;
+
+    f.topic("Coded 401 keeps session");
+    const pending = f.submit();
+    f.respond(0, { detail: "Sign in to use this deployment." }, 401, "sign_in_required");
+    await pending;
+
+    assert.equal(api.getSessionToken(), "sess-still-valid", "coded 401 must not drop session");
+    assert.equal(f.get("#account-badge").hidden, false, "account badge should stay visible");
+    assert.equal(f.get("#gate").hidden, true, "sign-in card should not open for coded 401");
+    assert.equal(f.get("#toasts").children.at(-1).textContent, "Sign in to continue.");
   },
 };
 assert.ok(scenarios[process.argv[2]], "Unknown contract scenario");

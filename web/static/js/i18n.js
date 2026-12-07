@@ -941,6 +941,7 @@ const STRINGS = {
     verify_invalid_after_retry: "This verification link is not valid — it may already have been used. Sign in to see whether your address is confirmed, or send a new one.",
     verify_expired: "This verification link has expired. Sign in and send a new one.",
     msg_sign_in_required: "Sign in to continue.",
+    msg_session_ended: "Your sign-in has ended. Sign in again to continue.",
     // Landing page: what an anonymous visitor to "/" reads before signing in.
     // The claims repeat the README hero and the key form, which say the same.
     landing_nav_samples: "Sample reports",
@@ -1852,6 +1853,7 @@ const STRINGS = {
     verify_invalid_after_retry: "这个验证链接无效，可能已经使用过了。请登录查看邮箱是否已确认，或重新发送验证链接。",
     verify_expired: "这个验证链接已过期。请登录后重新发送。",
     msg_sign_in_required: "请先登录。",
+    msg_session_ended: "你的登录已失效，请重新登录后继续。",
     landing_nav_samples: "示例报告",
     landing_sign_in: "登录",
     landing_create: "创建账号",
