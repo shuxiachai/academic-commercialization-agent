@@ -86,7 +86,10 @@ document.addEventListener("keydown", (e) => {
 // an "n" into a field skips both this and app.js's handler, as before.
 document.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
-  if (e.key === "n" && !typing && !e.metaKey && !e.ctrlKey && NARROW.matches && isOpen()) setOpen(false);
+  const shortcutOn = document.documentElement?.dataset?.shortcutN !== "off";
+  if (e.key === "n" && shortcutOn && !typing && !e.metaKey && !e.ctrlKey && !e.altKey && NARROW.matches && isOpen()) {
+    setOpen(false);
+  }
 }, true);
 // Choosing a run or starting a new one should show it, not leave the menu
 // lying over it. The delete icon sits beside .runitem, not inside it, so a

@@ -2586,9 +2586,47 @@ $("#new-run-btn").addEventListener("click", showCompose);
 
 /* ── Keyboard ──────────────────────────────────────────────────────── */
 
+const SHORTCUT_N_KEY = "aca-shortcut-n";
+
+function readShortcutN() {
+  try {
+    return localStorage.getItem(SHORTCUT_N_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+function rememberShortcutN(enabled) {
+  try {
+    localStorage.setItem(SHORTCUT_N_KEY, enabled ? "on" : "off");
+  } catch {
+    /* The choice then lasts only for this page. */
+  }
+}
+
+let shortcutNEnabled = readShortcutN();
+const shortcutToggleBtn = $("#shortcut-toggle");
+const newRunKbd = $("#new-run-btn .kbd");
+
+function syncShortcutN() {
+  if (document.documentElement?.dataset) {
+    document.documentElement.dataset.shortcutN = shortcutNEnabled ? "on" : "off";
+  }
+  if (shortcutToggleBtn) shortcutToggleBtn.setAttribute("aria-checked", String(shortcutNEnabled));
+  if (newRunKbd) newRunKbd.hidden = !shortcutNEnabled;
+}
+
+syncShortcutN();
+
+shortcutToggleBtn?.addEventListener("click", () => {
+  shortcutNEnabled = !shortcutNEnabled;
+  rememberShortcutN(shortcutNEnabled);
+  syncShortcutN();
+});
+
 document.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
-  if (e.key === "n" && !typing && !e.metaKey && !e.ctrlKey) {
+  if (e.key === "n" && shortcutNEnabled && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
     if (document.querySelector("dialog:modal")) return;
     e.preventDefault();
     showCompose();
