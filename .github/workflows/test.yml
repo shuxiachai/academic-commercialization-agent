@@ -214,7 +214,7 @@ jobs:
       - name: Apply the measured coverage floor to the total
         run: uv run --python 3.12 coverage report --show-missing --fail-under=85
 
-  # The fifteen browser journeys run in two parts on two runners, each part's
+  # The sixteen browser journeys run in two parts on two runners, each part's
   # journeys still one after another on its own. Measured 2026-11-23 on 16
   # runs, the single job took a median 250 s, 208 s of it the journeys, which
   # made it the longest job once the pytest parts were rebalanced. The parts
@@ -223,6 +223,8 @@ jobs:
   # 10 s locally and runs in part 2. The account-settings journey, about 11 s
   # locally, runs in part 1, the shorter part on main on 2026-12-06 (160 s
   # against 246 s), and so does the account-start journey, also about 11 s.
+  # The cancel journey also runs in part 1; its whole bilingual module takes
+  # about 6 s locally, so it belongs in that shorter part.
   # Every journey is in exactly one part, every step is unconditional, and
   # the job below keeps the name the branch ruleset requires, green only when
   # both parts passed.
@@ -285,6 +287,11 @@ jobs:
         # The real static client receives every reply in Chromium; no account,
         # run, mail message, key check or provider request reaches the server.
         run: uv run --python 3.12 --group e2e python -m e2e.account_start_smoke
+
+      - name: Cancel owned runs and protect shared runs
+        # The static client receives every cancellation and progress reply in
+        # Chromium; no run change or provider request reaches the server.
+        run: uv run --python 3.12 --group e2e python -m e2e.cancel_smoke
 
       - name: Upload the failure screenshot
         if: failure()
