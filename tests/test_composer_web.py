@@ -52,6 +52,16 @@ def test_composer_delivers_one_intended_operation(scenario):
     assert f"PASS {scenario}" in result.stdout
 
 
+def test_capacity_poll_asks_again_after_a_read_runs_out():
+    """A held /health read used to leave the composer with its old capacity and no next poll."""
+    node = shutil.which("node")
+    assert node, "Node is required for the shipped capacity seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+                             "capacity_read_timeout"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS capacity_read_timeout" in result.stdout
+
+
 @pytest.mark.parametrize("operation", ["run", "pdf", "resume"])
 def test_identity_switch_waits_for_paid_ack_and_clears_attachment(operation):
     """The previous A PDF reply attached to B's next paid request after logout."""

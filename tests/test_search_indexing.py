@@ -196,7 +196,7 @@ class RobotsTests(_Case):
         # ...and the landing's two, which go through api.js.
         client = (_WEB / "static/js/api.js").read_text(encoding="utf-8")
         self.assertIn('request("/api/access/check"', client)
-        self.assertIn('request("/api/samples")', client)
+        self.assertIn('boundedRead("/api/samples")', client)
 
     def test_a_shared_assessment_is_left_open_so_that_its_noindex_is_read(self):
         """A crawler told not to fetch an address never reads the noindex on

@@ -129,7 +129,7 @@ def test_the_page_asks_the_server_and_keeps_nothing():
     app = (JS / "app.js").read_text(encoding="utf-8")
     client = (JS / "api.js").read_text(encoding="utf-8")
     # The three requests, and that saving sends the same fields a run would have carried.
-    assert 'export const savedKeys = () => request("/api/auth/keys");' in client
+    assert 'export const savedKeys = () => boundedRead("/api/auth/keys");' in client
     assert 'export const removeSavedKeys = () => request("/api/auth/keys", { method: "DELETE" });' in client
     save = client.split('export const saveKeys = (creds) => request("/api/auth/keys", {', 1)[1].split("});", 1)[0]
     assert "...json(byokBody(validateByok(creds)))," in save and 'method: "PUT",' in save

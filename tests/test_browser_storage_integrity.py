@@ -26,6 +26,7 @@ function storage(map){return {
  removeItem:k=>{if(denyRemove)throw Error('remove denied');map.delete(k);},
 };}
 const ctx=vm.createContext({localStorage:storage(persisted),sessionStorage:storage(session), assert, requests,
+ AbortController, setTimeout, clearTimeout,
  fetch:async(url,options)=>{requests.push({url,options});return {ok:true,status:200,headers:{get:()=> 'application/json'},json:async()=>({ok:true})};},
  document:{querySelectorAll:()=>[],documentElement:{}}});
 const load=name=>vm.runInContext(fs.readFileSync(input.root+'/web/static/js/'+name,'utf8').replace(/^import .*;\r?\n/gm,'').replace(/export /g,''),ctx);

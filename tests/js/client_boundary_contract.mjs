@@ -80,9 +80,20 @@ if (scenario === "credentials") {
     await api.startRun({ topic: 'Fixture paid boundary' });
   } finally { globalThis.setTimeout = originalSet; globalThis.clearTimeout = originalClear; }
 } else if (scenario === "result_read_timeout") {
-  // #664: the four run-result reads share getProgress()'s bound, and a read
-  // that runs out, before or after its headers, surfaces as network_unreachable.
+  // #664 and #818: run-result and main-page reads share a 15-second bound;
+  // a stall before or after headers reaches callers as network_unreachable.
   const reads = {
+    health: ['/health', () => api.health()],
+    listSamples: ['/api/samples', () => api.listSamples()],
+    sampleScores: ['/api/samples/fixture/scores', () => api.sampleScores('fixture')],
+    authConfig: ['/api/auth/config', () => api.authConfig()],
+    me: ['/api/auth/me', () => api.me()],
+    savedKeys: ['/api/auth/keys', () => api.savedKeys()],
+    getQuota: ['/api/quota', () => api.getQuota()],
+    getFeedback: ['/api/runs/fixture/feedback', () => api.getFeedback('fixture')],
+    adminAccounts: ['/api/admin/accounts', () => api.adminAccounts()],
+    adminBackups: ['/api/admin/backups', () => api.adminBackups()],
+    adminFunnel: ['/api/admin/funnel?days=7', () => api.adminFunnel(7)],
     getRun: ['/api/runs/fixture', () => api.getRun('fixture')],
     getReport: ['/api/runs/fixture/report?view=display', () => api.getReport('fixture')],
     getArtifact: ['/api/runs/fixture/draft', () => api.getArtifact('fixture', 'draft')],
