@@ -66,7 +66,9 @@ const compareView = await import("../../web/static/js/compare.js");
 // The real grading of a sample's score, so the list's words are the scorecard's.
 const { sampleFacts, sampleTitle } = await import("../../web/static/js/result.js");
 let source = fs.readFileSync(new URL("../../web/static/js/app.js", import.meta.url), "utf8")
-  .replace(/^import .*;\r?\n/gm, "");
+  .replace(/^import .*;\r?\n/gm, "")
+  + "\n" + fs.readFileSync(new URL("../../web/static/js/toast.js", import.meta.url), "utf8")
+    .replace(/^export /gm, "");
 // The bound on the boot's reads, shortened so a scenario can wait it out.
 const BOOT_BOUND = /const BOOT_READ_TIMEOUT_MS = [\d_]+;/;
 if (scenario === "a_boot_check_that_never_answers_ends_in_the_notice") {

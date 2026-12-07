@@ -16,8 +16,11 @@ const api = await import("../../web/static/js/api.js");
 const actualRunView = await import("../../web/static/js/run.js");
 const actualI18n = await import("../../web/static/js/i18n.js");
 const compareView = await import("../../web/static/js/compare.js");
+const toastSource = fs.readFileSync(new URL("../../web/static/js/toast.js", import.meta.url), "utf8")
+  .replace(/^export /gm, "");
 const source = fs.readFileSync(new URL("../../web/static/js/app.js", import.meta.url), "utf8")
-  .replace(/^import .*;\r?\n/gm, "");
+  .replace(/^import .*;\r?\n/gm, "")
+  + "\n" + toastSource;
 const translations = {
   msg_busy: "capacity", msg_daily_quota: "daily quota resets at {time}",
   msg_account_daily_quota: "account allowance resets at {time}",

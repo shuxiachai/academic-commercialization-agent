@@ -21,7 +21,9 @@ const actualRunView = await import("../../web/static/js/run.js");
 const actualI18n = await import("../../web/static/js/i18n.js");
 const appSource = fs.readFileSync(new URL("../../web/static/js/app.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "")
-  .replace(/ensureAccess\(\)\.then\([\s\S]*?\n\}\);\s*$/, "");
+  .replace(/ensureAccess\(\)\.then\([\s\S]*?\n\}\);\s*$/, "")
+  + "\n" + fs.readFileSync(new URL("../../web/static/js/toast.js", import.meta.url), "utf8")
+    .replace(/^export /gm, "");
 
 class Element {
   constructor() {

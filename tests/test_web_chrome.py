@@ -524,13 +524,49 @@ def test_smooth_scrolling_only_when_the_reader_has_no_motion_preference():
     assert smooth, "a reader with no preference still gets smooth scrolling"
 
 
+def test_a_toast_lasts_as_long_as_its_message_and_waits_for_the_pointer():
+    """#819: a fixed 4.6 s left 10 English and 14 Chinese toasts unreadable."""
+    node = shutil.which("node")
+    assert node, "Node is required; missing execution is not a passing timing contract"
+    script = Path(__file__).with_name("js") / "toast_timing_contract.mjs"
+    result = subprocess.run([node, str(script)], capture_output=True, text=True,
+                            encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS toast timing" in result.stdout
+
+
 def test_toasts_never_take_a_click():
-    """Text-only toasts stacked over a phone's short report must not block it."""
-    css = (ROOT / "web/static/css/workbench.css").read_text(encoding="utf-8")
-    rule = re.search(r"\n\.toast \{(.*?)\n\}", css, re.S).group(1)
-    assert "pointer-events: none;" in rule
-    assert "<button" not in (ROOT / "web/static/js/app.js").read_text(encoding="utf-8").split(
-        "function toast(", 1)[1].split("\n}\n", 1)[0]
+    """Text-only toasts stacked over a phone's short report must not block it.
+
+    #219: a tap must reach the report. #819: the pointer may hold a toast, but only
+    where a pointer can hover — so the base rule keeps `pointer-events: none` and the
+    only rule that re-enables hit-testing sits inside that media query. The admin page
+    has its own toast rules, so both sheets are checked.
+    """
+    sheets: dict[str, list[tuple[str, list[str], str, int]]] = {}
+    for path in sorted((ROOT / "web/static/css").glob("*.css")):
+        rules = _style_rules(path.read_text(encoding="utf-8"))
+        if any(selectors == [".toast"] for _, selectors, _, _ in rules):
+            sheets[path.name] = rules
+    assert set(sheets) == {"workbench.css", "admin.css"}, set(sheets)
+
+    for name, rules in sheets.items():
+        base = [body for media, selectors, body, _ in rules
+                if not media and selectors == [".toast"]]
+        assert base, f"{name}: no base .toast rule"
+        assert "pointer-events: none;" in base[0], (
+            f"{name}: the base .toast rule must keep pointer-events: none")
+        handovers = [(media, selectors) for media, selectors, body, _ in rules
+                     if ".toast" in selectors and "pointer-events: auto" in body]
+        assert len(handovers) == 1, (
+            f"{name}: expected one hover rule that gives the toast pointer events, got {handovers}")
+        assert "hover: hover" in handovers[0][0], (
+            f"{name}: {handovers[0][1]} takes pointer events outside a hover query")
+
+    for script in ("app.js", "admin.js"):
+        body = (ROOT / "web/static/js" / script).read_text(encoding="utf-8").split(
+            "function toast(", 1)[1].split("\n}\n", 1)[0]
+        assert "<button" not in body, script
 
 
 def test_forced_colours_keep_scores_and_selection_visible():
