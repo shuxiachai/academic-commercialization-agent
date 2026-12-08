@@ -104,6 +104,7 @@ function operationErrorMessage(err) {
   if (err.code === "invalid_byok") return t("invalid_byok");
   if (err.code === "byok_required") return t("msg_byok_required");
   if (err.code === "sign_in_required") return t("msg_sign_in_required");
+  if (err.code === "session_ended") return t("msg_session_ended");
   if (err.code === "email_unverified") return t("msg_email_unverified");
   if (err.code === "paid_ack_unknown") return t("msg_paid_ack_unknown");
   if (err.code === "paid_receipt_pending") return t("paid_receipt_unknown");
@@ -2028,7 +2029,8 @@ async function submitAssessment(submittedTopic, searchPlan) {
       syncComposer();
     });
   } catch (err) {
-    toast(operationErrorMessage(err), "error");
+    if (err.code === "session_ended") handleSessionEnded();
+    else toast(operationErrorMessage(err), "error");
   } finally {
     submitting = false;
     syncComposer();
@@ -2141,7 +2143,8 @@ async function previewPlan(submittedTopic) {
       next = { topic: submittedTopic, plan: null, cancelled: true, failure: own ? "cancelled_own" : "cancelled" };
     } else if (err.status === 401) {
       hidePlan();
-      toast(operationErrorMessage(err), "error");
+      if (err.code === "session_ended") handleSessionEnded();
+      else toast(operationErrorMessage(err), "error");
       return;
     } else {
       next = { topic: submittedTopic, plan: null, reason: errorText(err),
@@ -2494,6 +2497,16 @@ async function uploadPaper(file) {
     }
   } catch (err) {
     if (generation !== uploadGeneration) return;
+    if (err.code === "session_ended") {
+      if (attachedPaper) {
+        paintAttachment(attachedPaper, { suggestTopic: false });
+        pdfInput.value = "";
+      } else {
+        clearAttachment();
+      }
+      handleSessionEnded();
+      return;
+    }
     if (err.status === 413 && attachedPaper) {
       // A refused replacement keeps the paper that is still attached. Its
       // topic suggestion was offered once already, so don't repeat it.
@@ -2722,7 +2735,27 @@ function paintCapacityLabel() {
  * only surfaces once a run actually fails, with the provider's own error. */
 
 
+let sessionEndHandled = false;
+
+function handleSessionEnded() {
+  if (!accountMode || sessionEndHandled) return;
+  sessionEndHandled = true;
+  accountMode = false;
+  accountEmail = null;
+  accountTrialLeft = 0;
+  accountKeysSaved = false;
+  setAccountMenu(false);
+  $("#account-badge").hidden = true;
+  $("#verify-notice").hidden = true;
+  paintTrialNote();
+  toast(t("msg_session_ended"), "error");
+  void showGate();
+}
+
+api.onSessionEnded?.(handleSessionEnded);
+
 function applyAccountMode(me) {
+  sessionEndHandled = false;
   receiptViewGeneration++;
   $("#paid-receipt-results").innerHTML = "";
   invalidateSidebar();
