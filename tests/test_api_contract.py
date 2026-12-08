@@ -31,6 +31,7 @@ from fastapi.testclient import TestClient
 
 import api.runs as runs
 from academic_agent.run_terminal import TerminalRecord, UsageAccounting, commit_terminal_record
+from api.audit_projection import project_audit_metadata
 from api.main import app
 from api.models import RunProgress, RunStatus
 
@@ -440,6 +441,22 @@ class UnreadableStatusTests(unittest.TestCase):
         self._write(json.dumps({"stage": "Done", "done": True}))
         self.assertEqual(
             self.client.get(f"/api/runs/{self.run_id}").json()["state"], "completed")
+
+
+class ReportAuditReasonTests(unittest.TestCase):
+
+    def test_the_language_reason_is_read_and_any_other_reason_is_not(self):
+        """The reliability row words the language gate from `reason`, so the
+        field is checked like the summary's others, as one known code."""
+        summary = {"status": "unavailable", "reason": "unsupported_report_language"}
+        projected, unreadable = project_audit_metadata({"report_audit": summary})
+        self.assertEqual(projected["report_audit"], summary)
+        self.assertEqual(unreadable, [])
+        for reason in ("timeout", 1, None):
+            with self.subTest(reason=reason):
+                _, unreadable = project_audit_metadata(
+                    {"report_audit": {"status": "unavailable", "reason": reason}})
+                self.assertEqual(unreadable, ["report_audit"])
 
 
 class AtomicWriteTests(unittest.TestCase):

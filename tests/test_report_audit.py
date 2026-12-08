@@ -244,6 +244,22 @@ def test_unsupported_language_is_unavailable_not_clean() -> None:
     assert result["citation_material_scope"]["status"] == "unavailable"
 
 
+def test_saved_summary_names_the_language_gate_for_a_report_not_in_english() -> None:
+    """The page words a bare unavailable audit as one that did not complete."""
+    with TemporaryDirectory() as temporary_directory:
+        summary = save_report_audit(
+            "# 报告\n\n通过阈值：硫化物电解质效率高于 99%。[A1]",
+            collection=_collection(_source("A1", "sulfide")),
+            decision_gate=_gate(),
+            output_language="Simplified Chinese",
+            run_id="audit-run",
+            output_root=Path(temporary_directory),
+        )
+
+    assert summary["status"] == "unavailable"
+    assert summary["reason"] == "unsupported_report_language"
+
+
 def test_saved_audit_keeps_details_on_disk_and_only_bounded_counts_in_status() -> None:
     report = "# Report\n\nPass Threshold: use a sulfide electrolyte layer [A5]."
     with TemporaryDirectory() as temporary_directory:
