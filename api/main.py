@@ -135,6 +135,70 @@ _maintenance_lock = threading.Lock()
 _paper_jobs: set[asyncio.Task] = set()
 
 
+def _refusal_response(description: str, *codes: str) -> dict:
+    """Describe one actionable refusal and its stable machine-readable codes."""
+    response = {"description": description}
+    if codes:
+        response["headers"] = {"X-Error-Code": {
+            "description": "Stable refusal reason for programmatic handling",
+            "schema": {"type": "string", "enum": list(codes)},
+        }}
+    return response
+
+
+def _merge_refusal_responses(*groups: dict[int, dict]) -> dict[int, dict]:
+    """Combine refusal metadata without discarding unrelated response fields."""
+    merged: dict[int, dict] = {}
+    description_lists: dict[int, list[str]] = {}
+    for group in groups:
+        for status, response in group.items():
+            if status not in merged:
+                merged[status] = {**response}
+                description_lists[status] = (
+                    [response["description"]] if response.get("description") else []
+                )
+                if response.get("headers"):
+                    merged[status]["headers"] = {**response["headers"]}
+                continue
+            previous = merged[status]
+            descriptions = description_lists[status]
+            if response.get("description") and response["description"] not in descriptions:
+                descriptions.append(response["description"])
+            headers = {**previous.get("headers", {}), **response.get("headers", {})}
+            old_error = previous.get("headers", {}).get("X-Error-Code", {})
+            new_error = response.get("headers", {}).get("X-Error-Code", {})
+            if old_error or new_error:
+                old_schema = old_error.get("schema", {})
+                new_schema = new_error.get("schema", {})
+                headers["X-Error-Code"] = {
+                    **old_error,
+                    **new_error,
+                    "schema": {
+                        **old_schema,
+                        **new_schema,
+                        "enum": list(dict.fromkeys([
+                            *old_schema.get("enum", []), *new_schema.get("enum", []),
+                        ])),
+                    },
+                }
+            combined = {
+                **previous,
+                **response,
+                "description": ". ".join(descriptions),
+            }
+            if headers:
+                combined["headers"] = headers
+            else:
+                combined.pop("headers", None)
+            merged[status] = combined
+    return merged
+
+
+_RATE_LIMIT_REFUSAL = {
+    429: _refusal_response("Wait briefly before retrying this API request", "rate_limited"),
+}
+
+
 @dataclass(frozen=True)
 class _MaintenanceTimes:
     """Process-local clock pairs; monotonic anchors never cross the HTTP seam."""
@@ -1174,6 +1238,25 @@ def _account_refusal(exc: accounts.AccountError) -> HTTPException:
     return HTTPException(status_code=status, detail=exc.message, headers=headers)
 
 
+_ACCOUNT_VALIDATION_CONTENT = {
+    "content": {"application/json": {
+        "schema": {"oneOf": [
+            {"$ref": "#/components/schemas/HTTPValidationError"},
+            {"type": "object", "required": ["detail"],
+             "properties": {"detail": {"type": "string"}}},
+        ]},
+    }},
+}
+
+
+def _account_error_response(description: str, *codes: str, validation: bool = False) -> dict:
+    """Describe codes from one account flow, retaining FastAPI's 422 body when needed."""
+    return {
+        **_refusal_response(description, *codes),
+        **(_ACCOUNT_VALIDATION_CONTENT if validation else {}),
+    }
+
+
 def _send_verification(user: accounts.User, *, cooldown: bool) -> None:
     """Issue a fresh link for the account and send it. Raises AccountError or MailError.
 
@@ -1214,8 +1297,19 @@ def auth_config() -> AuthConfig:
 
 
 @app.post("/api/auth/register", response_model=AuthSession, status_code=201, tags=["accounts"],
-          responses={403: {"description": "Sign-up is closed"}, 409: {"description": "Email already registered"},
-                     422: {"description": "Invalid email or weak password"}})
+          responses={
+              401: _account_error_response("Email or password not accepted", "invalid_credentials"),
+              403: _account_error_response("Sign-up is closed or needs an invite, or the new account could not sign in because it is disabled", "disabled", "invite_required", "signup_closed"),
+              404: _account_error_response(
+                  "Accounts are not enabled on this deployment (X-Error-Code accounts_disabled only when they were turned off while the request ran)",
+                  "accounts_disabled"),
+              409: _account_error_response("Email already registered", "email_taken"),
+              422: _account_error_response(
+                  "Invalid email or weak password", "invalid_email", "weak_password", validation=True),
+              429: _account_error_response(
+                  "Wait before registering or signing in again",
+                  "locked", "signup_throttled", "rate_limited"),
+          })
 def auth_register(request: AuthCredentials, http_request: Request, response: Response) -> AuthSession:
     """Create an account and sign it in. Sends the session token once."""
     if not accounts.enabled():
@@ -1240,8 +1334,15 @@ def auth_register(request: AuthCredentials, http_request: Request, response: Res
 
 
 @app.post("/api/auth/login", response_model=AuthSession, tags=["accounts"],
-          responses={401: {"description": "Email or password not accepted"},
-                     429: {"description": "Too many failed attempts for this email"}})
+          responses={
+              401: _account_error_response("Email or password not accepted", "invalid_credentials"),
+              403: _account_error_response("The account is disabled", "disabled"),
+              404: _account_error_response(
+                  "Accounts are not enabled on this deployment (X-Error-Code accounts_disabled only when they were turned off while the request ran)",
+                  "accounts_disabled"),
+              429: _account_error_response(
+                  "Too many failed attempts for this email", "locked", "rate_limited"),
+          })
 def auth_login(request: AuthCredentials, http_request: Request, response: Response) -> AuthSession:
     if not accounts.enabled():
         raise HTTPException(status_code=404, detail="Accounts are not enabled on this deployment.")
@@ -1255,8 +1356,15 @@ def auth_login(request: AuthCredentials, http_request: Request, response: Respon
 
 
 @app.post("/api/auth/verify", response_model=EmailVerified, tags=["accounts"],
-          responses={400: {"description": "The link is not one this deployment issued"},
-                     410: {"description": "The link has expired; sign in and ask for another"}})
+          responses={
+              400: _account_error_response(
+                  "The link is not one this deployment issued", "verification_invalid"),
+              404: _account_error_response(
+                  "Accounts are not enabled on this deployment (X-Error-Code accounts_disabled only when they were turned off while the request ran)",
+                  "accounts_disabled"),
+              410: _account_error_response(
+                  "The link has expired; sign in and ask for another", "verification_expired"),
+          })
 def auth_verify(request: VerifyEmail, response: Response) -> EmailVerified:
     """Prove an address by presenting the token from the link sent to it.
 
@@ -1276,9 +1384,18 @@ def auth_verify(request: VerifyEmail, response: Response) -> EmailVerified:
 
 
 @app.post("/api/auth/verify/resend", status_code=202, tags=["accounts"],
-          responses={409: {"description": "The address is already verified"},
-                     429: {"description": "A message was sent moments ago"},
-                     503: {"description": "The message could not be sent"}})
+          responses=_merge_refusal_responses(
+              {404: _account_error_response(
+                   "Not signed in with an account; X-Error-Code accounts_disabled means accounts were turned off while the request ran",
+                   "accounts_disabled"),
+               409: _account_error_response("The address is already verified", "already_verified"),
+               422: _account_error_response(
+                   "The signed-in account no longer exists", "unknown_account"),
+               429: _account_error_response(
+                   "A message was sent moments ago", "verification_cooldown", "rate_limited"),
+               503: _refusal_response(
+                   "Configure email or retry after the mail service recovers", "mail_unavailable")},
+          ))
 def auth_verify_resend(http_request: Request) -> Response:
     """Send the signed-in account a fresh verification link.
 
@@ -1301,7 +1418,8 @@ def auth_verify_resend(http_request: Request) -> Response:
 
 
 @app.post("/api/auth/password/forgot", status_code=202, tags=["accounts"],
-          responses={503: {"description": "This deployment cannot send email"}})
+          responses={404: _refusal_response("Accounts are disabled; use another deployment"),
+                     503: _refusal_response("Email is unavailable; contact the operator", "mail_unavailable")})
 def auth_password_forgot(request: PasswordForgot) -> Response:
     """Send a password-reset link to an address, if an account has it.
 
@@ -1329,10 +1447,18 @@ def auth_password_forgot(request: PasswordForgot) -> Response:
 
 
 @app.post("/api/auth/password/reset", response_model=PasswordResetDone, tags=["accounts"],
-          responses={400: {"description": "The link is not one this deployment issued"},
-                     403: {"description": "The account is disabled"},
-                     410: {"description": "The link has expired; ask for another"},
-                     422: {"description": "The new password does not meet the policy"}})
+          responses={
+              400: _account_error_response(
+                  "The link is not one this deployment issued", "reset_invalid"),
+              403: _account_error_response("The account is disabled", "disabled"),
+              404: _account_error_response(
+                  "Accounts are not enabled on this deployment (X-Error-Code accounts_disabled only when they were turned off while the request ran)",
+                  "accounts_disabled"),
+              410: _account_error_response(
+                  "The link has expired; ask for another", "reset_expired"),
+              422: _account_error_response(
+                  "The new password does not meet the policy", "weak_password", validation=True),
+          })
 def auth_password_reset(request: PasswordReset, response: Response) -> PasswordResetDone:
     """Set a new password with the token from a reset link.
 
@@ -1423,7 +1549,9 @@ async def auth_save_keys(http_request: Request, response: Response) -> SavedKeys
 
 @app.patch("/api/auth/keys", response_model=SavedKeys, response_model_exclude_none=True, tags=["accounts"],
            responses={404: {"description": "Not signed in with an account"},
-                      409: {"description": "No keys are saved with this account, or they were replaced meanwhile"},
+                      409: _refusal_response(
+                          "Refresh the saved keys; none exist or another request replaced them",
+                          "keys_changed", "no_saved_keys"),
                       413: {"description": "Body larger than any model name"},
                       422: {"description": "Not a plain model name, or a body with anything else in it"}},
            openapi_extra={"requestBody": {"required": True, "content": {
@@ -1478,7 +1606,8 @@ def _with_account_keys(http_request: Request, request):
 
 
 @app.post("/api/auth/notify", status_code=204, tags=["accounts"],
-          responses={503: {"description": "This deployment cannot send email"}})
+          responses={404: _refusal_response("Not signed in with an account"),
+                     503: _refusal_response("Email is unavailable; retry after it is configured", "mail_unavailable")})
 def auth_notify(request: NotifyPreference, http_request: Request) -> Response:
     """Ask for, or stop, an email when one of the account's runs ends (api/notices.py).
 
@@ -1494,9 +1623,16 @@ def auth_notify(request: NotifyPreference, http_request: Request) -> Response:
 
 
 @app.post("/api/auth/password", status_code=204, tags=["accounts"],
-          responses={401: {"description": "The current password was not accepted"},
-                     422: {"description": "The new password does not meet the policy"},
-                     429: {"description": "Too many failed attempts"}})
+          responses={
+              401: _account_error_response("The current password was not accepted", "invalid_credentials"),
+              404: _account_error_response(
+                  "Not signed in with an account; X-Error-Code accounts_disabled means accounts were turned off while the request ran",
+                  "accounts_disabled"),
+              422: _account_error_response(
+                  "The new password does not meet the policy", "weak_password", validation=True),
+              429: _account_error_response(
+                  "Too many failed attempts", "locked", "rate_limited"),
+          })
 def auth_change_password(request: PasswordChange, http_request: Request) -> Response:
     """Change the password of the signed-in account.
 
@@ -1514,9 +1650,16 @@ def auth_change_password(request: PasswordChange, http_request: Request) -> Resp
 
 
 @app.post("/api/auth/delete-account", response_model=AccountDeleted, tags=["accounts"],
-          responses={401: {"description": "The password was not accepted"},
-                     409: {"description": "An assessment of this account is still running"},
-                     429: {"description": "Too many failed attempts"}})
+          responses={
+              401: _account_error_response("The password was not accepted", "invalid_credentials"),
+              404: _account_error_response(
+                  "Not signed in with an account; X-Error-Code accounts_disabled means accounts were turned off while the request ran",
+                  "accounts_disabled"),
+              409: _refusal_response("An assessment of this account is still running", "active_runs"),
+              429: _account_error_response(
+                  "Too many failed attempts", "locked", "rate_limited"),
+              503: _refusal_response("Account data could not be removed safely; retry later"),
+          })
 def auth_delete_account(request: AccountDeletion, http_request: Request) -> AccountDeleted:
     """Delete the signed-in account and everything recorded under it.
 
@@ -1586,6 +1729,16 @@ def _admin_refusal(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status, detail=exc.message, headers={"X-Error-Code": exc.code})
 
 
+_ADMIN_ACTION_REFUSALS = {
+    401: _account_error_response("The admin's password was not accepted", "invalid_credentials"),
+    404: _account_error_response(
+        "Not an admin account or no such account; accounts_disabled means accounts were turned off while this request ran",
+        "accounts_disabled", "unknown_account"),
+    409: _account_error_response("The admin's own account", "own_account"),
+    429: _account_error_response("Too many failed attempts", "locked", "rate_limited"),
+}
+
+
 @app.get("/api/admin/accounts", response_model=AdminAccounts, tags=["admin"],
          responses={404: {"description": "Not an admin account"}})
 def admin_accounts(http_request: Request) -> AdminAccounts:
@@ -1595,10 +1748,11 @@ def admin_accounts(http_request: Request) -> AdminAccounts:
 
 
 @app.post("/api/admin/accounts/{user_id}/password-reset", response_model=AdminPasswordReset, tags=["admin"],
-          responses={401: {"description": "The admin's password was not accepted"},
-                     404: {"description": "Not an admin account, or no such account"},
-                     409: {"description": "The admin's own account"},
-                     429: {"description": "Too many failed attempts"}})
+          responses=_merge_refusal_responses(
+              _ADMIN_ACTION_REFUSALS,
+              {422: _account_error_response(
+                  "The target account disappeared during reset", "unknown_account", validation=True)},
+          ))
 def admin_password_reset(user_id: int, request: AdminConfirm, http_request: Request) -> AdminPasswordReset:
     """Give an account a new random password and end its sessions.
 
@@ -1617,10 +1771,7 @@ def admin_password_reset(user_id: int, request: AdminConfirm, http_request: Requ
 
 
 @app.post("/api/admin/accounts/{user_id}/disabled", status_code=204, tags=["admin"],
-          responses={401: {"description": "The admin's password was not accepted"},
-                     404: {"description": "Not an admin account, or no such account"},
-                     409: {"description": "The admin's own account"},
-                     429: {"description": "Too many failed attempts"}})
+          responses=_ADMIN_ACTION_REFUSALS)
 def admin_set_disabled(user_id: int, request: AdminDisable, http_request: Request) -> Response:
     """Stop an account signing in, or let it again. Disabling ends its sessions."""
     acting = _admin_account(http_request)
@@ -1754,7 +1905,7 @@ async def _unquoted_body(http_request: Request, shape, not_an_object: str):
           responses={404: {"description": "Not signed in with an account"},
                      413: {"description": "Body larger than any key set"},
                      422: {"description": "Incomplete or malformed key set; the reply quotes no value"},
-                     429: {"description": "Too many key checks for this account"}},
+                     429: _refusal_response("Wait a few minutes before checking these keys again", "rate_limited")},
           openapi_extra={"requestBody": {"required": True, "content": {
               "application/json": {"schema": KeyCheckRequest.model_json_schema()}}}})
 async def check_keys(http_request: Request) -> KeyCheckResult:
@@ -1793,8 +1944,8 @@ async def _checked_keys(user: accounts.User, **keys) -> KeyCheckResult:
 
 @app.post("/api/auth/keys/check", response_model=KeyCheckResult, tags=["accounts"],
           responses={404: {"description": "Not signed in with an account"},
-                     409: {"description": "No keys are saved with this account"},
-                     429: {"description": "Too many key checks for this account"}})
+                     409: _refusal_response("Save a key set before checking it", "no_saved_keys"),
+                     429: _refusal_response("Wait a few minutes before checking these keys again", "rate_limited")})
 async def check_saved_keys(http_request: Request, response: Response) -> KeyCheckResult:
     """Ask the providers whether they still accept the keys saved with the account.
 
@@ -1815,7 +1966,8 @@ async def check_saved_keys(http_request: Request, response: Response) -> KeyChec
                                search=keys.search, search_api_key=keys.search_api_key)
 
 
-@app.get("/api/quota", response_model=DailyQuota | None, tags=["runs"])
+@app.get("/api/quota", response_model=DailyQuota | None, tags=["runs"],
+         responses={503: _refusal_response("Quota accounting is unavailable; retry later")})
 def daily_quota(http_request: Request) -> DailyQuota | None:
     """Paid operations left today for this code or account; null when uncapped.
 
@@ -1837,9 +1989,12 @@ def daily_quota(http_request: Request) -> DailyQuota | None:
     response_model=PlanPreview,
     tags=["runs"],
     responses={
-        401: {"description": "An account must send its own keys"},
+        401: _refusal_response("Add the account's API keys before requesting a preview", "byok_required"),
         404: {"description": "Plan previews are turned off on this deployment"},
-        429: {"description": "Daily preview limit reached for this access code or account"},
+        429: _refusal_response(
+            "Wait for the preview allowance or general request limit to reset before retrying",
+            "plan_preview_limit", "rate_limited",
+        ),
     },
 )
 def preview_plan(request: PlanRequest, http_request: Request) -> PlanPreview:
@@ -2086,7 +2241,8 @@ def list_sample_reports() -> list[SampleSummary]:
     return [SampleSummary(**entry) for entry in samples.list_samples()]
 
 
-@app.get("/api/samples/{slug}", tags=["samples"], response_class=PlainTextResponse)
+@app.get("/api/samples/{slug}", tags=["samples"], response_class=PlainTextResponse,
+         responses={404: _refusal_response("Choose a sample name returned by GET /api/samples")})
 def read_sample_report(
     slug: str,
     view: Literal["saved", "display"] = Query(
@@ -2113,7 +2269,8 @@ def read_sample_report(
     )
 
 
-@app.get("/api/samples/{slug}/scores", tags=["samples"])
+@app.get("/api/samples/{slug}/scores", tags=["samples"],
+         responses={404: _refusal_response("Choose a sample with a published scorecard")})
 def read_sample_scores(slug: str) -> JSONResponse:
     """The scorecard of one example report's run, as that run wrote it.
 
@@ -2127,7 +2284,8 @@ def read_sample_scores(slug: str) -> JSONResponse:
     return JSONResponse(scores)
 
 
-@app.get("/api/samples/{slug}/decision", response_model=SampleDecision, tags=["samples"])
+@app.get("/api/samples/{slug}/decision", response_model=SampleDecision, tags=["samples"],
+         responses={404: _refusal_response("Choose a sample name returned by GET /api/samples")})
 def read_sample_decision(slug: str) -> SampleDecision:
     """What one example report's run was asked, and the conclusion the report states.
 
@@ -2384,6 +2542,46 @@ def _receipt_http_contract(*, required=False):
         "description": "256-bit random paid-intent capability. New keys need a recent UTC timestamp; replays/read-only lookup expire after 24 hours. Never put in a URL or log."}]}
 
 
+_RECEIPT_REFUSALS = {
+    400: _refusal_response(
+        "Send a correctly formatted Idempotency-Key with a current timestamp",
+        "invalid_receipt_key",
+    ),
+    404: _refusal_response(
+        "This Idempotency-Key belongs to another access code or account",
+        "receipt_not_found",
+    ),
+    409: _refusal_response(
+        "Query the existing receipt or use its original request details",
+        "paid_receipt_pending", "receipt_conflict",
+    ),
+    410: _refusal_response(
+        "Use a new key only for a genuinely new operation",
+        "receipt_expired",
+    ),
+    503: _refusal_response(
+        "Do not resubmit with a new key; retry receipt observation later",
+        "receipt_capacity", "receipt_unavailable",
+    ),
+}
+
+_RECEIPT_LOOKUP_REFUSALS = {
+    400: _RECEIPT_REFUSALS[400],
+    404: _refusal_response(
+        "Missing receipt, or one owned by another access code or account; not proof of zero cost",
+        "receipt_not_found",
+    ),
+    410: _refusal_response(
+        "Use a current key; an accepted paper extraction may no longer be retained",
+        "receipt_expired", "receipt_result_expired",
+    ),
+    503: _refusal_response(
+        "Retry receipt observation later without starting another operation",
+        "receipt_unavailable",
+    ),
+}
+
+
 def _claim_receipt(http_request: Request, *, byok: bool, kind: str, payload: dict):
     key = http_request.headers.get("Idempotency-Key")
     if key is None:
@@ -2468,9 +2666,7 @@ def _run_with_receipt(http_request: Request, request, kind: str, payload: dict, 
 
 @app.get("/api/receipts", response_model=PaidReceipt, tags=["runs"],
          openapi_extra=_receipt_http_contract(required=True),
-         responses={404: {"description": "Missing receipt or wrong owner; not proof of zero cost"},
-                    410: {"description": "Expired receipt key or unavailable accepted paper"},
-                    503: {"description": "Receipt observation unavailable"}})
+         responses=_RECEIPT_LOOKUP_REFUSALS)
 def get_paid_receipt(http_request: Request, response: Response) -> PaidReceipt:
     """Read using Idempotency-Key header, never a credential-bearing URL.
 
@@ -2495,10 +2691,20 @@ def get_paid_receipt(http_request: Request, response: Response) -> PaidReceipt:
     response_model=RunAccepted,
     status_code=202,
     tags=["runs"],
-    responses={
-        401: {"description": "Neither the access code nor complete bring-your-own-key credentials were provided"},
-        429: {"description": "Concurrency or daily paid-operation limit reached"},
-    },
+    responses=_merge_refusal_responses(_RECEIPT_REFUSALS, _RATE_LIMIT_REFUSAL, {
+        401: _refusal_response(
+            "Sign in and add API keys, or provide complete access or bring-your-own-key credentials",
+            "byok_required", "sign_in_required"),
+        403: _refusal_response("Verify the signed-in account's email address, then retry", "email_unverified"),
+        404: _refusal_response("Use a paper_id returned by a successful POST /api/papers"),
+        429: _refusal_response(
+            "Wait for the active operation or quota window to clear, then retry",
+            "account_busy", "account_daily_quota_exceeded", "concurrency_limit",
+            "daily_quota_exceeded", "trial_daily_exhausted", "rate_limited"),
+        500: _refusal_response("The worker could not start; retry later", "worker_start_failed"),
+        503: _refusal_response(
+            "Paid-operation accounting is unavailable; retry later", "paid_accounting_unavailable"),
+    }),
 )
 def submit_run(request: RunRequest, http_request: Request) -> RunAccepted:
     # The receipt binds what was asked for (the request as sent), not which
@@ -2640,12 +2846,20 @@ def _submit_run_without_receipt(request: RunRequest, http_request: Request) -> R
     response_model=RunAccepted,
     status_code=202,
     tags=["runs"],
-    responses={
-        401: {"description": "Fresh access-code or BYOK credentials are required"},
+    responses=_merge_refusal_responses(_RECEIPT_REFUSALS, _RATE_LIMIT_REFUSAL, {
+        401: _refusal_response(
+            "Sign in and add API keys, or provide fresh access or bring-your-own-key credentials",
+            "byok_required", "sign_in_required"),
+        403: _refusal_response("Verify the signed-in account's email address, then retry", "email_unverified"),
         404: {"description": "Unknown run_id or caller does not own the source run"},
         409: {"description": "Run is active, completed, or has no resumable checkpoint"},
-        429: {"description": "Concurrency or daily paid-operation limit reached"},
-    },
+        429: _refusal_response(
+            "Wait for the active operation or quota window to clear, then retry",
+            "account_busy", "account_daily_quota_exceeded", "concurrency_limit",
+            "daily_quota_exceeded", "rate_limited"),
+        500: _refusal_response("The worker could not resume the run; retry later"),
+        503: _refusal_response("Run authorization or paid-operation accounting is unavailable; retry later"),
+    }),
 )
 def resume_run(
     run_id: str,
@@ -2713,7 +2927,8 @@ def _resume_run_without_receipt(run_id: str, request: ResumeRunRequest, http_req
 
 
 
-@app.get("/api/health/retrieval", response_model=RetrievalHealth, tags=["meta"])
+@app.get("/api/health/retrieval", response_model=RetrievalHealth, tags=["meta"],
+         responses={503: _refusal_response("Run history is unavailable; retry later")})
 def retrieval_health_summary(
     http_request: Request,
     window: int = Query(default=retrieval_health.DEFAULT_WINDOW, ge=1, le=100),
@@ -2735,7 +2950,8 @@ def retrieval_health_summary(
     return RetrievalHealth(**retrieval_health.summarize(run_dirs, window=window))
 
 
-@app.get("/api/runs", response_model=RunList, tags=["runs"])
+@app.get("/api/runs", response_model=RunList, tags=["runs"],
+         responses={503: _refusal_response("Run history is unavailable; retry later")})
 def list_runs(http_request: Request, limit: int = Query(default=50, ge=1, le=200),
               offset: int = Query(default=0, ge=0, le=100_000)) -> RunList:
     """List runs, newest first — scoped to the calling code's own history.
@@ -2806,9 +3022,15 @@ def get_run(run_id: str, http_request: Request, response: Response) -> RunStatus
     "/api/runs/{run_id}",
     tags=["runs"],
     responses={
-        404: {"description": "Unknown run_id"},
-        409: {"description": "Run state conflicts with the requested mutation intent"},
-        503: {"description": "Worker stop could not be confirmed; refresh status before retrying"},
+        404: _refusal_response(
+            "Refresh the run list; this run is unknown or is not yours", "run_not_found"),
+        409: _refusal_response(
+            "Refresh the run status before choosing cancel or delete",
+            "run_cancel_pending", "run_delete_active", "run_not_active"),
+        500: _refusal_response("The run could not be deleted; retry later", "run_delete_failed"),
+        503: _refusal_response(
+            "Retry after authorization storage recovers, or refresh before retrying cancellation",
+            "run_cancel_failed"),
     },
 )
 def delete_run(
@@ -2898,6 +3120,7 @@ def delete_run(
     tags=["artifacts"],
     responses={
         200: {"content": {"text/markdown": {}}},
+        404: _refusal_response("Unknown run_id"),
         409: {"description": "Run has not produced a report yet"},
     },
 )
@@ -3243,12 +3466,32 @@ async def _process_uploaded_paper(paper_id: str, pdf_path: str, **credentials) -
     openapi_extra=_receipt_http_contract(),
     response_model=PaperExtraction,
     tags=["papers"],
-    responses={
-        408: {"description": "Upload receive deadline exceeded before extraction"},
-        413: {"description": "File or complete multipart request exceeds its size limit"},
-        429: {"description": "Upload preprocessing, paid concurrency or daily operation limit reached"},
-        422: {"description": "PDF could not be parsed into a contribution"},
-    },
+    responses=_merge_refusal_responses(_RECEIPT_REFUSALS, _RATE_LIMIT_REFUSAL, {
+        400: _refusal_response(
+            "Reconnect and upload the complete request again", "upload_disconnected"),
+        408: _refusal_response(
+            "Retry on a connection that can finish the upload in time", "upload_timeout"),
+        410: _refusal_response(
+            "An accepted paper extraction may have expired",
+            "receipt_expired", "receipt_result_expired"),
+        413: _refusal_response(
+            "Reduce the PDF or complete multipart request size", "upload_too_large"),
+        415: _refusal_response("Upload a PDF file rather than another file type", "not_a_pdf"),
+        401: _refusal_response(
+            "Sign in and add API keys, or provide complete access or bring-your-own-key credentials",
+            "byok_required", "sign_in_required"),
+        403: _refusal_response("Verify the signed-in account's email address, then retry", "email_unverified"),
+        422: _account_error_response(
+            "Correct the upload form fields, or retry with a PDF whose contribution can be extracted",
+            "paper_extraction_failed", validation=True),
+        429: _refusal_response(
+            "Wait for preprocessing, the active operation, or the quota window to clear",
+            "account_busy", "account_daily_quota_exceeded", "concurrency_limit",
+            "daily_quota_exceeded", "rate_limited", "upload_capacity"),
+        500: _refusal_response("The extraction could not be stored safely; retry later", "paper_storage_failed"),
+        503: _refusal_response(
+            "Paid-operation accounting is unavailable; retry later", "paid_accounting_unavailable"),
+    }),
 )
 async def upload_paper(
     http_request: Request,
@@ -3436,7 +3679,10 @@ async def _uploaded_paper_result(paper_id, pdf_path, *, owner, byok, llm_provide
     tags=["artifacts"],
     responses={
         200: {"content": {"application/pdf": {}}},
+        404: _refusal_response("Unknown run_id"),
         409: {"description": "Run has produced neither a report nor a draft"},
+        500: _refusal_response(
+            "Retry PDF export later; completed runs still have their Markdown report"),
     },
 )
 def get_report_pdf(run_id: str) -> FileResponse:
