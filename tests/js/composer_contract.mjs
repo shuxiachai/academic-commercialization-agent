@@ -171,7 +171,7 @@ function byId(node, id) {
 
 function paintResume(f) {
   f.run('activeRunId = "parent"; paintActions("failed", { committed_nodes: ["retrieval"] })');
-  return f.get("#run-actions").children.find((el) => el.textContent === "resume");
+  return f.get("#run-actions").children.find((el) => el.dataset?.resumeRun === "parent");
 }
 
 const paper = { paper_id: "paper-one", title: "Fixture paper", commercialization_topic: "Suggested topic" };
@@ -1031,6 +1031,29 @@ const scenarios = {
         const toast = f.get("#toasts").children.at(-1).textContent;
         const time = new Date(resetsAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
         assert.ok(toast.includes(time) && !toast.includes("UTC") && !toast.includes("{time}"), `${language} ${code}: ${toast}`);
+      }
+    }
+    const resumeErrors = {
+      English: [
+        ["run_still_running", "This assessment is still running. Wait for it to finish before trying again."],
+        ["run_already_completed", "This assessment is already complete. Open the finished report instead."],
+        ["run_progress_unusable", "This run's saved progress cannot be reused. Start a new assessment of the same topic."],
+        ["run_not_found", "This run could not be found."],
+      ],
+      "Simplified Chinese": [
+        ["run_still_running", "本次评估仍在进行，请等待运行结束后再试。"],
+        ["run_already_completed", "本次评估已经完成，请打开已完成的报告。"],
+        ["run_progress_unusable", "无法复用本次运行已保存的进度。请对同一主题开始新的评估。"],
+        ["run_not_found", "找不到本次运行。"],
+      ],
+    };
+    for (const [language, errors] of Object.entries(resumeErrors)) {
+      for (const [code, message] of [...errors, ["unknown_resume_code", "server resume reason"]]) {
+        const f = fixture(new Map(), { language });
+        const pending = paintResume(f).listeners.click();
+        f.respond(0, { detail: "server resume reason" }, code === "run_not_found" ? 404 : 409, code);
+        await pending;
+        assert.equal(f.get("#toasts").children.at(-1).textContent, message, `${language} ${code}`);
       }
     }
     actualI18n.setLanguage("English");

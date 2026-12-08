@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from academic_agent import pipeline_worker
@@ -75,8 +76,8 @@ def _failed_source(
     spec.save(run_directory)
     status = {
         "topic": spec.topic,
-        "stage": "Error" if state == "failed" else "Done",
-        "done": True,
+        "stage": {"failed": "Error", "running": "Retrieving"}.get(state, "Done"),
+        "done": state != "running",
         "error": "injected crash" if state == "failed" else None,
     }
     (run_directory / "status.json").write_text(json.dumps(status), encoding="utf-8")
@@ -146,7 +147,124 @@ def test_resume_worker_failure_does_not_expose_internal_details(
         response.json()["detail"]
         == "The analysis worker could not be resumed. Retry later."
     )
+    assert response.headers["X-Error-Code"] == "worker_start_failed"
     assert "operator-token" not in response.text
+
+
+def test_resume_operational_refusals_keep_details_and_add_codes(
+    recovery_client: TestClient,
+    tmp_path: Path,
+) -> None:
+    source_id, _, _ = _failed_source(tmp_path, suffix="operationalrefusal")
+
+    refusals = [
+        (
+            runs.RunNotFound("No run with id missing-run"),
+            404,
+            "run_not_found",
+            "No run with id missing-run",
+        ),
+        (
+            runs.PaidLedgerUnavailable("private ledger path"),
+            503,
+            "paid_accounting_unavailable",
+            "Paid-operation accounting is temporarily unavailable. "
+            "No provider call was started; retry later.",
+        ),
+    ]
+    for error, status, code, detail in refusals:
+        with patch("api.runs.resume_run", side_effect=error):
+            response = recovery_client.post(f"/api/runs/{source_id}/resume", json={})
+        assert response.status_code == status
+        assert response.headers["X-Error-Code"] == code
+        assert response.json()["detail"] == detail
+
+    ownership_detail = f"No run with id {source_id}"
+    with patch(
+        "api.main._authorize_run_mutation",
+        side_effect=HTTPException(status_code=404, detail=ownership_detail),
+    ):
+        hidden = recovery_client.post(f"/api/runs/{source_id}/resume", json={})
+    assert hidden.status_code == 404
+    assert hidden.headers["X-Error-Code"] == "run_not_found"
+    assert hidden.json()["detail"] == ownership_detail
+
+
+def test_resume_409_refusals_keep_details_and_add_reason_codes(
+    recovery_client: TestClient,
+    tmp_path: Path,
+) -> None:
+    cases: list[tuple[str, str, str]] = []
+
+    running_id, _, _ = _failed_source(tmp_path, suffix="runningrefusal")
+    with patch("api.runs.get_state", return_value={"state": "running"}):
+        running = recovery_client.post(f"/api/runs/{running_id}/resume", json={})
+    assert running.status_code == 409
+    assert running.headers["X-Error-Code"] == "run_still_running"
+    assert running.json()["detail"] == "A running assessment cannot be resumed."
+
+    completed_id, _, _ = _failed_source(tmp_path, suffix="completedrefusal", state="completed")
+    cases.append((
+        completed_id,
+        "run_already_completed",
+        "A completed assessment has no unfinished work to resume.",
+    ))
+
+    unknown_id, unknown_directory, _ = _failed_source(tmp_path, suffix="unknownrefusal")
+    (unknown_directory / "status.json").write_text("{", encoding="utf-8")
+    cases.append((
+        unknown_id,
+        "run_progress_unusable",
+        "An assessment with unreadable state cannot be resumed safely.",
+    ))
+
+    legacy_id, legacy_directory, _ = _failed_source(tmp_path, suffix="legacyrefusal")
+    (legacy_directory / RUN_SPEC_FILENAME).unlink()
+    cases.append((
+        legacy_id,
+        "run_progress_unusable",
+        "This run predates durable input contracts or its contract is unreadable.",
+    ))
+
+    missing_id, _, _ = _failed_source(
+        tmp_path, suffix="missingcheckpointrefusal", with_checkpoint=False
+    )
+    cases.append((
+        missing_id,
+        "run_progress_unusable",
+        "This run has no intact retrieval checkpoint to resume.",
+    ))
+
+    damaged_id, damaged_directory, _ = _failed_source(tmp_path, suffix="damagedrefusal")
+    (damaged_directory / "checkpoints" / "retrieval" / "manifest.json").write_text(
+        "{", encoding="utf-8"
+    )
+    cases.append((
+        damaged_id,
+        "run_progress_unusable",
+        "This run has no intact retrieval checkpoint to resume.",
+    ))
+
+    mismatch_id, mismatch_directory, _ = _failed_source(tmp_path, suffix="mismatchrefusal")
+    mismatch_spec = json.loads((mismatch_directory / RUN_SPEC_FILENAME).read_text(encoding="utf-8"))
+    mismatch_spec["topic"] = "a different durable topic"
+    (mismatch_directory / RUN_SPEC_FILENAME).write_text(
+        json.dumps(mismatch_spec), encoding="utf-8"
+    )
+    cases.append((
+        mismatch_id,
+        "run_progress_unusable",
+        "The retrieval checkpoint does not match this run's input contract.",
+    ))
+
+    with patch("api.runs.subprocess.Popen") as popen:
+        for run_id, code, detail in cases:
+            response = recovery_client.post(f"/api/runs/{run_id}/resume", json={})
+            assert response.status_code == 409
+            assert response.headers["X-Error-Code"] == code
+            assert response.json()["detail"] == detail
+
+    popen.assert_not_called()
 
 
 def test_resume_rejects_completed_unknown_or_pre_checkpoint_runs_without_spawning(

@@ -2605,7 +2605,9 @@ def _receipt_body(record: dict) -> dict:
                                               "account_daily_quota_exceeded", "upload_capacity", "rate_limited",
                                               "trial_daily_exhausted", "byok_required", "not_a_pdf",
                                               "paper_extraction_failed", "paper_storage_failed",
-                                              "paid_accounting_unavailable", "worker_start_failed"}:
+                                              "paid_accounting_unavailable", "worker_start_failed",
+                                              "run_not_found", "run_still_running",
+                                              "run_already_completed", "run_progress_unusable"}:
                 raise ValueError("Invalid failure category")
             body = {"detail": body["detail"], "error_code": body.get("error_code")}
             if record["kind"] == "paper" and record.get("resource_id"):
@@ -2851,14 +2853,20 @@ def _submit_run_without_receipt(request: RunRequest, http_request: Request) -> R
             "Sign in and add API keys, or provide fresh access or bring-your-own-key credentials",
             "byok_required", "sign_in_required"),
         403: _refusal_response("Verify the signed-in account's email address, then retry", "email_unverified"),
-        404: {"description": "Unknown run_id or caller does not own the source run"},
-        409: {"description": "Run is active, completed, or has no resumable checkpoint"},
+        404: _refusal_response(
+            "Unknown run_id or caller does not own the source run", "run_not_found"),
+        409: _refusal_response(
+            "Run is active, completed, or has no resumable checkpoint",
+            "run_still_running", "run_already_completed", "run_progress_unusable"),
         429: _refusal_response(
             "Wait for the active operation or quota window to clear, then retry",
             "account_busy", "account_daily_quota_exceeded", "concurrency_limit",
             "daily_quota_exceeded", "rate_limited"),
-        500: _refusal_response("The worker could not resume the run; retry later"),
-        503: _refusal_response("Run authorization or paid-operation accounting is unavailable; retry later"),
+        500: _refusal_response(
+            "The worker could not resume the run; retry later", "worker_start_failed"),
+        503: _refusal_response(
+            "Run authorization or paid-operation accounting is unavailable; retry later",
+            "paid_accounting_unavailable"),
     }),
 )
 def resume_run(
@@ -2881,7 +2889,12 @@ def _resume_run_without_receipt(run_id: str, request: ResumeRunRequest, http_req
     hash before skipping a node. A stale or corrupt prefix therefore falls
     back to execution rather than becoming an unearned successful recovery.
     """
-    _authorize_run_mutation(run_id, http_request)
+    try:
+        _authorize_run_mutation(run_id, http_request)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            exc.headers = {**(exc.headers or {}), "X-Error-Code": "run_not_found"}
+        raise
     owner = _paid_owner(http_request, byok=request.byok,
                         detail="Provide the access code, or fresh BYOK credentials to resume.")
     byok = _byok_credentials(request)
@@ -2891,9 +2904,21 @@ def _resume_run_without_receipt(run_id: str, request: ResumeRunRequest, http_req
             run_id, byok=byok, owner=owner
         )
     except runs.RunNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc),
+            headers={"X-Error-Code": "run_not_found"},
+        ) from exc
     except runs.RunNotResumable as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
+            headers={"X-Error-Code": (
+                "run_still_running" if exc.code == "run_still_running"
+                else "run_already_completed" if exc.code == "run_already_completed"
+                else "run_progress_unusable"
+            )},
+        ) from exc
     except (runs.ConcurrencyLimitReached, runs.DailyCapReached) as exc:
         raise _admission_refusal(exc) from exc
     except runs.PaidLedgerUnavailable as exc:
@@ -2906,12 +2931,14 @@ def _resume_run_without_receipt(run_id: str, request: ResumeRunRequest, http_req
                 "Paid-operation accounting is temporarily unavailable. "
                 "No provider call was started; retry later."
             ),
+            headers={"X-Error-Code": "paid_accounting_unavailable"},
         ) from exc
     except OSError as exc:
         _LOGGER.exception("Failed to resume analysis worker for run %s", run_id)
         raise HTTPException(
             status_code=500,
             detail="The analysis worker could not be resumed. Retry later.",
+            headers={"X-Error-Code": "worker_start_failed"},
         ) from exc
 
     # Read from the child's frozen contract rather than trusting status.json;

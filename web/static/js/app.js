@@ -110,6 +110,10 @@ function operationErrorMessage(err) {
   if (err.code === "paper_storage_failed") return t("msg_paper_storage_failed");
   if (err.code === "paid_accounting_unavailable") return t("msg_paid_accounting_unavailable");
   if (err.code === "worker_start_failed") return t("msg_worker_start_failed");
+  if (err.code === "run_still_running") return t("msg_run_still_running");
+  if (err.code === "run_already_completed") return t("msg_run_already_completed");
+  if (err.code === "run_progress_unusable") return t("msg_run_progress_unusable");
+  if (err.code === "run_not_found") return t("msg_run_not_found");
   const key = {
     concurrency_limit: "msg_busy",
     daily_quota_exceeded: "msg_daily_quota",
