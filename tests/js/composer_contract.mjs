@@ -312,6 +312,77 @@ const scenarios = {
     assert.equal(prevented, 3);
     assert.equal(f.run("uploadedFiles.length"), 1);
   },
+  async window_file_drag() {
+    const f = fixture();
+    const composer = f.get("#composer");
+    const child = f.get("#composer-child");
+    child.parentNode = composer;
+    const outside = f.get("#outside-composer");
+    const runPane = f.get("#pane-run");
+    const file = new File(["%PDF-window-drag"], "paper.pdf", {type: "application/pdf"});
+    f.run("globalThis.uploadedFiles = []; const actualUpload = uploadPaper; uploadPaper = (item) => { uploadedFiles.push(item); return actualUpload(item); }");
+
+    const sendWindow = (type, {types, files = [], target = outside, dropEffect = "copy"} = {}) => {
+      let prevented = 0;
+      const dataTransfer = {types, files, dropEffect};
+      f.windowEvents[type]({
+        preventDefault() { prevented += 1; },
+        target,
+        dataTransfer,
+      });
+      return {prevented, dropEffect: dataTransfer.dropEffect};
+    };
+
+    const overOutside = sendWindow("dragover", {types: ["Files"], files: [file], target: outside});
+    assert.equal(overOutside.prevented, 1, "File dragover outside the composer is prevented");
+    assert.equal(overOutside.dropEffect, "none", "File dragover outside the composer sets dropEffect to none");
+    assert.notEqual(composer.dataset.dragging, "true", "File dragover outside the composer does not highlight it");
+
+    const overRunPane = sendWindow("dragover", {types: ["Files"], files: [file], target: runPane});
+    assert.equal(overRunPane.prevented, 1, "File dragover on a run page outside the composer is prevented");
+    assert.equal(overRunPane.dropEffect, "none");
+
+    const dropOutside = sendWindow("drop", {types: ["Files"], files: [file], target: outside});
+    assert.equal(dropOutside.prevented, 1, "File drop outside the composer is prevented");
+    assert.equal(f.run("uploadedFiles.length"), 0, "File drop outside the composer does not trigger uploadPaper");
+    assert.equal(f.run("attachedPaper"), null, "File drop outside the composer attaches nothing");
+    assert.equal(f.requests.length, 0, "File drop outside the composer sends no upload request");
+    assert.notEqual(composer.dataset.dragging, "true", "File drop outside the composer does not highlight it");
+
+    const overNoTarget = sendWindow("dragover", {types: ["Files"], files: [file], target: undefined});
+    assert.equal(overNoTarget.prevented, 1, "File dragover without a node target is still prevented");
+    assert.equal(overNoTarget.dropEffect, "none");
+
+    const dropRunPane = sendWindow("drop", {types: ["Files"], files: [file], target: runPane});
+    assert.equal(dropRunPane.prevented, 1, "File drop on a run page outside the composer is prevented");
+    assert.equal(f.run("uploadedFiles.length"), 0);
+    assert.equal(f.run("attachedPaper"), null);
+    assert.equal(f.requests.length, 0);
+
+    const textOver = sendWindow("dragover", {types: ["text/plain"], target: outside, dropEffect: "move"});
+    assert.equal(textOver.prevented, 0, "Text dragover outside the composer is not prevented");
+    assert.equal(textOver.dropEffect, "move", "Text dragover keeps its dropEffect");
+    const textDrop = sendWindow("drop", {types: ["text/plain"], target: outside, dropEffect: "move"});
+    assert.equal(textDrop.prevented, 0, "Text drop outside the composer is not prevented");
+    assert.equal(f.run("uploadedFiles.length"), 0);
+    assert.notEqual(composer.dataset.dragging, "true");
+
+    // Bubbling a composer file drag to window must not overwrite dropEffect to "none".
+    const overInside = sendWindow("dragover", {types: ["Files"], files: [file], target: child, dropEffect: "copy"});
+    assert.equal(overInside.prevented, 0, "Window dragover leaves events targeting inside the composer untouched");
+    assert.equal(overInside.dropEffect, "copy", "Drop effect inside the composer stays allowed");
+    const dropComposerSelf = sendWindow("drop", {types: ["Files"], files: [file], target: composer});
+    assert.equal(dropComposerSelf.prevented, 0, "Window drop leaves events targeting the composer untouched");
+
+    // Existing composer attachment on drop still works after outside drags.
+    let composerPrevented = 0;
+    composer.listeners.dragover({preventDefault() { composerPrevented += 1; }, dataTransfer: {types: ["Files"], files: [file]}});
+    assert.equal(composer.dataset.dragging, "true");
+    composer.listeners.drop({preventDefault() { composerPrevented += 1; }, dataTransfer: {types: ["Files"], files: [file]}});
+    assert.equal(composer.dataset.dragging, "false");
+    assert.equal(composerPrevented, 2);
+    assert.equal(f.run("uploadedFiles.length"), 1, "Dropping on the composer still invokes uploadPaper");
+  },
   async auxiliary_attachment_and_receipt() {
     const mode = process.argv[3];
     const usage = {schema_version: 1, record_state: "recorded", coverage: "partial",
