@@ -192,6 +192,40 @@ class UnitTests(TestCase):
             "efficiency reached 26.1%", "We measured 26.1 percent efficiency."))
         self.assertEqual(result.ungrounded_count, 0)
 
+    def test_weight_percent_is_read_as_a_unit_in_each_spelling(self):
+        """Materials papers state composition in wt%. Read as an unknown
+        suffix, it left every such claim unverifiable: on 2026-12-08 a
+        LiFePO4 run had 0 claims checked, 4 that could not be."""
+        for text, figure in (
+            ("Li0.85FePO4 to Li1.03FePO4 (3.75 to 4.53 wt% Li)", ("4.53", "wt%")),
+            ("800°C annealing raised Li content from 6.99 to 7.20 wt%", ("7.2", "wt%")),
+            ("Li content rose to 4.53 wt.% after relithiation", ("4.53", "wt%")),
+            ("Li content rose to 4.53 wt % after relithiation", ("4.53", "wt%")),
+            ("Li content rose to 4.53 weight percent", ("4.53", "wt%")),
+        ):
+            with self.subTest(text=text):
+                figures = checkable_figures(text)
+                self.assertIn(figure, figures)
+                self.assertFalse([unit for _, unit in figures if unit.startswith("?unknown:")], figures)
+
+    def test_atomic_and_volume_percent_are_units_of_their_own(self):
+        self.assertEqual(checkable_figures("12 at.% Mn and 3.5 vol% pores"), [("12", "at%"), ("3.5", "vol%")])
+        self.assertEqual(checkable_figures("1.5 at% Mn, 2.5 vol.% pores"), [("1.5", "at%"), ("2.5", "vol%")])
+        # "at" as a preposition is not atomic percent
+        self.assertEqual(checkable_figures("the ratio rose to 5.5 at 300 K"), [("5.5", ""), ("300", "k")])
+
+    def test_weight_percent_is_matched_by_weight_percent_not_by_a_plain_percentage(self):
+        """26 wt% is not 26%: the same digits as a share of mass and as a
+        share of something else the source measured."""
+        claim = "Li content rose to 4.53 wt%"
+        grounded = check_report(self._report(claim, "Relithiation restored 4.53 wt.% Li."))
+        self.assertEqual(grounded.checks[0].status, "grounded")
+        plain = check_report(self._report(claim, "Capacity retention fell by 4.53% after cycling."))
+        self.assertEqual(plain.ungrounded_count, 1)
+        self.assertEqual(plain.checks[0].ungrounded, ("4.53 wt%",))
+        reverse = check_report(self._report("retention fell by 4.53%", "The cathode held 4.53 wt% Li."))
+        self.assertEqual(reverse.ungrounded_count, 1)
+
     def test_a_source_figure_without_a_unit_still_counts(self):
         """Absence of a unit is not evidence of a different one. Refusing it
         would turn "the source wrote the number without repeating the unit"

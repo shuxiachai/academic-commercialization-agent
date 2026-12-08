@@ -48,8 +48,11 @@ _LARGE_ENOUGH = 1000
 # Alphabetic units must end at the token boundary. Without this, ``eur`` at
 # the start of "European" turns an ordinary publication year into a currency
 # figure; the optional unit group then bypasses the bare-year exclusion below.
+# Weight, atomic and volume percent come first so that "4.53 wt.%" is read as
+# one unit instead of leaving "wt.%" behind as an unknown suffix.
 _UNIT_PATTERN = (
-    r"(?:%|percent|wh\s*/\s*kg|wh\s*/\s*l|mah|kwh|mwh|gwh|kw|mw|gw|mpa|gpa|kpa|"
+    r"(?:(?:wt|at|vol)[ \t]*\.?[ \t]*%|weight[ \t]+percent|"
+    r"%|percent|wh\s*/\s*kg|wh\s*/\s*l|mah|kwh|mwh|gwh|kw|mw|gw|mpa|gpa|kpa|"
     r"°c|℃|k|nm|µm|um|mm|cm|km|kg|mg|µg|ug|ml|mol|hz|khz|mhz|ghz|"
     r"usd|eur|billion|million|trillion|bn|yr|years?|months?|cycles?|x)"
     r"(?![A-Za-z])"
@@ -90,6 +93,11 @@ def _normalize_unit(unit: str) -> str:
     if raw in milli:
         return milli[raw]
     cleaned = raw.lower()
+    # Weight, atomic and volume percent are units of their own, not "%":
+    # 26 wt% of lithium is not 26% of anything else the source measures.
+    fraction = re.fullmatch(r"(wt|at|vol)\s*\.?\s*%|(weight)\s+percent", cleaned)
+    if fraction:
+        return ("wt" if fraction.group(2) else fraction.group(1)) + "%"
     if cleaned in {symbol.lower() for symbol in _SI_UNITS}:
         return _SI_UNITS.get(raw, _UNKNOWN_UNIT + raw)
     return _UNIT_SYNONYMS.get(cleaned, cleaned)
