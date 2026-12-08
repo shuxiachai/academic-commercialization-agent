@@ -1022,6 +1022,8 @@ const STRINGS = {
     landing_faq_q5: "How are the fees worked out?",
     landing_faq_a5: "This service charges nothing and cannot refund a provider's charge. An assessment runs on your own model key and search key, and each provider bills you directly, by its own meter. The table above is what one assessment cost in model fees when it was measured here; searches are billed by the search service, and both search services have a free allowance.",
     landing_figure_caption: "A real run from November 2026, opened in the current interface.",
+    // The same, naming the sample the scorecard is (app.js drawLandingCaption).
+    landing_figure_caption_named: "{title}: a real run from November 2026, opened in the current interface.",
     landing_preview_unavailable: "The scorecard preview could not be loaded. The sample reports below show the same thing.",
     landing_source: "Source code and measured results on GitHub",
     landing_disclaimer: "Reports are for research screening. They do not replace technical, legal, regulatory, investment or freedom-to-operate due diligence.",
@@ -1943,6 +1945,7 @@ const STRINGS = {
     landing_faq_q5: "费用怎么算？",
     landing_faq_a5: "本服务不收费，也无法退还服务商收取的费用。评估使用你自己的模型 Key 和检索 Key 运行，由各服务商按它自己的计量直接向你收费。上面的表格是本项目实测的一次评估的模型费用；检索由检索服务商计费，两家检索服务都有免费额度。",
     landing_figure_caption: "2026 年 11 月的一次真实运行，在当前界面中打开。",
+    landing_figure_caption_named: "{title}：2026 年 11 月的一次真实运行，在当前界面中打开。",
     landing_preview_unavailable: "评分卡预览没有加载出来。下面的示例报告里有同样的内容。",
     landing_source: "源代码与实测结果（GitHub）",
     landing_disclaimer: "报告用于研究初筛，不代替技术、法律、监管、投资或自由实施（FTO）尽职调查。",

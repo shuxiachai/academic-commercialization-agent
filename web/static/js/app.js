@@ -3506,6 +3506,24 @@ function drawLandingSamples() {
     item.append(link);
     list.append(item);
   }
+  drawLandingCaption();
+}
+
+/* The caption under the scorecard names the sample it is, by its title in
+ * the list, and links to it as the list does. Until #883 it said only
+ * "A real run from November 2026", under a list that starts with another
+ * report, and opened nothing. Without that sample in the list, the caption
+ * is the markup's, put back by i18n.apply() on a change of language. */
+function drawLandingCaption() {
+  const sample = landingSamples.find((entry) => entry?.slug === LANDING_PREVIEW_SAMPLE);
+  if (!sample) return;
+  const caption = $("#landing-figure-caption");
+  const link = document.createElement("a");
+  link.href = `/samples/${LANDING_PREVIEW_SAMPLE}`;
+  link.textContent = result.sampleTitle(sample);
+  const [before, after = ""] = t("landing_figure_caption_named").split("{title}");
+  caption.innerHTML = "";
+  caption.append(before, link, after);
 }
 
 /* How long this deployment keeps what a visitor hands it, said next to who

@@ -776,6 +776,45 @@ const scenarios = {
     assert.deepEqual(list.children.map((item) => item.children[0].href), drawn.map((item) => item.children[0].href));
     assert.equal(f.requests.filter((r) => r.url === "/api/samples").length, 1, "...from the list it had already read");
   },
+  // The caption under the scorecard names the sample the scorecard is, by its
+  // title in /api/samples in the interface's language, and links to it as the
+  // list does (#883). Until then it said only "A real run from November 2026"
+  // under a list that starts with another report. Here the sample is the
+  // sixth listed, past the five the list shows: the caption names it anyway.
+  async the_scorecard_caption_names_its_sample_and_links_to_it() {
+    const glucose = { slug: "continuous-glucose-monitoring", title: "Continuous glucose monitoring for diabetes",
+      title_zh: "糖尿病连续血糖监测", committed: "2026-11-08", commit: "9bd948c", overall_score: 74.0 };
+    const others = Array.from({ length: 5 }, (_, i) => ({ slug: `other-${i}`, title: `Other ${i}` }));
+    const f = fixture({ access: refused(ACCOUNTS), replies: { "/api/samples": [...others, glucose] } });
+    await settle();
+    const caption = f.get("#landing-figure-caption");
+    const said = () => caption.children.map((part) => (typeof part === "string" ? part : [part.href, part.textContent]));
+    // The stand-in strings hold no "{title}", so the link follows the sentence here;
+    // tests/test_landing_page.py holds where each language places it.
+    assert.deepEqual(said(), ["landing_figure_caption_named",
+      ["/samples/continuous-glucose-monitoring", "Continuous glucose monitoring for diabetes"], ""], "Named by its title and linked to its page, in the caption's sentence");
+    assert.equal(f.get("#landing-sample-list").children.length, 5);
+    // In Chinese: the title the list gives for Chinese, in the Chinese sentence.
+    // The real module result.js reads the title's language from.
+    const i18n = await import("../../web/static/js/i18n.js");
+    globalThis.document.documentElement ??= {};
+    i18n.setLanguage("Simplified Chinese");
+    f.speech.prefix = "zh:";
+    f.get("#ui-lang").listeners.change();
+    await settle();
+    assert.deepEqual(said(), ["zh:landing_figure_caption_named",
+      ["/samples/continuous-glucose-monitoring", "糖尿病连续血糖监测"], ""], "Drawn again in the new language, once");
+    assert.equal(f.requests.filter((r) => r.url === "/api/samples").length, 1, "...from the list already read");
+
+    // A list that could not be read, or that does not hold the sample, leaves
+    // the caption as the markup has it.
+    for (const given of ["unreachable", { status: 500, body: {} }, SAMPLES]) {
+      const left = fixture({ access: refused(ACCOUNTS), replies: { "/api/samples": given } });
+      await settle();
+      assert.deepEqual(left.get("#landing-figure-caption").children, [], JSON.stringify(given));
+      assert.equal(left.get("#landing-figure-caption").textContent, "", "...nothing written over it");
+    }
+  },
   // A run used to leave the product name in the tab, including after a
   // language change or the finished notice was cleared. Compare and a gone
   // run also need names that match the pane currently on screen.

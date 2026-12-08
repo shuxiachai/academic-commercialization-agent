@@ -125,8 +125,10 @@
         <!-- The scorecard of a real run (continuous glucose monitoring,
              2026-11-08, the first sample report), rendered from its run
              page: the thing the tool produces, with the caption saying
-             when. The caption is one sentence on purpose: the page's one
-             caution is the footer's, and it is not repeated here. The
+             when and, once /api/samples is read, naming that sample and
+             linking to it (app.js drawLandingCaption). The caption is one
+             sentence on purpose: the page's one caution is the footer's,
+             and it is not repeated here. The
              scorecard is drawn by the page from that sample's own scores
              (app.js paintLandingPreview), not shown as a picture: text at
              the page's size, in the page's theme, on a phone as on a desk.
@@ -134,7 +136,7 @@
         <figure class="landing__figure">
           <div class="landing__preview" id="landing-preview" data-state="loading"></div>
           <p class="landing__preview-note" id="landing-preview-note" data-i18n="landing_preview_unavailable" hidden>The scorecard preview could not be loaded. The sample reports below show the same thing.</p>
-          <figcaption data-i18n="landing_figure_caption">A real run from November 2026, opened in the current interface.</figcaption>
+          <figcaption id="landing-figure-caption" data-i18n="landing_figure_caption">A real run from November 2026, opened in the current interface.</figcaption>
         </figure>
         <h2 id="landing-sample-title" data-i18n="landing_sample_title">See what you get</h2>
         <p data-i18n="landing_sample_body">Finished assessments you can read without an account.</p>
