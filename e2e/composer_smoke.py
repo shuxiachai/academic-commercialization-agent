@@ -1277,7 +1277,12 @@ def main() -> None:
             page.wait_for_timeout(30)
             assert len(requests) == 2
             _json(requests[1], {"detail": "Daily fixture limit"}, status=429, code="daily_quota_exceeded")
-            expect(page.locator("#toasts .toast").last).to_contain_text("00:00 UTC")
+            # No quota reading here: the reset is the next 00:00 UTC, named
+            # in the browser's own clock as the quota line names it.
+            reset = page.evaluate("""() => { const at = new Date(); at.setUTCHours(24, 0, 0, 0);
+                return at.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" }); }""")
+            expect(page.locator("#toasts .toast").last).to_contain_text(f"It resets at {reset};")
+            expect(page.locator("#toasts .toast").last).not_to_contain_text("UTC")
             expect(run).to_be_enabled()
             run.click()
             _wait_requests(page, requests, 3)
