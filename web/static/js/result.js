@@ -1700,35 +1700,36 @@ function reportGaps(markdown) {
   return out.slice(0, REPORT_GAPS_LIMIT);
 }
 
-/** What would move the verdict: the gaps the report names, then what the
- * checks that qualify it say. */
+/** What would move the verdict: the gaps the report names, kept separate
+ * from what the automated checks that qualify it say. */
 function whatWouldChange(scores, progress, markdown = "") {
-  const gaps = reportGaps(markdown).map(text => ({ key: "brief_change_report", text }));
-  const out = [...gaps];
+  const reportLimitations = reportGaps(markdown).map(text => ({ key: "brief_change_report", text }));
+  const checkCandidates = [];
   const grounding = detailRecord(progress?.claim_grounding) ? progress.claim_grounding : null;
   if (scoreNumber(scores.evidence_confidence, 5) && scores.evidence_confidence < 3) {
-    out.push({ key: "brief_change_evidence", value: scores.evidence_confidence });
+    checkCandidates.push({ key: "brief_change_evidence", value: scores.evidence_confidence });
   }
   // Built from a score and the same in every report it appears in: said only
   // where the report names no gap of its own.
-  if (!gaps.length
+  if (!reportLimitations.length
       && ((scoreNumber(scores.market_accessibility, 5) && scores.market_accessibility <= 2.5) || scores.market_uncertainty)) {
-    out.push({ key: "brief_change_market" });
+    checkCandidates.push({ key: "brief_change_market" });
   }
   if (grounding && detailCount(grounding.ungrounded) && grounding.ungrounded > 0) {
-    out.push({ key: "brief_change_ungrounded", n: grounding.ungrounded });
+    checkCandidates.push({ key: "brief_change_ungrounded", n: grounding.ungrounded });
   } else if (grounding && grounding.checked === 0 && detailCount(grounding.unverifiable) && grounding.unverifiable > 0) {
-    out.push({ key: "brief_change_grounding", n: grounding.unverifiable });
+    checkCandidates.push({ key: "brief_change_grounding", n: grounding.unverifiable });
   }
   if (detailRecord(progress?.consistency) && detailCount(progress.consistency.blockers) && progress.consistency.blockers > 0) {
-    out.push({ key: "brief_change_consistency" });
+    checkCandidates.push({ key: "brief_change_consistency" });
   }
   const counts = detailRecord(progress?.source_counts) ? progress.source_counts : null;
   for (const domain of ["academic", "patent", "market"]) {
-    if (counts && detailCount(counts[domain]) && counts[domain] < 3) out.push({ key: "brief_change_sources", domain, n: counts[domain] });
+    if (counts && detailCount(counts[domain]) && counts[domain] < 3) checkCandidates.push({ key: "brief_change_sources", domain, n: counts[domain] });
   }
-  if (progress?.decision_gate?.mode !== "decision_support") out.push({ key: "brief_change_context" });
-  return out.slice(0, BRIEF_CHANGERS_LIMIT);
+  if (progress?.decision_gate?.mode !== "decision_support") checkCandidates.push({ key: "brief_change_context" });
+  const automatedCheckFindings = checkCandidates.slice(0, Math.max(0, BRIEF_CHANGERS_LIMIT - reportLimitations.length));
+  return { reportLimitations, automatedCheckFindings };
 }
 
 /** The scorecard's readiness label as the reader's interface says it.
@@ -1816,6 +1817,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
   const opportunity = detailStrings(scores.key_opportunities) && scores.key_opportunities[0]?.trim()
     ? scores.key_opportunities[0].trim() : null;
   const step = firstRecommendation(text);
+  const { reportLimitations, automatedCheckFindings } = whatWouldChange(scores, progress, text);
   return {
     overall, band: band(overall), trl,
     mrl: scoreNumber(scores.mrl_score, 10) && scores.mrl_score >= 1 ? scores.mrl_score : null,
@@ -1830,10 +1832,26 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     // way to read on (2026-11-18).
     next: step ? quoted(step) : opportunity,
     nextWhole: step && step.length > BRIEF_SENTENCE_LIMIT ? step : null,
-    changers: whatWouldChange(scores, progress, text),
+    reportLimitations,
+    automatedCheckFindings,
+    changers: [...reportLimitations, ...automatedCheckFindings],
     // A run asked for a conclusion has a verdict to change; any other has an assessment.
     decided: progress?.decision_gate?.mode === "decision_support",
   };
+}
+
+function changerList(items, reportLang) {
+  const list = el("ul", "brief__changer-list");
+  for (const item of items) {
+    // The report's own words, quoted; every other line is the page's.
+    const li = item.key === "brief_change_report" ? el("li", "brief__changer") : el("li", "brief__changer", fillText(item.key, {
+      value: item.value, n: item.n, domain: item.domain ? t(DOMAIN_LABELS[item.domain]) : "",
+    }));
+    if (item.key === "brief_change_report") li.append(markReportText(el("q", null, item.text), reportLang));
+    li.dataset.reason = item.key.replace("brief_change_", "");
+    list.append(li);
+  }
+  return list;
 }
 
 const fillText = (key, values = {}) => Object.entries(values).reduce(
@@ -1990,21 +2008,25 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
 
   const changers = el("div", "brief__changers");
   changers.append(el("span", "brief__label", t(data.decided ? "brief_changers" : "brief_changers_assessment")));
-  if (data.changers.some(item => item.key === "brief_change_report")) {
-    changers.append(el("p", "brief__changers-from", t("brief_changers_from")));
+  const hasSeparated = Array.isArray(data.reportLimitations) || Array.isArray(data.automatedCheckFindings);
+  const fallbackItems = Array.isArray(data.changers) ? data.changers : [];
+  const reportLimitations = hasSeparated
+    ? (Array.isArray(data.reportLimitations) ? data.reportLimitations : [])
+    : fallbackItems.filter(item => item.key === "brief_change_report");
+  const automatedCheckFindings = hasSeparated
+    ? (Array.isArray(data.automatedCheckFindings) ? data.automatedCheckFindings : [])
+    : fallbackItems.filter(item => item.key !== "brief_change_report");
+  const appendGroup = (headingClass, headingKey, items) => {
+    if (!items.length) return;
+    changers.append(el("p", headingClass, t(headingKey)));
+    changers.append(changerList(items, reportLang));
+  };
+  if (reportLimitations.length || automatedCheckFindings.length) {
+    appendGroup("brief__changers-from", "brief_changers_from", reportLimitations);
+    appendGroup("brief__changers-checks", "brief_changers_checks", automatedCheckFindings);
+  } else {
+    changers.append(changerList([{ key: "brief_change_none" }], reportLang));
   }
-  const list = el("ul", "brief__changer-list");
-  const items = data.changers.length ? data.changers : [{ key: "brief_change_none" }];
-  for (const item of items) {
-    // The report's own words, quoted; every other line is the page's.
-    const li = item.key === "brief_change_report" ? el("li", "brief__changer") : el("li", "brief__changer", fillText(item.key, {
-      value: item.value, n: item.n, domain: item.domain ? t(DOMAIN_LABELS[item.domain]) : "",
-    }));
-    if (item.key === "brief_change_report") li.append(markReportText(el("q", null, item.text), reportLang));
-    li.dataset.reason = item.key.replace("brief_change_", "");
-    list.append(li);
-  }
-  changers.append(list);
   wrap.append(changers);
   wrap.append(el("p", "brief__note", note));
   return wrap;

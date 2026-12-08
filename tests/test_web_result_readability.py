@@ -136,6 +136,8 @@ if (input.brief) {
     weakest: data.weakest && [data.weakest.key, data.weakest.value],
     summary: data.summary, summary_whole: data.summaryWhole ?? null,
     evidence: data.evidence, risk: data.risk, next: data.next, next_whole: data.nextWhole ?? null,
+    report_limitations: data.reportLimitations,
+    automated_check_findings: data.automatedCheckFindings,
     changers: data.changers,
   };
   if (data) {
@@ -173,6 +175,26 @@ if (input.brief) {
       changers: nodes.filter(n => n.className === "brief__changer").map(n => [n.dataset.reason, text(n)]),
       changers_title: nodes.find(n => n.className === "brief__changers")?.children[0].textContent,
       changers_from: nodes.find(n => n.className === "brief__changers-from")?.textContent ?? null,
+      changers_checks: nodes.find(n => n.className === "brief__changers-checks")?.textContent ?? null,
+      changer_lists: nodes.filter(n => n.className === "brief__changer-list")
+        .map(ul => ul.children.map(li => [li.dataset.reason, text(li)])),
+      changer_groups: (() => {
+        const box = nodes.find(n => n.className === "brief__changers");
+        if (!box) return [];
+        const groups = [];
+        let heading = null;
+        for (const child of box.children.slice(1)) {
+          if (child.tagName === "P") {
+            if (heading !== null) groups.push({ heading, items: [] });
+            heading = child.textContent;
+          } else if (child.tagName === "UL") {
+            groups.push({ heading, items: child.children.map(li => [li.dataset.reason, text(li)]) });
+            heading = null;
+          }
+        }
+        if (heading !== null) groups.push({ heading, items: [] });
+        return groups;
+      })(),
       changer_quotes: nodes.filter(n => n.className === "brief__changer").map(n => n.children.some(c => c.tagName === "Q")),
       note: nodes.find(n => n.className === "brief__note")?.textContent,
       next_expand: (() => {
@@ -1976,6 +1998,14 @@ class DecisionBriefTests(unittest.TestCase):
         report names its own."""
         report = _REPORT.replace("\n## Evidence Limitations\n\nSources are sparse.", "") + self._LIMITS
         data = self._brief(markdown=report)
+        self.assertEqual(data["brief"]["report_limitations"], [
+            {"key": "brief_change_report", "text": "Only 8 sources, assessed from abstracts only."},
+            {"key": "brief_change_report", "text": "Eight Google Patents search snippets only."},
+            {"key": "brief_change_report", "text": "All are medium credibility at best."},
+        ])
+        self.assertEqual(data["brief"]["automated_check_findings"], [
+            {"key": "brief_change_evidence", "value": 2.0},
+        ])
         self.assertEqual(data["brief"]["changers"], [
             {"key": "brief_change_report", "text": "Only 8 sources, assessed from abstracts only."},
             {"key": "brief_change_report", "text": "Eight Google Patents search snippets only."},
@@ -1988,6 +2018,40 @@ class DecisionBriefTests(unittest.TestCase):
                                                 ["report", "All are medium credibility at best."]])
         self.assertEqual(view["changer_quotes"], [True, True, True, False], "the report's words are quoted")
         self.assertEqual(view["changers_from"], "The report's own evidence limitations:")
+        self.assertEqual(view["changers_checks"], "From the automated checks:")
+        self.assertEqual(view["changer_groups"], [
+            {
+                "heading": "The report's own evidence limitations:",
+                "items": [
+                    ["report", "Only 8 sources, assessed from abstracts only."],
+                    ["report", "Eight Google Patents search snippets only."],
+                    ["report", "All are medium credibility at best."],
+                ],
+            },
+            {
+                "heading": "From the automated checks:",
+                "items": [["evidence", "More high-credibility sources: evidence confidence is 2 / 5."]],
+            },
+        ])
+        # Two report limitations alongside a grounding check keep the two groups distinct.
+        two = self._brief(
+            markdown=_REPORT + "\n- First gap [A1].\n- Second gap [P1].\n",
+            scores={**_SCORES, "evidence_confidence": 4.0},
+            progress={**_PROGRESS, "claim_grounding": {"checked": 0, "ungrounded": 0, "unverifiable": 4}},
+        )
+        self.assertEqual(two["brief_view"]["changer_groups"], [
+            {
+                "heading": "The report's own evidence limitations:",
+                "items": [["report", "First gap."], ["report", "Second gap."]],
+            },
+            {
+                "heading": "From the automated checks:",
+                "items": [
+                    ["grounding", "4 numeric claims could not be checked against the saved text of their sources."],
+                    ["context", "A decision context (who decides, by what criteria) turns this into a GO / NO-GO for that decision."],
+                ],
+            },
+        ])
         # One gap of its own: the market line is still left out, the checks' lines follow.
         one = self._brief(markdown=_REPORT + "\n- The only gap [A1].\n")
         self.assertEqual([c["key"] for c in one["brief"]["changers"]],
@@ -2005,14 +2069,43 @@ class DecisionBriefTests(unittest.TestCase):
         for report in (_REPORT, _REPORT.replace("## Evidence Limitations", "## Notes")):
             with self.subTest(report=report[-60:]):
                 data = self._brief(markdown=report)
+                self.assertEqual(data["brief"]["report_limitations"], [])
+                self.assertEqual([c["key"] for c in data["brief"]["automated_check_findings"]],
+                                 ["brief_change_evidence", "brief_change_market", "brief_change_grounding",
+                                  "brief_change_context"])
                 self.assertEqual([c["key"] for c in data["brief"]["changers"]],
                                  ["brief_change_evidence", "brief_change_market", "brief_change_grounding",
                                   "brief_change_context"])
                 self.assertIsNone(data["brief_view"]["changers_from"])
+                self.assertEqual(data["brief_view"]["changers_checks"], "From the automated checks:")
+                self.assertEqual(len(data["brief_view"]["changer_groups"]), 1)
+                self.assertEqual(data["brief_view"]["changer_groups"][0]["heading"], "From the automated checks:")
+                self.assertEqual([r for r, _ in data["brief_view"]["changer_groups"][0]["items"]],
+                                 ["evidence", "market", "grounding", "context"])
         # A list elsewhere in the report is not the section's.
         elsewhere = self._brief(markdown=_REPORT.replace("## 1. Technology Overview & Maturity\n",
                                                          "## 1. Technology Overview & Maturity\n\n- A list item.\n"))
         self.assertNotIn("brief_change_report", [c["key"] for c in elsewhere["brief"]["changers"]])
+
+    def test_report_limitations_alone_do_not_show_an_empty_automated_checks_heading(self):
+        """When the report names limitations and every check passes with a decision
+        context in place, only the report limitations heading and list render."""
+        scores = {**_SCORES, "evidence_confidence": 4.0, "market_accessibility": 4.0}
+        progress = {**_PROGRESS, "claim_grounding": {"checked": 5, "ungrounded": 0, "unverifiable": 0},
+                    "decision_gate": {"mode": "decision_support"}}
+        data = self._brief(markdown=_REPORT + "\n- Only eight sources were available [A1].\n",
+                           scores=scores, progress=progress)
+        self.assertEqual(data["brief"]["report_limitations"],
+                         [{"key": "brief_change_report", "text": "Only eight sources were available."}])
+        self.assertEqual(data["brief"]["automated_check_findings"], [])
+        view = data["brief_view"]
+        self.assertEqual(view["changers_from"], "The report's own evidence limitations:")
+        self.assertIsNone(view["changers_checks"])
+        self.assertEqual(view["changer_groups"], [{
+            "heading": "The report's own evidence limitations:",
+            "items": [["report", "Only eight sources were available."]],
+        }])
+        self.assertEqual(len(view["changer_lists"]), 1)
 
     def test_the_chinese_section_is_read_too_and_the_heading_fits_the_brief(self):
         chinese = ("# 评估\n\n## 执行摘要\n\n该技术处于试点阶段 [A1]。\n\n## 证据局限性\n\n"
@@ -2023,6 +2116,35 @@ class DecisionBriefTests(unittest.TestCase):
         self.assertEqual([c.get("text") for c in data["brief"]["changers"][:2]],
                          ["仅含六篇论文，更广泛的文献可能提供不同的视角。", "专利权利要求未经审核。"])
         self.assertEqual(data["brief_view"]["changers_from"], "报告自己写出的证据局限：")
+        self.assertEqual(data["brief_view"]["changers_checks"], "来自自动检查：")
+        self.assertEqual(data["brief_view"]["changer_groups"], [
+            {
+                "heading": "报告自己写出的证据局限：",
+                "items": [
+                    ["report", "仅含六篇论文，更广泛的文献可能提供不同的视角。"],
+                    ["report", "专利权利要求未经审核。"],
+                    ["report", "部分来源为综述。"],
+                ],
+            },
+            {
+                "heading": "来自自动检查：",
+                "items": [
+                    ["evidence", "更多高可信度来源：证据可信度目前 2 / 5。"],
+                ],
+            },
+        ])
+        grounding_only = self._run(
+            language="Simplified Chinese",
+            brief={
+                "scores": {**_SCORES, "evidence_confidence": 4.0},
+                "markdown": chinese,
+                "progress": {**_PROGRESS, "claim_grounding": {"checked": 0, "ungrounded": 0, "unverifiable": 4}},
+            },
+        )
+        self.assertEqual(grounding_only["brief_view"]["changer_groups"][1], {
+            "heading": "来自自动检查：",
+            "items": [["grounding", "4 条数值声明无法对照其来源已保存的文本核对。"]],
+        })
         self.assertEqual(data["brief_view"]["changers_title"], "什么会改变这个判断")
         # A brief with no conclusion is an assessment, not a verdict, in English.
         self.assertEqual(self._brief()["brief_view"]["changers_title"], "What would change this assessment")
@@ -2035,8 +2157,15 @@ class DecisionBriefTests(unittest.TestCase):
                     "decision_gate": {"mode": "decision_support"}}
         data = self._brief(scores=scores, progress=progress)["brief"]
         self.assertEqual(data["changers"], [])
-        shown = self._brief(scores=scores, progress=progress)["brief_view"]["changers"]
-        self.assertEqual(shown, [["none", "Nothing in the checks qualifies the score; new evidence in any domain would still move it."]])
+        view = self._brief(scores=scores, progress=progress)["brief_view"]
+        self.assertEqual(view["changers"], [["none", "Nothing in the checks qualifies the score; new evidence in any domain would still move it."]])
+        self.assertIsNone(view["changers_from"])
+        self.assertIsNone(view["changers_checks"])
+        self.assertEqual(view["changer_groups"], [{
+            "heading": None,
+            "items": [["none", "Nothing in the checks qualifies the score; new evidence in any domain would still move it."]],
+        }])
+        self.assertEqual(len(view["changer_lists"]), 1)
 
     def test_ungrounded_claims_and_thin_domains_are_named_before_the_context_line(self):
         progress = {**_PROGRESS, "claim_grounding": {"checked": 3, "ungrounded": 1, "unverifiable": 0},
