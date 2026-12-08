@@ -568,6 +568,8 @@ def conclusion_for_display(conclusion: dict[str, Any], report: str,
                 out[key] = text_for_display(out[key], own)
         if isinstance(out.get("follows"), list):
             out["follows"] = [text_for_display(s, own) if isinstance(s, str) else s for s in out["follows"]]
+        if isinstance(out.get("items"), list):
+            out["items"] = [text_for_display(s, own) if isinstance(s, str) else s for s in out["items"]]
         section = out.get("section")
         if isinstance(section, str):
             title = _plain_heading(_title(f"# {section}", heading_language))

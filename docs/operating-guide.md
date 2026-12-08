@@ -222,9 +222,12 @@ complete, have no card. Where a report says its conclusion more than once,
 the card quotes the report's own conclusion line if it has one ("Conclusion:
 DEFER."), else the first place. Where the quoted passage ends with a colon
 ("…based on four evidence conditions:"), the list right under it in the report
-follows it on the card, numbered as the report numbers it, if it has at most
-four entries and none nested; otherwise the card says how many the report
-lists there and points to it, and it never shows part of a list. The rule was written against 1,797 saved
+follows it on the card, numbered as the report numbers it. The page initially
+shows the first four top-level entries and one button reveals every remaining
+entry; the PDF shows every top-level entry. If those entries have nested child
+entries, the card says that more remains under them in the report. An older or
+malformed API answer that does not carry every top-level entry stays count-only,
+so the card never presents part of a list as the whole list. The rule was written against 1,797 saved
 reports of the other modes, where it finds no conclusion, and then checked on
 the one decision-support report that exists, read from production; it has not
 been measured on a set of them.
@@ -769,9 +772,10 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v7`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v8`).
 In v7, citation codes in the report link to their matching reference entries
-inside the PDF.
+inside the PDF. In v8, a long decision card can split between its blocks so
+all of its quoted top-level entries render across pages.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

@@ -1070,8 +1070,9 @@ function renderDecisionApplicability(gate) {
 const VERDICT_TONES = { go: "success", conditional_go: "warning", defer: "warning", no_go: "danger" };
 // The statement and what follows it are shown together while they stay a short read.
 const VERDICT_PASSAGE_LIMIT = 480;
-// The most entries of a list the card quotes (decision_verdict._ITEMS_LIMIT).
+// The most entries shown before the reader asks once for the whole list.
 const VERDICT_ITEMS_LIMIT = 4;
+let verdictItemsId = 0;
 // How a sentence ends when it ends with a stop, citations aside (decision_verdict._SPOKEN_END).
 const SPOKEN_END = /[.!?。！？:：;；…][\s)\]"'”’」』）*]*$/u;
 
@@ -1116,17 +1117,19 @@ export function decisionVerdict(reply) {
     // characters, and the card showed "Conclusion: DEFER" and a button.
     const lead = bare && follows.length ? passage([statement, follows[0]]) : statement;
     // Where the passage ends with a colon, the list right under it in the
-    // report (decision_verdict._list_after): its entries as written, or how
-    // many there are where the server quoted none, 0 for no list at all.
-    // Never a part of a list: more entries than the server ever sends are
-    // not shown, only counted, as a list the server did not quote is.
-    const given = (Array.isArray(conclusion.items) ? conclusion.items : []).map(said).filter(Boolean);
-    const items = given.length <= VERDICT_ITEMS_LIMIT ? given : [];
+    // report (decision_verdict._list_after): every top-level entry as written,
+    // how many there are, and whether the report has more nested under them.
+    const rawItems = Array.isArray(conclusion.items) ? conclusion.items : [];
+    const given = rawItems.map(said).filter(Boolean);
     const counted = Number.isInteger(conclusion.listed) && conclusion.listed >= 0 ? conclusion.listed : null;
-    const listed = items.length || given.length === 0 ? counted : Math.max(counted ?? 0, given.length);
+    // An older or malformed partial reply keeps the old count-only treatment:
+    // never present its available entries as though they were the whole list.
+    const items = counted !== null && counted !== rawItems.length ? [] : given;
+    const listed = counted ?? (given.length ? given.length : null);
     return {
       state: "stated", asked, verdict: conclusion.verdict, tone: VERDICT_TONES[conclusion.verdict],
       statement, whole, follows, bare, items, ordered: conclusion.ordered === true, listed,
+      nested: conclusion.nested === true,
       // Short enough: all of it. Otherwise the statement (with its first reason
       // when it is a bare line), and one press for the rest.
       shown: whole.length <= VERDICT_PASSAGE_LIMIT ? whole : lead.length <= VERDICT_PASSAGE_LIMIT ? lead : statement,
@@ -1195,15 +1198,41 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null, rep
     const listed = () => {
       if (view.items?.length) {
         const list = el(view.ordered ? "ol" : "ul", "verdict-card__items");
-        for (const item of view.items) {
+        list.id = `verdict-items-${++verdictItemsId}`;
+        for (const [index, item] of view.items.entries()) {
           const entry = el("li", "verdict-card__item");
           entry.append(citedText(item, "verdict-card__text", reportLang));
+          if (index >= VERDICT_ITEMS_LIMIT) {
+            entry.hidden = true;
+            entry.tabIndex = -1;
+          }
           list.append(entry);
         }
         rest.append(list);
+        if (view.items.length > VERDICT_ITEMS_LIMIT) {
+          const status = el("p", "verdict-card__items-status", fillText("verdict_items_showing", {
+            shown: VERDICT_ITEMS_LIMIT, total: view.items.length,
+          }));
+          const more = el("button", "brief__expand verdict-card__items-expand",
+            fillText("verdict_items_show_all", { n: view.items.length }));
+          more.type = "button";
+          more.setAttribute("aria-expanded", "false");
+          more.setAttribute("aria-controls", list.id);
+          more.onclick = () => {
+            const firstRevealed = list.children[VERDICT_ITEMS_LIMIT];
+            for (const entry of list.children) entry.hidden = false;
+            more.setAttribute("aria-expanded", "true");
+            more.hidden = true;
+            status.hidden = true;
+            firstRevealed.focus();
+          };
+          rest.append(status, more);
+        }
+        if (view.nested) rest.append(el("p", "verdict-card__listed", t("verdict_nested")));
       } else if (Number.isInteger(view.listed)) {
         rest.append(el("p", "verdict-card__listed",
           view.listed ? fillText("verdict_listed", { n: view.listed }) : t("verdict_continues")));
+        if (view.nested) rest.append(el("p", "verdict-card__listed", t("verdict_nested")));
       }
     };
     if (view.shown !== view.whole) {

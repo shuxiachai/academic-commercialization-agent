@@ -32,6 +32,7 @@ class Node {
   setAttribute(name, value) { this.attributes[name] = value; }
   replaceChildren(...items) { this.children = []; this.append(...items); }
   addEventListener(type, heard) { (this.listeners ??= {})[type] = heard; }
+  focus() { document.activeElement = this; }
   get childNodes() { return this.children; }
   set innerHTML(value) { if (value === "") this.children = []; }
   remove() {}
@@ -45,7 +46,7 @@ class Node {
 }
 const printing = { listeners: {}, notes: [] };
 globalThis.window = { addEventListener: (type, heard) => { (printing.listeners[type] ??= []).push(heard); } };
-globalThis.document = { createElement: (tag) => new Node(tag), createTextNode: (text) => ({ text }),
+globalThis.document = { createElement: (tag) => new Node(tag), createTextNode: (text) => ({ text }), activeElement: null,
   querySelectorAll: (selector) => (selector === "details.reviewer-notes" ? printing.notes : []), documentElement: {} };
 const flat = (node) => [node, ...(node.children ?? []).flatMap(flat)];
 const mod = await import("./result.mjs");
@@ -215,6 +216,22 @@ if (input.verdict) {
                         cites: flat(list).filter(n => n.className === "cite").map(n => n.dataset.cite) } : null;
       })(),
       listed: one("verdict-card__listed")?.textContent ?? null,
+      listed_all: nodes.filter(n => n.className === "verdict-card__listed").map(n => n.textContent),
+      items_more: (() => {
+        const button = nodes.find(n => n.className?.includes("verdict-card__items-expand"));
+        if (!button) return null;
+        const list = nodes.find(n => n.className === "verdict-card__items");
+        const status = one("verdict-card__items-status");
+        const before = { text: button.textContent, type: button.type,
+          expanded: button.attributes["aria-expanded"], controls: button.attributes["aria-controls"],
+          status: status?.textContent ?? null };
+        button.onclick?.();
+        return { ...before, after_expanded: button.attributes["aria-expanded"], gone: button.hidden === true,
+          status_gone: status?.hidden === true,
+          visible: flat(nodes[0]).filter(n => n.className === "verdict-card__item" && n.hidden !== true).map(text),
+          focused: document.activeElement === list.children[4],
+          revealed_tab_index: list.children[4]?.tabIndex ?? null };
+      })(),
     };
     if (more) {
       more.onclick(); card.more.after = text(one("verdict-card__quote")); card.more.gone = more.hidden === true;
@@ -3005,10 +3022,13 @@ class DecisionConclusionTests(unittest.TestCase):
         self.assertIsNone(card["listed"])
         bullets = self._card(_reply(follows=follows, items=items[:2], ordered=False, listed=2))["card"]
         self.assertEqual(bullets["list"]["tag"], "UL")
-        # A list the report has and the card does not quote is pointed to, never cut.
+        # A legacy answer that counts but does not carry entries still points to the report.
         many = self._card(_reply(follows=follows, items=[], ordered=True, listed=6))["card"]
         self.assertIsNone(many["list"])
         self.assertEqual(many["listed"], "(The report lists 6 points here: see them in the report.)")
+        partial = self._card(_reply(follows=follows, items=items, ordered=True, listed=5))["card"]
+        self.assertIsNone(partial["list"])
+        self.assertEqual(partial["listed"], "(The report lists 5 points here: see them in the report.)")
         nothing = self._card(_reply(follows=follows, items=[], listed=0), "Simplified Chinese")["card"]
         self.assertEqual(nothing["listed"], "（报告在这里接着写了下去，在报告中查看）")
         chinese = self._card(_reply(follows=follows, items=[], listed=6), "Simplified Chinese")["card"]
@@ -3021,15 +3041,61 @@ class DecisionConclusionTests(unittest.TestCase):
         self.assertEqual(odd["list"]["items"], ["One."])
         self.assertIsNone(odd["listed"])
         six = self._card(_reply(follows=follows, items=[f"Entry {n}." for n in range(6)], listed=6))["card"]
-        self.assertIsNone(six["list"])
-        self.assertEqual(six["listed"], "(The report lists 6 points here: see them in the report.)")
+        self.assertEqual(six["list"]["items"], [f"Entry {n}." for n in range(6)])
+        self.assertEqual(six["items_more"]["text"], "Show all 6")
         uncounted = self._card(_reply(follows=follows, items=[f"Entry {n}." for n in range(5)], listed=None))["card"]
-        self.assertEqual(uncounted["listed"], "(The report lists 5 points here: see them in the report.)")
+        self.assertEqual(uncounted["list"]["items"], [f"Entry {n}." for n in range(5)])
+        self.assertEqual(uncounted["items_more"]["status"], "Showing 4 of 5 points.")
         # Where the passage is too long to show at once, the list waits for it.
         long = self._card(_reply(follows=["Licensing should wait for outdoor data [A3]. " * 12 + "Conditions:"],
                                  items=items, ordered=True, listed=4))["card"]
         self.assertIsNone(long["list"])
         self.assertEqual(long["more"]["list"], items)
+
+    def test_five_conditions_show_four_then_one_press_shows_all_five(self):
+        follows = ["This report recommends DEFER on five evidence conditions:"]
+        items = ["First.", "Second.", "Third.", "Fourth.", "Fifth."]
+        reply = _reply(follows=follows, items=items, ordered=True, listed=5, nested=False)
+        card = self._card(reply)["card"]
+        self.assertEqual(card["list"], {"tag": "OL", "items": items, "cites": []})
+        self.assertEqual(card["items_more"], {
+            "text": "Show all 5", "type": "button", "expanded": "false",
+            "controls": card["items_more"]["controls"], "status": "Showing 4 of 5 points.",
+            "after_expanded": "true", "gone": True, "status_gone": True, "visible": items,
+            "focused": True, "revealed_tab_index": -1,
+        })
+        self.assertRegex(card["items_more"]["controls"], r"^verdict-items-\d+$")
+        chinese = self._card(reply, "Simplified Chinese")["card"]["items_more"]
+        self.assertEqual((chinese["text"], chinese["status"]),
+                         ("显示全部 5 项", "当前显示 4 项，共 5 项。"))
+
+    def test_nested_conditions_quote_the_top_level_and_say_more_are_under_them(self):
+        items = ["Academic evidence:", "Patents:"]
+        card = self._card(_reply(follows=["Conditions:"], items=items, ordered=False, listed=2, nested=True))["card"]
+        self.assertEqual(card["list"]["items"], items)
+        self.assertEqual(card["listed"], "The report has more nested under these top-level points.")
+
+    def test_a_blank_top_level_entry_does_not_hide_the_other_entries_or_nested_note(self):
+        card = self._card(_reply(follows=["Conditions:"], items=["First.", "   ", "Third."],
+                                 ordered=False, listed=3, nested=True))["card"]
+        self.assertEqual(card["list"]["items"], ["First.", "Third."])
+        self.assertEqual(card["listed"], "The report has more nested under these top-level points.")
+        count_only = self._card(_reply(follows=["Conditions:"], items=["First."],
+                                       listed=3, nested=True))["card"]
+        self.assertIsNone(count_only["list"])
+        self.assertEqual(count_only["listed"], "(The report lists 3 points here: see them in the report.)")
+        self.assertEqual(count_only["listed_all"], [
+            "(The report lists 3 points here: see them in the report.)",
+            "The report has more nested under these top-level points.",
+        ])
+
+    def test_the_long_list_status_uses_the_same_card_note_tokens(self):
+        css = (_REPO / "web/static/css/result.css").read_text(encoding="utf-8")
+        rule = re.search(r"\.verdict-card__listed,\s*\.verdict-card__items-status\s*\{([^}]*)\}", css)
+        self.assertIsNotNone(rule)
+        for declaration in ("margin: var(--space-2) 0 0", "font-size: var(--text-sm)",
+                            "color: var(--text-secondary)"):
+            self.assertIn(declaration, rule[1])
 
     def test_the_comparison_row_gives_the_conclusion_and_its_first_reason_not_the_conclusion_twice(self):
         """The comparison of 2026-11-20 showed `DEFER: "Conclusion: DEFER."` for a

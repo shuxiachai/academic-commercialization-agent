@@ -944,7 +944,8 @@
  * it under that sentence, in the quote's colour: it is the report speaking. */
 .verdict-card__items { margin: var(--space-2) 0 0; padding-left: 1.4em; font-size: var(--text-sm); color: var(--text-primary); line-height: var(--leading-normal); }
 .verdict-card__item { margin: 0 0 var(--space-1); }
-.verdict-card__listed { margin: var(--space-2) 0 0; font-size: var(--text-sm); color: var(--text-secondary); }
+.verdict-card__listed,
+.verdict-card__items-status { margin: var(--space-2) 0 0; font-size: var(--text-sm); color: var(--text-secondary); }
 .verdict-card__where { margin: var(--space-2) 0 0; font-size: var(--text-sm); color: var(--text-secondary); }
 .verdict-card__open {
   padding: 0;

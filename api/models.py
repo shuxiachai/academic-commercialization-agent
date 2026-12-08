@@ -229,14 +229,19 @@ class DecisionStatement(BaseModel):
     )
     items: list[str] = Field(
         default_factory=list,
-        description="Where the quoted passage ends with a colon: the entries of the list right "
-                    "under it, as written, if it has at most four and none nested. Quoted, not chosen.",
+        description="Where the quoted passage ends with a colon: every top-level entry of the "
+                    "list right under it, as written and in order. Clients may initially hide later "
+                    "entries, but can show all of them. Quoted, not chosen.",
     )
     ordered: bool = Field(False, description="Whether that list is numbered.")
     listed: int | None = Field(
         None,
-        description="How many entries that list has (0: the passage ends with a colon and no list "
-                    "is right under it). None where the passage does not end with a colon.",
+        description="How many top-level entries that list has (0: the passage ends with a colon "
+                    "and no list is right under it). None where the passage does not end with a colon.",
+    )
+    nested: bool = Field(
+        False,
+        description="True when the quoted top-level entries have child entries that remain in the report.",
     )
 
 
@@ -257,6 +262,7 @@ class DecisionConclusion(BaseModel):
     items: list[str] = Field(default_factory=list)
     ordered: bool = False
     listed: int | None = None
+    nested: bool = False
     statements: list[DecisionStatement] = Field(default_factory=list)
 
 

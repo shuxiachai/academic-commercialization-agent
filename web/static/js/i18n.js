@@ -305,6 +305,12 @@ const STRINGS = {
     // After a quoted passage that ends with a colon, where the list it introduces is not quoted.
     verdict_listed: "(The report lists {n} points here: see them in the report.)",
     verdict_continues: "(The report goes on from here: see it in the report.)",
+    // The card quotes every top-level point, while child points remain only in the report.
+    verdict_nested: "The report has more nested under these top-level points.",
+    // Progressive disclosure states exactly how much of a complete long list is visible.
+    verdict_items_showing: "Showing {shown} of {total} points.",
+    // One press reveals every remaining top-level point in the complete list.
+    verdict_items_show_all: "Show all {n}",
     market_estimates_headline: "{figures} from {sources} cover {scopes} differently defined markets. {spread}",
     market_estimates_headline_one_market: "{figures} from {sources}, all for one market. {spread}",
     market_estimates_headline_one_named: "{figures} from {sources}; the source titles name one market. {spread}",
@@ -1287,6 +1293,12 @@ const STRINGS = {
     verdict_note: "摘自报告原文，不改变评分。",
     verdict_listed: "（报告在这里列出了 {n} 项，在报告中查看）",
     verdict_continues: "（报告在这里接着写了下去，在报告中查看）",
+    // The card quotes every top-level point, while child points remain only in the report.
+    verdict_nested: "报告在这些顶层条目下还列有更多内容。",
+    // Progressive disclosure states exactly how much of a complete long list is visible.
+    verdict_items_showing: "当前显示 {shown} 项，共 {total} 项。",
+    // One press reveals every remaining top-level point in the complete list.
+    verdict_items_show_all: "显示全部 {n} 项",
     market_estimates_headline: "{figures}来自 {sources}，涉及 {scopes} 个定义不同的市场。{spread}",
     market_estimates_headline_one_market: "{figures}来自 {sources}，都属于同一个市场。{spread}",
     market_estimates_headline_one_named: "{figures}来自 {sources}，来源标题只指明了一个市场。{spread}",

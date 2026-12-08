@@ -503,6 +503,7 @@ def test_a_passage_that_ends_with_a_colon_brings_the_list_right_under_it():
                               "The patent evidence is snippet-level [P1, P2].",
                               "The market estimates diverge widely [M3][M8]."]
     assert (found["ordered"], found["listed"]) == (True, 4)
+    assert found["nested"] is False
     # A statement that ends its own paragraph with the colon, over bullets.
     summary = find_verdict(_report("The decision is whether to license. This report concludes **DEFER** for "
                                    "three reasons [A1][M6]:\n\n- The asset's own data are missing.\n"
@@ -519,16 +520,31 @@ def test_a_passage_that_ends_with_a_colon_brings_the_list_right_under_it():
     assert sample["items"][0].startswith("The asset's certified performance, stability protocol, reproducibility")
 
 
-def test_a_list_that_cannot_be_shown_whole_is_counted_and_never_cut():
-    """Precision over recall: four entries at most, and only a flat list. A
-    longer list, or one with entries nested under its entries, is not shown in
-    part; the card says how many the report lists and points to it."""
+def test_a_list_longer_than_four_returns_every_top_level_entry():
+    """The API answer carries the whole list so each card can choose how to present it."""
     five = _FOUR + "\n5. A fifth condition [A2]."
     found = find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, five))
-    assert (found["items"], found["listed"]) == ([], 5)
-    nested = find_verdict(_recommendations(_ALONE + ".", _CONDITIONS,
-                                           "- Academic evidence:\n  - Only abstracts were read [A1].\n- Patents [P1]."))
-    assert (nested["items"], nested["listed"]) == ([], 2)
+    assert found["items"] == [
+        "The asset's certified performance is not in the validated evidence [A1].",
+        "Field durability, yield and cost data are absent [A1][M6].",
+        "The patent evidence is snippet-level [P1, P2].",
+        "The market estimates diverge widely [M3][M8].",
+        "A fifth condition [A2].",
+    ]
+    assert (found["listed"], found["nested"]) == (5, False)
+
+
+@pytest.mark.parametrize("body", [
+    "- Academic evidence:\n  - Only abstracts were read [A1].\n- Patents [P1].",
+    "- Academic evidence [A1].\n- Patents:\n  - Only snippets were read [P1].",
+])
+def test_a_nested_list_returns_its_top_level_entries_and_marks_the_omission(body):
+    """Nested children are not flattened into peers, but the omission is explicit."""
+    found = find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, body))
+    expected = (["Academic evidence:", "Patents [P1]."] if "Academic evidence:" in body
+                else ["Academic evidence [A1].", "Patents:"])
+    assert found["items"] == expected
+    assert (found["listed"], found["nested"]) == (2, True)
 
 
 @pytest.mark.parametrize("after", [
@@ -542,7 +558,7 @@ def test_a_list_that_cannot_be_shown_whole_is_counted_and_never_cut():
 ])
 def test_a_passage_ending_with_a_colon_and_no_list_under_it_says_so_and_takes_nothing(after):
     found = find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, after))
-    assert (found["items"], found["listed"]) == ([], 0)
+    assert (found["items"], found["listed"], found["nested"]) == ([], 0, False)
 
 
 def test_only_the_line_that_closes_its_paragraph_can_introduce_a_list():
@@ -575,7 +591,7 @@ def test_only_the_line_that_closes_its_paragraph_can_introduce_a_list():
     assert (chinese["items"], chinese["ordered"]) == (["缺少组件数据 [A1]。", "专利状态未核实 [P1]。"], True)
 
 
-def test_the_pdf_card_quotes_the_list_or_says_where_it_is():
+def test_the_pdf_card_quotes_the_whole_top_level_list_or_says_where_it_is():
     found = find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, _FOUR))
     card = card_text(None, found, "English")
     assert card["items"] == [("1.", "The asset's certified performance is not in the validated evidence [A1]."),
@@ -586,12 +602,16 @@ def test_the_pdf_card_quotes_the_list_or_says_where_it_is():
     bullets = card_text(None, find_verdict(_report(f"{_CONDITIONS}\n\n- One.\n- Two.")), "English")
     assert [mark for mark, _ in bullets["items"]] == ["•", "•"]
     five = card_text(None, find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, _FOUR + "\n5. Five.")), "English")
-    assert five["items"] == [] and five["listed_note"] == "(The report lists 5 points here: see them in the report.)"
+    assert five["items"][-1] == ("5.", "Five.") and five["listed_note"] is None
     none = card_text(None, find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, "A paragraph.")), "Simplified Chinese")
     assert none["listed_note"] == "（报告在这里接着写了下去，在报告中查看）"
     many = card_text(None, find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, _FOUR + "\n5. Five.")),
                      "Simplified Chinese")
-    assert many["listed_note"] == "（报告在这里列出了 5 项，在报告中查看）"
+    assert many["items"][-1] == ("5.", "Five.") and many["listed_note"] is None
+    nested = card_text(None, find_verdict(_recommendations(
+        _ALONE + ".", _CONDITIONS, "- Academic:\n  - Abstract only.\n- Patents.")), "English")
+    assert nested["items"] == [("•", "Academic:"), ("•", "Patents.")]
+    assert nested["listed_note"] == "The report has more nested under these top-level points."
     assert card_text(None, find_verdict(_report(_DEFER)), "English")["listed_note"] is None
 
 
@@ -765,6 +785,38 @@ def test_the_pdf_card_carries_the_list_its_passage_introduces(run):
     assert "4. The market estimates diverge widely [M3][M8]." in card
 
 
+def test_the_api_and_pdf_card_carry_all_five_conditions(run):
+    five = _FOUR + "\n5. A fifth condition [A2]."
+    run_id, directory = run(_recommendations(_ALONE + ".", _CONDITIONS, five))
+    client = TestClient(main.app)
+    body = client.get(f"/api/runs/{run_id}/decision").json()
+    assert body["conclusion"]["items"] == [
+        "The asset's certified performance is not in the validated evidence [A1].",
+        "Field durability, yield and cost data are absent [A1][M6].",
+        "The patent evidence is snippet-level [P1, P2].",
+        "The market estimates diverge widely [M3][M8].",
+        "A fifth condition [A2].",
+    ]
+    assert (body["conclusion"]["listed"], body["conclusion"]["nested"]) == (5, False)
+    assert client.get(f"/api/runs/{run_id}/report.pdf").status_code == 200
+    text = _pdf_text(directory / "commercialization_report.pdf")
+    card = text[text.index("Decision conclusion"):text.index("Stated in the report")]
+    assert "1. The asset's certified performance is not in the validated evidence [A1]." in card
+    assert "5. A fifth condition [A2]." in card
+
+
+def test_the_pdf_card_quotes_nested_top_level_entries_and_discloses_more(run):
+    nested = "- Academic evidence:\n  - Only abstracts were read [A1].\n- Patents [P1]."
+    run_id, directory = run(_recommendations(_ALONE + ".", _CONDITIONS, nested))
+    assert TestClient(main.app).get(f"/api/runs/{run_id}/report.pdf").status_code == 200
+    text = _pdf_text(directory / "commercialization_report.pdf")
+    card = text[text.index("Decision conclusion"):text.index("Stated in the report")]
+    assert "• Academic evidence:" in card
+    assert "• Patents [P1]." in card
+    assert "The report has more nested under these top-level points." in card
+    assert "Only abstracts were read" not in card
+
+
 _PILOT_CONTEXT = DecisionContext(
     asset_description="冷链物流保温箱用相变储能材料", target_application="医药与生鲜冷链运输中的可循环保温箱",
     decision_owner="企业研发负责人", decision_type="是否启动试点",
@@ -868,7 +920,7 @@ _SHARED = {  # the PDF's key -> the page's
     "not_stated": "verdict_not_stated", "not_stated_detail": "verdict_not_stated_detail",
     "conflicting": "verdict_conflicting", "conflicting_detail": "verdict_conflicting_detail",
     "in_section": "verdict_in_section", "note": "verdict_note",
-    "listed": "verdict_listed", "continues": "verdict_continues",
+    "listed": "verdict_listed", "continues": "verdict_continues", "nested": "verdict_nested",
 }
 
 

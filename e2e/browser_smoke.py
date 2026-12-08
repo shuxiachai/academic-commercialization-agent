@@ -3258,6 +3258,29 @@ def _exercise_browser(
                 f"Decision owner: {DECISION_OWNER} · Decision to make: {DECISION_TYPE}")
             expect(verdict.locator(".verdict-card__verdict")).to_have_text("DEFER")
             expect(verdict.locator(".verdict-card__quote")).to_contain_text("the actor-specific conclusion is DEFER")
+            decision = page.request.get(f"{base_url}/api/runs/{decision_run_id}/decision").json()
+            assert decision["conclusion"]["items"] == [
+                "Module performance is not validated [P1].",
+                "Outdoor reliability is not validated [P1].",
+                "Patent clearance is not established [P1].",
+                "Manufacturing yield is not established [P1].",
+                "Cost at production scale is not established [P1].",
+            ]
+            entries = verdict.locator(".verdict-card__items > li")
+            expect(entries).to_have_count(5)
+            for index in range(4):
+                expect(entries.nth(index)).to_be_visible()
+            expect(entries.nth(4)).to_be_hidden()
+            show_all = verdict.locator("button.verdict-card__items-expand")
+            expect(show_all).to_have_text("Show all 5")
+            expect(show_all).to_have_attribute("aria-expanded", "false")
+            controlled = show_all.get_attribute("aria-controls")
+            assert controlled and verdict.locator(f"#{controlled}").count() == 1
+            show_all.click()
+            expect(entries.nth(4)).to_be_visible()
+            expect(entries.nth(4)).to_be_focused()
+            expect(show_all).to_have_attribute("aria-expanded", "true")
+            expect(show_all).to_be_hidden()
             expect(page.locator(".brief")).to_have_count(0)
             # Above the tabs and under the scope line, where a reader meets it first.
             assert page.evaluate("""() => {
@@ -4006,6 +4029,19 @@ def main() -> None:
         foreign_run_id = _write_completed_run(output_root, access.owner_id("another-visitors-code"))
         # Also someone else's, so the owner's history and counts stay as they were.
         decision_run_id = _write_decision_run(output_root, access.owner_id("another-visitors-code"))
+        decision_report = output_root / decision_run_id / "commercialization_report.md"
+        decision_text = decision_report.read_text(encoding="utf-8")
+        decision_text = decision_text.replace(
+            f"{DECISION_STATEMENT} Revisit when module data exist [P1].",
+            f"{DECISION_STATEMENT} This conclusion rests on five conditions:\n\n"
+            "1. Module performance is not validated [P1].\n"
+            "2. Outdoor reliability is not validated [P1].\n"
+            "3. Patent clearance is not established [P1].\n"
+            "4. Manufacturing yield is not established [P1].\n"
+            "5. Cost at production scale is not established [P1].",
+        )
+        assert decision_text != decision_report.read_text(encoding="utf-8")
+        decision_report.write_text(decision_text, encoding="utf-8")
         chinese_run_id = _write_completed_run(
             output_root, access.owner_id("another-visitors-code"),
             output_language="Simplified Chinese",

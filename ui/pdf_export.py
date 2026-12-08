@@ -69,7 +69,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v6 (2026-11-30): h4-h6 headings keep their text and inline formatting in
 #: the PDF body and are drawn in the level-three style.
 #: v7 (2026-12-06): citation codes link to their named reference destinations.
-DISPLAY_MARK = "report-display:v7"
+#: v8 (2026-12-08): decision-card entries split across pages instead of making
+#: the complete card one unsplittable table row.
+DISPLAY_MARK = "report-display:v8"
 
 # The marks live in the document information's Keywords. Until v3 they were
 # its Subject, which a reader's document properties show as the PDF's subject:
@@ -749,35 +751,40 @@ def decision_card_story(card: dict, styles: dict) -> list:
     body = ParagraphStyle("CardBody", parent=base, fontSize=9.5, leading=14, spaceAfter=3)
     small = ParagraphStyle("CardSmall", parent=base, fontSize=8, leading=11, textColor=styles["H3"].textColor, spaceAfter=0)
 
-    cell = [Paragraph(f"<b>{text(card['title'])}</b>", label)]
+    rows = [Paragraph(f"<b>{text(card['title'])}</b>", label)]
     if card.get("asked"):
-        cell.append(Paragraph(text(" · ".join(card["asked"])), body))
-    cell.append(Paragraph(f"<b>{text(card['headline'])}</b>", headline))
+        rows.append(Paragraph(text(" · ".join(card["asked"])), body))
+    rows.append(Paragraph(f"<b>{text(card['headline'])}</b>", headline))
     if card.get("detail"):
-        cell.append(Paragraph(text(card["detail"]), body))
+        rows.append(Paragraph(text(card["detail"]), body))
     for lead, quote in card.get("quotes", []):
         # A full-width colon carries its own space.
         gap = "" if str(lead).endswith("：") else " "
         # decision_verdict.joined breaks the line after a conclusion line with no stop.
-        cell.append(Paragraph(f"{text(lead)}{gap}“{text(quote).replace(chr(10), '<br/>')}”", body))
+        rows.append(Paragraph(f"{text(lead)}{gap}“{text(quote).replace(chr(10), '<br/>')}”", body))
     # The list a passage ending with a colon introduces, as the report has it.
     entry = ParagraphStyle("CardEntry", parent=body, leftIndent=14, firstLineIndent=-10)
     for mark, item in card.get("items", []):
-        cell.append(Paragraph(f"{text(mark)} {text(item)}", entry))
+        rows.append(Paragraph(f"{text(mark)} {text(item)}", entry))
     if card.get("listed_note"):
-        cell.append(Paragraph(text(card["listed_note"]), body))
+        rows.append(Paragraph(text(card["listed_note"]), body))
     if card.get("where"):
-        cell.append(Paragraph(text(card["where"]), small))
-    cell.append(Paragraph(text(card["note"]), small))
+        rows.append(Paragraph(text(card["where"]), small))
+    rows.append(Paragraph(text(card["note"]), small))
 
-    box = Table([[cell]], colWidths=["100%"])
+    # One flowable per row preserves the single shaded, bordered card while
+    # allowing ReportLab to split between blocks. A one-cell row containing
+    # the whole card can exceed a page once every conclusion entry is quoted.
+    box = Table([[row] for row in rows], colWidths=["100%"], splitByRow=1)
     box.setStyle(TableStyle([
         ("BOX", (0, 0), (-1, -1), 0.8, styles["GRID"]),
         ("BACKGROUND", (0, 0), (-1, -1), styles["TH_BG"]),
         ("LEFTPADDING", (0, 0), (-1, -1), 10),
         ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (0, 0), 8),
+        ("BOTTOMPADDING", (0, -1), (0, -1), 8),
     ]))
     return [Spacer(1, 4), box, Spacer(1, 8)]
 

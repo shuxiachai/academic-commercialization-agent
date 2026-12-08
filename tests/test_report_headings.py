@@ -567,6 +567,16 @@ def test_the_card_names_the_section_and_quotes_the_sentence_as_the_page_shows_th
     assert f"## {said['section']}" in shown.split("\n") and f"## {read['section']}" not in shown
 
 
+def test_the_card_respells_mode_words_inside_quoted_list_entries():
+    saved = ("# Report\n\n## Executive Summary\n\nConclusion: DEFER. Conditions:\n\n"
+             "1. Wait for a GO/NO_GO review.\n"
+             "2. Keep the decision_support record.\n")
+    read = find_verdict(saved)
+    said = conclusion_for_display(read, saved)
+    assert said["items"] == ["Wait for a GO / NO-GO review.", "Keep the decision support record."]
+    assert read["items"] == ["Wait for a GO/NO_GO review.", "Keep the decision_support record."]
+
+
 def test_a_conclusion_in_an_english_report_or_under_a_heading_of_the_writers_is_left_alone():
     english = "# Report\n\n## Executive Summary\n\nThe conclusion is DEFER because data are thin [A1].\n"
     read = find_verdict(english)

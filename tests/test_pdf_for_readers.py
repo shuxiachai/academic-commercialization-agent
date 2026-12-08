@@ -261,7 +261,7 @@ def test_a_failed_run_with_a_saved_report_keeps_its_report_and_score_with_the_st
 
 
 def test_a_long_decision_card_cannot_push_the_failed_status_off_the_first_page(tmp_path):
-    """The unsplittable card follows the status even when it nearly fills a page."""
+    """The card follows the status even when its rows split onto another page."""
     from ui.pdf_export import _generate_pdf
 
     prefix = "# Assessment\n\n" + "Decision scope and evidence context. " * 28 + "\n\n"
@@ -291,6 +291,26 @@ def test_a_long_decision_card_cannot_push_the_failed_status_off_the_first_page(t
 
     assert len(pages) > 1
     assert "Run status: Failed." in _flat(pages[0])
+
+
+def test_every_entry_of_a_tall_decision_card_renders_across_pages(tmp_path):
+    """Fifteen complete entries cannot be one ReportLab row taller than its frame."""
+    from ui.pdf_export import _generate_pdf
+
+    item = "Evidence condition {number}: " + "validated evidence remains incomplete for this decision " * 4
+    entries = [(f"{number}.", item.format(number=number)[:270]) for number in range(1, 16)]
+    card = {
+        "title": "Decision conclusion", "asked": [], "tone": "defer", "headline": "DEFER",
+        "detail": None, "quotes": [("The report says:", "Conclusion: DEFER. Conditions:")],
+        "items": entries, "listed_note": None, "where": "Read in Executive Summary.",
+        "note": "This card quotes the report; it does not make a new decision.",
+    }
+    pdf = _generate_pdf("# Assessment\n\nReport body.\n", tmp_path, decision_card=card, page=None).read_bytes()
+    pages, _info = _read(pdf)
+    everything = _flat(" ".join(pages))
+
+    assert len(pages) > 1
+    assert entries[-1][1] in everything
 
 
 def test_a_failed_chinese_run_states_only_its_status_in_chinese(root):
@@ -733,6 +753,15 @@ def test_a_cached_v6_export_is_regenerated_with_citation_links(root):
     assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
     again = _get(_EN_RUN)
     assert again.content == reply.content, "once drawn, the linked export is served as cached"
+
+
+def test_a_cached_v7_export_is_regenerated_with_the_splittable_decision_card(root):
+    run_dir = _english(root)
+    stale = b"%PDF-1.4 /Keywords (report-display:v7 decision-card:v1) old pages\n%%EOF"
+    (run_dir / "commercialization_report.pdf").write_bytes(stale)
+    reply = _get(_EN_RUN)
+    assert reply.content != stale and DISPLAY_MARK == "report-display:v8"
+    assert DISPLAY_MARK.encode() in reply.content
 
 
 def test_a_fenced_code_reference_shape_does_not_create_a_dangling_link(tmp_path):
