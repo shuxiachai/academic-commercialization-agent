@@ -376,6 +376,55 @@ class RunOutputTests(TestCase):
         self.assertEqual(saved["key_risks"], ["P1、P2、P3 share P2 after expansion."])
         self.assertEqual(saved["key_opportunities"], ["PF8 has an empty source list."])
 
+    def _saved_reasons(self, payload: dict) -> dict:
+        from academic_agent.run_output import save_scores
+
+        with TemporaryDirectory() as temporary_directory:
+            path = save_scores(
+                json.dumps(payload, ensure_ascii=False),
+                "run-tier-phrases",
+                output_root=Path(temporary_directory),
+            )
+            return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_score_tiers_in_reasons_are_written_on_the_shown_scale(self) -> None:
+        """Phrases from saved scorecards (issue #875): the scorer's rubric
+        tiers are on its 10-to-50 scale, the card shows 1 to 5."""
+        cases = {
+            "justifying a score of 25": "justifying a score of 2.5",
+            "justify a score of 30": "justify a score of 3",
+            "justifies a score above 20": "justifies a score above 2",
+            "supports a score of 35": "supports a score of 3.5",
+            "supports a score of 40": "supports a score of 4",
+            "meets the threshold of at least 25 points":
+                "meets the threshold of at least 2.5 points",
+            "below the threshold of 25.": "below the threshold of 2.5.",
+            "in the tier of 30, which needs a licence": "in the tier of 3, which needs a licence",
+            "市场准入有限（20分）": "市场准入有限（2分）",
+            "需至少25分": "需至少2.5分",
+            "因此不高于25。": "因此不高于2.5。",
+            "未达到25分门槛": "未达到2.5分门槛",
+        }
+        for field in ("patent_rationale", "market_rationale", "evidence_rationale"):
+            for raw, shown in cases.items():
+                with self.subTest(field=field, raw=raw):
+                    saved = self._saved_reasons({field: raw})
+                    self.assertEqual(saved[field], shown)
+
+    def test_plain_figures_and_trl_reasons_keep_their_numbers(self) -> None:
+        """Only a number written as a score or tier is on the x10 scale."""
+        unchanged = {
+            "market_rationale": "25% of buyers and 25 companies in 2025; at least 25 firms.",
+            "patent_rationale": "A payback threshold of 18 months and a tier of 20 suppliers.",
+            "evidence_rationale": "Seen in 2025, with a score of 3.5 and a 25分钟 review.",
+            "trl_rationale": "A score of 40 on the TRL rubric (40分).",
+            "mrl_rationale": "At least 30 points of the MRL checklist.",
+        }
+        saved = self._saved_reasons(unchanged)
+        for field, text in unchanged.items():
+            with self.subTest(field=field):
+                self.assertEqual(saved[field], text)
+
     def test_reviewer_notes_uses_run_directory(self) -> None:
         from academic_agent.run_output import save_reviewer_notes
 
