@@ -1039,19 +1039,22 @@ const scenarios = {
         ["run_already_completed", "This assessment is already complete. Open the finished report instead."],
         ["run_progress_unusable", "This run's saved progress cannot be reused. Start a new assessment of the same topic."],
         ["run_not_found", "This run could not be found."],
+        ["run_authorization_unavailable", "This run's authorization could not be checked just now. Try again later."],
       ],
       "Simplified Chinese": [
         ["run_still_running", "本次评估仍在进行，请等待运行结束后再试。"],
         ["run_already_completed", "本次评估已经完成，请打开已完成的报告。"],
         ["run_progress_unusable", "无法复用本次运行已保存的进度。请对同一主题开始新的评估。"],
         ["run_not_found", "找不到本次运行。"],
+        ["run_authorization_unavailable", "暂时无法确认本次运行的操作权限，请稍后重试。"],
       ],
     };
     for (const [language, errors] of Object.entries(resumeErrors)) {
       for (const [code, message] of [...errors, ["unknown_resume_code", "server resume reason"]]) {
         const f = fixture(new Map(), { language });
         const pending = paintResume(f).listeners.click();
-        f.respond(0, { detail: "server resume reason" }, code === "run_not_found" ? 404 : 409, code);
+        const status = code === "run_not_found" ? 404 : code === "run_authorization_unavailable" ? 503 : 409;
+        f.respond(0, { detail: "server resume reason" }, status, code);
         await pending;
         assert.equal(f.get("#toasts").children.at(-1).textContent, message, `${language} ${code}`);
       }
@@ -2566,9 +2569,11 @@ const scenarios = {
       ['cancel', 503, 'run_cancel_failed', 'msg_run_cancel_failed'],
       ['cancel', 409, 'run_not_active', 'msg_run_not_active'],
       ['cancel', 404, 'run_not_found', 'msg_run_not_found'],
+      ['cancel', 503, 'run_authorization_unavailable', 'msg_run_authorization_unavailable'],
       ['delete', 409, 'run_delete_active', 'msg_run_delete_active'],
       ['delete', 500, 'run_delete_failed', 'msg_run_delete_failed'],
       ['delete', 404, 'run_not_found', 'msg_run_not_found'],
+      ['delete', 503, 'run_authorization_unavailable', 'msg_run_authorization_unavailable'],
       ['cancel', 409, null, null], ['delete', 500, 'future_code', null],
     ];
     for (const [operation, status, code, key] of cases) {

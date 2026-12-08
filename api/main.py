@@ -1139,11 +1139,13 @@ def _authorize_run_mutation(run_id: str, http_request: Request) -> None:
         raise HTTPException(
             status_code=503,
             detail="Run authorization is temporarily unavailable. Retry later.",
+            headers={"X-Error-Code": "run_authorization_unavailable"},
         ) from exc
     # None is a run with no owner on record (BYOK): its id stays the
     # credential here too. Nothing else in the deployment references these runs.
     if verdict is False:
-        raise HTTPException(status_code=404, detail=f"No run with id {run_id}")
+        raise HTTPException(status_code=404, detail=f"No run with id {run_id}",
+                            headers={"X-Error-Code": "run_not_found"})
 
 
 @app.get("/api/access/check", include_in_schema=False)
@@ -2866,7 +2868,7 @@ def _submit_run_without_receipt(request: RunRequest, http_request: Request) -> R
             "The worker could not resume the run; retry later", "worker_start_failed"),
         503: _refusal_response(
             "Run authorization or paid-operation accounting is unavailable; retry later",
-            "paid_accounting_unavailable"),
+            "run_authorization_unavailable", "paid_accounting_unavailable"),
     }),
 )
 def resume_run(
@@ -3057,7 +3059,7 @@ def get_run(run_id: str, http_request: Request, response: Response) -> RunStatus
         500: _refusal_response("The run could not be deleted; retry later", "run_delete_failed"),
         503: _refusal_response(
             "Retry after authorization storage recovers, or refresh before retrying cancellation",
-            "run_cancel_failed"),
+            "run_authorization_unavailable", "run_cancel_failed"),
     },
 )
 def delete_run(
@@ -3882,8 +3884,9 @@ def _feedback_state(record: dict | None) -> FeedbackState:
     response_model=FeedbackState,
     tags=["runs"],
     responses={
-        404: {"description": "Unknown run_id, or a code-owned run without its code"},
-        503: {"description": "The stored feedback could not be read"},
+        404: _refusal_response("Unknown run_id, or a code-owned run without its code", "run_not_found"),
+        503: _refusal_response(
+            "Authorization is unavailable or the stored feedback could not be read", "run_authorization_unavailable"),
     },
 )
 def get_feedback(run_id: str, http_request: Request) -> FeedbackState:
@@ -3910,9 +3913,10 @@ def get_feedback(run_id: str, http_request: Request) -> FeedbackState:
     response_model=FeedbackState,
     tags=["runs"],
     responses={
-        404: {"description": "Unknown run_id, or a code-owned run without its code"},
+        404: _refusal_response("Unknown run_id, or a code-owned run without its code", "run_not_found"),
         409: {"description": "The run delivered no report to answer about"},
-        503: {"description": "The answer could not be stored"},
+        503: _refusal_response(
+            "Authorization is unavailable or the answer could not be stored", "run_authorization_unavailable"),
     },
 )
 def post_feedback(run_id: str, body: FeedbackRequest, http_request: Request) -> FeedbackState:

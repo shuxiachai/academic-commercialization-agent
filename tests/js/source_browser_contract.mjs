@@ -57,6 +57,11 @@ class ResizeObserver {
   disconnect() { this.nodes.clear(); }
   refire() { this.callback([...this.nodes].map(target => ({ target }))); }
 }
+function failRead(artifact) {
+  if (input.read_failure?.artifact !== artifact) return;
+  const { message, status, code } = input.read_failure;
+  throw Object.assign(new Error(message), { status, code });
+}
 const context = vm.createContext({
   URL, // Positive HTTPS control must exercise the same URL API as the browser.
   localStorage: {
@@ -74,6 +79,7 @@ const context = vm.createContext({
   api: {
     getArtifact: async (runId, artifact) => {
       calls.push({ runId, artifact });
+      failRead(artifact);
       assert.equal(artifact, "sources");
       if (input.stale && runId === "old") return new Promise(resolve => { resolveOld = resolve; });
       if (input.failure) throw Object.assign(new Error(input.failure.message), { status: input.failure.status });
@@ -81,6 +87,7 @@ const context = vm.createContext({
     },
     getReport: async runId => {
       calls.push({ runId, artifact: "report" });
+      failRead("report");
       return input.report ?? "HEALTHY_REPORT_SENTINEL";
     },
   },
@@ -111,7 +118,7 @@ async function flush() {
 }
 async function render(runId) {
   context.runId = runId;
-  context.progress = { artifacts: input.artifacts ?? ["report", "sources"] };
+  context.progress = { ...input.progress, artifacts: input.artifacts ?? ["report", "sources"] };
   vm.runInContext("render(container, runId, progress)", context);
   await flush();
 }
@@ -177,6 +184,15 @@ function snapshot() {
     active_tab: byClass(root, "tab").find(n => n.dataset.active === "true")?.dataset.view ?? null,
     search: control("sources__search"), clear: control("sources__clear"),
     prev: control("sources__prev"), next: control("sources__next"),
+    ...(input.read_failure ? {
+      panels: Object.fromEntries(byClass(root, "panel").map(panel => [panel.dataset.view, {
+        text: panel.textContent,
+        html: walk(panel).filter(node => node._html).map(node => node._html),
+        notes: texts(panel, "empty-note"),
+        retry: texts(panel, "report__retry"),
+        focused: focused === panel,
+      }])),
+    } : {}),
     requests: calls.slice(),
   };
 }
@@ -202,6 +218,19 @@ for (const action of input.actions ?? []) {
     search.dispatch("input");
   } else if (action.tab) {
     await tab(action.tab);
+  } else if (action.retry) {
+    const panel = byClass(context.container, "panel").find(node => node.dataset.view === action.retry);
+    assert(panel, "Missing retry panel");
+    const button = find(panel, "report__retry");
+    assert(button, "Missing retry button");
+    button.dispatch("click");
+  } else if (action.details) {
+    const section = byClass(context.container, "check").find(node => node.dataset.check === action.details);
+    assert(section, "Missing check section");
+    const fold = find(section, "check__details");
+    if (fold.open) { fold.open = false; await fold.ontoggle(); }
+    fold.open = true;
+    await fold.ontoggle();
   } else if (action.toggle_title) {
     const row = byClass(context.container, "source").find(
       candidate => find(candidate, "source__id")?.textContent === action.toggle_title,

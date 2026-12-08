@@ -4,10 +4,15 @@ import * as api from "./api.js";
 import { contentsFor, watchHeadings } from "./contents.js";
 import { language, t } from "./i18n.js";
 
-/* What a failed read says in a tab. The server's own sentence when it sent
- * one; when nothing was reached, the client's sentence is English whatever
- * the interface language, so that one is said from the string table. */
-const failureText = (err) => (err?.code === "network_unreachable" ? t("msg_network") : err.message);
+/* Failed artifact reads can carry private saved text or a run capability id.
+ * Say only what the status establishes, in the interface language; an
+ * unreachable service takes precedence over any status on the error. */
+const failureText = (err) => {
+  if (err?.code === "network_unreachable") return t("msg_network");
+  const message = err?.status === 404 ? "msg_run_read_unavailable"
+    : err?.status === 409 ? "msg_run_read_state_unavailable" : "msg_run_read_failed";
+  return t(message);
+};
 
 /* ── Scoring dimensions ────────────────────────────────────────────────
  * Maxima differ per dimension (TRL is out of 9, MRL out of 10, the rest out

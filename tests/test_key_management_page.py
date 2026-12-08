@@ -361,7 +361,9 @@ def test_no_page_asks_the_reader_whether_the_server_is_running(strings):
     app = (JS / "app.js").read_text(encoding="utf-8")
     assert app.count("err.message") == 1 and 'err?.code === "network_unreachable" ? t("msg_network") : err.message' in app
     result = (JS / "result.js").read_text(encoding="utf-8")
-    assert result.count("err.message") == 1 and 'err?.code === "network_unreachable" ? t("msg_network") : err.message' in result
+    # Artifact failures use interface-owned status words; their DOM contract
+    # in test_source_browser.py also checks that network errors take precedence.
+    assert "err.message" not in result and 't("msg_network")' in result
 
 
 # ── Names a screen reader can say ──────────────────────────────────────────

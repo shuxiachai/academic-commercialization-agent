@@ -918,6 +918,31 @@ class DeleteRunTests(_ApiTestCase):
             cancel.assert_not_called()
             delete.assert_not_called()
 
+    def test_authorization_refusals_deliver_codes_and_unchanged_details_for_both_intents(self):
+        """Ownership denials leaked capability ids when the UI had no stable code."""
+        rid = self._make_run(status={"done": True}, report="# Retained")
+        marker = self.tmp / rid / ".owner"
+        cases = [
+            (access.owner_id("owner-code"), "other-code", 404, "run_not_found", f"No run with id {rid}"),
+            ("", "owner-code", 503, "run_authorization_unavailable",
+             "Run authorization is temporarily unavailable. Retry later."),
+        ]
+        with patch.object(access, "ACCESS_CODES", "owner-code,other-code"), \
+             patch.object(access, "ADMIN_CODE", None), \
+             patch.object(runs, "cancel_run") as cancel, patch.object(runs, "delete_run") as delete:
+            for intent in ("cancel", "delete"):
+                for owner, credential, status, code, detail in cases:
+                    with self.subTest(intent=intent, code=code):
+                        marker.write_text(owner, encoding="utf-8")
+                        response = self.client.delete(f"/api/runs/{rid}?intent={intent}",
+                                                      headers={"X-Access-Code": credential})
+                        self.assertEqual(response.status_code, status)
+                        self.assertEqual(response.json(), {"detail": detail})
+                        self.assertEqual(response.headers.get("X-Error-Code"), code)
+                        self.assertEqual((self.tmp / rid / "commercialization_report.md").read_text(), "# Retained")
+            cancel.assert_not_called()
+            delete.assert_not_called()
+
     def test_openapi_exposes_optional_closed_mutation_intents(self):
         """Clients must discover the same intent contract enforced by dispatch."""
         operation = self.client.get("/openapi.json").json()["paths"]["/api/runs/{run_id}"]["delete"]

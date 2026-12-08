@@ -91,6 +91,7 @@ function runMutationErrorMessage(err) {
     run_cancel_failed: "msg_run_cancel_failed",
     run_not_active: "msg_run_not_active",
     run_not_found: "msg_run_not_found",
+    run_authorization_unavailable: "msg_run_authorization_unavailable",
     run_delete_active: "msg_run_delete_active",
     run_delete_failed: "msg_run_delete_failed",
   }[err.code];
@@ -114,6 +115,7 @@ function operationErrorMessage(err) {
   if (err.code === "run_already_completed") return t("msg_run_already_completed");
   if (err.code === "run_progress_unusable") return t("msg_run_progress_unusable");
   if (err.code === "run_not_found") return t("msg_run_not_found");
+  if (err.code === "run_authorization_unavailable") return t("msg_run_authorization_unavailable");
   const key = {
     concurrency_limit: "msg_busy",
     daily_quota_exceeded: "msg_daily_quota",
