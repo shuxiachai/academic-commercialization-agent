@@ -61,6 +61,8 @@ COPY = {
         "checked": "Checked at",
         "tab": "In this tab only, not saved",
         "wrong_password": "The current password was not accepted.",
+        "weak_password": ("Choose a new password of at least 10 characters that differs from "
+                          "both your current password and your email."),
         "credentials": "That email and password were not accepted.",
         "network": "Cannot reach the server. Check your connection and try again.",
         "delete_unknown": "No answer came back, so the account may already be deleted. Reload the page to see whether it was.",
@@ -73,6 +75,7 @@ COPY = {
         "checked": "校验",
         "tab": "仅在当前标签页、未保存",
         "wrong_password": "当前密码不正确。",
+        "weak_password": "新密码至少 10 个字符，且不能与当前密码或邮箱相同。",
         "credentials": "邮箱或密码不正确。",
         "network": "连接不上服务器，请检查网络后重试。",
         "delete_unknown": "没有收到回复，账号可能已经被注销。刷新页面即可确认是否已注销。",
@@ -310,6 +313,9 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 audit["password"].append(body)
                 if body is None or body.get("current_password") != state["password"]:
                     _refusal(route)
+                elif body["new_password"] == EMAIL:
+                    _json(route, {"detail": "The password must differ from the email address."}, status=422,
+                          code="weak_password")
                 elif body != {"current_password": state["password"], "new_password": NEW_PASSWORD}:
                     audit["unexpected"].append(f"Unexpected password body: {body!r}")
                     _json(route, {"detail": "The new password was not accepted."}, status=422,
@@ -520,8 +526,13 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         page.locator("#settings-password-submit").click()
         _visible_text(password_error, copy["wrong_password"])
         page.locator("#settings-current-password").fill(OLD_PASSWORD)
+        page.locator("#settings-new-password").fill(EMAIL)
         page.locator("#settings-password-submit").click()
-        wait_for_count(page, audit["password"], 2, "password-change attempts")
+        _visible_text(password_error, copy["weak_password"])
+        page.locator("#settings-current-password").fill(OLD_PASSWORD)
+        page.locator("#settings-new-password").fill(NEW_PASSWORD)
+        page.locator("#settings-password-submit").click()
+        wait_for_count(page, audit["password"], 3, "password-change attempts")
         expect(page.locator("#account-settings")).to_be_hidden()
 
         _open_menu_item(page, "#account-exit")
@@ -588,6 +599,7 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         ], audit["notify"]
         assert audit["password"] == [
             {"current_password": "wrong-password", "new_password": NEW_PASSWORD},
+            {"current_password": OLD_PASSWORD, "new_password": EMAIL},
             {"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD},
         ], audit["password"]
         assert audit["password_held"] == [
