@@ -513,6 +513,10 @@ class RunStopFailed(Exception):
 class RunNotResumable(Exception):
     """Raised when a run has no safe checkpoint recovery contract."""
 
+    def __init__(self, detail: str, code: str) -> None:
+        super().__init__(detail)
+        self.code = code
+
 
 _registry: dict[str, _Handle] = {}
 
@@ -1393,18 +1397,26 @@ def resume_run(
     state = get_state(source_run_id)["state"]
     if state not in {"failed", "cancelled", "timeout"}:
         if state == "running":
-            raise RunNotResumable("A running assessment cannot be resumed.")
+            raise RunNotResumable(
+                "A running assessment cannot be resumed.",
+                "run_still_running",
+            )
         if state == "completed":
-            raise RunNotResumable("A completed assessment has no unfinished work to resume.")
+            raise RunNotResumable(
+                "A completed assessment has no unfinished work to resume.",
+                "run_already_completed",
+            )
         raise RunNotResumable(
-            "An assessment with unreadable state cannot be resumed safely."
+            "An assessment with unreadable state cannot be resumed safely.",
+            "run_progress_unusable",
         )
 
     try:
         spec = RunSpec.load(source_directory)
     except (OSError, ValueError) as exc:
         raise RunNotResumable(
-            "This run predates durable input contracts or its contract is unreadable."
+            "This run predates durable input contracts or its contract is unreadable.",
+            "run_progress_unusable",
         ) from exc
 
     # Retrieval is the root of every task identity.  Starting a paid child
@@ -1415,7 +1427,8 @@ def resume_run(
     retrieval = CheckpointStore(source_directory).inspect_existing("retrieval")
     if retrieval.state != "reusable" or retrieval.manifest is None:
         raise RunNotResumable(
-            "This run has no intact retrieval checkpoint to resume."
+            "This run has no intact retrieval checkpoint to resume.",
+            "run_progress_unusable",
         )
 
     # Bind the root checkpoint to the durable input contract before admitting
@@ -1424,7 +1437,8 @@ def resume_run(
     # copied from another input is not evidence that this run can be resumed.
     if retrieval.manifest.identity.input_sha256 != hash_json(spec):
         raise RunNotResumable(
-            "The retrieval checkpoint does not match this run's input contract."
+            "The retrieval checkpoint does not match this run's input contract.",
+            "run_progress_unusable",
         )
 
     return _start_run_from_spec(

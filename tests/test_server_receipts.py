@@ -184,6 +184,57 @@ def test_resumed_child_receipt_never_starts_a_second_recovery(paid_api):
     assert launch.call_count == 1 and sum(runs._daily_counts.values()) == 1
 
 
+def test_missing_resume_rejection_replays_and_remains_observable(paid_api):
+    client, launch, _ = paid_api
+    auth = headers()
+    run_id = "20260910T120000Z-missingresume"
+
+    first = client.post(f"/api/runs/{run_id}/resume", headers=auth, json={})
+    replay = client.post(f"/api/runs/{run_id}/resume", headers=auth, json={})
+
+    assert first.status_code == replay.status_code == 404
+    assert first.headers["X-Error-Code"] == replay.headers["X-Error-Code"] == "run_not_found"
+    assert replay.headers["Idempotency-Replayed"] == "true"
+    assert replay.json()["detail"] == (
+        "The original request failed and was not retried. This does not establish zero cost."
+    )
+    receipt = client.get("/api/receipts", headers=auth)
+    assert receipt.status_code == 200
+    assert receipt.json()["response"] == replay.json()
+    assert launch.call_count == 0
+
+
+def test_completed_resume_rejection_replays_and_remains_observable(paid_api):
+    client, launch, root = paid_api
+    run_id = runs.create_run_id()
+    directory = root / run_id
+    directory.mkdir()
+    RunSpec(topic="Already completed offline run").save(directory)
+    (directory / "status.json").write_text(
+        json.dumps({"done": True, "error": None}), encoding="utf-8"
+    )
+    (directory / ".owner").write_text(access.owner_id("offline-owner-a"), encoding="utf-8")
+    auth = headers()
+
+    first = client.post(f"/api/runs/{run_id}/resume", headers=auth, json={})
+    replay = client.post(f"/api/runs/{run_id}/resume", headers=auth, json={})
+
+    assert first.status_code == replay.status_code == 409
+    assert (
+        first.headers["X-Error-Code"]
+        == replay.headers["X-Error-Code"]
+        == "run_already_completed"
+    )
+    assert replay.headers["Idempotency-Replayed"] == "true"
+    assert replay.json()["detail"] == (
+        "The original request failed and was not retried. This does not establish zero cost."
+    )
+    receipt = client.get("/api/receipts", headers=auth)
+    assert receipt.status_code == 200
+    assert receipt.json()["response"] == replay.json()
+    assert launch.call_count == 0
+
+
 def contribution():
     return main.PaperContribution(title="Offline private paper", core_contribution="x" * 25,
         application_domain="energy storage", delta_from_prior="y" * 15,
