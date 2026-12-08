@@ -357,6 +357,55 @@ class ExitBehaviourTests(TestCase):
             self.assertNotIn(cli._DEFAULT_TOPIC, message)
             spawn.assert_not_called()
 
+    def test_empty_or_over_long_topic_is_refused_before_a_run_exists(self):
+        # RunSpec refused these in the worker, after the CLI had made a run
+        for topic, length in (("", 0), ("   ", 0), ("x" * 301, 301)):
+            with self.subTest(length=len(topic)), \
+                 mock.patch.object(cli.subprocess, "run") as spawn, \
+                 mock.patch.object(cli, "create_run_id") as create, \
+                 mock.patch.object(sys, "argv", ["academic_agent", "--topic", topic]), \
+                 mock.patch.object(
+                     sys, "stderr", new_callable=io.StringIO,
+                 ) as stderr, \
+                 self.assertRaises(SystemExit) as exit_ctx:
+                cli.run()
+
+            self.assertEqual(exit_ctx.exception.code, 2)
+            message = stderr.getvalue()
+            self.assertIn("--topic", message)
+            self.assertIn("1 to 300 characters", message)
+            self.assertIn(f"got {length}", message)
+            create.assert_not_called()
+            spawn.assert_not_called()
+
+    def test_topic_at_the_limit_or_padded_with_spaces_still_starts(self):
+        import academic_agent.pipeline_worker as worker
+
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        for topic, sent in (("x" * 300, "x" * 300),
+                            ("  solid state batteries  ", "solid state batteries"),
+                            ("  " + "y" * 300 + "  ", "y" * 300)):
+            with self.subTest(length=len(topic)), \
+                 mock.patch.object(
+                     cli.subprocess, "run", return_value=completed,
+                 ) as spawn, \
+                 mock.patch.object(sys, "argv", ["academic_agent", "--topic", topic]), \
+                 self.assertRaises(SystemExit) as exit_ctx:
+                cli.run()
+
+            self.assertEqual(exit_ctx.exception.code, 0)
+            spawn.assert_called_once()
+            parsed = worker._parser().parse_args(spawn.call_args.args[0][3:])
+            self.assertEqual(parsed.topic, sent)
+
+    def test_topic_limit_matches_run_spec(self):
+        from academic_agent.run_spec import RunSpec
+
+        limits = RunSpec.model_fields["topic"].metadata
+        self.assertIn(cli._TOPIC_MAX_CHARS,
+                      [getattr(limit, "max_length", None) for limit in limits])
+        self.assertIn(1, [getattr(limit, "min_length", None) for limit in limits])
+
     def test_unknown_flag_is_still_named_when_words_are_left_over_too(self):
         argv = ["academic_agent", "--topic", "solid", "state", "--langauge=Chinese"]
         with mock.patch.object(cli.subprocess, "run") as spawn, \
