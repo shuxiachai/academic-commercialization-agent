@@ -7,6 +7,7 @@
 
 import * as api from "./api.js";
 import * as i18n from "./i18n.js";
+import { showToast } from "./toast.js";
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -136,11 +137,7 @@ let health = null;
 let backupData = null;
 
 function toast(message, variant = "") {
-  const el = document.createElement("div");
-  el.className = `toast${variant ? ` toast--${variant}` : ""}`;
-  el.textContent = message;
-  $("#toasts").append(el);
-  setTimeout(() => el.remove(), 4600);
+  showToast($("#toasts"), message, variant);
 }
 
 const when = (seconds) => {

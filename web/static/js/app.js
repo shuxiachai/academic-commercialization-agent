@@ -9,6 +9,7 @@ import * as i18n from "./i18n.js";
 import { markTopicLanguage, needsScopeWarning } from "./topic.js";
 import { createPaidReceipts } from "./paid_receipts.js";
 import { modelKind } from "./model_kind.js";
+import { showToast } from "./toast.js";
 const t = i18n.t;
 
 // For whoever is looking at a page that does not respond: "scripts" once
@@ -71,11 +72,7 @@ let activeRunSettled = false;
 /* ── Toasts ────────────────────────────────────────────────────────── */
 
 function toast(message, variant = "") {
-  const el = document.createElement("div");
-  el.className = `toast${variant ? ` toast--${variant}` : ""}`;
-  el.textContent = message;
-  $("#toasts").append(el);
-  setTimeout(() => el.remove(), 4600);
+  showToast($("#toasts"), message, variant);
 }
 
 /** An error in words for the reader. What the server said is the server's;

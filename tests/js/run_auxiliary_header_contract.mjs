@@ -19,7 +19,9 @@ const appSource = fs.readFileSync(new URL("../../web/static/js/app.js", import.m
   .replace(/^import .*;\r?\n/gm, "")
   // Boot owns routing/polling and is outside this single-header contract.
   // Do not replace paintHeader or any formatter under test.
-  .replace(/ensureAccess\(\)\.then\([\s\S]*?\n\}\);\s*$/, "");
+  .replace(/ensureAccess\(\)\.then\([\s\S]*?\n\}\);\s*$/, "")
+  + "\n" + fs.readFileSync(new URL("../../web/static/js/toast.js", import.meta.url), "utf8")
+    .replace(/^export /gm, "");
 
 class Element {
   constructor() {

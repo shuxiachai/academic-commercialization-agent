@@ -165,9 +165,14 @@
   box-shadow: var(--shadow-lg);
   font-size: var(--text-base);
   color: var(--text-primary);
+  pointer-events: none;
 }
 .toast--error   { border-color: var(--danger-border); }
 .toast--success { border-color: var(--success-border); }
+
+@media (hover: hover) and (pointer: fine) {
+  .toast { pointer-events: auto; }
+}
 
 @media (pointer: coarse) {
   :root:root .console__input { font-size: var(--text-touch); }

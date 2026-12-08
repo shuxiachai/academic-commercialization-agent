@@ -1916,14 +1916,21 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   box-shadow: var(--shadow-lg);
   font-size: var(--text-base);
   color: var(--text-primary);
-  /* Toasts are text-only and leave on their own after a few seconds, so they
-     never take a click: on a phone two stacked toasts sat over the middle of
-     the report, and a tap there landed on the notice instead of the text. */
+  /* On a phone a toast never takes a click: two stacked toasts sat over the
+     middle of the report, and a tap there landed on the notice instead of the
+     text. The media query below re-enables hit-testing only where a pointer
+     hovers, so that pointer can hold the toast long enough to read it (#819). */
   pointer-events: none;
   animation: toast-in var(--duration-slow) var(--ease-out);
 }
 .toast--error   { border-color: var(--danger-border); }
 .toast--success { border-color: var(--success-border); }
+
+/* #819: the pointer may hold a toast — but only where a pointer hovers and is precise
+   enough to aim it. A phone never matches, so #219's tap-through behaviour stands. */
+@media (hover: hover) and (pointer: fine) {
+  .toast { pointer-events: auto; }
+}
 
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(10px); }
