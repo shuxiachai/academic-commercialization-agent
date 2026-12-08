@@ -271,6 +271,56 @@ class StoryStructureTests(unittest.TestCase):
             ],
         )
 
+    def test_list_directly_under_a_line_of_text_is_a_list(self):
+        """A list on the line after a sentence is a list, as the web report shows it (#671)."""
+        md = (
+            "Market size estimates vary widely across sources, indicating high uncertainty:\n"
+            "- ISI Markets estimated one figure.\n"
+            "- Grand View Research valued it differently.\n"
+            "- A third source disagreed.\n"
+            "- A fourth source projected growth.\n"
+            "- A fifth source gave a range.\n\n"
+            "**Next Steps:**\n"
+            "1. Conduct a review.\n"
+            "2. Build a pilot.\n"
+        )
+        self.assertEqual(
+            _texts(_story(md)),
+            [
+                "Market size estimates vary widely across sources, indicating high uncertainty:",
+                "• ISI Markets estimated one figure.",
+                "• Grand View Research valued it differently.",
+                "• A third source disagreed.",
+                "• A fourth source projected growth.",
+                "• A fifth source gave a range.",
+                "<b>Next Steps:</b>",
+                "1. Conduct a review.",
+                "2. Build a pilot.",
+            ],
+        )
+
+    def test_other_shapes_are_unchanged_by_lists_under_text(self):
+        """Only a list directly under paragraph text changes how it is read."""
+        from ui.pdf_export import _open_lists_under_text
+
+        unchanged = [
+            "Intro:\n\n- after a blank line\n- second\n",
+            "- parent\n  - child\n- next\n",
+            "- first item\nwraps onto a second line\n- second item\n",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n",
+            "A sentence - with a dash - in the middle.\n",
+            "Prose that ends a line\n2026. was the year it started.\n",
+            "Text\n1. only one numbered line\n",
+            "Text\n```\n- inside a fence\n```\n",
+            "## Heading\n- item\n",
+        ]
+        for md in unchanged:
+            with self.subTest(md=md):
+                self.assertEqual(_open_lists_under_text(md), md)
+
+        texts = _texts(_story("- first item\nwraps onto a second line\n- second item\n"))
+        self.assertEqual(texts, ["• first item wraps onto a second line", "• second item"])
+
     def test_loose_ordered_list_items_preserve_numbers(self):
         texts = _texts(_story("1. **First** condition\n\n2. *Second* condition\n"))
         self.assertEqual(
