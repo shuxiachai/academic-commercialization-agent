@@ -22,6 +22,10 @@ class Element {
   removeAttribute(name) { if (name === "lang") delete this.lang; else delete this.attributes?.[name]; }
   addEventListener(name, handler) { this.listeners[name] = handler; }
   contains(node) { return flat(this).includes(node); }
+  querySelectorAll(selector) {
+    assert.equal(selector, "[data-delete-run]");
+    return flat(this).filter(node => node.dataset.deleteRun);
+  }
   focus() { page.activeElement = this; }
 }
 // What has focus, for the scenarios that read it (show_more_focus).
@@ -38,7 +42,7 @@ function harness(history, words = null) {
   const document = { createElement: () => new Element(), querySelector: (selector) => (selector === "#run-search" ? box : null) };
   const t = (key) => (words && Object.hasOwn(words, key) ? words[key] : key);
   const module = new Function("api", "t", "locale", "document",
-    `${source}; return { render, refresh, setQuery, showMore, resetView, matches, grouped };`)(api, t, () => "en-GB", document);
+    `${source}; return { render, refresh, setQuery, showMore, resetView, matches, grouped, paintDeleting };`)(api, t, () => "en-GB", document);
   const list = new Element();
   const shown = () => list.children.filter((node) => node.className === "runitem-row")
     .map((row) => row.children[0].dataset.runId);
@@ -51,6 +55,34 @@ const run = (index, topic = `topic ${index}`) => ({
 const many = (count) => Array.from({ length: count }, (_, index) => run(index));
 
 const scenarios = {
+  async deleting() {
+    // A pending delete must remain visible after a list redraw, and must
+    // not lock another row or erase the button's topic when it settles.
+    const history = many(2), deleting = new Set([history[0].run_id]);
+    const h = harness(history);
+    const buttons = () => h.list.querySelectorAll('[data-delete-run]');
+    await h.refresh({ onDelete() {}, deleting });
+    const [pending, idle] = buttons();
+    assert.equal(pending.textContent, 'deleting_run');
+    assert.equal(pending.attributes['aria-disabled'], 'true');
+    assert.equal(pending.attributes['aria-busy'], 'true');
+    assert.match(pending.attributes['aria-label'], /deleting_run.*topic 0/);
+    assert.equal(idle.attributes['aria-disabled'], 'false');
+    await h.refresh({ onDelete() {}, deleting });
+    assert.notEqual(buttons()[0], pending);
+    assert.equal(buttons()[0].attributes['aria-disabled'], 'true', 'A redraw preserves pending deletion');
+    deleting.clear();
+    h.paintDeleting(h.list, deleting);
+    assert.equal(buttons()[0].attributes['aria-disabled'], 'false');
+    assert.equal(buttons()[0].attributes['aria-busy'], 'false');
+    assert.equal(buttons()[0].className, 'runitem__delete icon-btn');
+    assert.equal(buttons()[0].attributes['aria-label'], 'delete_run_named');
+    // A click can mark an already drawn row pending without reading again.
+    deleting.add(history[1].run_id);
+    h.paintDeleting(h.list, deleting);
+    assert.equal(buttons()[0].attributes['aria-disabled'], 'false');
+    assert.equal(buttons()[1].attributes['aria-disabled'], 'true');
+  },
   // A run's state was a coloured dot and nothing else: no word for a screen
   // reader, none for a reader who cannot tell red from green.
   // A topic is read in its own language where its characters settle one

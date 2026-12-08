@@ -130,11 +130,13 @@ if (scenario === "credentials") {
       assert.deepEqual(await read(), { fixture: true });
       assert.ok(cleared, `${name} that settles must release its timer`);
     }
-    // Paid requests, deletes, the upload and the PDF export are not bounded here:
-    // no 15-second timer, and the paid ones pass no signal at all.
+    // Paid requests, run mutations, the upload and the PDF export do not use
+    // this 15-second read timer. Run mutations have their own write deadline;
+    // paid submissions still pass no signal at all.
     globalThis.setTimeout = (callback, ms) => { assert.notEqual(ms, 15000, 'No run-result bound on a paid or unbounded request'); return 41; };
     globalThis.fetch = async (url, options) => {
-      if (!url.endsWith('/report.pdf')) assert.equal(options.signal, undefined, `${url} must pass no signal`);
+      if (url.includes('?intent=')) assert.ok(options.signal, `${url} must use its write deadline`);
+      else if (!url.endsWith('/report.pdf')) assert.equal(options.signal, undefined, `${url} must pass no signal`);
       return new Response(url.endsWith('/report.pdf') ? 'pdf' : '{}',
         { headers: { 'Content-Type': url.endsWith('/report.pdf') ? 'application/pdf' : 'application/json' } });
     };
@@ -146,7 +148,7 @@ if (scenario === "credentials") {
     await api.getReportPdf('fixture');
   } finally { globalThis.setTimeout = originalSet; globalThis.clearTimeout = originalClear; }
 } else if (scenario === "write_timeout") {
-  // Account writes end after 20 seconds as an unreachable server, so each
+  // Account and run writes end after 20 seconds as an unreachable server, so each
   // handler shows its message and gives its control back.
   const originalTimeout = AbortSignal.timeout;
   const writes = {
@@ -159,6 +161,8 @@ if (scenario === "credentials") {
     changePassword: ['/api/auth/password', () => api.changePassword('old-fixture', 'new-fixture')],
     deleteAccount: ['/api/auth/delete-account', () => api.deleteAccount('fixture-password')],
     removeSavedKeys: ['/api/auth/keys', () => api.removeSavedKeys()],
+    cancelRun: ['/api/runs/fixture?intent=cancel', () => api.cancelRun('fixture')],
+    deleteRun: ['/api/runs/fixture?intent=delete', () => api.deleteRun('fixture')],
   };
   try {
     for (const [name, [path, write]] of Object.entries(writes)) {
@@ -189,6 +193,11 @@ if (scenario === "credentials") {
     };
     await api.changePassword('old-fixture', 'new-fixture');
     await api.removeSavedKeys();
+    await api.cancelRun('fixture');
+    await api.deleteRun('fixture');
+    assert.deepEqual(sent.slice(2).map(({url, options}) => [url, options.method]), [
+      ['/api/runs/fixture?intent=cancel', 'DELETE'], ['/api/runs/fixture?intent=delete', 'DELETE'],
+    ]);
     assert.equal(sent[0].options.method, 'POST');
     assert.deepEqual(JSON.parse(sent[0].options.body), { current_password: 'old-fixture', new_password: 'new-fixture' });
     assert.equal(sent[0].options.headers['Content-Type'], 'application/json');

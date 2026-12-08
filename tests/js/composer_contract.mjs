@@ -88,6 +88,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/runs/running-one?intent=delete", "/api/quota"].includes(url)
       || (healthReads && url === "/health")
       || (runReads && /^\/api\/runs\/[^/?]+$/.test(url))
+      || /^\/api\/runs\/[^/?]+\?intent=delete$/.test(url)
       || /^\/api\/runs\?limit=200(?:&offset=\d+)?$/.test(url), `Unexpected HTTP: ${url}`);
     return new Promise((resolve, reject) => {
       requests.push({ url, options, resolve, reject });
@@ -115,7 +116,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     })),
     api, runView: { ...actualRunView }, compareView, Event, modelKind,
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
-    sidebar: { refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
+    sidebar: { paintDeleting: () => {}, refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
     result: {}, needsScopeWarning: () => false, markTopicLanguage,
     i18n: { t: language ? actualI18n.t : (key) => translations[key] || key, language: () => language ?? "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
@@ -2367,6 +2368,93 @@ const scenarios = {
       remove: { aliases: [], components: [] },
     }[kind];
     assert.deepEqual({ aliases: searchPlan.aliases, components: searchPlan.components }, expected);
+  },
+  async mutation_timeout() {
+    // A lost DELETE acknowledgement must release the control without claiming
+    // that server work failed, and both entry points share the same lock.
+    const language = process.argv[3], kind = process.argv[4];
+    const cancel = kind.startsWith('cancel');
+    const f = fixture(new Map(), { language });
+    f.run(`sidebar.rowIndex = () => -1; sidebar.paintDeleting = () => {};
+      globalThis.refreshed = 0; globalThis.confirmed = 0;
+      refreshSidebar = async () => { globalThis.refreshed += 1; };
+      confirm = () => { globalThis.confirmed += 1; return true; };
+      activeRunId = "running-one";
+      follower = { stop() {}, poll() { globalThis.polled = (globalThis.polled || 0) + 1; } };
+      paintActions("${cancel ? 'running' : 'completed'}")`);
+    const button = () => f.get('#run-actions').children.find(el =>
+      el.textContent === actualI18n.t(cancel ? 'cancel' : 'delete_run')
+      || el.textContent === actualI18n.t(cancel ? 'cancelling' : 'deleting_run'));
+    const first = button();
+    first.focus();
+    const originalTimeout = AbortSignal.timeout, deadlines = [];
+    AbortSignal.timeout = ms => {
+      const controller = new AbortController(); deadlines.push({ ms, controller }); return controller.signal;
+    };
+    try {
+      const pressed = kind === 'delete_list' ? f.run('handleDeleteRun("running-one", "from the list")')
+        : first.listeners.click();
+      assert.equal(first.getAttribute('aria-disabled'), 'true');
+      assert.equal(first.textContent, actualI18n.t(cancel ? 'cancelling' : 'deleting_run'));
+      f.run(`paintActions("${cancel ? 'running' : 'completed'}")`);
+      assert.equal(button().getAttribute('aria-disabled'), 'true', 'A redraw keeps the pending state');
+      first.listeners.click(); button().listeners.click();
+      if (!cancel) f.run('handleDeleteRun("running-one", "from the list")');
+      assert.equal(f.requests.length, 1, 'The menu, the list and an old button share one pending DELETE');
+      if (!cancel) assert.equal(f.run('globalThis.confirmed'), 1, 'Do not ask to confirm an already pending deletion');
+      assert.ok(deadlines[0], "A run mutation must have a deadline");
+      assert.equal(deadlines[0].ms, 20000);
+      if (kind.endsWith('left')) {
+        f.get('#topic').focus();
+        f.run('activeRunId = "another-run"; paintActions("running")');
+      } else if (kind.endsWith('terminal')) f.run('paintActions("cancelled")');
+      else if (kind.endsWith('moved')) f.get('#topic').focus();
+      if (kind === 'delete_other') {
+        const other = f.run('handleDeleteRun("other-run", "Another topic")');
+        assert.equal(f.requests.length, 2, 'Only the same run is locked');
+        f.respond(1, {detail: 'Refused'}, 409, 'run_delete_active'); await other;
+        assert.equal(f.run('deleting.has("running-one")'), true, 'Another settlement cannot release this run');
+      }
+      if (kind === 'delete_done') f.respond(0, {});
+      else if (kind === 'delete_refused') f.respond(0, {detail: 'Refused'}, 409, 'run_delete_active');
+      else deadlines[0].controller.abort();
+      // Do not navigate in the synthetic DOM on a confirmed delete.
+      if (kind === 'delete_done') f.run('showCompose = () => { activeRunId = null; globalThis.composed = true; };');
+      await pressed;
+      const message = f.get('#toasts').children.at(-1).textContent;
+      if (kind === 'delete_done') {
+        assert.equal(message, actualI18n.t('msg_deleted'));
+        assert.equal(f.run('globalThis.composed'), true);
+      } else if (kind === 'delete_refused') assert.equal(message, actualI18n.t('msg_run_delete_active'));
+      else {
+        const expected = cancel ? 'msg_run_cancel_unknown' : 'msg_run_delete_unknown';
+        assert.equal(message, actualI18n.t(expected));
+        assert.notEqual(message, expected, 'The uncertainty message is translated');
+        assert.match(message, language === 'English' ? /No answer came back.*may already/ : /没有收到回复.*可能已经/);
+      }
+      if (cancel) {
+        assert.equal(f.run('globalThis.polled'), kind.endsWith('left') ? undefined : 1);
+        if (kind.endsWith('left') || kind.endsWith('moved'))
+          assert.equal(f.run('document.activeElement'), f.get('#topic'), 'Do not steal focus after a timeout');
+        if (kind.endsWith('terminal')) assert.equal(button(), undefined, 'A late timeout cannot resurrect Cancel');
+        if (kind === 'cancel') {
+          assert.equal(button().getAttribute('aria-disabled'), 'false');
+          const retry = button().listeners.click();
+          assert.equal(f.requests.length, 2, 'An intentional retry is possible');
+          f.respond(1, {}); await retry;
+        }
+      } else {
+        assert.equal(f.run('deleting.size'), 0, 'Every settlement releases the run lock');
+        if (!['delete_done', 'delete_left'].includes(kind)) assert.equal(button().getAttribute('aria-disabled'), 'false');
+        if (kind === 'delete_left') assert.equal(f.run('activeRunId'), 'another-run', 'An uncertain delete cannot navigate away from another run');
+        assert.equal(f.run('globalThis.refreshed'), kind.startsWith('delete') && !['delete_done', 'delete_refused'].includes(kind) ? 1 : 0);
+        if (kind === 'delete') {
+          const retry = button().listeners.click();
+          assert.equal(f.requests.length, 2, 'A settled request allows a deliberate retry');
+          f.respond(1, { detail: 'Refused' }, 409, 'run_delete_active'); await retry;
+        }
+      }
+    } finally { AbortSignal.timeout = originalTimeout; }
   },
   async cancel_feedback() {
     // A poll replaces the button, but neither a pending request nor its
