@@ -207,6 +207,11 @@ def unlisted_page(page: str) -> str:
 # the page may keep that one. Seen in a browser on 2026-11-17 and left as it
 # is; the script's naming has its own tests (tests/test_samples_title_web.py).
 _READER_NAME = {"English": "Sample reports", "Simplified Chinese": "示例报告"}
+# The tag the web client gives a report's text (web/static/js/result.js). The
+# served root takes it, for a reader that runs no script; once the script runs,
+# the root follows the interface language.
+_LANG_TAG = {"English": "en", "Simplified Chinese": "zh-CN"}
+_ROOT_LANG = re.compile(r'(<html lang=")[^"]*(")')
 
 
 def _facts(entry: dict) -> tuple[str | None, str | None, str | None]:
@@ -276,17 +281,19 @@ def sample_page(page: str, entry: dict) -> str:
 
     `entry` is the sample's line of `samples.list_samples()`: the allowlist
     entry and the two numbers its card shows, so the head states what the
-    list states. The title, the description, og:title and og:description
-    become the sample's own, and og:url and the canonical link each gain the
-    sample's name after the list's address, by one function, so the two say
-    the same address for a sample whenever they do for the list. Everything
-    below the head is the reader as committed.
+    list states. The root's lang, the title, the description, og:title and
+    og:description become the sample's own, and og:url and the canonical link
+    each gain the sample's name after the list's address, by one function, so
+    the two say the same address for a sample whenever they do for the list.
+    Everything below the head is the reader as committed.
 
     A crawler that runs no script (every link-preview crawler, and several
     search engines) read six pages with one title and one address before
     this, and so had one page.
     """
     title, card, description = _sample_words(entry)
+    tag = _LANG_TAG.get(entry.get("language"), "en")
+    page = _ROOT_LANG.sub(lambda match: match[1] + tag + match[2], page, count=1)
     page = _TITLE.sub(lambda match: match[1] + html.escape(title, quote=False) + match[2], page, count=1)
     page = _set_meta(page, "name", "description", description)
     page = _set_meta(page, "property", "og:title", card)
