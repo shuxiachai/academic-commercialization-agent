@@ -176,6 +176,22 @@ def test_the_sources_page_opens_with_a_sentence_in_the_readers_words():
         'el("p", "sources__disclosure", t("sources_disclosure"))')
 
 
+def test_no_chinese_sources_string_shows_an_identifier_or_the_phrase_locally_browsable():
+    """The English strings are validated word for word by the saved-source
+    rehearsal and stay. The Chinese ones carried "summary_source" and
+    "本地可浏览", which a Chinese reader cannot act on."""
+    keys = re.findall(r"^\s+(sources_\w+):", _CHINESE, re.M)
+    assert "sources_disclosure" in keys and "sources_summary_source" in keys
+    for key in keys:
+        text = _string(_CHINESE, key)
+        assert "summary_source" not in text and "本地可浏览" not in text, (key, text)
+    assert 'sources_summary_kind_${label}' in _RESULT
+    assert _string(_CHINESE, "sources_summary_kind_abstract") == "摘要"
+    assert _string(_CHINESE, "sources_summary_kind_search_snippet") == "搜索片段"
+    for kind in ("abstract", "search_snippet"):
+        assert _string(_ENGLISH, f"sources_summary_kind_{kind}") == kind
+
+
 def test_the_sentences_the_rehearsal_validates_are_still_the_ones_it_expects():
     """They read like candidates for the same rewording and are not ours to
     reword here: src/academic_agent/report_evidence_source_locator_comparison.py
