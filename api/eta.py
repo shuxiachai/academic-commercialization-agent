@@ -30,13 +30,21 @@ So the range is now built stage by stage:
   batches of one model each, whole-run times: the next run lay between the
   fastest and slowest of one earlier run 0% of the time and of two 33%; half
   either way for one and a quarter for two brought that to 69% and 73%.
-  Those are whole runs on a local machine, not production stages; the stage
-  sum below is wider than any one run's, which is a margin of its own.
-- The range is the rest of the current stage plus the later ones: the
-  fastest times added up to the slowest added up. Within a stage neither end
-  can rise; both fall with the clock, the low end stopping at the later
-  stages' fastest. A run slower at its stage than the slowest (widened) time
-  is `overdue`, and the range is what the later stages alone took.
+  Those are whole runs on a local machine, not production stages.
+- The range is the current stage plus the later ones: the fastest times
+  added up to the slowest added up. The low end counts down the time already
+  spent in the current stage. The high end keeps one full slow allowance for
+  that stage until the stage changes, because elapsed time does not say how
+  close an agent call is to finishing. It is capped at the slowest terminal
+  run's time from the start of this stage among the runs that supplied the
+  samples. Failed and timed-out runs count; a resume contributes only its own
+  remaining work. Without a comparable terminal run the stage sum remains.
+  Thus neither end rises within a stage. When the terminal cap is below the
+  synthetic low end, it bounds the whole range rather than being raised back
+  above itself to preserve that synthetic low. A run slower at its stage than
+  the slowest (widened) time is `overdue`: its low end then covers only the
+  later stages, while its conservative high end stays unchanged until the
+  stage changes.
 
 Not this run's model's times alone. #512 drew each stage from the run's own
 model first and from other models only where it had none, which is the
@@ -52,11 +60,12 @@ command-line runs, docs/results-2026-11-19-run-progress-and-resume.md: 2 to
 can run past its slow end. It is not the figure of 2026-11-18 again: that
 was a middle over thirty whole runs, where a slower model's runs were
 outvoted; this runs to the slowest of each stage's newest ten, so they
-widen it as soon as they have finished a stage.
+widen it as soon as they have finished a stage, up to the slowest relevant
+terminal run's time from the start of the current stage.
 
 It is what earlier runs did, not a promise. The link between the host and the
 model provider stalls for minutes at a time (api/link_probe.py), which is
-why the range runs to the slowest time and is not narrowed to a middle half.
+why each stage still uses its slowest time rather than a middle percentile.
 """
 
 from __future__ import annotations
@@ -234,6 +243,30 @@ def _times(key: str, records: list[dict]) -> list[tuple[str, int]]:
     return [(r["run"], r["stages"][key]) for r in records if key in r["stages"]][:STAGE_SAMPLES]
 
 
+def _slowest_remaining_run(
+    records: list[dict], runs_asked: set[str], stages_behind: list[str]
+) -> int | None:
+    """Slowest terminal time from this stage's start among records that lent a sample.
+
+    Subtract only stages the record actually ran before this one. That makes a
+    failed or timed-out run comparable instead of silently excluding the runs
+    most likely to establish the cap. A resume has no reused stages in its own
+    stage map, so its total contributes only the work that resume performed
+    once an actual later stage is current; a partial resume cannot cap a new
+    whole run.
+    """
+    remaining = [
+        max(0, record["total"] - sum(record["stages"].get(key, 0) for key in stages_behind))
+        for record in records
+        if record.get("run") in runs_asked
+        and (stages_behind or not record.get("resumed"))
+        and isinstance(record.get("total"), (int, float))
+        and not isinstance(record.get("total"), bool)
+        and record["total"] >= 0
+    ]
+    return max(remaining, default=None)
+
+
 def estimate(stage: str, timings: list[dict]) -> dict | None:
     """The rest of the current stage and every later one, fastest to slowest; None with no time on record
     for one of them."""
@@ -266,11 +299,23 @@ def estimate(stage: str, timings: list[dict]) -> dict | None:
 
     (now_low, now_high), later = ranges[0], ranges[1:]
     later_low, later_high = sum(low for low, _ in later), sum(high for _, high in later)
+    stage_high = now_high + later_high
+    stages_behind = order[:order.index(ahead[0])]
+    terminal_high = _slowest_remaining_run(records, runs_asked, stages_behind)
+    if terminal_high is not None:
+        stage_high = min(stage_high, terminal_high)
     overdue = in_stage > now_high
     if overdue:
-        low, high = later_low, later_high
+        low = later_low
     else:
-        low, high = max(0.0, now_low - in_stage) + later_low, now_high - in_stage + later_high
+        low = max(0.0, now_low - in_stage) + later_low
+    # The low end counts elapsed time down. The high end deliberately retains
+    # a full slow allowance for an in-flight stage: elapsed time alone cannot
+    # tell whether a provider call is about to finish. When staggered stage
+    # sample windows make the synthetic low exceed a terminal-run cap, that
+    # cap bounds both ends; raising high back to low would undo the cap.
+    high = stage_high
+    low = min(low, high)
     low_seconds, high_seconds = math.floor(low), math.ceil(high)
     return {
         # The middle of the range, for a client that shows one figure.

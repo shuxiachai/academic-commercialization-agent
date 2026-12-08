@@ -107,6 +107,37 @@ def replay() -> list[dict]:
         shutil.rmtree(root, ignore_errors=True)
 
 
+def new_run() -> tuple[dict, list[dict]]:
+    """A new run's estimate and the records behind it, from the replay fixture."""
+    root = Path(tempfile.mkdtemp())
+    try:
+        for serial, entry in enumerate(FIXTURE["history"], 1):
+            _write(root, serial, entry)
+        with patch.object(runs, "DEFAULT_OUTPUT_ROOT", root), patch.object(eta, "_cache", {}):
+            return eta.for_new_run(), eta._records()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def staggered_stage_windows() -> list[dict]:
+    """Records whose per-stage sample windows do not describe one synthetic run."""
+    first_four = {key: 100 for _marker, key in eta.STAGES[:-1]}
+    newer = [
+        {"run": f"failed-{serial}", "total": 401, "stages": first_four,
+         "completed": False, "resumed": False}
+        for serial in range(10)
+    ]
+    older = {"run": "complete", "total": 104,
+             "stages": dict(zip((key for _marker, key in eta.STAGES), (1, 1, 1, 1, 100), strict=True)),
+             "completed": True, "resumed": False}
+    return [*newer, older]
+
+
+def slowest_basis_terminal(records: list[dict]) -> int:
+    basis_runs = {run for _marker, key in eta.STAGES for run, _seconds in eta._times(key, records)}
+    return max(record["total"] for record in records if record["run"] in basis_runs)
+
+
 def said(estimate: dict) -> str:
     """The range as run.js minutesRange says it: low end down, high end up, never under 1."""
     low = max(1, math.floor(estimate["low_seconds"] / 60))
@@ -140,27 +171,111 @@ class ReplayOfTheRunOf20261127(unittest.TestCase):
                 self.assertLessEqual(now, was, (before["shown"], after["shown"], end))
                 self.assertLessEqual(was - now, passed + 1, (before["shown"], after["shown"], end))
 
+    def test_every_reading_is_an_ordered_nonnegative_range(self):
+        for point in self.points:
+            low, high = point["estimate"]["low_seconds"], point["estimate"]["high_seconds"]
+            self.assertLessEqual(0, low, point["shown"])
+            self.assertLessEqual(low, high, point["shown"])
+
     def test_no_reading_is_a_one_minute_range(self):
         for point in self.points:
             low, high = (int(part) for part in said(point["estimate"]).split("–"))
             self.assertGreaterEqual(high - low, 2, (point["shown"], said(point["estimate"])))
 
-    def test_what_the_run_had_left_is_inside_every_range(self):
+    def test_what_the_run_had_left_is_inside_every_range_except_the_new_terminal_cap(self):
         """At 16:08 the page said 5-6 minutes; the review then took nine and the scorer, when the
-        resume ran it, 3 min 38 s. Had the scorer run here, that is what was left."""
+        resume ran it, 3 min 38 s. The new terminal-run cap is a bound on history, not a promise;
+        this run eventually exceeded that history at the readings listed below."""
         run = FIXTURE["run"]
+        outside = []
         for point in self.points:
             left = run["review_ended_seconds"] + run["resume_scoring_seconds"] - point["elapsed"]
             estimate = point["estimate"]
-            self.assertTrue(estimate["low_seconds"] <= left <= estimate["high_seconds"],
-                            (point["shown"], left, estimate["low_seconds"], estimate["high_seconds"]))
+            self.assertLessEqual(estimate["low_seconds"], left, point["shown"])
+            if left > estimate["high_seconds"]:
+                outside.append((point["shown"], left - estimate["high_seconds"]))
+        self.assertEqual(outside, [
+            ("0:12", 213), ("1:37", 205), ("4:57", 5), ("5:58", 162), ("16:48", 5),
+        ])
 
-    def test_the_upper_end_passed_the_time_left_before_the_limit_until_the_review(self):
-        """What the run page compares to warn that this run may come close to the limit: until the
-        review began, every reading's slowest case needed more than the 30 minutes had left."""
+    def test_the_warning_waits_until_the_middle_passes_the_time_left(self):
+        """The slow end alone no longer warns; this close run is warned once its last observed
+        middle passes the countdown near the limit."""
         limit = FIXTURE["run"]["hard_timeout_seconds"]
-        warned = [point["estimate"]["high_seconds"] > limit - point["elapsed"] for point in self.points]
-        self.assertEqual(warned, [point["stage"] != "review" for point in self.points])
+        warned = [point["estimate"]["remaining_seconds"] > limit - point["elapsed"] for point in self.points]
+        self.assertEqual(warned, [False] * 9 + [True])
+        # At 16:08 only the high end passes the 13:52 left, so it is not warned.
+        high_only = self.points[7]
+        self.assertGreater(high_only["estimate"]["high_seconds"], limit - high_only["elapsed"])
+        self.assertLessEqual(high_only["estimate"]["remaining_seconds"], limit - high_only["elapsed"])
+        # At 25:18 the known work later completed with only 44 seconds to spare;
+        # the conservative midpoint passes the 4:42 then left and does warn.
+        last = self.points[-1]
+        actual_end = FIXTURE["run"]["review_ended_seconds"] + FIXTURE["run"]["resume_scoring_seconds"]
+        self.assertEqual(limit - actual_end, 44)
+        self.assertGreater(last["estimate"]["remaining_seconds"], limit - last["elapsed"])
+
+    def test_a_new_runs_high_end_does_not_exceed_the_slowest_whole_basis_run(self):
+        estimate, records = new_run()
+        basis_runs = {run for _marker, key in eta.STAGES for run, _seconds in eta._times(key, records)}
+        whole_runs = [record["total"] for record in records
+                      if record["run"] in basis_runs and not record["resumed"]]
+        self.assertLessEqual(estimate["high_seconds"], max(whole_runs))
+
+    def test_staggered_stage_windows_cap_a_new_runs_whole_range(self):
+        records = staggered_stage_windows()
+        cap = slowest_basis_terminal(records)
+        with patch.object(eta, "_records", return_value=records):
+            estimate = eta.for_new_run()
+        self.assertEqual(cap, 401)
+        self.assertLessEqual(0, estimate["low_seconds"])
+        self.assertLessEqual(estimate["low_seconds"], estimate["high_seconds"])
+        self.assertLessEqual(estimate["high_seconds"], cap)
+
+    def test_staggered_stage_windows_cap_a_running_runs_whole_range(self):
+        records = staggered_stage_windows()
+        cap = slowest_basis_terminal(records)
+        readings = []
+        with patch.object(eta, "_records", return_value=records):
+            for elapsed in (0, 1, 99, 100, 101):
+                estimate = eta.estimate(
+                    "Source Collection",
+                    [{"active": True, "duration_seconds": elapsed}],
+                )
+                readings.append(estimate)
+        self.assertEqual(cap, 401)
+        for estimate in readings:
+            self.assertLessEqual(0, estimate["low_seconds"])
+            self.assertLessEqual(estimate["low_seconds"], estimate["high_seconds"])
+            self.assertLessEqual(estimate["high_seconds"], cap)
+        for before, after in zip(readings, readings[1:], strict=False):
+            self.assertLessEqual(after["low_seconds"], before["low_seconds"])
+            self.assertLessEqual(after["high_seconds"], before["high_seconds"])
+
+    def test_a_failed_terminal_run_can_raise_the_cap(self):
+        estimate, records = new_run()
+        completed = max(record["total"] for record in records if record["completed"] and not record["resumed"])
+        failed = max(record["total"] for record in records if not record["completed"] and not record["resumed"])
+        self.assertGreater(failed, completed)
+        self.assertEqual(estimate["high_seconds"], failed)
+
+    def test_a_partial_resume_cannot_raise_a_new_whole_runs_cap(self):
+        complete = {"run": "complete", "total": 300,
+                    "stages": {key: 60 for _marker, key in eta.STAGES},
+                    "completed": True, "resumed": False}
+        resume = {"run": "resume", "total": 900, "stages": {"scoring": 900},
+                  "completed": True, "resumed": True}
+        with patch.object(eta, "_records", return_value=[resume, complete]):
+            estimate = eta.for_new_run()
+        self.assertEqual(estimate["high_seconds"], 300)
+
+    def test_without_a_whole_run_the_high_end_falls_back_to_the_stage_sum(self):
+        record = {"run": "unreadable-total", "stages": {key: 60 for _marker, key in eta.STAGES},
+                  "completed": False, "resumed": False}
+        with patch.object(eta, "_records", return_value=[record]):
+            estimate = eta.for_new_run()
+        # One sample is widened by 1.5: five 60-second stages total 450 seconds.
+        self.assertEqual(estimate["high_seconds"], 450)
 
     def test_the_replayed_readings(self):
         """The sequence the change gives on these inputs, beside the one production showed."""
@@ -169,7 +284,7 @@ class ReplayOfTheRunOf20261127(unittest.TestCase):
         # By this model's own runs (#512) it read 18-38, 17-36, 15-32, 15-32, 10-27, 10-27, 8-23,
         # 8-22, 8-16, 2-8: narrower and higher, as long as the model stays the same.
         self.assertEqual([said(point["estimate"]) for point in self.points],
-                         ["4–31", "3–29", "3–26", "2–25", "1–21", "1–21", "1–17", "1–15", "1–13", "1–4"])
+                         ["4–26", "3–25", "3–25", "2–21", "1–21", "1–21", "1–21", "1–21", "1–13", "1–13"])
 
 
 if __name__ == "__main__":

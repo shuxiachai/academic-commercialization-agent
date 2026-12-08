@@ -530,7 +530,7 @@ const HEADER_STRINGS = {
     eta_range_one: "{high} min",
     eta_soon: "under a minute left",
     eta_over: "The remaining time for the current step cannot yet be estimated.",
-    eta_over_later: "In the last {runs} runs, the subsequent steps ({steps}) took {range} in total.",
+    eta_over_later: "The low end reflects the subsequent steps ({steps}); the high end keeps this step's full slow allowance: {range}, from {runs} runs.",
     eta_minutes_short: "under a minute",
     eta_heading: "Historical estimate",
     eta_missing: "No historical estimate is available yet.",
@@ -539,7 +539,7 @@ const HEADER_STRINGS = {
     // Said once to a screen reader when a running run moves to another stage (stageAnnouncement).
     stage_now: "Now: {stage}",
     deadline_limit: "Run limit {limit} · up to {left} remaining (min:sec)",
-    // After the limit line when the estimate's slow end needs more than is left (deadlineView).
+    // After the limit line when the estimate's middle needs more than is left (deadlineView).
     deadline_near: "Going by past runs, this run may come close to the {minutes}-minute limit",
     deadline_pending: "Run limit {limit} (min:sec) reached. Waiting for the server to confirm the outcome.",
     deadline_unknown: "Time limit for this run is unavailable.",
@@ -551,7 +551,7 @@ const HEADER_STRINGS = {
     deadline_checkpoints: "Completed checkpoints may be reused if the run times out.",
     deadline_partial: "Some checkpoints were saved. Recovery after a timeout depends on which checkpoints remain usable.",
     deadline_no_saved: "No completed checkpoint or saved sources have been confirmed yet.",
-    eta_title: "Going by recent runs here, whatever model they ran on: for this step and each one after it, its times in the last (up to 10) runs that finished it, including runs that later failed or timed out; the fastest added up to the slowest added up, from {runs} runs. A different model can take much more or much less time. Not a guarantee.",
+    eta_title: "Going by recent runs here, whatever model they ran on: for this step and each one after it, its times in the last (up to 10) runs that finished it, including runs that later failed or timed out. The low end adds the fastest and counts down this step; the high end adds the slowest, keeps this step's full allowance until it changes, and is capped at the slowest terminal run's time from the start of this step, from {runs} runs. If that cap is below the composed low end, it lowers both ends. A different model can take much more or much less time. Not a guarantee.",
     eta_title_few: "A step finished fewer than three times has its range widened by how much past runs varied.",
     // A resumed run, under its header (lineageSummary).
     stage_reused: "reused from the earlier run",
@@ -695,7 +695,7 @@ const HEADER_STRINGS = {
     eta_range_one: "{high} 分钟",
     eta_soon: "预计不到 1 分钟",
     eta_over: "当前阶段剩余时间暂时无法估计。",
-    eta_over_later: "最近 {runs} 次运行中，后续步骤（{steps}）合计用时 {range}。",
+    eta_over_later: "下限反映后续步骤（{steps}）；上限保留当前步骤的完整慢速用时：最近 {runs} 次运行为 {range}。",
     eta_minutes_short: "不到 1 分钟",
     eta_heading: "历史耗时估算",
     eta_missing: "暂时没有可用的历史耗时估算。",
@@ -714,7 +714,7 @@ const HEADER_STRINGS = {
     deadline_checkpoints: "如果超时，仍可能从已保存的检查点恢复运行。",
     deadline_partial: "已有部分检查点保存。如果超时，可恢复的内容取决于哪些检查点仍然有效。",
     deadline_no_saved: "暂未确认有已完成的检查点或已保存的来源。",
-    eta_title: "按本站最近的运行估计，不分模型：从这一步到结束，每一步取最近最多 10 次完成时的用时（包括后来失败或超时的运行），最快的相加到最慢的相加，共参考 {runs} 次运行。用的模型不同，实际用时可能相差很多。仅供参考，不是保证。",
+    eta_title: "按本站最近的运行估计，不分模型：从这一步到结束，每一步取最近最多 10 次完成时的用时（包括后来失败或超时的运行）。下限把最快用时相加，并随本步骤的已用时间递减；上限把最慢用时相加，在步骤变化前保留本步骤的完整用时，且不超过相关终止运行从本步骤开始的最慢用时，共参考 {runs} 次运行。如果这个上限低于合成的下限，区间两端都会下调。用的模型不同，实际用时可能相差很多。仅供参考，不是保证。",
     eta_title_few: "完成次数少于 3 次的步骤，区间已按以往运行的波动放宽。",
     stage_reused: "沿用上次结果",
     lineage_reused: "这是一次续跑，接着{earlier}做。沿用上次结果：{reused}。本次重做：{ran}。",
@@ -857,8 +857,9 @@ function minutesRange(low, high) {
  * The range is what recent runs took from this step to their end
  * (api/eta.py), not one typical figure: the page said "about 7 min" at the
  * start of a run that took 24 min 40 s. A run slower at its step than every
- * recent one is told that, with what the later steps took, instead of a
- * countdown that has run out.
+ * recent one is told that. Its low end is then the later steps alone; its
+ * high end keeps the current step's full slow allowance instead of jumping
+ * upward when the estimate becomes overdue.
  *
  * It is built stage by stage from every model's recent runs. From 2026-11-27
  * (#512) it was the run's own model's first, and the line said in brackets
@@ -961,13 +962,13 @@ export function deadlineView(progress, sincePoll = 0) {
   });
   // The run of 2026-11-27 needed 20 to 25 of its 30 minutes for writing and
   // review alone, as its model's runs before it had, and the page never
-  // said the limit was in reach. When the slow end of the estimate needs
-  // more than is left, this line says so. Both figures are from the same
-  // reading and both fall with the clock, so the warning holds steady
-  // between polls. The estimate is every model's (etaSummary), so the
-  // warning is said of past runs, not of this run's model.
+  // said the limit was in reach. When the middle of the estimate needs
+  // more than the reading had left, this line says so. Both figures are
+  // from the same reading, so the warning holds steady between polls. The
+  // estimate is every model's (etaSummary), so the warning is said of past
+  // runs, not of this run's model.
   const eta = progress.eta;
-  if (remaining && Number.isFinite(eta?.high_seconds) && eta.high_seconds > observed) {
+  if (remaining && Number.isFinite(eta?.remaining_seconds) && eta.remaining_seconds > observed) {
     line = `${line} · ${say("deadline_near", { minutes: Math.round(limit / 60) })}`;
   }
   if (remaining > Math.min(300, limit / 5)) return { line, note: "" };
@@ -1377,8 +1378,8 @@ export function planWait(seconds) {
 /* How long the run takes, from api/eta.py's range for a run with every stage
  * ahead (POST /api/plan run_eta): "" when the reply carried none (a refused
  * or cancelled preview, or a server from before the field), the reason
- * when a stage has no time on record. Widened ranges say so, and a slow end
- * past the run's limit says that, in the run page's own words. */
+ * when a stage has no time on record. Widened ranges say so, and a range
+ * whose middle is past the run's limit says that, in the run page's own words. */
 function startTime(eta, limitSeconds) {
   if (eta === undefined) return "";
   const low = eta?.low_seconds;
@@ -1386,7 +1387,8 @@ function startTime(eta, limitSeconds) {
   if (!Number.isFinite(low) || !Number.isFinite(high) || low < 0 || high < low) return planLabel("takes_unknown");
   let text = planSay("takes", { range: minutesRange(low, high) });
   if (widened(eta)) text = say("eta_with_why", { text, why: headerLabel("eta_why_few") });
-  if (Number.isSafeInteger(limitSeconds) && limitSeconds > 0 && high > limitSeconds) {
+  if (Number.isSafeInteger(limitSeconds) && limitSeconds > 0
+      && Number.isFinite(eta.remaining_seconds) && eta.remaining_seconds > limitSeconds) {
     text = `${text} · ${say("deadline_near", { minutes: Math.round(limitSeconds / 60) })}`;
   }
   return text;

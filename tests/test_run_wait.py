@@ -98,9 +98,10 @@ class EtaTests(_Root):
     a run was told 1-16 minutes, then 11-16 twenty seconds later, then 7-8 and
     5-6 with fourteen minutes still to go (tests/test_eta_replay.py). Each
     stage is now the fastest to the slowest of its recent times, from any run
-    that finished the stage, and the range adds them up. Since 2026-11-28 the
-    times are every model's: the deployment's model is changed often, and the
-    user asked that the estimate not depend on it.
+    that finished the stage, and the range adds them up. The high end keeps a
+    full allowance for the active stage and is capped by comparable terminal
+    runs. Since 2026-11-28 the times are every model's: the deployment's model
+    is changed often, and the user asked that the estimate not depend on it.
     """
 
     THREE = ((60, 300, 120, 90, 30), (80, 320, 140, 100, 40), (70, 310, 130, 95, 35))
@@ -134,9 +135,10 @@ class EtaTests(_Root):
         for durations in self.THREE:
             self._finished(durations, model="m")
         estimate = self._estimate(STAGES[2], in_stage=30)
-        # The rest of the report, 120 - 30 to 140 - 30; review 90 to 100; scoring 30 to 40.
+        # The low subtracts 30 elapsed report seconds; the conservative high keeps the report's
+        # full 140-second allowance, then adds review and scoring.
         self.assertEqual(estimate, {
-            "remaining_seconds": 230, "low_seconds": 210, "high_seconds": 250, "basis_runs": 3,
+            "remaining_seconds": 245, "low_seconds": 210, "high_seconds": 280, "basis_runs": 3,
             "basis": "stages", "overdue": False, "few_sample_stages": [],
         })
         at_start = self._estimate(STAGES[0], in_stage=0)
@@ -153,7 +155,14 @@ class EtaTests(_Root):
                 self.assertLessEqual(after[end], before[end])
                 self.assertLessEqual(before[end] - after[end], 10)
         fifty = seen[5]
-        self.assertEqual((fifty["low_seconds"], fifty["high_seconds"], fifty["overdue"]), (0, 150, False))
+        self.assertEqual((fifty["low_seconds"], fifty["high_seconds"], fifty["overdue"]), (0, 200, False))
+        # Passing the slowest recorded duration marks the estimate overdue but cannot make either
+        # endpoint jump upward.
+        at_slowest, overdue = seen[20], seen[21]
+        self.assertFalse(at_slowest["overdue"])
+        self.assertTrue(overdue["overdue"])
+        self.assertLessEqual(overdue["low_seconds"], at_slowest["low_seconds"])
+        self.assertLessEqual(overdue["high_seconds"], at_slowest["high_seconds"])
 
     def test_a_run_that_failed_or_timed_out_lends_the_stages_it_finished(self):
         """Not the stage it stopped in: that one was cut short, not finished."""
@@ -163,11 +172,18 @@ class EtaTests(_Root):
         in_review = self._estimate(STAGES[3], in_stage=0)
         # Review 90 and 400, widened a quarter for two times: 72 to 500. Scoring 30 alone,
         # widened by half: 20 to 45. The failed run's 5 s of scoring was never finished.
-        self.assertEqual((in_review["low_seconds"], in_review["high_seconds"]), (92, 545))
+        # The synthetic 545-second stage sum is capped at the failed run's actual 405 seconds
+        # from review start to termination.
+        self.assertEqual((in_review["low_seconds"], in_review["high_seconds"]), (92, 405))
         self.assertEqual((in_review["basis_runs"], in_review["few_sample_stages"]), (2, ["review", "scoring"]))
         writing = self._estimate(STAGES[2], in_stage=0)
         # Report 120 and 600 (the timed-out run's 610 was cut short): 96 to 750.
-        self.assertEqual((writing["low_seconds"], writing["high_seconds"]), (96 + 92, 750 + 545))
+        # The failed run raises the cap to its actual 1005 seconds from report start; excluding it
+        # would cap this at the completed run's 240 seconds from that point.
+        self.assertEqual((writing["low_seconds"], writing["high_seconds"]), (96 + 92, 1005))
+        inversion_case = self._estimate(STAGES[2], in_stage=550)
+        self.assertLessEqual(0, inversion_case["low_seconds"])
+        self.assertLessEqual(inversion_case["low_seconds"], inversion_case["high_seconds"])
         sources = self._estimate(STAGES[0], in_stage=0)
         self.assertNotIn("sources", sources["few_sample_stages"])
 
@@ -183,7 +199,8 @@ class EtaTests(_Root):
         self.assertEqual((scoring["low_seconds"], scoring["high_seconds"], scoring["basis_runs"]), (30, 213, 4))
         whole = self._estimate(STAGES[0], in_stage=0)
         # Sources and evidence are the three whole runs' alone: 60 to 80 and 300 to 320.
-        self.assertEqual((whole["low_seconds"], whole["high_seconds"]), (600, 680 + 213 - 40))
+        # The resume's scoring time widens the stage sum, but cannot widen the whole-run cap.
+        self.assertEqual((whole["low_seconds"], whole["high_seconds"]), (600, 680))
 
     def test_a_stage_seen_once_or_twice_is_widened(self):
         """Measured on 106 benchmark runs in 13 batches of one model each: the next run's time lay
@@ -191,11 +208,11 @@ class EtaTests(_Root):
         either way for one and a quarter for two brought that to 69% and 73%."""
         self._finished((60, 300, 120, 90, 30), model="m")
         once = self._estimate(STAGES[4], in_stage=0)
-        self.assertEqual((once["low_seconds"], once["high_seconds"], once["few_sample_stages"]), (20, 45, ["scoring"]))
+        self.assertEqual((once["low_seconds"], once["high_seconds"], once["few_sample_stages"]), (20, 30, ["scoring"]))
         self._finished((80, 320, 140, 100, 40), model="m")
         eta._cache.clear()  # what is on record is read again at most every CACHE_SECONDS
         twice = self._estimate(STAGES[4], in_stage=0)
-        self.assertEqual((twice["low_seconds"], twice["high_seconds"]), (24, 50))
+        self.assertEqual((twice["low_seconds"], twice["high_seconds"]), (24, 40))
         self._finished((70, 310, 130, 95, 35), model="m")
         eta._cache.clear()
         thrice = self._estimate(STAGES[4], in_stage=0)
@@ -210,7 +227,7 @@ class EtaTests(_Root):
         estimate = self._estimate(STAGES[2], in_stage=0)
         # Reports 120 to 400 across both; review 90 to 100 (the slow runs' reviews were cut short);
         # scoring 30 to 40.
-        self.assertEqual((estimate["low_seconds"], estimate["high_seconds"], estimate["basis_runs"]), (240, 540, 6))
+        self.assertEqual((estimate["low_seconds"], estimate["high_seconds"], estimate["basis_runs"]), (240, 500, 6))
         self.assertEqual(set(estimate), self.FIELDS)
 
     def test_only_the_newest_times_of_a_stage_are_asked(self):
@@ -226,10 +243,11 @@ class EtaTests(_Root):
             self._finished(durations, model="m")
         estimate = self._estimate(STAGES[1], in_stage=900)
         self.assertTrue(estimate["overdue"])
-        # Report, review and scoring alone: 120 + 90 + 30 to 140 + 100 + 40.
-        self.assertEqual((estimate["low_seconds"], estimate["high_seconds"]), (240, 280))
+        # The low is later stages alone. The high remains the full evidence-through-scoring
+        # allowance until this overdue stage changes, so it cannot jump at the transition.
+        self.assertEqual((estimate["low_seconds"], estimate["high_seconds"]), (240, 600))
         last = self._estimate(STAGES[4], in_stage=900)
-        self.assertEqual((last["low_seconds"], last["high_seconds"], last["overdue"]), (0, 0, True))
+        self.assertEqual((last["low_seconds"], last["high_seconds"], last["overdue"]), (0, 40, True))
 
     def test_a_stage_with_no_time_on_record_gives_no_estimate(self):
         """Runs that all stopped in their first stage, or have no stage times, finished nothing to go by."""
@@ -286,7 +304,7 @@ class EtaTests(_Root):
                     # 40 s into a report stage that took 120 to 400, then review 90 to 100 and scoring
                     # 30 to 60, from all six runs.
                     self.assertTrue(199 <= estimate["low_seconds"] <= 200, (model, estimate))
-                    self.assertTrue(519 <= estimate["high_seconds"] <= 520, (model, estimate))
+                    self.assertEqual(estimate["high_seconds"], 560, (model, estimate))
             self.assertEqual(set(told.values()), {(6, ())})
             self.assertEqual(len(told), 8)
 
@@ -326,8 +344,8 @@ class ResumeEstimateTests(_Root):
 
     def test_a_resume_in_its_real_stage_is_told_what_is_left_of_that(self):
         estimate = self._running(STAGES[4], resume=True)
-        # Scoring alone: 30 to 40 seconds, two of them gone.
-        self.assertTrue(26 <= estimate["low_seconds"] <= 28 and 36 <= estimate["high_seconds"] <= 38, estimate)
+        # The low counts the two seconds down; the high keeps the full 40-second allowance.
+        self.assertTrue(26 <= estimate["low_seconds"] <= 28 and estimate["high_seconds"] == 40, estimate)
 
     def test_a_fresh_run_in_its_first_stage_is_told_the_whole_run(self):
         estimate = self._running(STAGES[0], resume=False)

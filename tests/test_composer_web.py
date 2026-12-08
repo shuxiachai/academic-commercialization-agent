@@ -170,7 +170,7 @@ def test_the_preview_wait_is_counted_and_can_be_cancelled_past_its_usual_range(k
 
 
 @pytest.mark.parametrize("kind", ["many", "one", "none", "unread", "own", "uncapped",
-                                  "widened", "near", "no_estimate", "old", "failed", "late_quota"])
+                                  "widened", "near", "high_only", "no_estimate", "old", "failed", "late_quota"])
 def test_the_start_button_says_how_long_a_run_takes_and_what_it_uses(kind):
     """Beside the button that starts the run: the run-time range api/eta.py gives a run
     before its first stage, widened and said so when few runs are behind it, with the
