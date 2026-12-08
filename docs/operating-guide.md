@@ -1045,17 +1045,23 @@ stopped in, and a resume lends only the stages it ran itself. A stage seen
 once or twice is widened, its fastest time divided and its slowest multiplied
 by 1.5 for one time and 1.25 for two, and is named in `few_sample_stages`;
 the header then says few runs here have finished those steps and the range
-was widened. `low_seconds` is the fastest times added up, `high_seconds` the
-slowest, less what the current stage has already taken; within a stage
-neither end rises. A run slower at its stage than the slowest (widened) time
-is `overdue`: the header says the remaining time for the current stage cannot
-be estimated and names the later stages the range covers (during review,
-scoring alone). A resumed run has no estimate while it is still in its first
-stage: until its worker has read the checkpoints, an estimate would be for a
-whole run. Nor is a run whose worker has written its end ("Done" or
-"Error") and is not yet read as ended. The newest 200 ended runs are read and
-cached for ten minutes; `eta` is `null` when a stage ahead has no time on
-record.
+was widened. `low_seconds` adds the fastest times and subtracts what the
+current stage has already taken. `high_seconds` adds the slowest times and
+keeps the current stage's full allowance until the stage changes: elapsed
+time alone does not say how close an in-flight provider call is to finishing.
+That high sum is capped at the slowest relevant terminal run's time from the
+start of the current stage, including failed and timed-out runs; a resume
+contributes only the work it performed. If that cap is below the independently
+composed low end, both ends are lowered to the cap. The high end is otherwise
+never allowed below the low, and within a stage neither end rises. A run slower
+at its stage than the slowest (widened) time is `overdue`: the header says the
+current stage cannot yet be estimated. Its low end then covers only later stages, while its
+high end retains the conservative current-stage allowance until the stage
+changes. A resumed run has no estimate while it is still in its first stage:
+until its worker has read the checkpoints, an estimate would be for a whole
+run. Nor is a run whose worker has written its end ("Done" or "Error") and is
+not yet read as ended. The newest 200 ended runs are read and cached for ten
+minutes; `eta` is `null` when a stage ahead has no time on record.
 
 The estimate does not depend on the run's model. Models differ by most of a
 run's time, so the range is wider than one model's would be, and a model
@@ -1084,9 +1090,11 @@ header keeps the known limit and labels the last confirmed stage. The countdown
 and historical estimate return after a successful read. In the last fifth of the window
 (up to five minutes), the page describes any recorded writer or reviewer
 checkpoint, saved sources, or recovery information available at that point.
-A readable checkpoint can supply a draft after a timeout. When the slowest
-end of the estimate is more than the time left before the limit, the limit
-line adds that, going by past runs, this run may come close to the limit; the
+A readable checkpoint can supply a draft after a timeout. When the middle of
+the estimate from that same server reading is more than the time then left
+before the limit, the limit line adds that, going by past runs, this run may
+come close to the limit. The comparison does not use the between-polls
+countdown, so the warning holds steady until another reading arrives. The
 limit itself, the review reserve and the call windows are unchanged by it.
 
 Once the review has begun, the writer's saved report is listed as the

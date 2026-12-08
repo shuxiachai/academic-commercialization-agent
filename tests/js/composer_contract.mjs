@@ -2066,7 +2066,8 @@ const scenarios = {
     }
     const replies = {
       widened: { ...reading, run_eta: { ...eta, few_sample_stages: ['review'] }, time_limit_seconds: 2400 },
-      near: { ...reading, run_eta: eta, time_limit_seconds: 1800 },
+      near: { ...reading, run_eta: { ...eta, remaining_seconds: 1900 }, time_limit_seconds: 1800 },
+      high_only: { ...reading, run_eta: eta, time_limit_seconds: 1800 },
       no_estimate: { ...reading, run_eta: null, time_limit_seconds: 1800 },
       // A reply from a server before this field: nothing is said of time.
       old: reading,
@@ -2100,6 +2101,7 @@ const scenarios = {
     const expectedTime = {
       widened: `${range} (${header('eta_why_few')})`,
       near: `${range} · Going by past runs, this run may come close to the 30-minute limit`,
+      high_only: range,
       no_estimate: label('takes_unknown'),
       old: '', failed: '',
     }[kind] ?? range;

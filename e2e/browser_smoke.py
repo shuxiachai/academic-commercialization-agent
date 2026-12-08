@@ -2755,7 +2755,8 @@ def _exercise_browser(
                     "The remaining time for the current step cannot yet be estimated.",
                 )
                 expect(page.locator("#run-eta")).to_contain_text(
-                    "subsequent steps (Scoring) took 1–4 min in total.",
+                    "The low end reflects the subsequent steps (Scoring); "
+                    "the high end keeps this step's full slow allowance: 1–4 min, from 6 runs.",
                 )
                 assert deadline_api_payload is not None, "The live deadline header never read progress."
                 budget = deadline_api_payload.get("runtime_budget")
@@ -2805,7 +2806,9 @@ def _exercise_browser(
                 page.locator("#ui-lang").select_option("Simplified Chinese")
                 page.wait_for_function("drawn => window.__stageWatch.redraws > drawn", arg=drawn, timeout=15_000)
                 expect(page.locator("#run-current-step")).to_contain_text("审查引用与论断")
-                expect(page.locator("#run-eta")).to_contain_text("后续步骤（评分）合计用时 1–4 分钟")
+                expect(page.locator("#run-eta")).to_contain_text(
+                    "下限反映后续步骤（评分）；上限保留当前步骤的完整慢速用时：最近 6 次运行为 1–4 分钟。",
+                )
                 expect(page.locator("#run-deadline")).to_contain_text("本次运行时限 13:00")
                 expect(page.locator("#run-deadline")).to_contain_text("按以往的运行估计，可能接近 13 分钟时限")
                 expect(live_draft.locator("summary")).to_have_text("先读草稿（审查中、未评分）")

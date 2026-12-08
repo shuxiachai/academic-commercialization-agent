@@ -416,9 +416,14 @@ class RunEta(BaseModel):
         ge=0, description="The middle of the range below, for a client that shows one figure.",
     )
     low_seconds: int = Field(
-        ge=0, description="The rest of the current stage and every later one at their fastest recorded "
-                          "times, added up.")
-    high_seconds: int = Field(ge=0, description="The same at their slowest recorded times.")
+        ge=0, description="The fastest recorded times for the current and later stages, added up, "
+                          "less time already spent in the current stage. If the terminal-run cap is "
+                          "below this composed low end, it lowers both ends to the cap.")
+    high_seconds: int = Field(
+        ge=0, description="The slowest recorded times added up, keeping the current stage's full allowance "
+                          "until it changes, capped by the slowest relevant terminal run's time from this "
+                          "stage's start, and never below low_seconds."
+    )
     basis_runs: int = Field(description="Earlier runs whose stage times went into the range.")
     basis: Literal["stages"] = Field(
         description="`stages`: each stage's recorded times, from any run that finished that stage, "
@@ -427,8 +432,8 @@ class RunEta(BaseModel):
     overdue: bool = Field(
         default=False,
         description="This run has been in its current stage longer than its slowest recorded time (widened "
-                    "where it was seen fewer than three times); the range is then what the later stages "
-                    "alone took.")
+                    "where it was seen fewer than three times); low_seconds then covers only later stages, "
+                    "while high_seconds retains the current stage's conservative allowance.")
     few_sample_stages: list[EtaStage] = Field(
         default_factory=list,
         description="Stages ahead with fewer than three recorded times, whose range is widened.")
