@@ -108,8 +108,11 @@ def test_the_refused_scorer_sends_nothing_and_its_reason_reaches_the_worker_whol
 
     assert provider.requests == 0
     text = pipeline_worker._error_text(refused.value)
-    assert re.fullmatch(rf"{re.escape(SCORER)} has 2\d\d\.\ds remaining; a bounded provider attempt requires 300\.0s",
-                        text), text
+    named = re.fullmatch(rf"{re.escape(SCORER)} has (\d+\.\d)s remaining; a bounded provider attempt requires 300\.0s",
+                         text)
+    assert named, text
+    # Building the agent, task and crew comes off the 200.8 s, by however long it takes on this runner
+    assert 0 < float(named[1]) <= 200.8, text
     assert runs._public_failure(text)[0] == "run_time_limit"
 
 
