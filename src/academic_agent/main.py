@@ -34,6 +34,8 @@ from academic_agent.run_output import DEFAULT_OUTPUT_ROOT, create_run_id
 warnings.filterwarnings("ignore", category=SyntaxWarning, module="pysbd")
 
 _DEFAULT_TOPIC = "CRISPR gene editing applications in agriculture"
+# RunSpec.topic's limit, counted after trimming (the API's minimum of 3 is its own)
+_TOPIC_MAX_CHARS = 300
 _NEGATIVE_NUMBER = re.compile(r"^-\d+$|^-\d*\.\d+$")
 
 # The five rubric names `--weight-profile` accepts. Spelled out here rather than
@@ -160,6 +162,13 @@ def run() -> None:
             f"unrecognized arguments: {words}\n"
             "A topic of several words must be in quotes, for example: "
             f'--topic "{example}"')
+    # The worker trims the topic and RunSpec refuses it outside 1 to 300
+    # characters, after a run folder exists: refuse it here instead.
+    topic_length = len(args.topic.strip())
+    if not 1 <= topic_length <= _TOPIC_MAX_CHARS:
+        parser.error(
+            f"--topic must be 1 to {_TOPIC_MAX_CHARS} characters long, not "
+            f"counting spaces around it; got {topic_length}.")
     if args.paper_json is not None:
         paper_error = _paper_json_path_error(args.paper_json)
         if paper_error is not None:
