@@ -401,3 +401,17 @@ def test_the_run_heading_takes_its_direction_from_its_topic():
     index = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
     heading = re.search(r'<h1[^>]*id="run-title"[^>]*>', index)[0]
     assert 'dir="auto"' in heading
+
+
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+@pytest.mark.parametrize("kind", ["cancel", "cancel_left", "cancel_moved", "cancel_terminal",
+                                 "delete", "delete_list", "delete_other", "delete_left", "delete_done", "delete_refused"])
+def test_unanswered_run_mutations_release_controls_and_reconcile(language, kind):
+    """A held DELETE locked Cancel forever and let Delete send duplicates silently."""
+    node = shutil.which("node")
+    assert node, "Node is required for the run mutation deadline seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+                             "mutation_timeout", language, kind], capture_output=True, text=True,
+                            encoding="utf-8", timeout=30, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS mutation_timeout" in result.stdout

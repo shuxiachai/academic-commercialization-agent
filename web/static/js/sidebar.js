@@ -148,8 +148,27 @@ export function lastedText(duration) {
   return Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, String(value)), said);
 }
 
+// Keep a pending Delete focusable, like Cancel, while the handler rejects
+// repeated activation. The label persists when paging/search redraws a row.
+function paintDeleteButton(button, pending) {
+  button.setAttribute("aria-disabled", String(pending));
+  button.setAttribute("aria-busy", String(pending));
+  const name = pending ? `${t("deleting_run")} ${button.dataset.deleteTopic}` : button.dataset.deleteLabel;
+  button.setAttribute("aria-label", name);
+  button.title = name;
+  button.className = pending ? "runitem__delete btn btn--secondary" : "runitem__delete icon-btn";
+  if (pending) button.textContent = t("deleting_run");
+  else button.innerHTML = TRASH_ICON;
+}
+
+export function paintDeleting(container, deleting) {
+  for (const button of container.querySelectorAll("[data-delete-run]")) {
+    paintDeleteButton(button, deleting.has(button.dataset.deleteRun));
+  }
+}
+
 export function render(container, runs, {
-  activeId, onSelect, onDelete, emptyKey = "no_runs", drawnQuery = "",
+  activeId, onSelect, onDelete, deleting = new Set(), emptyKey = "no_runs", drawnQuery = "",
 }) {
   container.innerHTML = "";
   container.dataset.state = "shown";
@@ -280,9 +299,10 @@ export function render(container, runs, {
       const short = topic.length > DELETE_NAME_LIMIT ? `${topic.slice(0, DELETE_NAME_LIMIT - 1).trimEnd()}…` : topic;
       const namedTopic = earlier ? `${short} — ${label.textContent}` : started ? `${short} · ${started}` : short;
       const named = t("delete_run_named").replace("{topic}", namedTopic);
-      del.setAttribute("aria-label", named);
-      del.title = named;
-      del.innerHTML = TRASH_ICON;
+      del.dataset.deleteRun = run.run_id;
+      del.dataset.deleteTopic = namedTopic;
+      del.dataset.deleteLabel = named;
+      paintDeleteButton(del, deleting.has(run.run_id));
       del.addEventListener("click", (e) => {
         e.stopPropagation();
         onDelete(run.run_id, subject);
@@ -480,7 +500,7 @@ export function focusNear(container, index, fallback) {
 }
 
 export async function refresh(container, {
-  activeId, onSelect, onDelete, onChange = () => {}, isCurrent = () => true, onActivity = () => {},
+  activeId, onSelect, onDelete, deleting = new Set(), onChange = () => {}, isCurrent = () => true, onActivity = () => {},
 }) {
   const requestedQuery = query;
   const needle = requestedQuery.toLocaleLowerCase();
@@ -511,7 +531,7 @@ export async function refresh(container, {
       drawnQueries.set(container, needle);
     } else {
       render(container, shown, {
-        activeId, onSelect, onDelete, emptyKey: searching ? "runs_no_match" : "no_runs", drawnQuery: needle,
+        activeId, onSelect, onDelete, deleting, emptyKey: searching ? "runs_no_match" : "no_runs", drawnQuery: needle,
       });
     }
     const box = document.querySelector("#run-search");

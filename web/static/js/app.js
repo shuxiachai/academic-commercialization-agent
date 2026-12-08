@@ -861,6 +861,19 @@ function reportDownloads(topic = null) {
  * button; a refused cancel hands it back, not the one that was pressed. */
 const cancelling = new Set();
 let liveCancel = null;
+// The run page and the list share this tab-local lock. A missing reply says
+// nothing about whether the server removed the run; it is not idempotency.
+const deleting = new Set();
+let liveDelete = null;
+
+function paintDelete() {
+  if (liveDelete) {
+    const pending = deleting.has(liveDelete.runId);
+    liveDelete.button.setAttribute("aria-disabled", String(pending));
+    liveDelete.button.textContent = t(pending ? "deleting_run" : "delete_run");
+  }
+  sidebar.paintDeleting($("#runlist"), deleting);
+}
 
 function paintCancel() {
   if (!liveCancel) return;
@@ -924,6 +937,9 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   // neither another run nor a control they moved to may lose focus to it.
   const keepCancelFocus = liveCancel?.runId === activeRunId
     && document.activeElement === liveCancel.button;
+  const keepDeleteFocus = liveDelete?.runId === activeRunId
+    && document.activeElement === liveDelete.button;
+  liveDelete = null;
   actions.innerHTML = "";
   // What the run's record says, for the choice of main action below. Without
   // it (a run first seen by its state alone) the page offers what it always did.
@@ -974,10 +990,10 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
       } catch (err) {
         cancelling.delete(runId);
         paintCancel();
-        toast(runMutationErrorMessage(err), "error");
-        // A refusal can race completion too. Ask now instead of leaving a
-        // stale Running header and asking the reader to refresh it by hand.
-        if (activeRunId === runId && (err.status === 409 || err.status === 503)) follower?.poll?.();
+        toast(err.code === "network_unreachable" ? t("msg_run_cancel_unknown") : runMutationErrorMessage(err), "error");
+        // A missing reply can mean the stop already happened. Refusals can
+        // race completion too; neither should leave the old Running header.
+        if (activeRunId === runId && (err.code === "network_unreachable" || err.status === 409 || err.status === 503)) follower?.poll?.();
       }
     });
     actions.append(cancel, copyLinkButton());
@@ -1130,14 +1146,17 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     const del = document.createElement("button");
     del.type = "button";
     del.className = "btn btn--danger";
-    del.textContent = t("delete_run");
-    del.addEventListener("click", () => handleDeleteRun(activeRunId, $("#run-title").textContent));
+    const runId = activeRunId;
+    liveDelete = { runId, button: del };
+    paintDelete();
+    del.addEventListener("click", () => handleDeleteRun(runId, $("#run-title").textContent));
     // Comparing reads two reports. A run that produced none has nothing to compare.
     const hasReport = facts ? (facts.artifacts ?? []).includes("report") : true;
     if (hasReport) rare.push(compareButton());
     rare.push(del);
   }
   behindMore(actions, rare);
+  if (keepDeleteFocus && liveDelete) liveDelete.button.focus();
 }
 
 /* Beside "Resume from checkpoint": what it costs, where it starts, and on
@@ -1666,16 +1685,31 @@ function _startedAtFromRunId(runId) {
 }
 
 async function handleDeleteRun(runId, topic) {
+  if (deleting.has(runId)) return;
   // Which row of the list had focus, read before the confirmation: the list
   // is drawn again below, and focus goes back to the row now in that place
   // (sidebar.focusNear). -1 for a delete from the run's own More menu.
   const list = $("#runlist");
   const row = sidebar.rowIndex(list, document.activeElement);
   if (!confirm(`${t("confirm_delete_run")}\n\n"${topic}"`)) return;
+  deleting.add(runId);
+  paintDelete();
+  toast(t("deleting_run"));
+  let failure = null;
   try {
     await api.deleteRun(runId);
   } catch (err) {
-    toast(runMutationErrorMessage(err), "error");
+    failure = err;
+  } finally {
+    deleting.delete(runId);
+    paintDelete();
+  }
+  if (failure) {
+    const unknown = failure.code === "network_unreachable";
+    toast(unknown ? t("msg_run_delete_unknown") : runMutationErrorMessage(failure), "error");
+    // Do not remove a local BYOK entry or navigate as if deletion succeeded.
+    // Read again so the list can show what the server actually knows.
+    if (unknown) await refreshSidebar();
     return;
   }
   // BYOK history is a client-only list (see api.getByokRuns) — the server
@@ -1791,6 +1825,7 @@ async function refreshSidebar() {
       activeId: activeRunId,
       onSelect: (id) => openRun(id),
       onDelete: handleDeleteRun,
+      deleting,
     });
     return runs;
   }
@@ -1799,6 +1834,7 @@ async function refreshSidebar() {
     activeId: activeRunId,
     onSelect: (runId) => openRun(runId),
     onDelete: handleDeleteRun,
+    deleting,
     onChange: refreshSidebar,
     onActivity: noteAccountActivity,
   });

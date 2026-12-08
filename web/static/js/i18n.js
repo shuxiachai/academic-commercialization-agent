@@ -370,6 +370,7 @@ const STRINGS = {
     // Run pane
     cancel: "Cancel",
     cancelling: "Cancelling…",
+    deleting_run: "Deleting…",
     resume: "Resume from checkpoint",
     delete_run: "Delete",
     delete_run_named: "Delete: {topic}",
@@ -677,6 +678,8 @@ const STRINGS = {
     // Messages
     msg_complete: "Analysis complete.",
     msg_cancelled: "Run cancelled.",
+    msg_run_cancel_unknown: "No answer came back, so the run may already be stopping. Check its status before trying again.",
+    msg_run_delete_unknown: "No answer came back, so the run may already be deleted. Checking the run list.",
     msg_run_cancel_pending: "This run is starting or already stopping. Checking its status.",
     msg_run_cancel_failed: "The run could not be stopped. Checking its status before you try again.",
     msg_run_not_active: "This run is no longer active. No artifacts were deleted.",
@@ -1342,6 +1345,7 @@ const STRINGS = {
 
     cancel: "取消",
     cancelling: "正在取消…",
+    deleting_run: "正在删除…",
     resume: "从检查点续跑",
     delete_run: "删除",
     delete_run_named: "删除：{topic}",
@@ -1608,6 +1612,8 @@ const STRINGS = {
 
     msg_complete: "分析完成。",
     msg_cancelled: "运行已取消。",
+    msg_run_cancel_unknown: "没有收到回复，本次运行可能已经在停止。请确认其状态后再试。",
+    msg_run_delete_unknown: "没有收到回复，本次运行可能已经被删除。正在重新读取运行列表。",
     msg_run_cancel_pending: "本次运行正在启动或停止，正在查询其状态。",
     msg_run_cancel_failed: "未能停止本次运行，正在查询其状态，请确认后再试。",
     msg_run_not_active: "本次运行已不再进行，未删除任何文件。",

@@ -592,13 +592,13 @@ export async function getProgress(runId, since = 0) {
 }
 
 export const cancelRun = (runId) =>
-  request(`/api/runs/${runId}?intent=cancel`, { method: "DELETE" });
+  request(`/api/runs/${runId}?intent=cancel`, { method: "DELETE", signal: AbortSignal.timeout(20000) });
 
 // The state can change after the last poll. An explicit intent makes a stale
 // button conflict instead of becoming a different destructive operation.
 // A second GET before DELETE would still leave that race open.
 export const deleteRun = (runId) =>
-  request(`/api/runs/${runId}?intent=delete`, { method: "DELETE" });
+  request(`/api/runs/${runId}?intent=delete`, { method: "DELETE", signal: AbortSignal.timeout(20000) });
 
 // For display; the Markdown download links to the saved file without ?view.
 export const getReport = (runId) => boundedRead(`/api/runs/${runId}/report?view=display`);

@@ -191,7 +191,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     createPaidReceipts: () => createPaidReceipts(() => ({ getItem: () => null, setItem: () => {}, removeItem: () => {} })),
     api, runView: { ...runView }, compareView,
     // The real one asks the server for the identity's history; here each call is counted.
-    sidebar: { refresh: () => { sidebarRefreshes.push(true); return Promise.resolve([]); }, resetView: () => {},
+    sidebar: { paintDeleting: () => {}, refresh: () => { sidebarRefreshes.push(true); return Promise.resolve([]); }, resetView: () => {},
       // What the boot asks of the rail before it is drawn (tests/js/sidebar_history_contract.mjs has the real ones).
       prefetch: () => { rail.prefetched++; }, forgetPrefetch: () => { rail.forgotten++; },
       loading: (container) => { rail.loading.push(container); } },
