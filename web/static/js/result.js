@@ -787,7 +787,7 @@ export function marketEstimates(sources) {
   };
 }
 
-function renderMarketEstimates(sources) {
+function renderMarketEstimates(sources, level) {
   const wrap = el("div", "market-estimates");
   if (!detailRecord(sources) || !Array.isArray(sources.market_sources)) {
     wrap.dataset.state = "unavailable";
@@ -825,7 +825,7 @@ function renderMarketEstimates(sources) {
   for (const group of sections) {
     const section = el("div", "market-estimates__group");
     section.dataset.scope = group.scope ? group.scope.key : "";
-    section.append(el("h4", "market-estimates__scope", group.scope ? group.scope.label : t("market_estimates_unscoped")));
+    section.append(el(`h${level}`, "market-estimates__scope", group.scope ? group.scope.label : t("market_estimates_unscoped")));
     const table = el("table", "market-estimates__table");
     const head = el("tr", null);
     for (const column of ["source", "firm", "year", "figure"]) head.append(el("th", null, t(`market_estimates_col_${column}`)));
@@ -871,7 +871,11 @@ export function renderScoreSummary(scores) {
   return renderScorecard(scores, null, { summary: true });
 }
 
-export function renderScorecard(scores, sources = null, { summary = false, hasSources = sources !== null, reportLang = null } = {}) {
+/* `level` is the heading level of the risks, the opportunities and the market
+ * estimate groups. The card sits right under the page's H1 on the run page and
+ * on the sample reader, so both take the default; a place that puts it under
+ * a heading of its own passes the level below that one. */
+export function renderScorecard(scores, sources = null, { summary = false, hasSources = sources !== null, reportLang = null, level = 2 } = {}) {
   const wrap = el("section", summary ? "scorecard scorecard--summary" : "scorecard");
   if (!detailRecord(scores)) { wrap.append(detailUnavailable()); return wrap; }
   const overall = scores.overall_score;
@@ -972,7 +976,7 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
   caveat.append(caveatSummary, el("p", null, t("market_comparison_limit")));
   // The figures themselves, each under the market its source names, so the
   // reader sees what the untyped spread was made of instead of one ratio.
-  if (hasSources || sources !== null) caveat.append(renderMarketEstimates(sources));
+  if (hasSources || sources !== null) caveat.append(renderMarketEstimates(sources, level));
   if (cap) {
     const receipt = el("p", "scorecard__cap-receipt",
       t("market_cap_record") + ": " + cap.pre_cap_score + " → " + cap.post_cap_score + " / 5. " +
@@ -993,7 +997,7 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
     if (!detailStrings(items)) { wrap.append(detailUnavailable()); continue; }
     if (!items.length) continue;
     const block = el("div", "notes");
-    block.append(el("h4", "notes__title", title));
+    block.append(el(`h${level}`, "notes__title", title));
     const ul = el("ul", "notes__list");
     for (const item of items) {
       // The same citations as in the brief above, so the same buttons: they
@@ -2072,7 +2076,7 @@ export function feedbackView(state, onAnswer = () => {}) {
   const recorded = Boolean(state?.recorded);
   const wrap = el("section", "feedback");
   wrap.dataset.recorded = String(recorded);
-  const title = el("h4", "feedback__title", t("feedback_title"));
+  const title = el("h2", "feedback__title", t("feedback_title"));
   title.id = "feedback-title";
   wrap.append(title);
 
@@ -2730,7 +2734,7 @@ export function renderChecks(checks, rows) {
   for (const check of checks) {
     const section = el("section", "check");
     section.dataset.check = check.id;
-    section.append(el("h3", "check__title", t(check.title)));
+    section.append(el("h2", "check__title", t(check.title)));
     const row = rows.find(candidate => candidate.id === check.id);
     const verdict = el("p", "check__verdict", row ? row.detail : t("check_no_verdict"));
     verdict.dataset.tone = row ? row.tone : "muted";
@@ -3368,7 +3372,7 @@ function renderSources(collection) {
       const rows = visible.filter(row => row.group === group);
       if (!rows.length) continue;
       const count = matches.filter(row => row.group === group).length;
-      results.append(el("h3", "sources__title", `${t(heading)} · ${count}`));
+      results.append(el("h2", "sources__title", `${t(heading)} · ${count}`));
       const list = el("ul", "sources__list");
       for (const row of rows) {
         list.append(renderSavedSource(
