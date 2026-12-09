@@ -54,6 +54,9 @@ function invalidateSidebar() {
 // This is tab-local exclusion, not cross-tab/server/provider idempotency.
 const pendingResumes = new Set();
 const paidReceipts = createPaidReceipts();
+const INFLIGHT_NOTE_DELAY_MS = 3000;
+let inflightNoticeTimer = null;
+let inflightNoticeReady = false;
 let receiptViewGeneration = 0;
 let receiptLookupActive = false;
 
@@ -4997,17 +5000,34 @@ syncComposer();
 
 function paintPaidReceipt() {
   const state = paidReceipts.state();
+  if (state.active) {
+    if (!inflightNoticeReady && inflightNoticeTimer === null) {
+      inflightNoticeTimer = setTimeout(() => {
+        inflightNoticeTimer = null;
+        inflightNoticeReady = true;
+        paintPaidReceipt();
+      }, INFLIGHT_NOTE_DELAY_MS);
+    }
+  } else {
+    if (inflightNoticeTimer !== null) {
+      clearTimeout(inflightNoticeTimer);
+      inflightNoticeTimer = null;
+    }
+    inflightNoticeReady = false;
+  }
   let saved = [], unreadable = false;
   try { saved = api.pendingReceiptKeys(); } catch { unreadable = true; }
   const degraded = state.unavailable || api.receiptStorageDegraded();
-  $("#paid-receipt-notice").hidden = !state.uncertain && !state.active && !degraded && !saved.length && !unreadable;
+  const showInflight = Boolean(state.active) && inflightNoticeReady;
+  const showSaved = saved.length > 0 && (!state.active || inflightNoticeReady);
+  $("#paid-receipt-notice").hidden = !state.uncertain && !showInflight && !degraded && !showSaved && !unreadable;
   $("#paid-receipt-message").textContent = [
-    state.uncertain ? t("paid_receipt_unknown") : state.active ? t("paid_receipt_inflight") : "",
+    state.uncertain ? t("paid_receipt_unknown") : showInflight ? t("paid_receipt_inflight") : "",
     state.unavailable ? t("paid_receipt_unavailable") : "",
   ].filter(Boolean).join(" ");
   $("#paid-receipt-helper").textContent = [
     api.receiptStorageDegraded() && !state.unavailable ? t("paid_receipt_unavailable") : "",
-    unreadable ? t("receipt_history_unreadable") : saved.length ? t("receipt_lookup_hint") : "",
+    unreadable ? t("receipt_history_unreadable") : showSaved ? t("receipt_lookup_hint") : "",
   ].filter(Boolean).join(" ");
   $("#paid-receipt-lookup").hidden = !saved.length;
   $("#paid-receipt-lookup").disabled = receiptLookupActive || Boolean(state.active);

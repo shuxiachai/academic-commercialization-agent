@@ -100,10 +100,15 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
   const intervals = new Map();
   let now = 0;
   let nextInterval = 0;
+  const timeouts = new Map();
+  let nextTimeout = 0;
   const timing = clock
     ? { setInterval: (handler, ms) => { intervals.set(++nextInterval, { at: now + ms, every: ms, handler }); return nextInterval; },
-        clearInterval: (id) => { intervals.delete(id); }, performance: { now: () => now } }
-    : { setInterval: () => 1, clearInterval: () => {} };
+        clearInterval: (id) => { intervals.delete(id); },
+        setTimeout: (handler, ms = 0) => { timeouts.set(++nextTimeout, { at: now + ms, handler }); return nextTimeout; },
+        clearTimeout: (id) => { timeouts.delete(id); },
+        performance: { now: () => now } }
+    : { setInterval: () => 1, clearInterval: () => {}, setTimeout: () => 1, clearTimeout: () => {} };
   fixtureDocument = { querySelector: get, querySelectorAll: (selector) => selector === '[data-resume-run]'
     ? get("#run-actions").children.filter((el) => el.dataset?.resumeRun)
     : selector === '.starter' ? starters : [], createElement: () => new Element(),
@@ -124,7 +129,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     window: { matchMedia: () => ({ matches: false }), addEventListener: (name, fn) => { windowEvents[name] = fn; } },
     localStorage: globalThis.localStorage, history: { pushState: () => {} },
     location: { pathname: "/", reload: () => reloads.push(true) },
-    setTimeout: () => 1, clearTimeout: () => {}, ...timing, AbortController,
+    ...timing, AbortController,
     confirm: () => true, recordOpen: (id) => opened.push(id),
   });
   vm.runInContext(source, context);
@@ -146,11 +151,18 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
   const advance = async (ms) => {
     const until = now + ms;
     for (;;) {
-      const due = [...intervals.values()].filter((timer) => timer.at <= until).sort((a, b) => a.at - b.at)[0];
-      if (!due) break;
-      now = due.at;
-      due.at += due.every;
-      due.handler();
+      const nextInt = [...intervals.values()].filter((timer) => timer.at <= until).sort((a, b) => a.at - b.at)[0];
+      const nextTo = [...timeouts.entries()].map(([id, timer]) => ({ id, ...timer })).filter((timer) => timer.at <= until).sort((a, b) => a.at - b.at)[0];
+      if (!nextInt && !nextTo) break;
+      if (nextTo && (!nextInt || nextTo.at <= nextInt.at)) {
+        now = nextTo.at;
+        timeouts.delete(nextTo.id);
+        nextTo.handler();
+      } else {
+        now = nextInt.at;
+        nextInt.at += nextInt.every;
+        nextInt.handler();
+      }
       for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
     }
     now = until;
@@ -429,6 +441,47 @@ const scenarios = {
       verify(attachmentText(lost));
     }
     assert.equal(lost.requests.filter(r => r.options.method === "POST").length, 1);
+  },
+  async inflight_note_delay() {
+    for (const language of ["English", "Simplified Chinese"]) {
+      const tabStore = new Map();
+      globalThis.sessionStorage = {
+        getItem: (k) => tabStore.get(k) ?? null,
+        setItem: (k, v) => tabStore.set(k, v),
+        removeItem: (k) => tabStore.delete(k),
+      };
+      const f = fixture(new Map(), { clock: true, language });
+      f.topic("Fast start within delay");
+      const fast = f.submit();
+      assert.equal(f.get("#paid-receipt-notice").hidden, true, "Notice must stay hidden at 0ms");
+      assert.equal(f.get("#paid-receipt-message").textContent, "");
+      await f.advance(2999);
+      assert.equal(f.get("#paid-receipt-notice").hidden, true, "Notice must stay hidden before 3s delay");
+      f.respond(0, { run_id: "fast-run", topic: "Fast start within delay" }, 202);
+      await fast;
+      await f.advance(5000);
+      assert.equal(f.get("#paid-receipt-notice").hidden, true, "Fast reply must never show the in-flight note");
+      assert.equal(f.get("#paid-receipt-message").textContent, "");
+
+      f.topic("Slow start past delay");
+      const slow = f.submit();
+      assert.equal(f.get("#paid-receipt-notice").hidden, true);
+      await f.advance(3000);
+      assert.equal(f.get("#paid-receipt-notice").hidden, false, "Notice must appear once 3s delay elapses");
+      assert.equal(f.get("#paid-receipt-message").textContent, actualI18n.t("paid_receipt_inflight"));
+      assert.equal(f.get("#paid-receipt-helper").textContent, actualI18n.t("receipt_lookup_hint"));
+      f.respond(1, { run_id: "slow-run", topic: "Slow start past delay" }, 202);
+      await slow;
+      assert.equal(f.get("#paid-receipt-notice").hidden, true, "Notice hides once slow request finishes");
+
+      f.topic("Uncertain outcome shows immediately");
+      const lost = f.submit();
+      assert.equal(f.get("#paid-receipt-notice").hidden, true);
+      f.requests[2].reject(new TypeError("network lost"));
+      await lost;
+      assert.equal(f.get("#paid-receipt-notice").hidden, false, "Uncertain state must show immediately");
+      assert.equal(f.get("#paid-receipt-message").textContent, actualI18n.t("paid_receipt_unknown"));
+    }
   },
   async durable_receipt_lookup() {
     const outcome = process.argv[3];
