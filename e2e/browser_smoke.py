@@ -26,7 +26,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import pypdfium2 as pdfium
-from playwright.sync_api import Page, Response, Route, expect, sync_playwright
+from playwright.sync_api import Locator, Page, Response, Route, expect, sync_playwright
 
 from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, hash_text
 from academic_agent.run_spec import DecisionContext, RunSpec
@@ -2122,8 +2122,10 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
 
     Both runs carry a full report. One Back holds the report read, so the pane
     is put back while the run is drawn in pieces; a later Next on the Sources
-    tab shows that the page's own scroll is not undone. Each entry keeps its
-    own scrollRestoration: the composer's stays the browser's.
+    tab shows that the page's own scroll is not undone. A run left on another
+    tab comes back on it, by Back, Forward and a reload, at 1280 and 390 px
+    (#766). Each entry keeps its own scrollRestoration: the composer's stays
+    the browser's.
     """
     refused: list[str] = []
     errors: list[str] = []
@@ -2215,6 +2217,61 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
         # The rail adds an entry: a run opened from it again starts at its top.
         page.locator(f'button.runitem[data-run-id="{run_id}"]').click()
         assert drawn(run_id) == 0, "A run opened from the rail again starts at its top."
+
+        # A run keeps its open tab, next to its position, in its own entry
+        # (#766): leave the other run on Sources, scrolled, then come back to
+        # it by Back, by Back and Forward, and by a reload. At 390 px the run
+        # pane itself scrolls, with the run's header and tab strip in it.
+        sources_tab = page.locator('button.tab[data-view="sources"]')
+        sources = page.locator('.panel[data-view="sources"] .sources__results')
+        menu = page.locator("#mobile-menu")
+
+        def open_from_rail(opened: str) -> None:
+            if menu.is_visible() and menu.get_attribute("aria-expanded") == "false":
+                menu.click()
+                page.wait_for_function("() => document.querySelector('#sidebar').getBoundingClientRect().left >= 0")
+            page.locator(f'button.runitem[data-run-id="{opened}"]').click()
+            drawn(opened)
+
+        def on_sources(scroller: Locator, left: int, what: str) -> None:
+            expect(page).to_have_url(f"{base_url}/run/{other_run_id}")
+            expect(sources_tab).to_have_attribute("aria-selected", "true")
+            expect(sources).to_be_visible()
+            page.evaluate(_READER_PAUSE)
+            near(scroller.evaluate("node => node.scrollTop"), left, what)
+
+        for viewport, scroller_selector in (
+            ({"width": 1280, "height": 720}, "#run-body"),
+            ({"width": 390, "height": 844}, "#pane-run"),
+        ):
+            width = viewport["width"]
+            page.set_viewport_size(viewport)
+            scroller = page.locator(scroller_selector)
+            open_from_rail(run_id)
+            open_from_rail(other_run_id)
+            sources_tab.click()
+            expect(sources).to_be_visible()
+            scroller.evaluate("node => { node.scrollTop = Math.min(400, node.scrollHeight - node.clientHeight); }")
+            page.evaluate(_READER_PAUSE)
+            left = scroller.evaluate("node => node.scrollTop")
+            assert left > 0, f"The Sources tab of the run did not scroll at {width} px."
+            open_from_rail(run_id)
+            page.go_back()
+            on_sources(scroller, left, f"Back to a run left on its Sources tab, at {width} px,")
+            page.go_back()
+            drawn(run_id)
+            page.go_forward()
+            on_sources(scroller, left, f"Forward to a run left on its Sources tab, at {width} px,")
+            page.reload(wait_until="domcontentloaded")
+            on_sources(scroller, left, f"Reload of a run left on its Sources tab, at {width} px,")
+
+            # A tab the run no longer has opens the run as it opens now, at the top.
+            page.evaluate("() => history.replaceState({ ...history.state, tab: 'gone' }, '')")
+            page.reload(wait_until="domcontentloaded")
+            drawn(other_run_id)
+            assert scroller.evaluate("node => node.scrollTop") == 0, (
+                f"A tab the run no longer has did not open the run at its top, at {width} px."
+            )
 
         assert not refused, "The reading-position journey attempted an external or mutating request: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the reading-position journey: " + "; ".join(errors)
@@ -3278,6 +3335,9 @@ def _exercise_browser(
             expect(page.locator(".sources__search")).to_have_value("P1")
             expect(page.locator(".source__excerpt")).to_have_attribute("open", "")
             expect(sources_tab).to_be_focused()
+            # The next block reloads this run and needs the report; a reload
+            # keeps the tab the run was left on (#766).
+            page.locator('button.tab[data-view="report"]').click()
 
             # A failed Sources read has no search field, so the visible panel
             # itself receives the handoff instead of leaving focus on <body>.
