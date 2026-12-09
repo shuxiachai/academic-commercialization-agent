@@ -306,9 +306,9 @@ class MessageTests(_Case):
         subject, text, body = mail.verification_message("https://aca.example.com/verify?token=t-1")
         self.assertEqual(subject, "验证邮箱 / Verify your email · aca.example.com")
         self.assertIn('>验证你的邮箱<br><span', body)
-        self.assertIn("You created an account at <strong style=\"color:#1d1b18;font-weight:600;\">aca.example.com</strong>. "
+        self.assertIn("You created an account at <strong lang=\"\" style=\"color:#1d1b18;font-weight:600;\">aca.example.com</strong>. "
                       "Open the link to verify this address and start assessments; it works once, for 24 hours.", body)
-        self.assertIn("验证邮箱 · Verify email</a>", body)
+        self.assertIn('验证邮箱</span> · <span lang="en">Verify email</span></a>',body,)
         self.assertEqual(body.count('href="https://aca.example.com/verify?token=t-1"'), 2)
 
     def test_the_host_is_escaped_and_the_mark_needs_a_public_url(self):

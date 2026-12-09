@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from html.parser import HTMLParser
 import sqlite3
 import unittest
 from pathlib import Path
@@ -26,6 +27,38 @@ PASSWORD = "a sufficiently long password"
 BYOK = {"llm_provider": "deepseek", "llm_api_key": "k", "llm_model": "deepseek-chat", "tavily_api_key": "t"}
 _ROOT = Path(__file__).resolve().parents[1]
 _MAIL_SETTINGS = ("MAIL_RESEND_API_KEY", "MAIL_OUTBOX", "MAIL_FROM", "PUBLIC_URL", "MAIL_PER_DAY")
+
+
+class _LanguageParser(HTMLParser):
+    """Collect text runs with the language inherited from their HTML ancestors."""
+
+    _VOID_TAGS = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr",
+    }
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.languages = []
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        inherited = self.stack[-1][1] if self.stack else None
+        language = attributes.get("lang", inherited)
+        if tag not in self._VOID_TAGS:
+            self.stack.append((tag, language))
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, -1, -1):
+            if self.stack[index][0] == tag:
+                del self.stack[index:]
+                break
+
+    def handle_data(self, data):
+        if data.strip():
+            language = self.stack[-1][1] if self.stack else None
+            self.languages.append((data, language))
 
 
 class _Resend:
@@ -144,6 +177,65 @@ class SignUpTests(_Case):
         with patch.dict("os.environ", {"PUBLIC_URL": ""}):
             self.assertNotIn("<img", mail.verification_message("https://x.example/verify?token=t")[2])
 
+    def test_english_email_text_is_marked_with_lang_en(self):
+        messages = [
+            (mail.verification_message("https://example.com/verify")[2], "Verify email"),
+            (mail.reset_message("https://example.com/reset")[2], "Set a new password"),
+            (
+                mail.run_notice_message(
+                    "https://example.com/report",
+                    topic="研究 topic",
+                    state="completed",
+                )[2],
+                "Open the report",
+            ),
+            (
+                mail.run_notice_message(
+                    "https://example.com/report",
+                    topic="研究 topic",
+                    state="failed",
+                )[2],
+                "Open the run",
+            ),
+        ]
+
+        for html_body, expected_english in messages:
+            with self.subTest(expected_english=expected_english):
+                parser = _LanguageParser()
+                parser.feed(html_body)
+
+                english_text = " ".join(
+                    text for text, language in parser.languages
+                    if language == "en"
+                )
+
+                self.assertIn(expected_english, english_text)
+                for text, language in parser.languages:
+                    if any(char.isascii() and char.isalpha() for char in text):
+                        value = text.strip()
+
+                        # Host, link, and user-generated topic are exceptions.
+                        if (
+                            value == "example.com"
+                            or "aca.example.com" in value
+                            or value == "研究 topic"
+                            or value.startswith("https://")
+                        ):
+                            continue
+
+                        self.assertEqual(
+                            language,
+                            "en",
+                            f"English text is missing lang='en': {text!r}",
+                        )
+
+                for text, language in parser.languages:
+                    if language == "en":
+                        self.assertFalse(
+                            any("\u4e00" <= char <= "\u9fff" for char in text),
+                            f"Chinese text incorrectly marked as English: {text!r}",
+                        )
+
     def test_mail_palette_matches_light_tokens_and_below_card_line_uses_tertiary_ink(self):
         css = (_ROOT / "web" / "static" / "css" / "tokens.css").read_text(encoding="utf-8")
         root_block = re.search(r":root\s*\{([^}]*)\}", css)
@@ -173,7 +265,7 @@ class SignUpTests(_Case):
             self.assertNotIn("#a39e94", body)
             self.assertRegex(
                 body,
-                rf'color:{re.escape(mail._INK3)};">[^<]*自动发送，请勿回复 / Automated message, do not reply</td>',
+                rf'color:{re.escape(mail._INK3)};">[^<]*自动发送，请勿回复 / <span lang="en">Automated message, do not reply</span></td>',
             )
 
     def test_paid_work_is_refused_until_the_link_is_opened_and_previews_are_not(self):
