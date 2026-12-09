@@ -74,6 +74,8 @@ SCENARIOS = (
     "a_run_topic_names_the_tab_in_each_language_and_other_panes_reset_it",
     # The two parts of the landing the page draws itself follow a change of language too.
     "a_change_of_language_redraws_the_scorecard_and_the_retention_line",
+    # The caption under the scorecard names its sample and links to it (#883).
+    "the_scorecard_caption_names_its_sample_and_links_to_it",
     # The screenshot of a finished assessment further down the landing.
     "the_screenshot_is_asked_for_once_the_landing_stays_in_the_theme_and_language_in_use",
     "a_run_that_did_not_finish_offers_what_fits_its_cause",
@@ -251,6 +253,13 @@ def test_the_scorecard_on_the_landing_is_the_run_its_caption_dates():
     assert sample.committed.startswith("2026-11-"), sample
     assert "November 2026" in _landing_strings("English")["landing_figure_caption"]
     assert "2026 年 11 月" in _landing_strings("Simplified Chinese")["landing_figure_caption"]
+    # Where the sample list holds it, the caption names that sample and links
+    # to it (app.js drawLandingCaption, #883): the same sentence, with its title.
+    assert _landing_strings("English")["landing_figure_caption_named"] == (
+        "{title}: a real run from November 2026, opened in the current interface.")
+    assert _landing_strings("Simplified Chinese")["landing_figure_caption_named"] == (
+        "{title}：2026 年 11 月的一次真实运行，在当前界面中打开。")
+    assert re.search(r'<figcaption id="landing-figure-caption" data-i18n="landing_figure_caption">', _INDEX)
     # The scores it draws are the ones the sample page serves, and they are readable.
     scores = samples.read_sample_scores(slug)
     assert isinstance(scores.get("overall_score"), int | float) and 0 <= scores["overall_score"] <= 100
