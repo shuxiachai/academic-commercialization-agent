@@ -69,7 +69,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v6 (2026-11-30): h4-h6 headings keep their text and inline formatting in
 #: the PDF body and are drawn in the level-three style.
 #: v7 (2026-12-06): citation codes link to their named reference destinations.
-DISPLAY_MARK = "report-display:v7"
+#: v8 (2026-12-09): a list that starts on the line after a sentence is a list,
+#: as in the web report, not part of the sentence.
+DISPLAY_MARK = "report-display:v8"
 
 # The marks live in the document information's Keywords. Until v3 they were
 # its Subject, which a reader's document properties show as the PDF's subject:
@@ -696,6 +698,92 @@ def _reference_codes_from_story_parser(html_parts: tuple[str, ...], styles: dict
     return tuple(codes)
 
 
+#: A line the web report reads as a list item (listLine() in result.js): "- ",
+#: "* " or a number and a full stop. More than three spaces in front would make
+#: it indented code for Python-Markdown once a blank line comes before it.
+_LIST_LINE = re.compile(r"^( {0,3})(?:[-*]|(\d+)\.)[ \t]+\S")
+_ANY_LIST_LINE = re.compile(r"^([ \t]*)(?:[-*]|(\d+)\.)[ \t]+\S")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _columns(indent: str) -> int:
+    return sum(4 if character == "\t" else 1 for character in indent)
+
+
+def _opens_list(item: re.Match, following: str | None) -> bool:
+    """Whether a list line under paragraph text starts a list in the web report.
+
+    A numbered one has to be 1 and be followed by step 2 or by an item
+    indented under it, so prose that starts "1." or "2026." stays prose.
+    """
+    if item.group(2) is None:
+        return True
+    if int(item.group(2)) != 1 or following is None:
+        return False
+    after = _ANY_LIST_LINE.match(following)
+    if after is None:
+        return False
+    indent, under = _columns(item.group(1)), _columns(after.group(1))
+    return under >= indent + 2 or (under == indent and after.group(2) is not None and int(after.group(2)) == 2)
+
+
+def _open_lists_under_text(report_md: str) -> str:
+    """Put a blank line between a line of paragraph text and a list under it.
+
+    Python-Markdown starts a list only after a blank line, so a list written
+    on the line after a sentence ("... high uncertainty:" and then "- " lines)
+    was printed as part of that sentence, while the web report shows it as a
+    list. Lines in a list, a lazy continuation of an item included, fenced
+    code, headings, tables and quotes are left as they are.
+    """
+    lines = report_md.split("\n")
+    out: list[str] = []
+    fence = None
+    # What the previous line was: "blank", "text", "list", "list-blank"
+    # (a blank line inside a list) or "other".
+    previous = "blank"
+    for index, line in enumerate(lines):
+        if fence is not None:
+            out.append(line)
+            if line.strip().startswith(fence):
+                fence, previous = None, "other"
+            continue
+        opening = _FENCE.match(line)
+        if opening:
+            fence, previous = opening.group(1), "other"
+            out.append(line)
+            continue
+        if not line.strip():
+            previous = "list-blank" if previous in ("list", "list-blank") else "blank"
+            out.append(line)
+            continue
+        item = _LIST_LINE.match(line)
+        if item and previous == "text":
+            following = lines[index + 1] if index + 1 < len(lines) else None
+            if _opens_list(item, following):
+                out.append("")
+                previous = "list"
+        elif item or previous == "list":
+            previous = "list"
+        elif previous == "list-blank" and line.startswith(("    ", "\t")):
+            previous = "list"
+        elif previous == "blank" and line.startswith(("    ", "\t")):
+            previous = "other"
+        elif line.lstrip().startswith(("#", "|", ">")):
+            previous = "other"
+        else:
+            previous = "text"
+        out.append(line)
+    return "\n".join(out)
+
+
+def _markdown_html(report_md: str) -> str:
+    """Render report Markdown to HTML for the PDF's story parser."""
+    import markdown as md_lib
+
+    return md_lib.markdown(_open_lists_under_text(report_md), extensions=["tables", "fenced_code"])
+
+
 def markdown_to_story(
     report_md: str,
     styles: dict,
@@ -705,11 +793,9 @@ def markdown_to_story(
     rendered_html=None,
 ) -> list:
     """Convert a markdown report into a list of reportlab flowables."""
-    import markdown as md_lib
-
     html_body = rendered_html
     if html_body is None:
-        html_body = md_lib.markdown(report_md, extensions=["tables", "fenced_code"])
+        html_body = _markdown_html(report_md)
     if reference_codes is None:
         reference_codes = _reference_codes_from_story_parser((html_body,), styles)
     parser = _make_story_parser(styles, reference_codes, anchored_references)
@@ -1039,14 +1125,12 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
     if summary is not None:
         inserted += summary_story(summary, styles, chinese=output_language == "Simplified Chinese")
     if inserted:
-        import markdown as md_lib
-
         before, after = report_md[:card_at], report_md[card_at:]
         # Render each piece once, then let the story parser discover exactly
         # the destinations it can emit. Sharing the discovered and owned sets
         # keeps links valid across the inserted-card split.
-        before_html = md_lib.markdown(before, extensions=["tables", "fenced_code"])
-        after_html = md_lib.markdown(after, extensions=["tables", "fenced_code"])
+        before_html = _markdown_html(before)
+        after_html = _markdown_html(after)
         reference_codes = _reference_codes_from_story_parser((before_html, after_html), styles)
         story = (markdown_to_story(before, styles, reference_codes=reference_codes,
                                    anchored_references=anchored_references,

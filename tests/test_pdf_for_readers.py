@@ -735,6 +735,17 @@ def test_a_cached_v6_export_is_regenerated_with_citation_links(root):
     assert again.content == reply.content, "once drawn, the linked export is served as cached"
 
 
+def test_a_cached_v7_export_is_regenerated_with_lists_under_text(root):
+    """Cached v7 exports ran a list on the line after a sentence into that sentence."""
+    run_dir = _english(root)
+    stale = b"%PDF-1.4 /Keywords (report-display:v7 decision-card:v1) old pages\n%%EOF"
+    (run_dir / "commercialization_report.pdf").write_bytes(stale)
+    reply = _get(_EN_RUN)
+    assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
+    again = _get(_EN_RUN)
+    assert again.content == reply.content, "once drawn, the export is served as cached"
+
+
 def test_a_fenced_code_reference_shape_does_not_create_a_dangling_link(tmp_path):
     """A reference-shaped fenced-code line cannot crash PDF destination resolution."""
     from ui.pdf_export import _generate_pdf
