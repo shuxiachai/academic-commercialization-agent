@@ -192,6 +192,15 @@ def test_no_chinese_sources_string_shows_an_identifier_or_the_phrase_locally_bro
         assert _string(_ENGLISH, f"sources_summary_kind_{kind}") == kind
 
 
+def test_the_chinese_disclosure_does_not_repeat_the_note_above_it():
+    """sources_plain already says the text is not the full paper and that
+    showing it checks nothing, so the disclosure only adds that the saved
+    text may have been cleaned or cut."""
+    disclosure = _string(_CHINESE, "sources_disclosure")
+    assert "清理" in disclosure and "截取" in disclosure
+    assert "论文全文" not in disclosure and "核对" not in disclosure
+
+
 def test_the_sentences_the_rehearsal_validates_are_still_the_ones_it_expects():
     """They read like candidates for the same rewording and are not ours to
     reword here: src/academic_agent/report_evidence_source_locator_comparison.py
