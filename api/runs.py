@@ -1874,7 +1874,9 @@ _PUBLIC_FAILURE_CATEGORIES: tuple[_FailureCategory, ...] = (
         deployment="The model this deployment uses stopped at its output limit before finishing "
                    "an answer." + _OPERATOR_SIDE,
         own_keys="The model you named stopped at its output limit before finishing an answer. "
-                 "Name a model with a larger output limit under API keys, then start again.",
+                 "The report writer's answer is the whole report: of 436 measured, the median "
+                 "was 5,868 tokens and the longest 13,506. Name a model with a larger output "
+                 "limit under API keys, then press Resume from checkpoint.",
     ),
     # The second marker is CrewAI's own sentence for it: what a run made
     # before the wrapper named this recorded, and what any path without the
