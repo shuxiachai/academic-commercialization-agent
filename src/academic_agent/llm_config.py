@@ -55,8 +55,8 @@ _QWEN_API_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 # (median 5,868, longest 13,506; Anthropic's counts run higher), and the
 # current Claude models spend part of the same allowance on thinking, which
 # cannot be turned off on several of them. No run had gone through Anthropic,
-# so nothing had shown it. Model Studio and OpenAI send no limit and get the
-# model's own; DeepSeek is below.
+# so nothing had shown it. OpenAI sends no limit; DeepSeek and Model Studio
+# are below.
 #
 # A streamed call is bounded per chunk, so it can ask for the room; a plain
 # call waits for the whole answer inside one HTTP timeout and asks for less.
@@ -72,8 +72,8 @@ ANTHROPIC_MAX_TOKENS = 16_000
 # reference entry. The reference list is rebuilt from the validated sources,
 # so that report came out whole; a longer body would have been cut in the
 # body, and nothing names a cut answer. Of 60 saved single-request writer
-# nodes on deepseek-chat, three stopped at exactly 8,192; no node on any
-# Model Studio model stopped at a round number.
+# nodes on deepseek-chat, three stopped at exactly 8,192. The earlier
+# Model Studio observation predated the model in issue #867.
 #
 # The API accepted these values for deepseek-chat, deepseek-flash and
 # deepseek-v4-pro on that day and names [1, 393216] as the valid range. The
@@ -82,6 +82,19 @@ ANTHROPIC_MAX_TOKENS = 16_000
 # names its range; llm_parameter_fallback lowers ours to the top of it.
 DEEPSEEK_STREAM_MAX_TOKENS = 64_000
 DEEPSEEK_MAX_TOKENS = 16_000
+
+# Model Studio's deepseek-v4.1-flash cut a Japanese report twice (#867).
+# On 2026-12-09, Singapore streaming/non-thinking requests with the same
+# synthetic prompt returned 8,192 output tokens and length with no max_tokens,
+# then 46,815 and stop with max_tokens=64000. The documented default is
+# 393,216; that is not what the omitted request delivered. See
+# docs/model-studio-output-budget.md for the request, endpoint and limits.
+# Use DeepSeek's report budgets: streaming bounds the wait per chunk; plain
+# calls wait for the whole answer and ask for less. The plain 16k value and
+# other models were not measured in that comparison. These are request
+# budgets, not model maxima; a refusal naming a smaller limit lowers them.
+QWEN_STREAM_MAX_TOKENS = 64_000
+QWEN_MAX_TOKENS = 16_000
 
 # Providers that support response_format={"type": "json_object"}.
 # Anthropic does not — it relies on prompt instructions + guardrail validation.
@@ -607,7 +620,7 @@ def _apply_parameter(llm, parameter: str, value: object) -> None:
     elif parameter == "max_tokens":
         # A ceiling, learned from one call of this model: it lowers a larger
         # limit and never raises a smaller one. A provider that sends none
-        # (Model Studio, OpenAI) keeps sending none.
+        # (OpenAI) keeps sending none.
         current = getattr(llm, "max_tokens", None)
         if isinstance(current, int) and not isinstance(current, bool) and isinstance(value, int):
             llm.max_tokens = min(current, value)
@@ -1035,6 +1048,8 @@ def create_llm(
         kwargs["max_tokens"] = ANTHROPIC_STREAM_MAX_TOKENS if stream else ANTHROPIC_MAX_TOKENS
     elif logical_provider == "deepseek":
         kwargs["max_tokens"] = DEEPSEEK_STREAM_MAX_TOKENS if stream else DEEPSEEK_MAX_TOKENS
+    elif logical_provider == "qwen":
+        kwargs["max_tokens"] = QWEN_STREAM_MAX_TOKENS if stream else QWEN_MAX_TOKENS
 
     if temperature is not None:
         kwargs["temperature"] = temperature
