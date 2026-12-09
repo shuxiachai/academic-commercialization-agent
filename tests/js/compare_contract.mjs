@@ -430,6 +430,55 @@ const scenarios = {
     assert.equal(whole.textContent, "Run a field trial.");
     assert.equal(whole.children.length, 0, "a step that fits has no button");
   },
+  // Each side's summary, key risk and next step quote its own report, so they
+  // carry that report's language; the labels, the button that completes a cut
+  // step and the "—" of a missing value stay in the interface's (#788).
+  report_language() {
+    // One sentence, longer than a cell shows (as `next_step_expand`'s).
+    const long = `${"许可给一家成熟的组件制造商，签订限定领域的协议，因为专利族覆盖复合结与钝化层，".repeat(6)}`
+      + "而封装和放大问题可以由被许可方在其自己的中试线上回答。";
+    const zhReport = "# 报告\n\n## Executive summary\n\n该技术处于中试阶段。更多内容如下。\n\n"
+      + `## Commercialization Opportunities\n\n1. ${long}\n`;
+    const zhScores = { ...SCORES_A, key_risks: ["缺少现场数据"] };
+    const on = (id, scores, report, language) => run(id, "completed", scores, report,
+      language === undefined ? {} : { output_language: language });
+    const rows = (left, right) => {
+      const container = new Element("div");
+      compare.render(container, compare.comparison(left, right));
+      const byRow = {};
+      for (const row of container.all((n) => n.className === "compare__brief-row")) {
+        byRow[row.dataset.row] = { label: row.children[0].lang, cells: row.children.slice(1) };
+      }
+      return byRow;
+    };
+    const marks = (cell) => [cell.lang, cell.dir];
+
+    const mixed = rows(on(A, zhScores, zhReport, "Simplified Chinese"), on(B, SCORES_B, REPORT, "English"));
+    assert.deepEqual(mixed.compare_summary.cells.map(marks), [["zh-CN", undefined], ["en", undefined]]);
+    assert.deepEqual(mixed.compare_risk.cells.map(marks), [["zh-CN", undefined], ["en", undefined]]);
+    assert.deepEqual(mixed.compare_risk.cells.map((n) => n.textContent), ["缺少现场数据", "Manufacturing scale"]);
+    // A's next step was cut: its words carry the language, the cell and its button do not.
+    const [cut, fits] = mixed.compare_next.cells;
+    const [text, button] = cut.children;
+    assert.equal(button.textContent, "Show the whole sentence");
+    assert.deepEqual([marks(cut), marks(text), marks(button)], [[undefined, undefined], ["zh-CN", undefined], [undefined, undefined]]);
+    assert.deepEqual(marks(fits), ["en", undefined]);
+    for (const row of Object.values(mixed)) assert.equal(row.label, undefined, "a row's label is the interface's");
+    // Rows that do not quote the report are left alone.
+    for (const name of ["compare_strongest", "compare_weakest", "compare_sources"]) {
+      assert.deepEqual(mixed[name].cells.map(marks), [[undefined, undefined], [undefined, undefined]], name);
+    }
+
+    // A side with nothing to say shows the interface's "—", unmarked.
+    const empty = rows(on(A, { ...SCORES_A, key_risks: [] }, REPORT, "English"), on(B, zhScores, zhReport, "Simplified Chinese"));
+    assert.deepEqual(empty.compare_risk.cells.map((n) => [n.textContent, n.lang]), [["—", undefined], ["缺少现场数据", "zh-CN"]]);
+
+    // An unknown language adds nothing; Arabic also reads right to left.
+    const other = rows(on(A, SCORES_A, REPORT, undefined), on(B, SCORES_B, REPORT, "Arabic"));
+    assert.deepEqual(other.compare_summary.cells.map(marks), [[undefined, undefined], ["ar", "rtl"]]);
+    assert.deepEqual(rows(on(A, SCORES_A, REPORT, "Klingon"), on(B, SCORES_B, REPORT, "constructor"))
+      .compare_summary.cells.map(marks), [[undefined, undefined], [undefined, undefined]]);
+  },
   async loads_the_decision_only_when_asked() {
     // The reads the comparison makes, through the shipped api.js and a scripted fetch.
     const asked = { decision_gate: { mode: "decision_support", go_no_go_allowed: true } };

@@ -68,7 +68,7 @@ export function reportLanguageTag(name) {
   return typeof name === "string" ? REPORT_LANGUAGE_TAGS.get(name) ?? null : null;
 }
 
-function markReportText(node, reportLang) {
+export function markReportText(node, reportLang) {
   if (!reportLang) return node;
   node.lang = reportLang;
   if (reportLang === "ar") node.dir = "rtl";
@@ -936,7 +936,9 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
       const why = el("details", "dim__why");
       const shown = level ? trlReading(value, scores.trl_label) : `${value} / ${dim.max}`;
       why.append(el("summary", null, t("dim_why").replace("{value}", () => shown)));
-      if (typeof rationale === "string" && rationale) why.append(el("p", "dim__rationale", rationale));
+      if (typeof rationale === "string" && rationale) {
+        why.append(markReportText(el("p", "dim__rationale", rationale), reportLang));
+      }
       if (fraction) why.append(el("p", "dim__level", fraction));
       const ids = scores[base + "_source_ids"];
       const cited = detailStrings(ids) ? ids.filter(id => /^[APM]\d+$/.test(id)) : [];
