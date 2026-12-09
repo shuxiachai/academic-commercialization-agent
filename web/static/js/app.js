@@ -2601,6 +2601,14 @@ const isFileDrag = (e) => Array.from(e.dataTransfer?.types ?? []).includes("File
     if (evt === "drop") uploadPaper(e.dataTransfer?.files?.[0]);
   })
 );
+// Cancel file drags outside the composer so dropping a PDF beside it does not navigate away from the page.
+["dragover", "drop"].forEach((evt) =>
+  window.addEventListener(evt, (e) => {
+    if (!isFileDrag(e) || (e.target && composer.contains(e.target))) return;
+    e.preventDefault();
+    if (evt === "dragover") e.dataTransfer.dropEffect = "none";
+  })
+);
 
 /* ── Sidebar chrome ────────────────────────────────────────────────── */
 
