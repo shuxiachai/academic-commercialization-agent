@@ -218,3 +218,237 @@ def test_what_the_page_says_about_keys_is_what_happens_to_them(strings):
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     for key in ("landing_pay_body", "account_sub", "account_sub_trial", "byok_to_account", "byok_to_account_note"):
         assert f'data-i18n="{key}"' in index and english(key) in index, key
+
+
+_KEY_FORM_HARNESS = r"""
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import vm from "node:vm";
+
+const input = JSON.parse(fs.readFileSync(0, "utf8"));
+const root = input.root;
+globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+globalThis.sessionStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+globalThis.document = { querySelectorAll: () => [], documentElement: {} };
+
+const jsUrl = (name) => pathToFileURL(path.join(root, "web", "static", "js", name)).href;
+const api = await import(jsUrl("api.js"));
+const runView = await import(jsUrl("run.js"));
+const i18n = await import(jsUrl("i18n.js"));
+const toastSource = fs.readFileSync(path.join(root, "web", "static", "js", "toast.js"), "utf8").replace(/^export /gm, "");
+const appSource = fs.readFileSync(path.join(root, "web", "static", "js", "app.js"), "utf8").replace(/^import .*;\r?\n/gm, "") + "\n" + toastSource;
+
+function makeFixture(language) {
+  i18n.setLanguage(language);
+  const nodes = new Map();
+  let focused = null;
+  const makeNode = (id) => {
+    const node = {
+      id,
+      hidden: false,
+      disabled: false,
+      checked: false,
+      value: "",
+      textContent: "",
+      className: "",
+      type: "",
+      dataset: {},
+      children: [],
+      listeners: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      setAttribute() {},
+      removeAttribute() {},
+      getAttribute() { return null; },
+      addEventListener(type, fn) { this.listeners[type] = fn; },
+      removeEventListener() {},
+      dispatchEvent() {},
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = [...items]; },
+      reset() {},
+      focus() { focused = this.id; },
+      contains() { return false; },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      closest() { return null; },
+      style: {},
+    };
+    return node;
+  };
+  const get = (sel) => {
+    const id = sel.startsWith("#") ? sel.slice(1) : sel;
+    if (!nodes.has(id)) nodes.set(id, makeNode(id));
+    return nodes.get(id);
+  };
+  const pending = [];
+  const fakeFetch = (url, options) => new Promise((resolve) => pending.push({ url: String(url), options, resolve }));
+  globalThis.fetch = fakeFetch;
+  const doc = {
+    querySelector: get,
+    querySelectorAll: () => [],
+    getElementById: get,
+    createElement: (tag) => makeNode(tag),
+    addEventListener() {},
+    documentElement: { dataset: {} },
+    body: makeNode("body"),
+  };
+  const ctx = vm.createContext({
+    console, URL, URLSearchParams, Date, Math, Set, Map, JSON, Promise, Number, String, Boolean, Array, Object, RegExp, Error,
+    Event: function Event(type, init) { this.type = type; this.bubbles = init?.bubbles === true; },
+    document: doc,
+    window: {
+      location: { pathname: "/", search: "", hash: "", origin: "https://example.test", href: "https://example.test/" },
+      history: { replaceState() {}, pushState() {} },
+      addEventListener() {},
+      matchMedia: () => ({ matches: false }),
+    },
+    location: { pathname: "/", search: "", hash: "", origin: "https://example.test", href: "https://example.test/" },
+    history: { replaceState() {}, pushState() {} },
+    navigator: { clipboard: { writeText: async () => {} } },
+    localStorage: globalThis.localStorage,
+    sessionStorage: globalThis.sessionStorage,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    requestAnimationFrame: (fn) => fn(),
+    fetch: fakeFetch,
+    api,
+    runView,
+    i18n,
+    t: i18n.t,
+    modelKind: () => null,
+    markTopicLanguage: () => {},
+    createPaidReceipts: () => ({ state: () => ({ uncertain: false }), clear: () => true, subscribe() {} }),
+    sidebar: { forgetPrefetch() {}, render() {}, update() {}, setActive() {}, load() {} },
+    compareView: { wire() {} },
+    resultView: { wire() {} },
+    byokFields: { wire() {} },
+  });
+  vm.runInContext(appSource, ctx);
+  const respond = (idx, body, status = 200) => {
+    const req = pending[idx];
+    req.resolve({
+      ok: status >= 200 && status < 300,
+      status,
+      headers: { get: (k) => (String(k).toLowerCase() === "content-type" ? "application/json" : null) },
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+    });
+  };
+  const turn = () => new Promise((r) => setImmediate(r));
+  return { ctx, get, pending, respond, turn, focused: () => focused, clearFocus: () => { focused = null; } };
+}
+
+const savedSummary = {
+  saved: true,
+  llm_provider: "qwen",
+  llm_model: "deepseek-v4.1-flash",
+  llm_key_hint: "1234",
+  search: "tavily",
+  search_key_hint: "5678",
+  saved_at: "2026-12-09T00:00:00Z",
+};
+
+const out = {};
+for (const lang of ["English", "Simplified Chinese"]) {
+  const f = makeFixture(lang);
+  vm.runInContext(`
+    accountMode = true;
+    accountEmail = "user@example.org";
+    accountKeysSaved = true;
+    authConfig = { enabled: true };
+  `, f.ctx);
+
+  // 1. Opened from a failed run's "Change the model" after provider_output_limit (saved keys)
+  f.clearFocus();
+  const fromRun = vm.runInContext('openKeyForm({ kind: "provider_output_limit", model: "deepseek-v4.1-flash" })', f.ctx);
+  await f.turn();
+  const savedReqIdx = f.pending.findIndex((r) => r.url.includes("/api/auth/keys"));
+  f.respond(savedReqIdx, savedSummary);
+  await f.turn();
+  const runCase = {
+    reasonHidden: f.get("#byok-reason").hidden,
+    reasonText: f.get("#byok-reason").textContent,
+    accountNote: f.get("#byok-account-note").textContent,
+    focused: f.focused(),
+  };
+  f.get("#byok-skip").onclick();
+  await fromRun;
+
+  // 2. Opened from the account menu (DOM click event passed to openKeyForm)
+  f.clearFocus();
+  const fromMenu = vm.runInContext('openKeyForm({ type: "click" })', f.ctx);
+  await f.turn();
+  const menuReqIdx = f.pending.length - 1;
+  f.respond(menuReqIdx, savedSummary);
+  await f.turn();
+  const menuCase = {
+    reasonHidden: f.get("#byok-reason").hidden,
+    reasonText: f.get("#byok-reason").textContent,
+    accountNote: f.get("#byok-account-note").textContent,
+    focused: f.focused(),
+  };
+  f.get("#byok-skip").onclick();
+  await fromMenu;
+
+  // 3. Account with NO saved keys: note still tells them to add keys; reason focuses #byok-model.
+  vm.runInContext("accountKeysSaved = false;", f.ctx);
+  f.clearFocus();
+  const noSaved = vm.runInContext('openKeyForm({ kind: "provider_output_limit", model: "deepseek-v4.1-flash" })', f.ctx);
+  await f.turn();
+  const noSavedCase = {
+    accountNote: f.get("#byok-account-note").textContent,
+    focused: f.focused(),
+  };
+  f.get("#byok-skip").onclick();
+  await noSaved;
+
+  out[lang] = { runCase, menuCase, noSavedCase };
+}
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+def test_key_form_opened_from_output_limit_names_reason_focuses_model_and_recognizes_saved_keys():
+    """Issue #912: from a failed run's Change the model, openKeyForm() shows why
+    and focuses the model field; from the account menu it does neither; an
+    account with saved keys is told they are saved rather than asked to add them."""
+    node = shutil.which("node")
+    assert node, "Node must execute the actual client; skipping loses the seam"
+    done = subprocess.run(
+        [node, "--input-type=module", "-e", _KEY_FORM_HARNESS],
+        capture_output=True, text=True, encoding="utf-8", timeout=30,
+        input=json.dumps({"root": ROOT.as_posix()}), check=False,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    out = json.loads(done.stdout)
+
+    en = out["English"]
+    assert en["runCase"]["reasonHidden"] is False
+    assert "deepseek-v4.1-flash" in en["runCase"]["reasonText"]
+    assert "output limit" in en["runCase"]["reasonText"]
+    assert en["runCase"]["focused"] == "byok-saved-model"
+    assert "Add the keys your runs will use" not in en["runCase"]["accountNote"]
+    assert "saved with your account" in en["runCase"]["accountNote"]
+
+    assert en["menuCase"]["reasonHidden"] is True
+    assert en["menuCase"]["reasonText"] == ""
+    assert en["menuCase"]["focused"] == "byok-title"
+    assert "Add the keys your runs will use" not in en["menuCase"]["accountNote"]
+
+    assert "Add the keys your runs will use" in en["noSavedCase"]["accountNote"]
+    assert en["noSavedCase"]["focused"] == "byok-model"
+
+    zh = out["Simplified Chinese"]
+    assert zh["runCase"]["reasonHidden"] is False
+    assert "deepseek-v4.1-flash" in zh["runCase"]["reasonText"]
+    assert "输出上限" in zh["runCase"]["reasonText"]
+    assert zh["runCase"]["focused"] == "byok-saved-model"
+    assert "请添加运行时使用的密钥" not in zh["runCase"]["accountNote"]
+    assert "已加密保存到你的账号里" in zh["runCase"]["accountNote"]
+
+    assert zh["menuCase"]["reasonHidden"] is True
+    assert zh["menuCase"]["focused"] == "byok-title"
+    assert "请添加运行时使用的密钥" in zh["noSavedCase"]["accountNote"]
+    assert zh["noSavedCase"]["focused"] == "byok-model"

@@ -1046,7 +1046,10 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     fix.className = "btn btn--primary";
     fix.id = "run-fix";
     fix.textContent = runView.headerLabel(guide.keys === "keys" ? "fix_keys" : "fix_model");
-    fix.addEventListener("click", openKeyForm);
+    const reason = facts?.error_code === "provider_output_limit"
+      ? { kind: "provider_output_limit", model: ranOn }
+      : null;
+    fix.addEventListener("click", reason ? () => openKeyForm(reason) : openKeyForm);
     actions.append(fix);
   }
   if (canResume) {
@@ -3101,9 +3104,12 @@ document.addEventListener("click", (event) => {
   if (!accountMenu.hidden && !$("#account-badge").contains?.(event.target)) setAccountMenu(false);
 });
 // Change or add keys without signing out; the account's history stays.
-const openKeyForm = async () => {
+const openKeyForm = async (reason = null) => {
   if (submitting || extracting) return;
-  await showGate(null, { keysOnly: true });
+  // Click listeners pass a DOM Event as the first argument; only an explicit
+  // reason object carries context from a failed run.
+  const keyReason = reason && typeof reason.kind === "string" ? reason : null;
+  await showGate(null, { keysOnly: true, reason: keyReason });
   paintTrialNote();     // keys may have been added, replaced or removed in there
   // ...and the model: the note beside "Resume" names the one a resume would use now.
   if (lastActionFacts && !$("#run-resume-note").hidden) paintResumeNote();
@@ -3932,7 +3938,7 @@ function keyProblem(verdict, creds) {
  * "Create account" promises; `back` shows a way to put the card down again,
  * resolving "back" instead of letting anyone in. Both are the landing's. */
 // `reset` is the token from a reset link: the card opens on the new-password form.
-function showGate(errorKey = null, { keysOnly = false, creating: startCreating = false, back = false, reset = null } = {}) {
+function showGate(errorKey = null, { keysOnly = false, creating: startCreating = false, back = false, reset = null, reason = null } = {}) {
   // The card is who is visiting, as far as the page will know until it is
   // put down. What the boot asked for early is dropped: the card may stay
   // open for minutes, and the identity it ends with may be another one.
@@ -4093,7 +4099,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     let keys;
     try { keys = await api.savedKeys(); } catch { if (view === savedView) fold(false); return; }
     if (view !== savedView || byokForm.hidden) return;
-    if (keys?.saved !== true) { accountKeysSaved = false; fold(false); paintTrialNote(); return; }
+    if (keys?.saved !== true) { accountKeysSaved = false; fold(false); paintAccountNote(account); paintTrialNote(); return; }
     showSaved(keys);
   };
 
@@ -4120,6 +4126,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     if (typeof Event === "function") field.dispatchEvent?.(new Event("input", { bubbles: true }));
     syncModelSave();
     $("#byok-saved").hidden = false;
+    if (reason?.kind === "provider_output_limit") field.focus();
   };
 
   /* "Check these keys": what the providers say about the saved set now, and
@@ -4154,6 +4161,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
         listed = null;
         $("#byok-saved").hidden = true;
         fold(false);
+        paintAccountNote(forAccount());
         paintTrialNote();
         button.disabled = false;
         return;
@@ -4230,6 +4238,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
       listed = null;
       $("#byok-saved").hidden = true;
       fold(false);
+      paintAccountNote(forAccount());
       paintTrialNote();
       toast(t("byok_saved_removed"));
     } catch {
@@ -4239,6 +4248,31 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     }
   };
 
+  const paintAccountNote = (account) => {
+    const note = $("#byok-account-note");
+    note.hidden = !account;
+    if (!account) return;
+    const baseNote = t(operatorPays() ? "byok_admin_note" : trialPays() ? "byok_trial_note" : "byok_account_note");
+    note.textContent = (
+      operatorPays() ? baseNote : accountKeysSaved ? t("byok_account_saved_note") : baseNote
+    ).replace("{email}", accountEmail);
+  };
+
+  const paintKeyReason = () => {
+    const line = $("#byok-reason");
+    if (!line) return;
+    if (reason?.kind === "provider_output_limit") {
+      const model = typeof reason.model === "string" && reason.model.trim() ? reason.model.trim() : "";
+      line.textContent = model
+        ? t("byok_reason_output_limit").replace("{model}", () => model)
+        : t("byok_reason_output_limit_unnamed");
+      line.hidden = false;
+      return;
+    }
+    line.textContent = "";
+    line.hidden = true;
+  };
+
   const showKeys = () => {
     codeForm.hidden = true;
     accountForm.hidden = true;
@@ -4246,9 +4280,9 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     resetForm.hidden = true;
     byokForm.hidden = false;
     const account = forAccount();
-    $("#byok-account-note").hidden = !account;
+    paintKeyReason();
+    paintAccountNote(account);
     $("#byok-sub").hidden = account;
-    if (account) $("#byok-account-note").textContent = t(operatorPays() ? "byok_admin_note" : trialPays() ? "byok_trial_note" : "byok_account_note").replace("{email}", accountEmail);
     // "Get both keys in 3 steps": with a free assessment still to use, the
     // steps are for the ones after it and one line says so.
     $("#byok-key-guide-trial").hidden = !(account && trialPays());
@@ -4265,8 +4299,14 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     $("#byok-skip").hidden = !account;
     paintKeyFormDismiss();
     syncBack();
-    // The first thing to type, or, with the fields folded away, the heading.
-    ($("#byok-new").hidden ? $("#byok-title") : $("#byok-llm-key")).focus();
+    // From a failed run's "Change the model", focus the model field (or wait
+    // for showSaved() to focus #byok-saved-model once saved keys arrive).
+    // Otherwise: the first thing to type, or the heading when folded away.
+    if (reason?.kind === "provider_output_limit" && !$("#byok-new").hidden) {
+      $("#byok-model").focus();
+    } else {
+      ($("#byok-new").hidden ? $("#byok-title") : $("#byok-llm-key")).focus();
+    }
   };
   const showAccount = () => {
     codeForm.hidden = true;
