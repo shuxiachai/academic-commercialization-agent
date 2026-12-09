@@ -1805,6 +1805,7 @@ export function outcomeSummary(progress = {}) {
 }
 
 export function terminalSummary(terminal, state = "") {
+  if (state === "running") return "";
   const terminalStates = new Set(["completed", "failed", "cancelled", "timeout"]);
   if (!terminal) {
     return terminalStates.has(state) ? t("terminal_missing") : "";
@@ -1850,6 +1851,7 @@ export function isPlainCompletion(terminal, state = "") {
 
 /** Raw reason and stop method for the run-header tooltip and audit inspection. */
 export function terminalTitle(terminal, state = "") {
+  if (state === "running") return "";
   if (!terminal) {
     return new Set(["completed", "failed", "cancelled", "timeout"]).has(state)
       ? t("terminal_missing_detail")

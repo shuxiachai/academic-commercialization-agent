@@ -2643,7 +2643,7 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
     if occupied:
         state = "running"
         error = None
-        elapsed = handle.elapsed
+        elapsed = terminal_record.elapsed_seconds if terminal_record is not None else handle.elapsed
     else:
         if terminal_record is not None:
             elapsed = terminal_record.elapsed_seconds
@@ -2725,13 +2725,25 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
         "checkpointing": checkpointing, "recovery": recovery,
     })
 
+    from api.eta import estimate, stage_key  # api.eta reads run history through this module
+
     stage = status.get("stage") or (terminal_record.last_stage if terminal_record else "")
+    if occupied and terminal_record is not None and stage_key(stage) is None:
+        raw_timings = status.get("stage_timings")
+        real_stage = ""
+        if isinstance(raw_timings, dict):
+            for name in raw_timings:
+                if stage_key(str(name)) is not None:
+                    real_stage = str(name)
+        if not real_stage and stage_key(terminal_record.last_stage) is not None:
+            real_stage = terminal_record.last_stage
+        if real_stage:
+            stage = real_stage
     timings = stage_timings(
         status.get("stage_timings"),
-        running=state == "running",
+        running=state == "running" and terminal_record is None,
         ended_at=terminal_record.ended_at if terminal_record is not None else None,
     )
-    from api.eta import estimate, stage_key  # api.eta reads run history through this module
 
     # A resumed run sits in its first stage for a few seconds, until its
     # worker has inspected the checkpoints and knows where it really starts.
