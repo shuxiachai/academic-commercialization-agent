@@ -1,0 +1,338 @@
+"""Real Chromium paper attachment journey with browser-fulfilled API replies.
+
+Serves the shipped static client from a loopback FastAPI server with no API
+routes, answers /api/papers (with AUXILIARY_FIXTURE) and /api/runs in
+Chromium, and exercises keyboard file picking, held extraction locks and
+drop-during-extraction refusals, topic suggestion vs keeping a typed topic,
+non-PDF drop refusal, 413 keeping vs clearing attachments, 429 rate_limited
+handling, Remove paper, and POST /api/runs paper_id inclusion across English,
+Chinese, and 390 px viewport width.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from playwright.sync_api import Page, Route, expect, sync_playwright
+
+from e2e.landing_reads import answer_landing_read
+from e2e.receipt_journey import AUXILIARY_FIXTURE
+from e2e.saved_source_smoke import PROJECT_ROOT, _serve
+from e2e.smoke_report import capture_failure
+
+ACCESS_CODE = "fixture-paper-code"
+PDF_BYTES = list(b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n")
+DOCX_BYTES = list(b"PK\x03\x04fixture-docx")
+PHONE = {"width": 390, "height": 844}
+WIDE = {"width": 1280, "height": 800}
+
+COPY = {
+    "en-US": {
+        "reading": "Reading paper.pdf…",
+        "wait_extract": "Waiting for the paper to finish extracting",
+        "remove_paper": "Remove paper",
+        "attached": "Paper attached.",
+        "not_pdf": "That is not a PDF.",
+        "too_large": "That PDF is over the 50 MB limit.",
+        "rate_limited": "Too many requests. Wait briefly before trying again.",
+        "aux_scope": "Auxiliary LLM only",
+        "aux_tokens": "Observed tokens: 12",
+    },
+    "zh-CN": {
+        "reading": "正在读取 paper.pdf…",
+        "wait_extract": "等待论文提取完成",
+        "remove_paper": "移除论文",
+        "attached": "论文已附加。",
+        "not_pdf": "这不是 PDF 文件。",
+        "too_large": "PDF 超过 50 MB 上限。",
+        "rate_limited": "请求过于频繁，请稍等片刻后再试。",
+        "aux_scope": "仅辅助 LLM",
+        "aux_tokens": "已观测 token: 12",
+    },
+}
+
+
+def _json(route: Route, value: dict, *, status: int = 200, code: str | None = None) -> None:
+    route.fulfill(
+        status=status,
+        content_type="application/json",
+        body=json.dumps(value),
+        headers={"X-Error-Code": code} if code else {},
+    )
+
+
+def _wait_requests(page: Page, items: list[Route], expected_count: int) -> None:
+    deadline = time.monotonic() + 5.0
+    while len(items) < expected_count and time.monotonic() < deadline:
+        page.wait_for_timeout(10)
+    assert len(items) == expected_count, f"Expected {expected_count} requests, observed {len(items)}"
+
+
+def _drop_file(page: Page, name: str, mime: str, content: list[int]) -> None:
+    page.evaluate(
+        """({ name, mime, content }) => {
+            const composer = document.querySelector("#composer");
+            const dt = new DataTransfer();
+            dt.items.add(new File([new Uint8Array(content)], name, { type: mime }));
+            composer.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt }));
+            composer.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+            composer.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+        }""",
+        {"name": name, "mime": mime, "content": content},
+    )
+
+
+def _routes(context, base: str, audit: dict) -> None:
+    netloc = urlsplit(base).netloc
+
+    def intercept(route: Route) -> None:
+        request = route.request
+        url = urlsplit(request.url)
+        path = url.path
+        try:
+            if url.netloc != netloc:
+                audit["unexpected"].append(f"External request: {request.method} {request.url}")
+                route.abort()
+            elif request.method == "GET" and path == "/api/access/check":
+                if request.headers.get("x-access-code") == ACCESS_CODE:
+                    _json(route, {"ok": True, "plan_preview": False, "daily_quota": False})
+                else:
+                    _json(route, {"detail": "Access code required."}, status=401)
+            elif request.method == "GET" and path == "/api/quota":
+                if request.headers.get("x-access-code") == ACCESS_CODE:
+                    _json(route, {"limit": 10, "used": 0, "remaining": 10})
+                else:
+                    _json(route, {"detail": "Access code required."}, status=401)
+            elif request.method == "GET" and path == "/api/runs":
+                if request.headers.get("x-access-code") == ACCESS_CODE:
+                    _json(route, {"runs": [], "total": 0})
+                else:
+                    _json(route, {"detail": "Access code required."}, status=401)
+            elif request.method == "GET" and path == "/health":
+                _json(route, {"active_runs": 0, "active_paid_operations": 0, "max_concurrent": 5})
+            elif request.method == "POST" and path == "/api/papers":
+                if request.headers.get("x-access-code") != ACCESS_CODE:
+                    audit["unexpected"].append("POST /api/papers missing expected access code")
+                    route.abort()
+                    return
+                audit["paper_posts"].append(route)
+            elif request.method == "POST" and path == "/api/runs":
+                if request.headers.get("x-access-code") != ACCESS_CODE:
+                    audit["unexpected"].append("POST /api/runs missing expected access code")
+                    route.abort()
+                    return
+                audit["run_posts"].append(route)
+            elif request.method == "GET" and answer_landing_read(route):
+                pass
+            elif request.method in {"GET", "HEAD", "OPTIONS"} and (
+                path == "/" or path.startswith("/static/")
+            ):
+                route.continue_()
+            else:
+                audit["unexpected"].append(f"{request.method} {path}")
+                route.abort()
+        except Exception as exc:  # noqa: BLE001 - prevent Chromium hangs on handler exceptions
+            audit["unexpected"].append(f"Route handler failed for {request.method} {path}: {exc!r}")
+            try:
+                _json(route, {"detail": "Fixture route error."}, status=500)
+            except Exception:  # noqa: BLE001 - route may already have been fulfilled
+                pass
+
+    context.route("**/*", intercept)
+
+
+def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
+    copy = COPY[locale]
+    audit: dict[str, list] = {
+        "paper_posts": [],
+        "run_posts": [],
+        "unexpected": [],
+        "page_errors": [],
+    }
+    context = browser.new_context(locale=locale, viewport=PHONE if phone else WIDE)
+    _routes(context, base, audit)
+    page = context.new_page()
+    page.on("pageerror", lambda err: audit["page_errors"].append(str(err)))
+    try:
+        response = page.goto(base, wait_until="domcontentloaded")
+        assert response is not None and response.ok, "Failed to load fixture page"
+        page.locator("#gate-input").fill(ACCESS_CODE)
+        page.locator("#gate-submit").click()
+        expect(page.locator("#gate")).to_be_hidden()
+
+        topic = page.locator("#topic")
+        attach_btn = page.locator("#attach-btn")
+        run_btn = page.locator("#run-btn")
+        attachment = page.locator("#attachment")
+        latest_toast = page.locator("#toasts .toast").last
+        remove_btn = page.locator(f'#attachment button[aria-label="{copy["remove_paper"]}"]')
+
+        # 1. Keyboard Tab from topic -> Attach, Enter opens file chooser; reply is held.
+        topic.focus()
+        page.keyboard.press("Tab")
+        expect(attach_btn).to_be_focused()
+        with page.expect_file_chooser() as chooser:
+            page.keyboard.press("Enter")
+        chooser.value.set_files({"name": "paper.pdf", "mimeType": "application/pdf", "buffer": bytes(PDF_BYTES)})
+
+        _wait_requests(page, audit["paper_posts"], 1)
+        expect(attachment).to_be_visible()
+        expect(attachment).to_contain_text(copy["reading"])
+        expect(attach_btn).to_be_disabled()
+        expect(run_btn).to_be_disabled()
+
+        # 2. Dropping another PDF while extracting shows waiting toast and sends no second POST.
+        _drop_file(page, "queued.pdf", "application/pdf", PDF_BYTES)
+        expect(latest_toast).to_have_text(copy["wait_extract"])
+        assert len(audit["paper_posts"]) == 1, f"Unexpected second upload: {len(audit['paper_posts'])}"
+
+        # 3. Reply with empty topic fills topic, renders title/remove/usage, and shows attached toast.
+        _json(audit["paper_posts"][0], {
+            "paper_id": "paper-1",
+            "title": "Solid-State Battery Electrolyte",
+            "commercialization_topic": "Solid-state sulfide electrolyte commercialization",
+            "auxiliary_usage": AUXILIARY_FIXTURE,
+        })
+        expect(attachment).to_contain_text("Solid-State Battery Electrolyte")
+        expect(attachment).to_contain_text(copy["aux_scope"])
+        expect(attachment).to_contain_text(copy["aux_tokens"])
+        expect(remove_btn).to_be_visible()
+        expect(topic).to_have_value("Solid-state sulfide electrolyte commercialization")
+        expect(latest_toast).to_have_text(copy["attached"])
+        expect(attach_btn).to_be_enabled()
+        expect(run_btn).to_be_enabled()
+
+        # 4. Dropping a PDF on #composer when topic is already typed keeps the typed topic.
+        topic.fill("Existing typed topic")
+        _drop_file(page, "drop-replace.pdf", "application/pdf", PDF_BYTES)
+        _wait_requests(page, audit["paper_posts"], 2)
+        _json(audit["paper_posts"][1], {
+            "paper_id": "paper-2",
+            "title": "Perovskite Tandem Absorber",
+            "commercialization_topic": "Suggested replacement topic",
+            "auxiliary_usage": AUXILIARY_FIXTURE,
+        })
+        expect(attachment).to_contain_text("Perovskite Tandem Absorber")
+        expect(topic).to_have_value("Existing typed topic")
+        expect(latest_toast).to_have_text(copy["attached"])
+
+        # 5. Dropping a .docx is refused client-side without sending a request.
+        _drop_file(
+            page,
+            "notes.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            DOCX_BYTES,
+        )
+        expect(latest_toast).to_have_text(copy["not_pdf"])
+        assert len(audit["paper_posts"]) == 2, f"Unexpected POST on .docx drop: {len(audit['paper_posts'])}"
+
+        # 6. Replacement answered 413 keeps previously attached paper and shows size message.
+        _drop_file(page, "oversized-replace.pdf", "application/pdf", PDF_BYTES)
+        _wait_requests(page, audit["paper_posts"], 3)
+        _json(audit["paper_posts"][2], {"detail": "Payload too large."}, status=413)
+        expect(attachment).to_be_visible()
+        expect(attachment).to_contain_text("Perovskite Tandem Absorber")
+        expect(remove_btn).to_be_visible()
+        expect(latest_toast).to_have_text(copy["too_large"])
+
+        # 7. Removing the paper and submitting a run sends POST /api/runs with paper_id=None.
+        remove_btn.click()
+        expect(attachment).to_be_hidden()
+        run_btn.click()
+        _wait_requests(page, audit["run_posts"], 1)
+        assert audit["run_posts"][0].request.post_data_json["paper_id"] is None
+        _json(audit["run_posts"][0], {"detail": "Fixture refusal"}, status=422)
+        expect(run_btn).to_be_enabled()
+
+        # 8. 413 with no paper attached clears attachment row and shows size message.
+        _drop_file(page, "oversized-fresh.pdf", "application/pdf", PDF_BYTES)
+        _wait_requests(page, audit["paper_posts"], 4)
+        _json(audit["paper_posts"][3], {"detail": "Payload too large."}, status=413)
+        expect(attachment).to_be_hidden()
+        expect(latest_toast).to_have_text(copy["too_large"])
+
+        # 9. 429 with X-Error-Code: rate_limited clears attachment row and shows rate-limit message.
+        _drop_file(page, "rate-limited.pdf", "application/pdf", PDF_BYTES)
+        _wait_requests(page, audit["paper_posts"], 5)
+        _json(audit["paper_posts"][4], {"detail": "Slow down."}, status=429, code="rate_limited")
+        expect(attachment).to_be_hidden()
+        expect(latest_toast).to_have_text(copy["rate_limited"])
+
+        # 10. Re-attaching a paper and submitting sends POST /api/runs with its paper_id.
+        _drop_file(page, "final.pdf", "application/pdf", PDF_BYTES)
+        _wait_requests(page, audit["paper_posts"], 6)
+        _json(audit["paper_posts"][5], {
+            "paper_id": "paper-final",
+            "title": "Commercial Binder Study",
+            "commercialization_topic": "",
+            "auxiliary_usage": AUXILIARY_FIXTURE,
+        })
+        expect(attachment).to_contain_text("Commercial Binder Study")
+        run_btn.click()
+        _wait_requests(page, audit["run_posts"], 2)
+        assert audit["run_posts"][1].request.post_data_json["paper_id"] == "paper-final"
+        _json(audit["run_posts"][1], {"detail": "Fixture refusal"}, status=422)
+        expect(run_btn).to_be_enabled()
+
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - capture diagnostic screenshot before propagating assertion failure
+        capture_failure(page, {
+            "locale": locale,
+            "phone": phone,
+            "paper_posts": len(audit["paper_posts"]),
+            "run_posts": len(audit["run_posts"]),
+            "unexpected": audit["unexpected"],
+            "page_errors": audit["page_errors"],
+        })
+        raise
+    finally:
+        context.close()
+    return audit
+
+
+def main() -> None:
+    app = FastAPI()
+    reached_server: list[str] = []
+
+    @app.middleware("http")
+    async def static_only(request: Request, call_next):
+        if request.method not in {"GET", "HEAD", "OPTIONS"} or request.url.path.startswith("/api/"):
+            reached_server.append(f"{request.method} {request.url.path}")
+            return JSONResponse({"detail": "No API exists in the paper fixture"}, status_code=500)
+        return await call_next(request)
+
+    app.mount("/static", StaticFiles(directory=PROJECT_ROOT / "web/static"), name="static")
+
+    @app.get("/")
+    def index():
+        return FileResponse(PROJECT_ROOT / "web/index.html")
+
+    with _serve(app) as base, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        try:
+            en_audit = _journey(browser, base, "en-US", phone=False)
+            zh_audit = _journey(browser, base, "zh-CN", phone=True)
+        finally:
+            browser.close()
+
+    assert not reached_server, reached_server
+    print(json.dumps({
+        "status": "passed",
+        "browser": "chromium",
+        "languages": ["en-US", "zh-CN"],
+        "phone_width": PHONE["width"],
+        "stubbed_paper_posts": len(en_audit["paper_posts"]) + len(zh_audit["paper_posts"]),
+        "stubbed_run_posts": len(en_audit["run_posts"]) + len(zh_audit["run_posts"]),
+        "api_requests_reaching_server": len(reached_server),
+        "paid_provider_requests": 0,
+    }, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

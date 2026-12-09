@@ -176,7 +176,7 @@ parts' data combined, in the `coverage floor` job, not inside any one part.
 The four check names the branch ruleset requires are kept by a job that is
 green only when every part of every cell passed.
 
-The sixteen browser journeys run in two parts on two runners, each part's
+The seventeen browser journeys run in two parts on two runners, each part's
 journeys in turn. The `browser smoke (Chromium, zero-provider)` check the
 ruleset requires is a job that is green only when both parts passed, and
 `tests/test_ci_workflow.py` holds that every journey runs exactly once.
@@ -318,6 +318,7 @@ uv run --group e2e python -m e2e.account_smoke
 uv run --group e2e python -m e2e.account_settings_smoke
 uv run --group e2e python -m e2e.account_start_smoke
 uv run --group e2e python -m e2e.history_smoke
+uv run --group e2e python -m e2e.paper_smoke
 uv run --group e2e python -m e2e.admin_smoke
 ```
 
@@ -396,6 +397,14 @@ a synthetic 460-run history inside Chromium. In English and Chinese (including
 client-side search across all pages without leaking query terms on the wire,
 clearing search, and `Try again` recovery after an offset read failure. Run it
 when changing sidebar paging, search or retry handling.
+
+The paper journey serves the real static client and answers `/api/papers` (with
+`AUXILIARY_FIXTURE`) and `/api/runs` inside Chromium. In English and Chinese (at
+390 px width), it covers keyboard file picking, held extraction locks and drop
+refusals while reading, topic suggestion vs keeping a typed topic, non-PDF drop
+refusal, `413` replacement preservation vs clear-on-fresh-upload, `429`
+`rate_limited` handling, `Remove paper`, and `paper_id` on `POST /api/runs`.
+Run it when changing composer attachments or `/api/papers` error handling.
 
 The admin journey serves the real static console and answers every operator
 request inside Chromium, so it changes no account and runs no provider probe.
