@@ -432,6 +432,22 @@ class ReliabilityPanelTests(unittest.TestCase):
         self.assertEqual(row["tone"], "muted")
         self.assertIn("no result", row["detail"].lower())
 
+    def test_report_audit_unavailable_for_language_says_it_reads_english_only(self):
+        """Seen on production, 2026-12-08: every Chinese report's row read
+        "did not complete" while Details gave the language as the reason."""
+        audit = {"status": "unavailable", "findings": 0,
+                 "reason": "unsupported_report_language"}
+        english = self._row(self._panel(report_audit=audit), "report-audit")
+        self.assertEqual(english["tone"], "muted")
+        self.assertEqual(english["detail"], "Reads English reports only; not run on this report")
+        chinese = self._row(self._panel("Simplified Chinese", report_audit=audit), "report-audit")
+        self.assertEqual(chinese["tone"], "muted")
+        self.assertEqual(chinese["detail"], "仅读取英文报告；未对本报告运行")
+        old = self._row(self._panel("Simplified Chinese",
+                                    report_audit={"status": "unavailable", "findings": 0}),
+                        "report-audit")
+        self.assertEqual(old["detail"], "报告审计未能完成——不对结果作出判断")
+
     def test_old_run_without_report_audit_is_explicitly_unknown(self):
         panel = self._panel(source_counts={"academic": 8, "patent": 8, "market": 8})
         row = self._row(panel, "report-audit")

@@ -64,6 +64,7 @@ def _summary(field: str, value: Any) -> bool:
             "status": _one_of("completed", "partial", "failed", "unavailable", "not_applicable"),
             "findings": _count, "citation_scope_checked": _count,
             "citation_scope_unverifiable": _count,
+            "reason": _one_of("unsupported_report_language"),
         }, required=("status",) if state in ("failed", "unavailable", "not_applicable")
            else ("status", "findings"))
     if field == "authority_coverage":

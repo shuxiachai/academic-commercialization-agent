@@ -340,7 +340,7 @@ def save_report_audit(
         json.dumps(result, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    return {
+    summary = {
         "status": result["status"],
         "non_blocking": True,
         "findings": result["findings_count"],
@@ -349,3 +349,12 @@ def save_report_audit(
         "citation_scope_mismatches": result["citation_material_scope"]["mismatched"],
         "citation_scope_unverifiable": result["citation_material_scope"]["unverifiable"],
     }
+    # Name the language gate only when it is the whole reason: the client
+    # otherwise words an unavailable audit as one that did not complete.
+    reasons = {
+        result["decision_thresholds"].get("reason"),
+        result["citation_material_scope"].get("reason"),
+    }
+    if result["status"] == "unavailable" and reasons == {"unsupported_report_language"}:
+        summary["reason"] = "unsupported_report_language"
+    return summary

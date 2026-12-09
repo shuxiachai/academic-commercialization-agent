@@ -3744,8 +3744,10 @@ export function reliabilityRows(progress) {
     rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
                 detail: t("rel_report_audit_unknown") });
   } else if (["failed", "unavailable"].includes(reportAudit?.status)) {
+    const englishOnly = reportAudit.status === "unavailable"
+      && reportAudit.reason === "unsupported_report_language";
     rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
-                detail: t("rel_report_audit_unavailable") });
+                detail: t(englishOnly ? "rel_report_audit_english_only" : "rel_report_audit_unavailable") });
   } else if ((reportAudit?.findings ?? 0) > 0) {
     rows.push({ id: "report-audit", tone: "warn", label: t("rel_report_audit"),
                 detail: t("rel_report_audit_flagged").replace("{count}", reportAudit.findings) });
