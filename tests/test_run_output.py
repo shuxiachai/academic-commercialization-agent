@@ -9,6 +9,31 @@ from academic_agent.run_output import save_error, save_report
 
 
 class RunOutputTests(TestCase):
+    @staticmethod
+    def _write_evidence(root: Path, run_id: str, filename: str, findings: dict[str, list[str]]) -> None:
+        run_directory = root / run_id
+        run_directory.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "topic": "Finding citation delivery",
+            "scope_summary": "Evidence used to exercise scorecard finding citation delivery.",
+            "search_queries": ["finding citation delivery"],
+            "findings": [
+                {
+                    "finding_id": finding_id,
+                    "category": "commercial evidence",
+                    "claim": f"Finding {finding_id} has enough detail for the scorecard test.",
+                    "claim_type": "observed_fact",
+                    "source_ids": source_ids,
+                    "confidence": "high",
+                    "commercial_implication": "This finding informs the saved scorecard rationale.",
+                }
+                for finding_id, source_ids in findings.items()
+            ],
+            "sources": [],
+            "limitations": ["Synthetic persistence fixture only."],
+        }
+        (run_directory / filename).write_text(json.dumps(payload), encoding="utf-8")
+
     def test_each_save_uses_an_independent_directory(self) -> None:
         with TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -117,6 +142,239 @@ class RunOutputTests(TestCase):
             saved = json.loads(path.read_text(encoding="utf-8"))
 
         self.assertEqual(saved["evidence_rationale"], rationale)
+
+    def test_scores_replace_finding_numbers_with_their_sources(self) -> None:
+        """Every delivered narrative form resolves through its own finding."""
+        from academic_agent.run_output import save_scores
+
+        score_fields = {
+            "trl_score": 1.0,
+            "mrl_score": 2.0,
+            "patent_strength": 3.0,
+            "market_accessibility": 4.0,
+            "evidence_confidence": 5.0,
+            "overall_score": 61.25,
+        }
+        payload = {
+            **score_fields,
+            "trl_rationale": "The result follows from (PF5).",
+            "mrl_rationale": "Bare AF1 supports the manufacturing assessment.",
+            "patent_rationale": "PF6、PF7提示的连续生产能力仍待验证。",
+            "market_rationale": "PF5,PF6 indicate distinct patent signals.",
+            "evidence_rationale": "PF5，PF6 and AF2 and AF3 support confidence.",
+            "trl_source_ids": ["A9"],
+            "key_risks": ["PF99 has no saved finding."],
+            "key_opportunities": ["PF6 could support licensing."],
+        }
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            run_id = "run-finding-numbers"
+            self._write_evidence(
+                root,
+                run_id,
+                "academic_evidence.json",
+                {"AF1": ["A1"], "AF2": ["A2"], "AF3": ["A2", "A3"]},
+            )
+            self._write_evidence(
+                root,
+                run_id,
+                "patent_evidence.json",
+                {"PF5": ["P3", "P5"], "PF6": ["P2"], "PF7": ["P2", "P6"]},
+            )
+            self._write_evidence(
+                root,
+                run_id,
+                "market_evidence.json",
+                {"MF1": ["M1", "M2"], "MF2": ["M2", "M3"]},
+            )
+
+            path = save_scores(json.dumps(payload), run_id, output_root=root)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(saved["trl_rationale"], "The result follows from (P3, P5).")
+        self.assertEqual(saved["mrl_rationale"], "Bare A1 supports the manufacturing assessment.")
+        self.assertEqual(saved["patent_rationale"], "P2、P6提示的连续生产能力仍待验证。")
+        self.assertEqual(saved["market_rationale"], "P3,P5,P2 indicate distinct patent signals.")
+        self.assertEqual(
+            saved["evidence_rationale"],
+            "P3，P5，P2 and A2 and A3 support confidence.",
+        )
+        self.assertEqual(saved["key_risks"], ["PF99 has no saved finding."])
+        self.assertEqual(saved["key_opportunities"], ["P2 could support licensing."])
+        self.assertEqual(saved["trl_source_ids"], payload["trl_source_ids"])
+
+    def test_scores_change_only_narratives_relative_to_same_scorer_output(self) -> None:
+        """Finding expansion must not change scorecard fields at the save seam."""
+        from academic_agent.run_output import save_scores
+
+        payload = {
+            "trl_score": 7.5,
+            "trl_label": "System prototype demonstration",
+            "trl_rationale": "Readiness is rated at 75 because PF5 supports it.",
+            "trl_source_ids": ["P3", "P5"],
+            "mrl_score": 5.0,
+            "mrl_rationale": "AF1 supports manufacturing readiness.",
+            "mrl_source_ids": ["A1"],
+            "patent_strength": 3,
+            "patent_rationale": "PF5 supports the patent position.",
+            "patent_source_ids": ["P3", "P5"],
+            "market_accessibility": 4.0,
+            "market_rationale": "MF1 supports market access.",
+            "market_source_ids": ["M1"],
+            "evidence_confidence": 4.0,
+            "evidence_rationale": "Confidence is high (40) because PF5 is corroborated.",
+            "evidence_source_ids": ["A1", "P3", "P5", "M1"],
+            "overall_score": 61.25,
+            "scoring_rationale": "The dimensions indicate a viable but bounded opportunity.",
+            "score_formula": "weighted-v1",
+            "auto_corrected": False,
+            "market_uncertainty": None,
+            "key_risks": ["PF5 leaves scale-up uncertainty."],
+            "key_opportunities": ["PF5 supports licensing."],
+        }
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            with_evidence_root = root / "with-evidence"
+            without_evidence_root = root / "without-evidence"
+            run_id = "run-score-field-comparison"
+            self._write_evidence(
+                with_evidence_root,
+                run_id,
+                "patent_evidence.json",
+                {"PF5": ["P3", "P5"]},
+            )
+            self._write_evidence(
+                with_evidence_root,
+                run_id,
+                "academic_evidence.json",
+                {"AF1": ["A1"]},
+            )
+            self._write_evidence(
+                with_evidence_root,
+                run_id,
+                "market_evidence.json",
+                {"MF1": ["M1"]},
+            )
+
+            with_evidence_path = save_scores(
+                json.dumps(payload), run_id, output_root=with_evidence_root
+            )
+            without_evidence_path = save_scores(
+                json.dumps(payload), run_id, output_root=without_evidence_root
+            )
+            with_evidence = json.loads(with_evidence_path.read_text(encoding="utf-8"))
+            without_evidence = json.loads(
+                without_evidence_path.read_text(encoding="utf-8")
+            )
+
+        narrative_fields = {
+            "trl_rationale",
+            "mrl_rationale",
+            "patent_rationale",
+            "market_rationale",
+            "evidence_rationale",
+            "key_risks",
+            "key_opportunities",
+        }
+        self.assertEqual(with_evidence.keys(), without_evidence.keys())
+        for key in without_evidence.keys() - narrative_fields:
+            self.assertEqual(
+                json.dumps(with_evidence[key], ensure_ascii=False),
+                json.dumps(without_evidence[key], ensure_ascii=False),
+                key,
+            )
+        for key in narrative_fields:
+            self.assertNotEqual(with_evidence[key], without_evidence[key], key)
+        self.assertIn("rated at 7.5", with_evidence["trl_rationale"])
+        self.assertIn("high (4)", with_evidence["evidence_rationale"])
+
+    def test_scores_leave_finding_numbers_when_evidence_is_missing(self) -> None:
+        """A missing artifact must not make score persistence fail or guess."""
+        from academic_agent.run_output import save_scores
+
+        payload = {
+            "patent_strength": 3.0,
+            "patent_rationale": "The saved explanation names (PF5).",
+            "key_risks": ["PF6 remains a risk."],
+            "key_opportunities": ["PF7 remains an opportunity."],
+        }
+        with TemporaryDirectory() as temporary_directory:
+            path = save_scores(
+                json.dumps(payload),
+                "run-without-evidence",
+                output_root=Path(temporary_directory),
+            )
+
+            saved = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(saved, payload)
+
+    def test_scores_skip_an_unreadable_evidence_domain(self) -> None:
+        """One damaged analyst artifact must not hide usable sibling evidence."""
+        from academic_agent.run_output import save_scores
+
+        payload = {
+            "mrl_score": 2.0,
+            "mrl_rationale": "AF1 is usable while PF5 remains diagnostic.",
+        }
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            run_id = "run-with-damaged-evidence"
+            self._write_evidence(
+                root,
+                run_id,
+                "academic_evidence.json",
+                {"AF1": ["A4"]},
+            )
+            (root / run_id / "patent_evidence.json").write_text(
+                "not valid evidence json{{", encoding="utf-8"
+            )
+
+            path = save_scores(json.dumps(payload), run_id, output_root=root)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            saved["mrl_rationale"],
+            "A4 is usable while PF5 remains diagnostic.",
+        )
+
+    def test_scores_replace_only_complete_case_sensitive_finding_ids(self) -> None:
+        """Embedded, differently cased, empty and longer IDs are not aliases."""
+        from academic_agent.run_output import save_scores
+
+        payload = {
+            "patent_strength": 3.0,
+            "patent_rationale": (
+                "PF5、PF6; PF5, PF6; PF5 and PF6; PF50; APF5; PF05; pf5; "
+                "((PF5)); PF8; unrelated PF5 text."
+            ),
+            "patent_source_ids": ["PF5"],
+            "key_risks": ["PF5、PF6 share P2 after expansion."],
+            "key_opportunities": ["PF8 has an empty source list."],
+        }
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            run_id = "run-adversarial-findings"
+            self._write_evidence(
+                root,
+                run_id,
+                "patent_evidence.json",
+                {"PF5": ["P1", "P2"], "PF6": ["P2", "P3"], "PF8": []},
+            )
+
+            path = save_scores(json.dumps(payload), run_id, output_root=root)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            saved["patent_rationale"],
+            (
+                "P1、P2、P3; P1, P2, P3; P1 and P2 and P3; PF50; APF5; PF05; "
+                "pf5; ((P1, P2)); PF8; unrelated P1, P2 text."
+            ),
+        )
+        self.assertEqual(saved["patent_source_ids"], ["PF5"])
+        self.assertEqual(saved["key_risks"], ["P1、P2、P3 share P2 after expansion."])
+        self.assertEqual(saved["key_opportunities"], ["PF8 has an empty source list."])
 
     def test_reviewer_notes_uses_run_directory(self) -> None:
         from academic_agent.run_output import save_reviewer_notes

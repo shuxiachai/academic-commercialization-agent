@@ -375,6 +375,13 @@ _SCORE_RATIONALE_FIELDS = (
 )
 _SCORE_NOUNS = "score|rating|confidence|accessibility|strength|readiness"
 _RATING_ADJECTIVES = "low|weak|limited|moderate|medium|strong|high"
+_FINDING_ID_FRAGMENT = r"(?:AF|PF|MF)\d+"
+_FINDING_LIST_PATTERN = re.compile(
+    rf"(?<![A-Za-z0-9_]){_FINDING_ID_FRAGMENT}(?![A-Za-z0-9_])"
+    rf"(?:(?:,\s*|，|、|\s+and\s+)"
+    rf"{_FINDING_ID_FRAGMENT}(?![A-Za-z0-9_]))*"
+)
+_FINDING_ID_PATTERN = re.compile(_FINDING_ID_FRAGMENT)
 
 
 def _delivered_and_raw_score_text(value: Any) -> tuple[str, str] | None:
@@ -458,6 +465,104 @@ def _normalize_delivered_score_rationales(scores_json: str) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _load_saved_finding_sources(run_directory: Path) -> dict[str, list[str]]:
+    """Read finding-to-source links from the validated analyst artifacts."""
+
+    from academic_agent.evidence import EvidenceReport
+
+    finding_sources: dict[str, list[str]] = {}
+    for _index, filename in EVIDENCE_ARTIFACTS:
+        try:
+            report = EvidenceReport.model_validate_json(
+                (run_directory / filename).read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            # Evidence persistence is best-effort. A missing or damaged domain
+            # must not prevent the remaining scorecard from being delivered.
+            continue
+        for finding in report.findings:
+            if finding.source_ids:
+                finding_sources[finding.finding_id] = list(finding.source_ids)
+    return finding_sources
+
+
+def _replace_finding_list(
+    match: re.Match[str], finding_sources: dict[str, list[str]]
+) -> str:
+    """Expand one adjacent finding-ID list while preserving its separators."""
+
+    text = match.group(0)
+    tokens = list(_FINDING_ID_PATTERN.finditer(text))
+    separators = [
+        text[left.end():right.start()]
+        for left, right in zip(tokens, tokens[1:], strict=False)
+    ]
+    result = ""
+    seen_sources: set[str] = set()
+    for index, token in enumerate(tokens):
+        finding_id = token.group(0)
+        mapped = finding_sources.get(finding_id)
+        if mapped:
+            values = [source_id for source_id in mapped if source_id not in seen_sources]
+            seen_sources.update(values)
+        else:
+            # Unknown findings and findings with no sources remain diagnostic
+            # finding IDs rather than turning into unsupported citations.
+            values = [finding_id]
+
+        if not values:
+            continue
+        preceding_separator = separators[index - 1] if index else ""
+        internal_separator = preceding_separator or (separators[0] if separators else ", ")
+        if result:
+            result += preceding_separator or internal_separator
+        result += internal_separator.join(values)
+    return result or text
+
+
+def _replace_score_finding_ids(scores_json: str, run_directory: Path) -> str:
+    """Resolve analyst finding numbers only in delivered score narratives."""
+
+    finding_sources = _load_saved_finding_sources(run_directory)
+    if not finding_sources:
+        return scores_json
+    try:
+        payload = json.loads(scores_json)
+    except json.JSONDecodeError:
+        return scores_json
+    if not isinstance(payload, dict):
+        return scores_json
+
+    def replace_text(value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        return _FINDING_LIST_PATTERN.sub(
+            lambda match: _replace_finding_list(match, finding_sources), value
+        )
+
+    narrative_fields = {field for _score, field in _SCORE_RATIONALE_FIELDS}
+    list_fields = {"key_risks", "key_opportunities"}
+    changed = False
+    for field in narrative_fields:
+        original = payload.get(field)
+        replaced = replace_text(original)
+        if replaced != original:
+            payload[field] = replaced
+            changed = True
+    for field in list_fields:
+        original = payload.get(field)
+        if not isinstance(original, list):
+            continue
+        replaced = [replace_text(item) for item in original]
+        if replaced != original:
+            payload[field] = replaced
+            changed = True
+
+    if not changed:
+        return scores_json
+    return json.dumps(payload, ensure_ascii=False)
+
+
 def _qualify_market_comparison(scores_json: str) -> str:
     """Disclose a legacy scoring signal without promoting it to source truth.
 
@@ -510,8 +615,11 @@ def save_scores(
     run_directory = output_root / run_id
     run_directory.mkdir(parents=True, exist_ok=True)
     scores_path = run_directory / "commercialization_scores.json"
+    normalized = _normalize_delivered_score_rationales(scores_json)
     scores_path.write_text(
-        _qualify_market_comparison(_normalize_delivered_score_rationales(scores_json)),
+        _qualify_market_comparison(
+            _replace_score_finding_ids(normalized, run_directory)
+        ),
         encoding="utf-8",
     )
     return scores_path
