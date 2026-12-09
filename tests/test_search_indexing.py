@@ -439,6 +439,17 @@ class SampleHeadTests(_Case):
                 seen.add((head.titles[0], card_title, description, head.tags["og:url"][0]))
         self.assertEqual(len(seen), len(samples.SAMPLES), "no two samples share a head")
 
+    def test_the_served_root_names_the_language_of_the_report(self):
+        """A reader that runs no script takes the page's language from here."""
+        for sample in samples.SAMPLES:
+            tag = "zh-CN" if sample.language == "Simplified Chinese" else "en"
+            with self.subTest(sample=sample.slug):
+                self.assertIn(f'<html lang="{tag}" data-lang="English">',
+                              self.client.get(f"/samples/{sample.slug}").text)
+        for path in ("/samples", "/samples/not-a-sample"):
+            with self.subTest(path=path):
+                self.assertIn('<html lang="en" data-lang="English">', self.client.get(path).text)
+
     def test_a_sample_is_described_in_the_language_of_its_report(self):
         chinese = [sample for sample in samples.SAMPLES if sample.language == "Simplified Chinese"]
         self.assertEqual([sample.slug for sample in chinese], ["uhvdc-transmission-zh"])
