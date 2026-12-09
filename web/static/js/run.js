@@ -1535,7 +1535,7 @@ const FAILURE_STRINGS = {
     "provider_empty_answer:own_keys": "你填写的模型在某一步连续三次没有返回任何文字。请重新开始，或在“API Key”里换一个模型。",
     provider_output_limit: "模型没写完回答就到了输出上限，分析无法完成。请换用输出上限更大的模型后重试。",
     "provider_output_limit:deployment": "本站所用的模型没写完回答就到了输出上限。这不是你的请求造成的；运营者可以凭运行 ID 查到原因。",
-    "provider_output_limit:own_keys": "你填写的模型没写完回答就到了输出上限。报告要写的是整篇报告：实测的 436 份里，中位数 5,868 个 token，最长 13,506 个。请在“API Key”里换一个输出上限更大的模型，然后点“续跑”。",
+    "provider_output_limit:own_keys": "你填写的模型没写完回答就到了输出上限。撰写报告这一步要在一次回答里写出整篇报告：实测的 436 份里，中位数 5,868 个 token，最长 13,506 个。请在“API Key”里换一个输出上限更大的模型，然后点“从检查点续跑”。",
     timeout: "分析超出了时间限制。请缩小主题范围后重试。",
     timeout_resumable: "分析超出了时间限制。这不是你的题目或 Key 的问题。可以从最近一个已校验的检查点续跑，或重新开始一次运行。",
     provider_auth: "上游服务商拒绝了身份验证。请检查已配置的凭据。",
@@ -1767,8 +1767,16 @@ export function resumedToast(committed) {
  * when the page cannot tell which model the resume would use; it says
  * nothing when the saved model is known to differ from the run's, since
  * changing it is what the reader already did.
+ *
+ * `funded_by` is whose key paid for the run, and the sentence is only for
+ * the reader's own. On a run the deployment paid for the model is the
+ * operator's, a resume cannot change it, and the guide beside the run
+ * already gives such a run no action (#866 asks for the sentence on
+ * own-keys runs): telling that reader to change the model first would send
+ * them to a setting that cannot affect the run.
  */
-export function resumeNote({ committed, quota = false, model = null, ranOn = null, error_code = null } = {}) {
+export function resumeNote({ committed, quota = false, model = null, ranOn = null, error_code = null,
+                             funded_by = null } = {}) {
   if (!Array.isArray(committed) || !committed.includes("retrieval")) return "";
   const next = resumeStep(committed);
   const parts = [];
@@ -1779,7 +1787,9 @@ export function resumeNote({ committed, quota = false, model = null, ranOn = nul
       .replace("{model}", () => model).replace("{ranOn}", () => ranOn ?? ""));
   }
   const anotherModel = Boolean(model) && Boolean(ranOn) && model !== ranOn;
-  if (error_code === "provider_output_limit" && !anotherModel) parts.push(headerLabel("resume_note_output_limit"));
+  if (error_code === "provider_output_limit" && funded_by === "own_keys" && !anotherModel) {
+    parts.push(headerLabel("resume_note_output_limit"));
+  }
   return parts.join(uiLanguage() === "Simplified Chinese" ? "" : " ");
 }
 

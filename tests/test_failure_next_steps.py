@@ -272,15 +272,20 @@ def test_the_note_beside_resume_says_what_it_costs_where_it_starts_and_on_which_
 
 
 def test_the_own_keys_output_limit_sentence_names_the_room_and_points_at_resume(page):
-    """A reader who can name the model learns how much room the report needs, then goes to Resume."""
+    """A reader who can name the model learns how much room the report needs, then goes to the
+    button that keeps the work already done: it is named as the button reads, in both languages."""
     code, sentence = runs._public_failure(
         "Technology Commercialization Report Writer: answer was cut at the model's output limit", funded_by="own_keys")
     facts = {"state": "failed", "error": sentence, "error_code": code, "funded_by": "own_keys"}
     english, chinese = page([EN, "failureText", [facts]], [ZH, "failureText", [facts]])
     assert english == sentence
-    for text, resume in ((english, "then press Resume"), (chinese, "然后点“续跑”")):
+    assert chinese == (
+        "你填写的模型没写完回答就到了输出上限。撰写报告这一步要在一次回答里写出整篇报告："
+        "实测的 436 份里，中位数 5,868 个 token，最长 13,506 个。"
+        "请在“API Key”里换一个输出上限更大的模型，然后点“从检查点续跑”。")
+    for text, button in ((english, "then press Resume from checkpoint"), (chinese, "然后点“从检查点续跑”")):
         assert "5,868" in text and "13,506" in text
-        assert resume in text
+        assert button in text
 
 
 def test_a_resume_that_would_stop_at_the_same_output_limit_says_so(page):
@@ -290,22 +295,29 @@ def test_a_resume_that_would_stop_at_the_same_output_limit_says_so(page):
     and says so also where the page cannot tell which model a resume would
     use, rather than leaving the reader to walk into the same limit. Where
     the saved model is known to differ, the change has been made and the
-    note keeps today's sentence."""
+    note keeps today's sentence. Only a run the reader's own key paid for
+    carries it: a deployment run's model is the operator's, cannot be
+    changed from the page, and its guide already gives it no action."""
     def note(language=EN, **facts):
         return page([language, "resumeNote", [{"committed": ["retrieval"], **facts}]])[0]
 
     limit = ("This run stopped at its model's output limit, and a resume is likely to stop there again: "
              "change the model under API keys first.")
+    own = {"funded_by": "own_keys", "error_code": "provider_output_limit"}
     # The model the run used is the one a resume would use: the same limit.
-    assert note(quota=True, model=OCR, ranOn=OCR, error_code="provider_output_limit").endswith(limit)
+    assert note(quota=True, model=OCR, ranOn=OCR, **own).endswith(limit)
     # The page cannot learn which model a resume would use: said, not left out.
-    assert note(quota=False, model=None, ranOn=OCR, error_code="provider_output_limit").endswith(limit)
+    assert note(quota=False, model=None, ranOn=OCR, **own).endswith(limit)
     # Another model is saved since: what the sentence asked for is done.
-    assert limit not in note(quota=True, model="qwen3.8-max", ranOn=OCR, error_code="provider_output_limit")
+    assert limit not in note(quota=True, model="qwen3.8-max", ranOn=OCR, **own)
+    # The deployment's key paid: no model for the reader to change here, so nothing said.
+    for quota, model in ((True, OCR), (False, None)):
+        assert limit not in note(quota=quota, model=model, ranOn=OCR, funded_by="deployment",
+                                 error_code="provider_output_limit"), quota
     # Only this cause: the other endings keep the note they had.
     for code in (None, "timeout", "quality_checks", "provider_empty_answer", "provider_auth"):
-        assert limit not in note(quota=True, model=OCR, ranOn=OCR, error_code=code), code
-    assert note(ZH, quota=True, model=OCR, ranOn=OCR, error_code="provider_output_limit").endswith(
+        assert limit not in note(quota=True, model=OCR, ranOn=OCR, funded_by="own_keys", error_code=code), code
+    assert note(ZH, quota=True, model=OCR, ranOn=OCR, **own).endswith(
         "这次运行是撞上模型的输出上限停下的，续跑很可能再次停在这里：请先在“API Key”里换一个模型。")
 
 
