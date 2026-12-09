@@ -499,3 +499,51 @@ def test_saved_excerpt_disclosure_names_recorded_kind_in_both_languages(language
     assert any("search_snippet" in line for line in by_id["A2"]["summary_source"])
     assert by_id["A1"]["excerpts"] == ["Abstract text"]
     assert by_id["A2"]["excerpts"] == ["Snippet text"]
+
+
+@pytest.mark.parametrize("language,messages", [
+    ("English", {
+        "missing": "This run or this part of it is no longer available.",
+        "state": "This part is not available in the run's current state.",
+        "read": "This part could not be read just now. Try again.",
+        "network": "Cannot reach the server. Check your connection and try again.",
+        "retry": "Try again",
+    }),
+    ("Simplified Chinese", {
+        "missing": "本次运行或其中这部分内容已不可用。",
+        "state": "本次运行当前状态下无法读取这部分内容。",
+        "read": "暂时无法读取这部分内容，请重试。",
+        "network": "连接不上服务器，请检查网络后重试。",
+        "retry": "重试",
+    }),
+])
+@pytest.mark.parametrize("status,code,reason", [
+    (404, None, "missing"), (409, None, "state"),
+    (500, None, "read"), (502, None, "read"), (503, None, "read"),
+    (0, "network_unreachable", "network"), (404, "network_unreachable", "network"),
+])
+@pytest.mark.parametrize("artifact", ["report", "draft", "retrieval", "scores", "grounding", "consistency", "report-audit"])
+def test_run_read_refusals_never_echo_payload_and_keep_retry(language, messages, status, code, reason, artifact):
+    """Tabs and Details leaked server sentences and capability ids after refused reads."""
+    details = artifact in {"grounding", "consistency", "report-audit"}
+    view = "checks" if details else "score" if artifact == "scores" else artifact
+    actions = [{"details": artifact}] * 2 if details else (
+        [{"retry": view}] if artifact in {"report", "draft"} else [{"tab": view}]
+    )
+    result = _render(None, language=language, artifacts=[artifact],
+                     progress={"state": "failed", "viewer_can_modify": False},
+                     read_failure={"artifact": artifact, "status": status, "code": code,
+                                   "message": "RAW_PRIVATE_PAYLOAD <img src=x> 20261208T000000Z-ffffffffff"},
+                     actions=actions)
+    states = result["states"][1:] if details else result["states"]
+    for state in states:
+        panel = state["panels"][view]
+        assert panel["notes"] == [messages[reason]]
+        assert panel["html"] == []
+        assert "RAW_PRIVATE_PAYLOAD" not in panel["text"]
+        assert "20261208T000000Z-ffffffffff" not in panel["text"]
+        if artifact in {"report", "draft"}:
+            assert panel["retry"] == [messages["retry"]]
+    assert result["requests"] == [{"runId": "fixture", "artifact": artifact}] * (1 if artifact == "scores" else 2)
+    if artifact in {"report", "draft"}:
+        assert result["states"][-1]["panels"][view]["focused"]

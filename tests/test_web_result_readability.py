@@ -2408,7 +2408,8 @@ class ChecksTabTests(unittest.TestCase):
     def test_details_that_cannot_be_read_say_so_and_can_be_asked_for_again(self):
         seen = self._checks(refuse="consistency")
         by_id = {c["id"]: c for c in seen["after"]}
-        self.assertEqual(by_id["consistency"]["body"], [["empty-note", "refused"]])
+        self.assertEqual(by_id["consistency"]["body"],
+                         [["empty-note", "This part could not be read just now. Try again."]])
         self.assertEqual(by_id["grounding"]["body"][0][0], "rendered")
         # Opened twice after the refusal, so asked twice: a failed read is not remembered as an answer.
         self.assertEqual(seen["asked"].count("consistency"), 2)

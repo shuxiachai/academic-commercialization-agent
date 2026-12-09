@@ -456,6 +456,7 @@ def test_unreadable_owner_metadata_denies_paid_resume_without_leaking_detail(
         response = recovery_client.post(f"/api/runs/{source_id}/resume", json=body)
 
     assert response.status_code == 503
+    assert response.headers.get("X-Error-Code") == "run_authorization_unavailable"
     assert response.json()["detail"] == (
         "Run authorization is temporarily unavailable. Retry later."
     )

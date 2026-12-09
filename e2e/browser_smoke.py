@@ -2226,6 +2226,88 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
     return {"run_reading_positions": 3, "run_reading_position_modes": 3}
 
 
+def _exercise_run_read_error_words(browser, base_url: str, report_id: str, draft_id: str) -> dict[str, int]:
+    """Proxy bodies and run capabilities never become a tab's error sentence."""
+    def journey(view: str, run_id: str, language: str) -> int:
+        observed = 0
+        refused: list[str] = []
+        errors: list[str] = []
+        marker = "RAW_PRIVATE_PAYLOAD"
+        cases = [
+            (500, "text/plain", f"Internal Server Error {marker}", "msg_run_read_failed"),
+            (502, "text/html", f"<h1>{marker}</h1>", "msg_run_read_failed"),
+            (503, "text/plain", "", "msg_run_read_failed"),
+            (503, "application/json", json.dumps({"detail": f"Authorization unavailable {marker}"}),
+             "msg_run_read_failed"),
+            (404, "application/json", json.dumps({"detail": f"No run with id {run_id} {marker}"}),
+             "msg_run_read_unavailable"),
+            (409, "application/json", json.dumps({"detail": f"Not available now {marker}"}),
+             "msg_run_read_state_unavailable"),
+            (0, "", "", "msg_network"),
+        ]
+        fault = cases[0]
+        reads = 0
+        context = browser.new_context(locale=SMOKE_LOCALE)
+        context.add_init_script(f"localStorage.setItem('ui-language', {json.dumps(language)})")
+
+        def guard(route: Route) -> None:
+            nonlocal reads
+            request = route.request
+            parsed = urlsplit(request.url)
+            if (parsed.hostname not in {"127.0.0.1", "localhost"}
+                    or request.method not in {"GET", "HEAD", "OPTIONS"}):
+                refused.append(f"{request.method} {request.url}")
+                route.abort("blockedbyclient")
+                return
+            if request.method == "GET" and parsed.path == f"/api/runs/{run_id}/{view}":
+                reads += 1
+                status, content_type, body, _key = fault
+                if status == 0:
+                    route.abort("connectionfailed")
+                else:
+                    route.fulfill(status=status, content_type=content_type, body=body)
+                return
+            route.continue_()
+
+        context.route("**/*", guard)
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            response = page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+            assert response is not None and response.ok, "The read-error fixture page did not load."
+            page.locator(f'button.tab[data-view="{view}"]').click()
+            panel = page.locator(f'.panel[data-view="{view}"]')
+            for index, fault in enumerate(cases):
+                if index:
+                    panel.locator("button.report__retry").click()
+                expected = page.evaluate(
+                    "async key => (await import('/static/js/i18n.js')).t(key)", fault[3],
+                )
+                assert expected != fault[3], "The read-error translation is missing."
+                expect(panel.locator(".empty-note")).to_have_text(expected)
+                assert bool(re.search(r"[\u3400-\u9fff]", expected)) == (language == "Simplified Chinese")
+                expect(panel).not_to_contain_text(marker)
+                expect(panel).not_to_contain_text(run_id)
+                expect(panel).not_to_contain_text("Request failed (")
+                observed += 1
+            assert reads == len(cases), "A failed tab read issued an implicit extra request."
+            assert not refused, "Requests outside the read-error journey: " + "; ".join(refused)
+            assert not errors, "Uncaught page errors in the read-error journey: " + "; ".join(errors)
+        except Exception:  # noqa: BLE001 - preserve the visible failure and intercepted case
+            capture_failure(page, {"refused": refused, "page_errors": errors, "view": view,
+                                   "language": language, "status": fault[0], "reads": reads})
+            raise
+        finally:
+            context.close()
+        return observed
+
+    return {"run_read_error_cases": sum(
+        journey(view, run_id, language)
+        for language in ("English", "Simplified Chinese")
+        for view, run_id in (("report", report_id), ("draft", draft_id))
+    )}
+
+
 def _exercise_report_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
     """A failed display read can recover in place, including its citation index."""
     refused: list[str] = []
@@ -2307,7 +2389,7 @@ def _exercise_report_retry(browser, base_url: str, run_id: str) -> dict[str, int
 
         page.locator('button.tab[data-view="report"]').click()
         report_panel = page.locator('.panel[data-view="report"]')
-        expect(report_panel.locator(".empty-note")).to_have_text("Fixture report temporarily unavailable")
+        expect(report_panel.locator(".empty-note")).to_have_text("This part could not be read just now. Try again.")
         retry = report_panel.locator("button.report__retry")
         expect(retry).to_have_text("Try again")
         expect(retry).to_have_attribute("type", "button")
@@ -2500,7 +2582,7 @@ def _exercise_draft_retry(browser, base_url: str, run_id: str) -> dict[str, int]
         response = page.goto(run_url, wait_until="domcontentloaded")
         assert response is not None and response.ok, "The draft-retry fixture page did not load."
         draft_panel = page.locator('.panel[data-view="draft"]')
-        expect(draft_panel.locator(".empty-note")).to_have_text("Fixture draft temporarily unavailable")
+        expect(draft_panel.locator(".empty-note")).to_have_text("This part could not be read just now. Try again.")
         retry = draft_panel.locator("button.draft__retry")
         expect(retry).to_have_text("Try again")
         expect(retry).to_have_attribute("type", "button")
@@ -3664,6 +3746,7 @@ def _exercise_browser(
             pdf_audit = _exercise_pdf_downloads(browser, base_url, run_id, cap_run_id)
             retry_audit = _exercise_report_retry(browser, base_url, retry_run_id)
             retry_audit.update(_exercise_draft_retry(browser, base_url, draft_retry_run_id))
+            retry_audit.update(_exercise_run_read_error_words(browser, base_url, retry_run_id, draft_retry_run_id))
             retry_audit.update(_exercise_decision_retry(browser, base_url, decision_run_id))
 
             # A page file the server refused is a page that may never boot:
