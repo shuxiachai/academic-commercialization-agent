@@ -1011,6 +1011,9 @@
       <!-- Takes the cursor when the form opens with the fields for a new set
            folded away (an account with saved keys): no field is shown then. -->
       <h2 class="gate__title" id="byok-title" tabindex="-1" data-i18n="byok_title">Use your own API keys</h2>
+      <!-- Why the key form was opened from a failed run (e.g. a model that hit
+           its output limit); hidden when opened from the account menu. -->
+      <p class="gate__sub" id="byok-reason" hidden></p>
       <!-- Shown instead of the sentence below once an account is signed in:
            the same promise, addressed to the account. -->
       <p class="gate__sub" id="byok-account-note" hidden></p>

@@ -288,6 +288,42 @@ def test_the_own_keys_output_limit_sentence_names_the_room_and_points_at_resume(
         assert button in text
 
 
+def test_output_limit_failure_line_adds_writer_tokens_only_when_recorded(page):
+    """Issue #912: when the report writer's completion_tokens are on record,
+    say how much it had written when it stopped (EN and ZH); without them,
+    say nothing new."""
+    code, sentence = runs._public_failure(
+        "Technology Commercialization Report Writer: answer was cut at the model's output limit", funded_by="own_keys")
+    base = {"state": "failed", "error": sentence, "error_code": code, "funded_by": "own_keys"}
+    with_writer = {
+        **base,
+        "usage": {
+            "agents": [
+                {"role": ROLES[0], "model": "deepseek-v4.1-flash", "requests": 2, "completion_tokens": 1800},
+                {"role": ROLES[4], "model": "deepseek-v4.1-flash", "requests": 1, "completion_tokens": 4096},
+            ],
+        },
+    }
+    en_with, zh_with = page([EN, "failureText", [with_writer]], [ZH, "failureText", [with_writer]])
+    assert en_with == f"{sentence} This run's writer had written 4,096 tokens when it stopped."
+    assert zh_with.endswith("这次运行的报告撰写步骤在停下时已写出 4,096 个 token。")
+
+    # Without writer tokens (missing usage, missing writer entry, or zero tokens): say nothing new.
+    for empty_usage in (
+        None,
+        {"agents": [{"role": ROLES[0], "model": "deepseek-v4.1-flash", "requests": 2, "completion_tokens": 1800}]},
+        {"agents": [{"role": ROLES[4], "model": "deepseek-v4.1-flash", "requests": 1, "completion_tokens": 0}]},
+    ):
+        facts = {**base, "usage": empty_usage}
+        en_no, zh_no = page([EN, "failureText", [facts]], [ZH, "failureText", [facts]])
+        assert en_no == sentence
+        assert "已写出" not in zh_no
+
+    # outcomeSummary carries the same failure line.
+    summary = page([EN, "outcomeSummary", [with_writer]])[0]
+    assert "4,096 tokens" in summary
+
+
 def test_a_resume_that_would_stop_at_the_same_output_limit_says_so(page):
     """A run that stopped at provider_output_limit stopped there because of
     its model, not of the request: the same model, resumed, stops there

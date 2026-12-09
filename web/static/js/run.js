@@ -634,6 +634,7 @@ const HEADER_STRINGS = {
     resume_note_model: "It will run on {model}.",
     resume_note_model_changed: "It will run on {model}, not on {ranOn}, which this run used.",
     resume_note_output_limit: "This run stopped at its model's output limit, and a resume is likely to stop there again: change the model under API keys first.",
+    output_limit_writer_tokens: "This run's writer had written {tokens} tokens when it stopped.",
     resume_step_evidence: "the evidence analysis",
     resume_step_writing: "writing the report",
     resume_step_review: "the review",
@@ -787,6 +788,7 @@ const HEADER_STRINGS = {
     resume_note_model: "它会在 {model} 上运行。",
     resume_note_model_changed: "它会在 {model} 上运行，而不是这次运行所用的 {ranOn}。",
     resume_note_output_limit: "这次运行是撞上模型的输出上限停下的，续跑很可能再次停在这里：请先在“API Key”里换一个模型。",
+    output_limit_writer_tokens: "这次运行的报告撰写步骤在停下时已写出 {tokens} 个 token。",
     resume_step_evidence: "证据分析",
     resume_step_writing: "撰写报告",
     resume_step_review: "核查",
@@ -1569,10 +1571,18 @@ const FAILURE_STRINGS = {
 };
 
 /** The sentence to show for why a run stopped; "" when there is nothing to say. */
-export function failureText({ state, error, error_code, funded_by, retrieval_shortfall, artifacts } = {}) {
+export function failureText({ state, error, error_code, funded_by, retrieval_shortfall, artifacts, usage } = {}) {
   const table = FAILURE_STRINGS[uiLanguage()];
   const localized = table?.[`${error_code}:${funded_by}`] ?? table?.[error_code];
   const reason = typeof localized === "string" ? localized : typeof error === "string" ? error : "";
+  if (state === "failed" && error_code === "provider_output_limit" && reason) {
+    const written = writerCompletionTokens(usage);
+    if (written !== null) {
+      const extra = headerLabel("output_limit_writer_tokens").replace("{tokens}", () => written.toLocaleString("en-US"));
+      return `${reason}${uiLanguage() === "Simplified Chinese" ? "" : " "}${extra}`;
+    }
+    return reason;
+  }
   if (state !== "failed" || error_code !== "insufficient_evidence") return reason;
 
   const { stage, accepted_sources: accepted, required_sources: required } = retrieval_shortfall ?? {};
@@ -1668,6 +1678,16 @@ const MODEL_CAUSES = new Set(["quality_checks", "provider_response_format"]);
 export const SHORT_EVIDENCE_ANSWER = 500;
 // The crew's own names for the three (config/agents.yaml), each followed there by the topic.
 export const EVIDENCE_ROLES = ["Academic Literature Analyst", "Patent Landscape Analyst", "Market and Competitive Intelligence Analyst"];
+export const WRITER_ROLE = "Technology Commercialization Report Writer";
+
+/** Completion tokens the report writer wrote when recorded in usage; null otherwise. */
+export function writerCompletionTokens(usage) {
+  const agents = Array.isArray(usage?.agents) ? usage.agents : [];
+  const agent = agents.find((row) => typeof row?.role === "string" && row.role.trim().startsWith(WRITER_ROLE));
+  const written = Number(agent?.completion_tokens);
+  if (!agent || !Number.isFinite(written) || written <= 0) return null;
+  return Math.round(written);
+}
 
 /** Whether every evidence analyst answered far shorter than any saved run; null where the usage does not say. */
 export function shortEvidenceAnswers(usage) {
