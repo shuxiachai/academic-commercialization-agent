@@ -476,16 +476,24 @@ def test_the_verdict_vocabulary_is_written_the_pages_way(saved, shown):
 @pytest.mark.parametrize("kept", [
     "a go/no-go decision at each stage gate",      # English prose, lower case
     "Go/No-Go criteria",
-    "The conclusion is NO_GO.",                     # the verdict word alone is the report's
-    "rGO/NO_GO is not a compound of graphene oxide",
     "ERGO/NO_GOAL",
     "GO/NO_GO_allowed",                             # an identifier that goes on
     "GO/NO_GOAL",
     "`go_no_go_allowed`",
-    "GO or NO_GO",
 ])
 def test_everything_else_is_left_as_written(kept):
     assert text_for_display(kept) == kept
+
+
+@pytest.mark.parametrize(("saved", "shown"), [
+    # The verdict word alone is spelt as the conclusion card spells it (#876).
+    ("The conclusion is NO_GO.", "The conclusion is NO-GO."),
+    ("GO or NO_GO", "GO or NO-GO"),
+    # Not the vocabulary: only the lone word is respelt.
+    ("rGO/NO_GO is not a compound of graphene oxide", "rGO/NO-GO is not a compound of graphene oxide"),
+])
+def test_a_lone_verdict_word_is_spelt_as_the_card_spells_it(saved, shown):
+    assert text_for_display(saved) == shown
 
 
 def test_the_spelling_changes_in_the_prose_and_the_notes_and_not_in_a_sources_title():
