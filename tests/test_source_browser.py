@@ -495,8 +495,9 @@ def test_saved_excerpt_disclosure_names_recorded_kind_in_both_languages(language
     by_id = {row["id"]: row for row in result["states"][0]["rows"]}
     for sid, label in expected.items():
         assert by_id[sid]["summary_text"] == label
-    assert any("abstract" in line for line in by_id["A1"]["summary_source"])
-    assert any("search_snippet" in line for line in by_id["A2"]["summary_source"])
+    names = ("abstract", "search_snippet") if language == "English" else ("摘要", "搜索片段")
+    assert any(names[0] in line for line in by_id["A1"]["summary_source"])
+    assert any(names[1] in line for line in by_id["A2"]["summary_source"])
     assert by_id["A1"]["excerpts"] == ["Abstract text"]
     assert by_id["A2"]["excerpts"] == ["Snippet text"]
 
