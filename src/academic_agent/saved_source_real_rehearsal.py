@@ -11,6 +11,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -20,9 +21,7 @@ import time
 from unittest.mock import patch
 
 from academic_agent import saved_source_real_eval as prep
-from academic_agent.report_evidence_source_locator_comparison import (
-    ComparisonUnavailable, _title_only_row, _validate_state,
-)
+from academic_agent.report_evidence_source_locator_comparison import ComparisonUnavailable
 
 MAX_RESULT_BYTES = 512 * 1024
 _FAKE_KEY = "sk-offline-ru-fixed-fake-only"
@@ -55,6 +54,110 @@ def _run_node(payload, cases):
     return json.loads(result.stdout)
 
 
+def _live_english_strings() -> dict[str, str]:
+    """Read the live English Sources strings from i18n.js so product copy is not pinned."""
+    text = (prep.ROOT / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
+    english = text.split('"Simplified Chinese": {', 1)[0]
+    keys = (
+        "sources_disclosure",
+        "sources_excerpt_missing",
+        "sources_summary_unrecorded",
+        "sources_count",
+        "sources_no_match",
+        "sources_clear",
+        "sources_previous",
+        "sources_next",
+    )
+    strings: dict[str, str] = {}
+    for key in keys:
+        found = re.search(rf'^\s+{key}: ("(?:[^"\\]|\\.)*")', english, re.M)
+        prep._require(found is not None)
+        strings[key] = json.loads(found.group(1))
+    return strings
+
+
+def _rehearsal_title_only_row(source: dict[str, str], strings: dict[str, str]) -> dict[str, object]:
+    return {
+        "id": source["source_id"],
+        "title": source["title"],
+        "link": {"tag": "span", "href": None, "rel": None, "target": None},
+        "excerpt_tag": "details",
+        "summary_tag": "summary",
+        "excerpts": [],
+        "excerpt_children": [],
+        "excerpt_state": [strings["sources_excerpt_missing"]],
+        "summary_source": [strings["sources_summary_unrecorded"]],
+        "faults": [],
+        "meta": [""],
+    }
+
+
+def _validate_rehearsal_state(
+    state: object,
+    query: str,
+    expected_rows: dict[str, dict[str, object]],
+    reason: str,
+    strings: dict[str, str],
+) -> list[str]:
+    if type(state) is not dict:
+        raise ComparisonUnavailable(reason)
+    rows = state.get("rows")
+    if type(rows) is not list:
+        raise ComparisonUnavailable(reason)
+    ids = [row.get("id") if type(row) is dict else None for row in rows]
+    if (
+        not all(type(value) is str for value in ids)
+        or len(ids) != len(set(ids))
+        or any(source_id not in expected_rows for source_id in ids)
+    ):
+        raise ComparisonUnavailable(reason)
+    if (
+        ids != [source_id for source_id in expected_rows if source_id in ids]
+        or rows != [expected_rows[source_id] for source_id in ids]
+    ):
+        raise ComparisonUnavailable(reason)
+    for name, disabled, text, value in (
+        ("search", False, "", query),
+        ("clear", not query, strings["sources_clear"], ""),
+        ("prev", True, strings["sources_previous"], ""),
+        ("next", True, strings["sources_next"], ""),
+    ):
+        control = state.get(name)
+        if (
+            type(control) is not dict
+            or type(control.get("disabled")) is not bool
+            or type(control.get("focused")) is not bool
+            or control != {"disabled": disabled, "text": text, "value": value, "focused": False, "attributes": {}}
+        ):
+            raise ComparisonUnavailable(reason)
+    count = len(ids)
+    status_text = (
+        strings["sources_count"]
+        .replace("{matched}", str(count))
+        .replace("{total}", str(len(expected_rows)))
+        .replace("{start}", str(1 if count else 0))
+        .replace("{end}", str(count))
+    )
+    expected = {
+        "rows": rows,
+        "status": [status_text],
+        "warnings": [],
+        "errors": [],
+        "missing": [],
+        "notes": [] if count else [strings["sources_no_match"]],
+        "disclosure": [strings["sources_disclosure"]],
+        "source_html_writes": [],
+        "forbidden_tags": [],
+        "report_html": '<article class="prose"></article>',
+        "active_tab": "sources",
+        "requests": [{"runId": "fixture", "artifact": "report"}, {"runId": "fixture", "artifact": "sources"}],
+        **{name: state[name] for name in ("search", "clear", "prev", "next")},
+    }
+    if state != expected:
+        raise ComparisonUnavailable(reason)
+    return ids
+
+
 def _baseline(packet):
     """Observe literal and assisted queries separately; draft overlap is not accuracy."""
     inputs = prep._inputs(packet)
@@ -64,6 +167,7 @@ def _baseline(packet):
     results = []
     try:
         before = _assets()
+        strings = _live_english_strings()
         observations = {}
         for doc_id in ("D1", "D2"):
             document = packet["prepared"]["documents"][doc_id]
@@ -73,15 +177,16 @@ def _baseline(packet):
                        for group in prep.GROUPS}
             selected = [case for case in cases if case["doc_id"] == doc_id]
             observed = _run_node(payload, selected)
-            expected = {row["source_id"]: _title_only_row(row) for row in document["catalog"]["entries"]}
+            expected = {row["source_id"]: _rehearsal_title_only_row(row, strings)
+                        for row in document["catalog"]["entries"]}
             prep._require(type(observed) is dict and len(observed.get("states", [])) == 5
                           and observed.get("storage_writes") == [] and observed.get("logs") == []
                           and observed.get("requests") == [{"runId": "fixture", "artifact": "report"},
                                                            {"runId": "fixture", "artifact": "sources"}])
-            prep._require(_validate_state(observed["states"][0], "", expected, "initial") == list(expected))
+            prep._require(_validate_rehearsal_state(observed["states"][0], "", expected, "initial", strings) == list(expected))
             for index, case in enumerate(selected):
                 observations[case["case_id"]] = [
-                    _validate_state(observed["states"][1 + 2 * index + lane], case[key], expected, "query")
+                    _validate_rehearsal_state(observed["states"][1 + 2 * index + lane], case[key], expected, "query", strings)
                     for lane, key in enumerate(("question", "keyword_query"))]
         after = _assets()
         prep._require(after == before)

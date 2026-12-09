@@ -219,7 +219,7 @@ def _exercise_sources_panel(page: Page, collection: dict, *, chinese: bool) -> N
         "搜索范围不完整" if chinese else "Search scope is incomplete",
     )
     expect(panel.locator(".sources__disclosure")).to_contain_text(
-        "清理或截取" if chinese else "not paper full text",
+        "清理或截取" if chinese else "cleaned or cut",
     )
     all_ids = [row["source_id"] for group in ("academic_sources", "patent_sources", "market_sources")
                for row in collection[group]]

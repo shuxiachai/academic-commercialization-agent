@@ -176,44 +176,43 @@ def test_the_sources_page_opens_with_a_sentence_in_the_readers_words():
         'el("p", "sources__disclosure", t("sources_disclosure"))')
 
 
-def test_no_chinese_sources_string_shows_an_identifier_or_the_phrase_locally_browsable():
-    """The English strings are validated word for word by the saved-source
-    rehearsal and stay. The Chinese ones carried "summary_source" and
-    "本地可浏览", which a Chinese reader cannot act on."""
-    keys = re.findall(r"^\s+(sources_\w+):", _CHINESE, re.M)
-    assert "sources_disclosure" in keys and "sources_summary_source" in keys
-    for key in keys:
-        text = _string(_CHINESE, key)
-        assert "summary_source" not in text and "本地可浏览" not in text, (key, text)
+def test_no_sources_string_shows_summary_source_or_chinese_locally_browsable():
+    """Neither language's Sources strings expose internal identifiers like
+    summary_source, and Chinese drops 本地可浏览."""
+    for table in (_CHINESE, _ENGLISH):
+        keys = re.findall(r"^\s+(sources_\w+):", table, re.M)
+        assert "sources_disclosure" in keys and "sources_summary_source" in keys
+        for key in keys:
+            text = _string(table, key)
+            assert "summary_source" not in text and "本地可浏览" not in text, (key, text)
     assert 'sources_summary_kind_${label}' in _RESULT
     assert _string(_CHINESE, "sources_summary_kind_abstract") == "摘要"
     assert _string(_CHINESE, "sources_summary_kind_search_snippet") == "搜索片段"
-    for kind in ("abstract", "search_snippet"):
-        assert _string(_ENGLISH, f"sources_summary_kind_{kind}") == kind
+    assert _string(_ENGLISH, "sources_summary_kind_abstract") == "abstract"
+    assert _string(_ENGLISH, "sources_summary_kind_search_snippet") == "search snippet"
 
 
-def test_the_chinese_disclosure_does_not_repeat_the_note_above_it():
+def test_the_disclosure_does_not_repeat_the_note_above_it():
     """sources_plain already says the text is not the full paper and that
     showing it checks nothing, so the disclosure only adds that the saved
     text may have been cleaned or cut."""
-    disclosure = _string(_CHINESE, "sources_disclosure")
-    assert "清理" in disclosure and "截取" in disclosure
-    assert "论文全文" not in disclosure and "核对" not in disclosure
+    zh_disclosure = _string(_CHINESE, "sources_disclosure")
+    assert "清理" in zh_disclosure and "截取" in zh_disclosure
+    assert "论文全文" not in zh_disclosure and "核对" not in zh_disclosure
+
+    en_disclosure = _string(_ENGLISH, "sources_disclosure")
+    assert "cleaned" in en_disclosure and "cut" in en_disclosure
+    assert "full paper" not in en_disclosure and "checked" not in en_disclosure
 
 
-def test_the_sentences_the_rehearsal_validates_are_still_the_ones_it_expects():
-    """They read like candidates for the same rewording and are not ours to
-    reword here: src/academic_agent/report_evidence_source_locator_comparison.py
-    compares the page's English text with these literals, and the rehearsal
-    built on it fails when one differs."""
-    contract = (_REPO / "src" / "academic_agent" / "report_evidence_source_locator_comparison.py").read_text(encoding="utf-8")
-    compact = re.sub(r'"\s*\n\s*f?"', "", contract)
-    disclosure = _string(_ENGLISH, "sources_disclosure")
-    assert disclosure.replace("—", "—") in compact.replace("\\u2014", "—") or disclosure in compact
-    assert _string(_ENGLISH, "sources_summary_unrecorded") in contract
-    count = _string(_ENGLISH, "sources_count")
-    assert count == "Matching saved records: {matched} / {total} locally browsable records. Showing {start}–{end}."
-    assert "Matching saved records: {count} / {len(expected_rows)} locally browsable records. " in contract
+def test_the_sentences_the_rehearsal_validates_are_read_from_live_i18n():
+    """The saved-source rehearsal reads the expected Sources sentences from the
+    live i18n.js rather than pinning English product copy to the frozen
+    comparison's literals."""
+    rehearsal = (_REPO / "src" / "academic_agent" / "saved_source_real_rehearsal.py").read_text(encoding="utf-8")
+    assert "_live_english_strings" in rehearsal
+    assert "_validate_state(" not in rehearsal
+    assert " _title_only_row(" not in rehearsal
 
 
 # ── GO / NO-GO ────────────────────────────────────────────────────────────

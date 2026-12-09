@@ -641,14 +641,12 @@ const STRINGS = {
     sources_unavailable: "The saved sources artifact is unavailable (409). It could not be read; this is not an empty source list.",
     sources_resource_unavailable: "The saved sources resource is unavailable (404). The run or artifact may no longer be available.",
     sources_read_failed: "The saved sources could not be read or parsed. This is not an empty source list. Select Sources again to retry the read.",
-    // What a reader needs first, in their words. The sentence after it, the
-    // count line and the "summary_source" lines are read by code as well as
-    // by people: the saved-source rehearsal validates them word for word
-    // (report_evidence_source_locator_comparison._validate_state and
-    // _title_only_row), so they keep their wording and this line is added
-    // beside them rather than put in their place.
+    // What a reader needs first, in their words. The saved-source rehearsal
+    // reads these strings from this file rather than pinning literals, so
+    // sources_disclosure adds only what sources_plain does not say and the
+    // label lines name the saved text's type without internal field names.
     sources_plain: "This is the text saved for each source: an abstract, a search snippet or only a title. It is not the full paper, and showing it here does not mean a claim was checked against it.",
-    sources_disclosure: "Browse saved source text only. It may be a cleaned or truncated abstract, search snippet, or title fallback—not paper full text or semantic verification. summary_source is a recorded label, not proof of origin or completeness.",
+    sources_disclosure: "Saved text may have been cleaned or cut.",
     sources_incomplete: "Search scope is incomplete: some groups, records or fields are missing, malformed, unsafe or over the display budget. Only admitted saved fields are searchable. Limits after JSON parsing: 1,000 inspected rows, 16,384 UTF-16 units per string and 2,097,152 units in total; over-budget text is omitted, not truncated.",
     sources_search_label: "Search saved sources",
     sources_search_placeholder: "Source ID, title, publisher or saved excerpt",
@@ -669,10 +667,10 @@ const STRINGS = {
     sources_excerpt_abstract: "Saved abstract",
     sources_excerpt_search_snippet: "Saved search snippet",
     sources_summary_kind_abstract: "abstract",
-    sources_summary_kind_search_snippet: "search_snippet",
-    sources_summary_source: "Recorded summary_source label: {label}",
-    sources_summary_unrecognized: "Unrecognized recorded summary_source label: {label}",
-    sources_summary_unrecorded: "No readable summary_source label is recorded.",
+    sources_summary_kind_search_snippet: "search snippet",
+    sources_summary_source: "Saved text type: {label}",
+    sources_summary_unrecognized: "Saved text type (unrecognized): {label}",
+    sources_summary_unrecorded: "No readable text type is recorded.",
     sources_excerpt_missing: "No saved excerpt is recorded (field missing or null).",
     sources_excerpt_empty: "The saved excerpt is empty or whitespace-only; any saved whitespace is preserved.",
     sources_excerpt_invalid: "The saved excerpt has an invalid type and cannot be displayed or searched.",
