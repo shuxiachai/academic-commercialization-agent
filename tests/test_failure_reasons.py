@@ -112,6 +112,13 @@ class CutAnswerFailureTests(unittest.TestCase):
                     self.assertIn("output limit", sentence)
                     self.assertIn(phrase, sentence)
 
+    def test_the_own_keys_reader_is_told_the_room_the_report_needs(self):
+        # A reader who can name the model is told why a bigger one is needed, and where to go next.
+        code, sentence = runs._public_failure(self._raw(), funded_by="own_keys")
+        self.assertEqual(code, "provider_output_limit")
+        self.assertIn("median was 5,868 tokens and the longest 13,506", sentence)
+        self.assertIn("then press Resume", sentence)
+
     def test_it_is_the_operators_to_fix_on_the_deployments_keys(self):
         self.assertIn("provider_output_limit", runs.OPERATOR_FAILURE_CODES)
 
