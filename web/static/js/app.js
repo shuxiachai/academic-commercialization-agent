@@ -1226,7 +1226,7 @@ async function paintResumeNote() {
   const say = (model) => {
     const text = runView.resumeNote({
       committed: checkpointing?.committed_nodes, quota: quotaEnabled && lastQuota !== null,
-      model, ranOn: runView.runModel(facts?.usage),
+      model, ranOn: runView.runModel(facts?.usage), errorCode: facts?.error_code,
     });
     note.textContent = text;
     note.hidden = !text;

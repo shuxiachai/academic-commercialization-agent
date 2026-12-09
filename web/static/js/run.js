@@ -633,6 +633,8 @@ const HEADER_STRINGS = {
     resume_note_step_first: "Resuming starts again at {step} and reuses what was saved before it.",
     resume_note_model: "It will run on {model}.",
     resume_note_model_changed: "It will run on {model}, not on {ranOn}, which this run used.",
+    // A resume that would run on the model that just ran out of room (#866).
+    resume_note_output_limit: "The report stopped at this model's output limit, so a resume on the same model is likely to stop there again. Name a model with a larger output limit under API keys first.",
     resume_step_evidence: "the evidence analysis",
     resume_step_writing: "writing the report",
     resume_step_review: "the review",
@@ -785,6 +787,7 @@ const HEADER_STRINGS = {
     resume_note_step_first: "续跑从{step}重新开始，之前已保存的部分会沿用。",
     resume_note_model: "它会在 {model} 上运行。",
     resume_note_model_changed: "它会在 {model} 上运行，而不是这次运行所用的 {ranOn}。",
+    resume_note_output_limit: "报告是在这个模型的输出上限处停下的，在同一模型上续跑很可能再次停下。请先在“API Key”里换一个输出上限更大的模型。",
     resume_step_evidence: "证据分析",
     resume_step_writing: "撰写报告",
     resume_step_review: "核查",
@@ -1531,9 +1534,9 @@ const FAILURE_STRINGS = {
     cancelled: "已按请求取消。",
     provider_empty_answer: "模型在某一步连续三次没有返回任何文字，分析无法完成。请重试，或换一个模型。",
     "provider_empty_answer:own_keys": "你填写的模型在某一步连续三次没有返回任何文字。请重新开始，或在“API Key”里换一个模型。",
-    provider_output_limit: "模型没写完回答就到了输出上限，分析无法完成。请换用输出上限更大的模型后重试。",
+    provider_output_limit: "模型没写完回答就到了输出上限，分析无法完成。请换用输出上限更大的模型，然后从停下的地方续跑。",
     "provider_output_limit:deployment": "本站所用的模型没写完回答就到了输出上限。这不是你的请求造成的；运营者可以凭运行 ID 查到原因。",
-    "provider_output_limit:own_keys": "你填写的模型没写完回答就到了输出上限。请在“API Key”里换一个输出上限更大的模型，然后重新开始。",
+    "provider_output_limit:own_keys": "你填写的模型没写完回答就到了输出上限。请在“API Key”里换一个输出上限更大的模型，然后续跑：续跑会沿用已保存的步骤。如果换不了模型，再重新开始。",
     timeout: "分析超出了时间限制。请缩小主题范围后重试。",
     timeout_resumable: "分析超出了时间限制。这不是你的题目或 Key 的问题。可以从最近一个已校验的检查点续跑，或重新开始一次运行。",
     provider_auth: "上游服务商拒绝了身份验证。请检查已配置的凭据。",
@@ -1756,8 +1759,17 @@ export function resumedToast(committed) {
  * what a resume would run on now and `ranOn` what this run used. A part the
  * page does not know is left out, never guessed. "" when nothing was saved
  * to resume from.
+ *
+ * `errorCode` is why the run stopped. When the model ran out of room
+ * (provider_output_limit) a resume on that same model is the run that just
+ * failed, again, for another of the day's runs: the note says so and names
+ * the model to change first. It says so while the model a resume would use
+ * is unknown too (the saved keys are still being read, or cannot be read):
+ * a needless caution costs a sentence, a missing one costs a run. Nothing
+ * is added when the model is known to be another one — there today's
+ * sentence, "not on X, which this run used", is the whole answer.
  */
-export function resumeNote({ committed, quota = false, model = null, ranOn = null } = {}) {
+export function resumeNote({ committed, quota = false, model = null, ranOn = null, errorCode = null } = {}) {
   if (!Array.isArray(committed) || !committed.includes("retrieval")) return "";
   const next = resumeStep(committed);
   const parts = [];
@@ -1767,7 +1779,26 @@ export function resumeNote({ committed, quota = false, model = null, ranOn = nul
     parts.push(headerLabel(ranOn && ranOn !== model ? "resume_note_model_changed" : "resume_note_model")
       .replace("{model}", () => model).replace("{ranOn}", () => ranOn ?? ""));
   }
+  if (errorCode === OUTPUT_LIMIT_CAUSE && (!modelKey(model) || modelKey(model) === modelKey(ranOn))) {
+    parts.push(headerLabel("resume_note_output_limit"));
+  }
   return parts.join(uiLanguage() === "Simplified Chinese" ? "" : " ");
+}
+
+/** The cause of a run that stopped where its model ran out of room (api/runs.py). */
+const OUTPUT_LIMIT_CAUSE = "provider_output_limit";
+
+/**
+ * One model name, as two sources spell it: the run's usage record and the
+ * account's saved keys. A provider prefix ("dashscope/qwen3.8-max"), the
+ * casing and the surrounding spaces are not part of which model it is, and
+ * a comparison that reads them as differences would drop the caution above
+ * exactly where it is needed. Nothing else is folded: two names that differ
+ * in their own characters stay two models.
+ */
+export function modelKey(name) {
+  if (typeof name !== "string") return "";
+  return name.trim().toLowerCase().split("/").pop().replace(/\s+/g, "");
 }
 
 /** The model a run's steps asked for, as its usage records it; null when it records none. */
@@ -1805,7 +1836,6 @@ export function outcomeSummary(progress = {}) {
 }
 
 export function terminalSummary(terminal, state = "") {
-  if (state === "running") return "";
   const terminalStates = new Set(["completed", "failed", "cancelled", "timeout"]);
   if (!terminal) {
     return terminalStates.has(state) ? t("terminal_missing") : "";
@@ -1851,7 +1881,6 @@ export function isPlainCompletion(terminal, state = "") {
 
 /** Raw reason and stop method for the run-header tooltip and audit inspection. */
 export function terminalTitle(terminal, state = "") {
-  if (state === "running") return "";
   if (!terminal) {
     return new Set(["completed", "failed", "cancelled", "timeout"]).has(state)
       ? t("terminal_missing_detail")

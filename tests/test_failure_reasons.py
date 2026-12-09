@@ -115,6 +115,22 @@ class CutAnswerFailureTests(unittest.TestCase):
     def test_it_is_the_operators_to_fix_on_the_deployments_keys(self):
         self.assertIn("provider_output_limit", runs.OPERATOR_FAILURE_CODES)
 
+    def test_the_room_it_needs_is_bought_by_changing_the_model_then_resuming(self):
+        """#866: the sentence sent the reader to start again, which pays for the
+        steps already saved a second time. It names a model with more room and
+        then the resume that reuses them, in both languages."""
+        for funded_by in (None, "own_keys"):
+            code, sentence = runs._public_failure(self._raw(), funded_by=funded_by)
+            self.assertEqual(code, "provider_output_limit")
+            self.assertIn("larger output limit", sentence)
+            self.assertIn("resume", sentence.lower(), funded_by)
+            self.assertNotIn("retry", sentence.lower(), funded_by)
+        page = _page_keys()
+        for key in ("provider_output_limit", "provider_output_limit:own_keys"):
+            self.assertIn("输出上限", page[key], key)
+            self.assertIn("续跑", page[key], key)
+            self.assertNotIn("重试", page[key], key)
+
     def test_no_other_category_claims_it_first(self):
         # Whatever a node is called, and whatever the framework writes around the error.
         for raw in (

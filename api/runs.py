@@ -1870,11 +1870,14 @@ _PUBLIC_FAILURE_CATEGORIES: tuple[_FailureCategory, ...] = (
         "provider_output_limit",
         ("answer was cut at the model's output limit",),
         "The model stopped at its output limit before finishing an answer, so the analysis "
-        "could not be completed. Use a model with a larger output limit, then retry.",
+        "could not be completed. Use a model with a larger output limit, then resume the "
+        "run from where it stopped.",
         deployment="The model this deployment uses stopped at its output limit before finishing "
                    "an answer." + _OPERATOR_SIDE,
         own_keys="The model you named stopped at its output limit before finishing an answer. "
-                 "Name a model with a larger output limit under API keys, then start again.",
+                 "Name a model with a larger output limit under API keys, then resume the run: "
+                 "a resume reuses the steps already saved, where starting again pays for them "
+                 "once more. Start again only if the model cannot be changed.",
     ),
     # The second marker is CrewAI's own sentence for it: what a run made
     # before the wrapper named this recorded, and what any path without the

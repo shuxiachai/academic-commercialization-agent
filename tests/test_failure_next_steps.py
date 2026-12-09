@@ -271,6 +271,49 @@ def test_the_note_beside_resume_says_what_it_costs_where_it_starts_and_on_which_
     assert chinese == f"续跑会再用 1 次今日额度。它从证据分析重新开始，之前已保存的部分会沿用。它会在 qwen3.8-max 上运行，而不是这次运行所用的 {OCR}。"
 
 
+def test_a_resume_on_the_model_that_ran_out_of_room_is_said_to_be_one(page):
+    """A run that stopped at provider_output_limit (#866) and would resume on
+    the model that stopped it is the same failure bought again, for another
+    of the day's runs. The note says so, and says to change the model first;
+    it says so while the model a resume would use is unknown too, because a
+    needless sentence costs less than another run."""
+    def note(language=EN, **facts):
+        return page([language, "resumeNote", [{"committed": ["retrieval"], **facts}]])[0]
+
+    for model, ranOn, said in (
+        ("qwen3.8-max", "qwen3.8-max", True),          # the same model: stops there again
+        ("dashscope/Qwen3.8-Max", "qwen3.8-max", True),  # one model, two spellings
+        (None, OCR, True),                            # not known yet: said rather than guessed away
+        ("qwen3.8-max", OCR, False),                  # another model: today's sentence is enough
+    ):
+        text = note(quota=True, model=model, ranOn=ranOn, errorCode="provider_output_limit")
+        assert ("output limit" in text) is said, (model, ranOn, text)
+        if said:
+            assert text.endswith("Name a model with a larger output limit under API keys first."), text
+        if model and ranOn and model != ranOn:
+            assert f"not on {ranOn}, which this run used" in text, text
+    # Another cause leaves the note as it was.
+    for code in ("quality_checks", "provider_rate_limited", None):
+        assert "output limit" not in note(quota=True, model=OCR, ranOn=OCR, errorCode=code), code
+    # The same in Chinese: places counted, the change first, then the caution.
+    chinese = note(ZH, quota=True, model=OCR, ranOn=OCR, errorCode="provider_output_limit")
+    assert chinese == (
+        "续跑会再用 1 次今日额度。它从证据分析重新开始，之前已保存的部分会沿用。"
+        f"它会在 {OCR} 上运行。"
+        "报告是在这个模型的输出上限处停下的，在同一模型上续跑很可能再次停下。请先在“API Key”里换一个输出上限更大的模型。")
+
+
+def test_two_names_for_one_model_are_read_as_one(page):
+    """The run's usage record and the account's saved keys spell a model
+    differently: the provider prefix, the casing and spaces are not part of
+    which model it is, and the caution above turns on that comparison."""
+    for name, key in (("dashscope/qwen3.8-max", "qwen3.8-max"), (" Qwen3.8-MAX ", "qwen3.8-max"),
+                      (OCR, OCR), (None, ""), ("", ""), ("openai/", "")):
+        assert page([EN, "modelKey", [name]])[0] == key, name
+    # Nothing else is folded: a hyphen of its own stays.
+    assert page([EN, "modelKey", ["qwen3.8-max"]])[0] != page([EN, "modelKey", ["qwen38max"]])[0]
+
+
 def test_the_steps_a_resume_can_start_at_are_the_checkpoints_own(page):
     steps = page([EN, "constants", []])[0]["steps"]
     assert [name for group in steps for name in group["nodes"]] == list(checkpoint_runtime.TASK_NODES), \
@@ -385,7 +428,7 @@ def test_every_new_string_is_in_both_languages():
     english = RUN_JS[RUN_JS.index("const HEADER_STRINGS = {"):RUN_JS.index('  "Simplified Chinese": {', RUN_JS.index("const HEADER_STRINGS = {"))]
     chinese = RUN_JS[RUN_JS.index('  "Simplified Chinese": {', RUN_JS.index("const HEADER_STRINGS = {")):RUN_JS.index("export function headerLabel")]
     keys = ("advice_model_kind", "advice_model_short", "resume_note_quota", "resume_note_step", "resume_note_step_first",
-            "resume_note_model", "resume_note_model_changed", "resume_step_evidence", "resume_step_writing",
+            "resume_note_model", "resume_note_model_changed", "resume_note_output_limit", "resume_step_evidence", "resume_step_writing",
             "resume_step_review", "fix_model", "fix_keys", "leave_note", "leave_notify")
     for key in keys:
         for table, pattern in ((english, r"[一-鿿]"), (chinese, None)):
