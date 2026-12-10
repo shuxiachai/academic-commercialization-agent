@@ -506,7 +506,10 @@ export const listRuns = (limit = 50, offset = 0) =>
 export const getQuota = () => boundedRead("/api/quota");
 // Reader feedback on a delivered report: the caller's own answer, and one click to set it.
 export const getFeedback = (runId) => boundedRead(`/api/runs/${runId}/feedback`);
-export const sendFeedback = (runId, answer) => request(`/api/runs/${runId}/feedback`, json(answer));
+export const sendFeedback = (runId, answer) => request(`/api/runs/${runId}/feedback`, {
+  ...json(answer),
+  signal: AbortSignal.timeout(15000),
+});
 
 // How the planner reads a topic. One small model call, outside the daily run
 // quota; not a paid POST, so never receipted. With an access code it runs on
