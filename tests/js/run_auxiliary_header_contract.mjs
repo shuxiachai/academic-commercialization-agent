@@ -131,4 +131,39 @@ assertKnownHeader();
 paint(unreadable);
 assertUnavailableAuxiliary(/usage record of helper calls .* could not be read/);
 
+// Runs started with and without a preview's search plan (#908): only a known
+// "yes" says the planning happened before the run; "no" and unknown read as before.
+const plans = process.argv[6] && JSON.parse(process.argv[6]);
+if (plans) {
+  assert.deepEqual(Object.fromEntries(Object.entries(plans).map(([name, body]) => [name, body.started_with_search_plan])),
+    { with_running: true, with: true, without: false, unknown: null });
+  globalThis.document ??= { querySelectorAll: () => [], documentElement: {} };
+  for (const [language, running, during, none, plan] of [
+    ["English", /made 0 more requests/, "There were no helper calls during the run",
+      "There were no helper calls for search planning",
+      "The search terms (and any translation of the topic) came from the search preview before the run started: "
+        + "one request on the same key, not counted here."],
+    ["Simplified Chinese", /另有 0 次规划搜索/, "本次运行期间没有", "本次没有规划搜索",
+      "检索词（以及题目的翻译，如有）来自开始前的搜索预览：用同一个密钥发出的一次请求，未计入这里。"],
+  ]) {
+    actualI18n.setLanguage(language);
+    paint(plans.with_running); // Polled while running: its ledger is not finished yet.
+    for (const text of [usage.textContent, usage.title]) {
+      assert.match(text, running);
+      assert.ok(text.trimEnd().endsWith(plan), text);
+    }
+    paint(plans.with);
+    for (const text of [usage.textContent, usage.title]) {
+      assert.ok(text.includes(during) && text.trimEnd().endsWith(plan), text);
+    }
+    for (const body of [plans.without, plans.unknown]) {
+      paint(body);
+      for (const text of [usage.textContent, usage.title]) {
+        assert.ok(text.includes(none) && !text.includes(plan) && !text.includes(during), text);
+      }
+    }
+  }
+  actualI18n.setLanguage("English");
+}
+
 console.log("PASS run_auxiliary_header");

@@ -345,14 +345,18 @@ export function usageSummary(usage, accounting = null) {
  * neither figure includes. The ledger is read exactly as auxiliarySummary
  * reads it (one check of its shape), and a record that is missing or cannot
  * be read is said as such, never as none. Its sum is said beside the steps',
- * never added to it.
+ * never added to it. A run started with a preview's search plan says so after
+ * it: the preview was a request made before the run existed, which neither
+ * ledger counts. Only `true` says it; false and unknown read as before.
  */
-export function auxiliarySentence(value) {
-  const limits = (helpers) => say("usage_detail_limits", { helpers });
+export function auxiliarySentence(value, searchPlan = null) {
+  const fromPreview = searchPlan === true;
+  const limits = (helpers) => say("usage_detail_limits", { helpers })
+    + (fromPreview ? say("usage_detail_search_plan") : "");
   const state = auxiliaryState(value);
   if (state !== "recorded") return limits(say(`usage_detail_helpers_${state}`));
   if (value.call_count === 0 && value.coverage === "complete") {
-    return limits(say("usage_detail_helpers_none")
+    return limits(say(fromPreview ? "usage_detail_helpers_none_run" : "usage_detail_helpers_none")
       + (value.pdf_reference?.relation === "reference_only" ? say("usage_detail_helpers_pdf") : ""));
   }
   const tokens = value.observed_tokens === null
@@ -509,6 +513,8 @@ const HEADER_STRINGS = {
     usage_detail_under: "under {cost}",
     usage_detail_scope_unknown: " (what was counted is not on record)",
     usage_detail_helpers_none: "There were no helper calls for search planning, translation or reading a PDF",
+    // After a run started with a preview's plan (auxiliarySentence): the planning happened before the run.
+    usage_detail_helpers_none_run: "There were no helper calls during the run for search planning, translation or reading a PDF",
     usage_detail_helpers: "Helper calls for search planning, translation or reading a PDF made {calls} more {requests}{usage}",
     usage_detail_helpers_uncounted: "Helper calls for search planning, translation or reading a PDF were made, how many is not on record{usage}",
     usage_detail_request_one: "request",
@@ -521,6 +527,8 @@ const HEADER_STRINGS = {
     usage_detail_helpers_not_recorded: "Helper calls for search planning, translation or reading a PDF left no usage record (which does not mean none)",
     usage_detail_helpers_unreadable: "The usage record of helper calls for search planning, translation or reading a PDF could not be read (which does not mean none)",
     usage_detail_limits: "{helpers}; none of this includes the search services' charges, so it is not a full bill.",
+    usage_detail_search_plan: " The search terms (and any translation of the topic) came from the search preview "
+      + "before the run started: one request on the same key, not counted here.",
     stage_timing: "Stage timing",
     eta_left: "about {range} left",
     // Why a range is as wide as it is, after it in brackets (etaSummary).
@@ -677,6 +685,7 @@ const HEADER_STRINGS = {
     usage_detail_under: "不到 {cost}",
     usage_detail_scope_unknown: "（没有记录统计了哪些部分）",
     usage_detail_helpers_none: "本次没有规划搜索、翻译或读取 PDF 的辅助调用",
+    usage_detail_helpers_none_run: "本次运行期间没有规划搜索、翻译或读取 PDF 的辅助调用",
     usage_detail_helpers: "另有 {calls} 次规划搜索、翻译或读取 PDF 的辅助调用{usage}",
     usage_detail_helpers_uncounted: "另有规划搜索、翻译或读取 PDF 的辅助调用，次数没有记录{usage}",
     usage_detail_request_one: "",
@@ -689,6 +698,7 @@ const HEADER_STRINGS = {
     usage_detail_helpers_not_recorded: "规划搜索、翻译或读取 PDF 的辅助调用没有留下用量记录（不代表为零）",
     usage_detail_helpers_unreadable: "规划搜索、翻译或读取 PDF 的辅助调用用量记录无法读取（不代表为零）",
     usage_detail_limits: "{helpers}；以上都不含检索服务的费用，不是完整账单。",
+    usage_detail_search_plan: "检索词（以及题目的翻译，如有）来自开始前的搜索预览：用同一个密钥发出的一次请求，未计入这里。",
     stage_timing: "阶段耗时",
     eta_left: "预计还需约 {range}",
     eta_with_why: "{text}（{why}）",

@@ -211,6 +211,34 @@ _CHARGE_SCHEMA_VERSION = 1
 # failure refunded after a worker ran; see _refund_unreachable_failure_locked.
 _REFUND_LAUNCH_FAILED, _REFUND_UNREACHABLE = "launch_failed", "provider_unreachable"
 _REFUND_REASONS = frozenset({_REFUND_LAUNCH_FAILED, _REFUND_UNREACHABLE})
+# Whether the run was started with the search plan of a preview (POST /api/plan),
+# decided from the spec the API has just saved. Every status read takes it from
+# here, so a running poll never opens the spec (#908).
+_SEARCH_PLAN_FILE = ".search_plan"
+
+
+def _write_search_plan(run_dir: Path, spec: RunSpec) -> None:
+    # Only the usage line reads it, and a missing marker reads as unknown, so a
+    # write that fails does not stop the launch.
+    try:
+        (run_dir / _SEARCH_PLAN_FILE).write_text(
+            json.dumps({"search_plan": spec.search_plan is not None}), encoding="utf-8")
+    except OSError:
+        print("[api] search-plan marker could not be written", file=sys.stderr)
+
+
+def _read_search_plan(run_dir: Path) -> bool | None:
+    """Whether the run was started with a preview's search plan; None when unknown.
+
+    A run launched before the marker existed has none, and a damaged or
+    malformed one says nothing: both are unknown, never "no".
+    """
+    try:
+        record = json.loads((run_dir / _SEARCH_PLAN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    value = record.get("search_plan") if isinstance(record, dict) else None
+    return value if isinstance(value, bool) else None
 
 
 def _write_daily_charge(run_dir: Path, charged_on: date | None, *, refunded: bool = False,
@@ -1212,6 +1240,8 @@ def _start_run_from_spec(
             (run_dir / _OWNER_FILE).write_text(owner, encoding="utf-8")
         _record_funding(run_dir, owner=owner, byok=byok)
         _write_daily_charge(run_dir, charged_on)
+        # A resume launches here too, from its parent's spec, so it gets the marker as well.
+        _write_search_plan(run_dir, spec)
         if resume_from is not None:
             # Snapshot before Popen. The source can be deleted manually or by
             # retention while the child is starting; making the worker read
@@ -2786,6 +2816,7 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
         "state": state,
         "status_record_state": status_record_state,
         "auxiliary_usage": auxiliary,
+        "started_with_search_plan": _read_search_plan(run_dir),
         "audit_metadata_unreadable": audit_metadata_unreadable,
         "runtime_metadata_unreadable": runtime_metadata_unreadable,
         "stage": stage,

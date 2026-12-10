@@ -408,7 +408,7 @@ function timingLine(id, text) {
 
 function paintHeader(progress) {
   const {
-    topic, state, elapsed_seconds, source_counts, usage, usage_accounting, auxiliary_usage,
+    topic, state, elapsed_seconds, source_counts, usage, usage_accounting, auxiliary_usage, started_with_search_plan,
     terminal, status_record_state, checkpointing, recovery, runtime_metadata_unreadable, steps_read_state,
     stage_timings, eta, pipeline_revision, error_code, funded_by, daily_charge,
     llm_model, lineage, run_id, continued_by,
@@ -493,7 +493,7 @@ function paintHeader(progress) {
   // "excludes Crew" (2026-11-30). The helpers' sum is said, never added.
   const spend = reader ? "" : runView.usageSummary(usage, usage_accounting);
   const spendEl = $("#run-usage");
-  const helpers = reader ? "" : runView.auxiliarySentence(auxiliary_usage);
+  const helpers = reader ? "" : runView.auxiliarySentence(auxiliary_usage, started_with_search_plan);
   spendEl.textContent = [spend, helpers].filter(Boolean).join(runView.headerLabel("usage_detail_join"));
   spendEl.title = reader ? "" : [runView.usageTitle(usage, usage_accounting), helpers].filter(Boolean).join("\n");
   // Folded, never dropped: the full accounting text with its caveats stays in
