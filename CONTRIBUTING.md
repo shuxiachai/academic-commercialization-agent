@@ -15,7 +15,7 @@ or [`help wanted`](https://github.com/shuxiachai/academic-commercialization-agen
 Comment on one and wait for the confirmation before you start, so two people
 don't take the same issue. You can hold up to five at a time, counting the
 ones whose pull request is still open, and at most two of them labelled
-`good first issue`. Those are kept for people new to the project: once five
+`good first issue`. Those are kept for people new to the project: once seven
 of your pull requests have been merged here, take `help wanted` issues
 instead. On an issue the maintainer opened with one of these labels, a
 workflow answers a claim such as "I'd like to take this one" within a

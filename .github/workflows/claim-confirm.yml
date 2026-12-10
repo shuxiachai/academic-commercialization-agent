@@ -60,14 +60,14 @@ jobs:
             // CONTRIBUTING.md, "Where newcomers can work": issues labelled good
             // first issue or help wanted are open to claims, up to five held at
             // a time, at most two of them labelled good first issue, and good
-            // first issues are left to people with fewer than five merged
+            // first issues are left to people with fewer than seven merged
             // pull requests here.
             const MAINTAINER = 'shuxiachai';
             const LIMIT = 5;
             const GOOD_FIRST = 'good first issue';
             const HELP = 'help wanted';
             const GOOD_FIRST_LIMIT = 2;
-            const GRADUATED = 5;
+            const GRADUATED = 7;
             const { owner, repo } = context.repo;
             const GUIDE = `https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md#where-newcomers-can-work`;
             const HELP_WANTED = `https://github.com/${owner}/${repo}/labels/help%20wanted`;
@@ -235,7 +235,7 @@ jobs:
 
               // An earlier claim holds the issue until it is answered. One this
               // workflow declined doesn't, and neither does one it is about to
-              // decline at a limit: someone with five merged pull requests who
+              // decline at a limit: someone with seven merged pull requests who
               // asked for a good first issue seconds before this comment, whose
               // own run has not answered yet, would otherwise turn this
               // claimant away from an issue that ends up taken by nobody.

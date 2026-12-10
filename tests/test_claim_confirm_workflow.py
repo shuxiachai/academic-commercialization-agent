@@ -240,7 +240,7 @@ def test_only_the_workflows_own_decline_for_that_claimant_releases_an_earlier_cl
 # not answered yet when a newcomer claims a few seconds later.
 
 @pytest.mark.parametrize(("labels", "alices"), [
-    ([GOOD_FIRST], {"pulls": merged("alice", 801, 802, 803, 804, 805)}),
+    ([GOOD_FIRST], {"pulls": merged("alice", 801, 802, 803, 804, 805, 806, 807)}),
     ([HELP_WANTED], {"issues": "five held"}),
     ([GOOD_FIRST], {"issues": "two good first issues held"}),
 ])
@@ -253,9 +253,9 @@ def test_an_earlier_claim_about_to_be_declined_does_not_block(labels, alices):
 
 
 def test_an_earlier_claim_within_its_limits_still_comes_first():
-    """Five merged move alice on from good first issues only; on help wanted her claim comes first."""
+    """Seven merged move alice on from good first issues only; on help wanted her claim comes first."""
     result = run(CLAIM, labels=[HELP_WANTED], before=[said("alice", CLAIM)],
-                 pulls=merged("alice", 801, 802, 803, 804, 805))
+                 pulls=merged("alice", 801, 802, 803, 804, 805, 806, 807))
     assert_declined(result, "@alice claimed it first, and that claim has no confirmation yet",
                     f"someone else asked for this one first. {FREE}")
 
@@ -373,29 +373,29 @@ GRADUATED = ("you have {} merged pull requests here, so issues labelled `good fi
              "help%20wanted) are open to you.")
 
 
-def test_five_merged_pull_requests_move_a_contributor_on_from_good_first_issues():
-    result = run(CLAIM, labels=[GOOD_FIRST], pulls=merged("bob", 801, 802, 803, 804, 805))
-    assert_declined(result, "@bob has 5 merged pull requests here, and issues labelled good first issue are left to "
-                            "people with fewer than 5", GRADUATED.format(5))
+def test_seven_merged_pull_requests_move_a_contributor_on_from_good_first_issues():
+    result = run(CLAIM, labels=[GOOD_FIRST], pulls=merged("bob", 801, 802, 803, 804, 805, 806, 807))
+    assert_declined(result, "@bob has 7 merged pull requests here, and issues labelled good first issue are left to "
+                            "people with fewer than 7", GRADUATED.format(7))
 
 
-def test_four_merged_pull_requests_still_allow_a_good_first_issue():
+def test_six_merged_pull_requests_still_allow_a_good_first_issue():
     """Only the claimant's merged pull requests count: not a closed unmerged one, not someone else's."""
-    pulls = [*merged("bob", 801, 802, 803, 804), pull(805, "bob", "A change.", state="closed"),
-             *merged("alice", 806, 807, 808, 809, 810)]
+    pulls = [*merged("bob", 801, 802, 803, 804, 805, 806), pull(807, "bob", "A change.", state="closed"),
+             *merged("alice", 808, 809, 810, 811, 812, 813, 814)]
     assert_confirmed(run(CLAIM, labels=[GOOD_FIRST], pulls=pulls))
 
 
-def test_a_contributor_with_five_merged_can_still_take_help_wanted():
-    assert_confirmed(run(CLAIM, labels=[HELP_WANTED], pulls=merged("bob", 801, 802, 803, 804, 805)))
+def test_a_contributor_with_seven_merged_can_still_take_help_wanted():
+    assert_confirmed(run(CLAIM, labels=[HELP_WANTED], pulls=merged("bob", 801, 802, 803, 804, 805, 806, 807)))
 
 
 def test_the_newcomer_rule_is_explained_before_any_limit():
     """Holding five as well, the reply that helps them is the one that points to help wanted."""
     result = run(CLAIM, labels=[GOOD_FIRST], issues=_held(21, 22, 23, 24, 25),
-                 pulls=merged("bob", 801, 802, 803, 804, 805, 806))
-    assert_declined(result, "@bob has 6 merged pull requests here, and issues labelled good first issue are left to "
-                            "people with fewer than 5", GRADUATED.format(6))
+                 pulls=merged("bob", 801, 802, 803, 804, 805, 806, 807, 808))
+    assert_declined(result, "@bob has 8 merged pull requests here, and issues labelled good first issue are left to "
+                            "people with fewer than 7", GRADUATED.format(8))
 
 
 def test_a_contributor_holding_two_good_first_issues_is_told_so():
