@@ -23,7 +23,7 @@ import os
 import subprocess
 import sys
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -364,6 +364,55 @@ class CommandLineTests(unittest.TestCase):
             with patch.object(sys, "argv", ["ops_report.py"]):
                 ops_report.main()
         self.assertEqual(collect.call_args.args[0], self._PROJECT_ROOT / "outputs")
+
+    def _run_main_with_root(self, root: Path) -> tuple[int, str, str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        code = 0
+        with patch.object(sys, "argv", ["ops_report.py", "--root", str(root)]):
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                try:
+                    ops_report.main()
+                except SystemExit as exit_:
+                    code = exit_.code
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_missing_root_stops_with_usage_error(self):
+        """A mistyped --root used to read as an empty folder and exit 0."""
+        with TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "no-such-folder"
+            code, stdout, stderr = self._run_main_with_root(missing)
+        self.assertEqual(code, 2)
+        self.assertEqual(stdout, "")
+        self.assertIn(str(missing), stderr)
+        self.assertNotIn("Traceback", stderr)
+
+    def test_file_root_stops_with_usage_error(self):
+        """A --root naming a file used to crash with NotADirectoryError."""
+        with TemporaryDirectory() as tmp:
+            not_a_folder = Path(tmp) / "status.json"
+            not_a_folder.write_text("{}", encoding="utf-8")
+            code, stdout, stderr = self._run_main_with_root(not_a_folder)
+        self.assertEqual(code, 2)
+        self.assertEqual(stdout, "")
+        self.assertIn(str(not_a_folder), stderr)
+        self.assertNotIn("Traceback", stderr)
+
+    def test_unreadable_root_path_stops_with_usage_error(self):
+        """A name too long to stat raised OSError instead of a usage error."""
+        with TemporaryDirectory() as tmp:
+            too_long = Path(tmp) / ("x" * 256)
+            code, stdout, stderr = self._run_main_with_root(too_long)
+        self.assertEqual(code, 2)
+        self.assertEqual(stdout, "")
+        self.assertIn(str(too_long), stderr)
+
+    def test_empty_root_folder_still_reports_no_runs(self):
+        """An existing folder without runs is a real answer, not a usage error."""
+        with TemporaryDirectory() as tmp:
+            code, stdout, stderr = self._run_main_with_root(Path(tmp))
+        self.assertEqual(code, 0)
+        self.assertIn("No runs found.", stdout)
+        self.assertEqual(stderr, "")
 
     def test_direct_script_keeps_benchmark_comparison_from_root_and_other_cwds(self):
         """The CLI needs both project root and src even outside the repository."""
