@@ -1,5 +1,8 @@
 """Tests for LLM provider auto-detection and LLM object construction."""
+import json
 from unittest.mock import MagicMock, patch
+
+import httpx
 
 import pytest
 
@@ -446,3 +449,51 @@ def test_a_non_streaming_llm_is_built_as_before():
     kw = _make_llm(env)
     assert "stream" not in kw
     assert "timeout" not in kw
+
+
+@pytest.mark.parametrize("model", [
+    "deepseek-v4.1-flash", "qwen3.8-max", "deepseek-v4-pro",
+    "deepseek-v4.1-flash-1017", "qwen3.7-plus",
+])
+@pytest.mark.parametrize("stream,limit", [(True, 64_000), (False, 16_000)])
+@pytest.mark.parametrize("json_mode", [False, True])
+@pytest.mark.parametrize("operator_base", [None, "https://ws-offline.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"])
+def test_model_studio_output_budget_reaches_the_sdk_request(
+        monkeypatch, model, stream, limit, json_mode, operator_base):
+    """#867: Model Studio must receive the budget, including for its DeepSeek models.
+
+    The live omitted-budget request cut at 8,192 tokens. Inspect the HTTP body
+    built by the real CrewAI provider and OpenAI SDK, including an operator's
+    Singapore workspace route: constructor-only checks miss dropped budgets.
+    The authentication reply is synthetic and every request is intercepted.
+    """
+    bodies = []
+    base = operator_base or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+    def answer(client, request, **options):
+        bodies.append(json.loads(request.content))
+        assert str(request.url) == f"{base}/chat/completions"
+        return httpx.Response(401, request=request, json={
+            "error": {"message": "offline budget test", "type": "authentication_error"}})
+
+    monkeypatch.setattr(httpx.Client, "send", answer)
+    if operator_base:
+        monkeypatch.setenv("LLM_PROVIDER", "qwen")
+        monkeypatch.setenv("DASHSCOPE_API_KEY", "made-up-key-never-sent")
+        monkeypatch.setenv("QWEN_MODEL", model)
+        monkeypatch.setenv("QWEN_API_BASE", operator_base)
+        llm = create_llm(stream=stream, json_mode=json_mode)
+    else:
+        llm = create_llm(provider="qwen", api_key="made-up-key-never-sent", model=model,
+                         stream=stream, json_mode=json_mode)
+    with pytest.raises(Exception, match="offline budget test"):
+        llm.call([{"role": "user", "content": "offline request-body probe"}])
+    assert len(bodies) == 1
+    body = bodies[0]
+    assert body["model"] == model
+    assert body["max_tokens"] == limit
+    assert bool(body.get("stream")) is stream
+    assert body["enable_thinking"] is False
+    assert body.get("response_format") == ({"type": "json_object"} if json_mode else None)
+    if stream:
+        assert body["stream_options"]["include_usage"] is True

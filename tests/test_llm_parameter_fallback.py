@@ -5,9 +5,11 @@ from __future__ import annotations
 import io
 import json
 import os
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
+import httpx
 import pytest
 
 from academic_agent import language
@@ -222,3 +224,111 @@ def test_the_language_helper_adapts_the_same_way_and_shares_what_it_learned():
 ])
 def test_a_model_the_deployment_cannot_use_says_what_to_check(raw, expected):
     assert expected in _public_failure_reason(raw)
+
+
+# Documented wording, not a captured live refusal. The #867 live comparison
+# returned HTTP 200; these smaller-limit refusals and ceilings are synthetic.
+# https://help.aliyun.com/en/model-studio/error-code-start
+@pytest.mark.parametrize("allowed", [8192, 32768])
+def test_model_studios_documented_output_range_lowers_only_a_larger_request(allowed):
+    message = refusal(f"Range of max_tokens should be [1, {allowed}]")
+    assert fallback.adjustment(message, {"max_tokens": 64_000}) == ("max_tokens", allowed)
+    assert fallback.adjustment(message, {"max_tokens": allowed}) is None
+    assert fallback.adjustment(message, {"max_tokens": 300}) is None
+    assert fallback.adjustment(message, {}) is None
+
+
+def _model_studio_answer(request, body, *, usage=None):
+    """A complete synthetic answer in Model Studio's plain and SSE shapes."""
+    common = {"id": "chatcmpl-offline", "created": 1, "model": body["model"]}
+    if usage is None:
+        usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+    if not body.get("stream"):
+        return httpx.Response(200, request=request, json={
+            **common, "object": "chat.completion", "usage": usage,
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
+                         "finish_reason": "stop"}]})
+    chunks = [
+        {**common, "object": "chat.completion.chunk", "choices": [
+            {"index": 0, "delta": {"role": "assistant", "content": "ok"}, "finish_reason": None}]},
+        {**common, "object": "chat.completion.chunk", "choices": [
+            {"index": 0, "delta": {}, "finish_reason": "stop"}]},
+        {**common, "object": "chat.completion.chunk", "choices": [], "usage": usage},
+    ]
+    events = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+    return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=events)
+
+
+@pytest.mark.parametrize("stream,asked,allowed", [(True, 64_000, 32_768), (False, 16_000, 8192)])
+def test_model_studio_refusal_is_retried_at_its_limit_and_later_nodes_remember_it(
+        monkeypatch, stream, asked, allowed):
+    """#867: a real SDK request is lowered after an intercepted range refusal.
+
+    A later node skips the refusal; a smaller call keeps its own budget and
+    another endpoint or model cannot inherit this model's learned ceiling.
+    """
+    from academic_agent.llm_config import create_llm
+
+    bodies = []
+
+    def answer(client, request, **options):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if body.get("max_tokens", 0) > allowed:
+            return httpx.Response(400, request=request, json={"error": {
+                "message": f"Range of max_tokens should be [1, {allowed}]",
+                "type": "invalid_request_error", "code": "InvalidParameter"}})
+        return _model_studio_answer(request, body)
+
+    monkeypatch.setattr(httpx.Client, "send", answer)
+    options = {"provider": "qwen", "api_key": "made-up-key-never-sent", "model": "deepseek-v4.1-flash"}
+    assert create_llm(**options, stream=stream).call(MESSAGES) == "ok"
+    assert [body["max_tokens"] for body in bodies] == [asked, allowed]
+    assert fallback.learned(BASE, options["model"]) == {"max_tokens": allowed}
+    assert create_llm(**options, stream=stream).call(MESSAGES) == "ok"
+    assert [body["max_tokens"] for body in bodies] == [asked, allowed, allowed]
+
+    # 16k is below the streamed model's learned 32k ceiling.
+    if stream:
+        assert create_llm(**options).call(MESSAGES) == "ok"
+        assert bodies[-1]["max_tokens"] == 16_000
+    helper = {"max_tokens": 300}
+    fallback.apply_to_payload(helper, fallback.learned(BASE, options["model"]))
+    assert helper == {"max_tokens": 300}
+    assert fallback.learned(BASE, "another-model") == {}
+    assert fallback.learned("https://other.example/v1", options["model"]) == {}
+
+
+def test_model_studio_accepted_million_token_probe_does_not_retry_or_learn_a_ceiling(monkeypatch):
+    """PR #926: preserve the accepted probe, without inventing a range refusal.
+
+    Replay its observed model/finish/usage through the real SDK. SSE framing
+    and answer text below are synthetic; the live probe retained only metadata.
+    A successful oversized-budget request must not trigger fallback learning.
+    """
+    from academic_agent.llm_config import create_llm
+
+    evidence = Path(__file__).resolve().parents[1] / "docs/data/model-studio-output-budget.json"
+    probe = json.loads(evidence.read_text(encoding="utf-8"))["maximum_probe"]
+    assert probe["state"] == "accepted" and probe["http_status"] == 200
+    assert probe["request"]["max_tokens"] == 1_000_000
+    assert probe["finish_reason"] == "stop"
+    bodies = []
+
+    def answer(client, request, **options):
+        body = json.loads(request.content)
+        bodies.append(body)
+        assert body["max_tokens"] == 1_000_000
+        assert body["model"] == probe["response_model"]
+        assert body["messages"] == probe["request"]["messages"]
+        assert body["stream"] is True and body["enable_thinking"] is False
+        return _model_studio_answer(request, body, usage=probe["usage"])
+
+    monkeypatch.setattr(httpx.Client, "send", answer)
+    llm = create_llm(provider="qwen", api_key="made-up-key-never-sent",
+                     model=probe["request"]["model"], stream=True)
+    # Probe the accepted value explicitly; the crew's 64k policy stays intact.
+    llm.max_tokens = probe["request"]["max_tokens"]
+    assert llm.call(probe["request"]["messages"]) == "ok"
+    assert len(bodies) == 1
+    assert fallback.learned(BASE, probe["request"]["model"]) == {}

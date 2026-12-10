@@ -1004,9 +1004,22 @@ arrived is not used: the node fails at once and is not asked again, because
 the same prompt at the same limit is cut at the same place, and the run
 fails as `provider_output_limit`. The exception is the reviewer, whose
 failure delivers the writer's validated draft unreviewed, as any other
-reviewer failure does. Anthropic and DeepSeek requests name a limit several
-times a report's length (`llm_config`); Model Studio and OpenAI get the
-model's own.
+reviewer failure does. Anthropic, DeepSeek and Model Studio requests name
+output budgets of 64,000 tokens for streamed calls and 16,000 for plain calls
+(`llm_config`). A model that refuses a budget and names a smaller limit is
+asked again at that limit; later calls of the same model at the same endpoint
+remember the ceiling without raising a smaller request. OpenAI requests keep
+the model's default. These are request budgets, not model maxima.
+
+In a 2026-12-09 Singapore comparison, streamed `deepseek-v4.1-flash` with
+thinking disabled returned 8,192 output tokens and `length` when `max_tokens`
+was omitted; the same prompt with `max_tokens=64000` returned 46,815 and
+`stop`. The documented default is 393,216. This supports the explicit streamed
+budget on that path; it does not measure the full maximum, the plain-call
+budget or other models. A later short-prompt request naming
+`max_tokens=1000000` was accepted and returned two output tokens with
+`stop`; it supplied no range refusal or generated-output ceiling. See the
+[request records and measurement limits](model-studio-output-budget.md).
 
 Every crew node streams its answer. The first run with attempt rows
 (2026-11-09) showed 72% of its wall time in requests that had stopped

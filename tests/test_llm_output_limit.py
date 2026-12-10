@@ -71,9 +71,8 @@ class TestTheRequestTheRealProviderBuilds:
         # A plain request waits for the whole answer inside one HTTP timeout.
         assert 4096 < ANTHROPIC_MAX_TOKENS < ANTHROPIC_STREAM_MAX_TOKENS
 
-    @pytest.mark.parametrize("provider,model", [("qwen", "qwen3.8-max"), ("openai", "gpt-4o")])
-    def test_the_other_providers_are_sent_no_limit_as_before(self, provider, model):
-        llm = create_llm(provider=provider, api_key="made-up-key-never-sent", model=model, stream=True)
+    def test_openai_is_sent_no_limit_as_before(self):
+        llm = create_llm(provider="openai", api_key="made-up-key-never-sent", model="gpt-4o", stream=True)
         assert llm.max_tokens is None
 
 

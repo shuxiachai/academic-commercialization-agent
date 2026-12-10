@@ -1,0 +1,222 @@
+{
+  "scope": "Two length-comparison requests and one accepted-budget probe; no generated prose or credentials retained",
+  "probe_sha256": "fd19385e91566953612dc2bef2ceeee9c5b4bd813b7b7303f7b7aa655c9c4171",
+  "sdk_versions": {
+    "openai": "2.43.0",
+    "httpx": "0.28.1",
+    "python-dotenv": "1.2.2"
+  },
+  "observations": {
+    "default": {
+      "state": "completed",
+      "started_at": "2026-12-09T22:08:38.869052+00:00",
+      "region": "ap-southeast-1",
+      "workspace_id": "ws-kwl6t0tyyk90xyrb",
+      "endpoint": "https://ws-kwl6t0tyyk90xyrb.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+      "request": {
+        "model": "deepseek-v4.1-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Write a Japanese technical training manual about an entirely fictional solar-powered greenhouse called Example Greenhouse. Produce 200 numbered sections in order. Each section must contain at least 200 Japanese characters of original prose describing a different maintenance, measurement, safety or engineering topic. Do not summarize, skip sections, use ellipses or ask to continue. Write all sections in this answer. This is a synthetic output-length test; do not cite real sources or invent empirical claims."
+          }
+        ],
+        "stream": true,
+        "extra_body": {
+          "enable_thinking": false
+        },
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "sdk_max_retries": 0,
+      "timeout_seconds": 900,
+      "maximum_sdk_requests": 1,
+      "prompt_sha256": "a46835e135c35e36a291edbf4a995fa8b66147ea18502347d7e780b2dd4c7e0e",
+      "response_model": "deepseek-v4.1-flash",
+      "http_status": 200,
+      "finish_reason": "length",
+      "usage": {
+        "prompt_tokens": 94,
+        "completion_tokens": 8192,
+        "total_tokens": 8286,
+        "reasoning_tokens": null,
+        "cached_tokens": 0
+      },
+      "observed_content_characters": 10988,
+      "elapsed_seconds": 74.658,
+      "evidence_complete": true,
+      "finished_at": "2026-12-09T22:09:54.265041+00:00"
+    },
+    "64000": {
+      "state": "completed",
+      "started_at": "2026-12-09T22:09:54.266679+00:00",
+      "region": "ap-southeast-1",
+      "workspace_id": "ws-kwl6t0tyyk90xyrb",
+      "endpoint": "https://ws-kwl6t0tyyk90xyrb.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+      "request": {
+        "model": "deepseek-v4.1-flash",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Write a Japanese technical training manual about an entirely fictional solar-powered greenhouse called Example Greenhouse. Produce 200 numbered sections in order. Each section must contain at least 200 Japanese characters of original prose describing a different maintenance, measurement, safety or engineering topic. Do not summarize, skip sections, use ellipses or ask to continue. Write all sections in this answer. This is a synthetic output-length test; do not cite real sources or invent empirical claims."
+          }
+        ],
+        "stream": true,
+        "extra_body": {
+          "enable_thinking": false
+        },
+        "max_tokens": 64000,
+        "stream_options": {
+          "include_usage": true
+        }
+      },
+      "sdk_max_retries": 0,
+      "timeout_seconds": 900,
+      "maximum_sdk_requests": 1,
+      "prompt_sha256": "a46835e135c35e36a291edbf4a995fa8b66147ea18502347d7e780b2dd4c7e0e",
+      "response_model": "deepseek-v4.1-flash",
+      "http_status": 200,
+      "finish_reason": "stop",
+      "usage": {
+        "prompt_tokens": 94,
+        "completion_tokens": 46815,
+        "total_tokens": 46909,
+        "reasoning_tokens": null,
+        "cached_tokens": 0
+      },
+      "observed_content_characters": 66616,
+      "elapsed_seconds": 375.918,
+      "evidence_complete": true,
+      "finished_at": "2026-12-09T22:16:10.190585+00:00"
+    }
+  },
+  "comparison": {
+    "scope": "Two comparison requests only; earlier failed attempts and 16-token access check excluded",
+    "model": "deepseek-v4.1-flash",
+    "region": "ap-southeast-1",
+    "endpoint": "https://ws-kwl6t0tyyk90xyrb.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    "stream": true,
+    "enable_thinking": false,
+    "request_body_difference_verified": "max_tokens only",
+    "requests": [
+      {
+        "case": "default",
+        "requested_max_tokens": null,
+        "http_status": 200,
+        "finish_reason": "length",
+        "response_model": "deepseek-v4.1-flash",
+        "usage": {
+          "prompt_tokens": 94,
+          "completion_tokens": 8192,
+          "total_tokens": 8286,
+          "reasoning_tokens": null,
+          "cached_tokens": 0
+        },
+        "elapsed_seconds": 74.658,
+        "observed_content_characters": 10988,
+        "list_price_estimate_usd": "0.0049293",
+        "pricing_period": "off_peak"
+      },
+      {
+        "case": "64000",
+        "requested_max_tokens": 64000,
+        "http_status": 200,
+        "finish_reason": "stop",
+        "response_model": "deepseek-v4.1-flash",
+        "usage": {
+          "prompt_tokens": 94,
+          "completion_tokens": 46815,
+          "total_tokens": 46909,
+          "reasoning_tokens": null,
+          "cached_tokens": 0
+        },
+        "elapsed_seconds": 375.918,
+        "observed_content_characters": 66616,
+        "list_price_estimate_usd": "0.0281031",
+        "pricing_period": "off_peak"
+      }
+    ],
+    "total_list_price_estimate_usd": "0.0330324",
+    "actual_billed_cost_usd": null,
+    "invoice_verified": false,
+    "output_token_ratio_explicit_to_omitted": 5.7147216796875,
+    "documented_default_max_tokens": 393216,
+    "documented_maximum_output_tokens": 393216,
+    "maximum_output_limit_measured": false,
+    "inference": "This omitted request ended at 8192 with length; explicit 64000 returned 46815 with stop. Larger explicit budget increased observed output. Neither full 64000 nor 393216 ceiling was measured."
+  },
+  "maximum_probe": {
+    "state": "accepted",
+    "region": "ap-southeast-1",
+    "endpoint": "https://ws-kwl6t0tyyk90xyrb.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    "request": {
+      "model": "deepseek-v4.1-flash",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with OK."
+        }
+      ],
+      "max_tokens": 1000000,
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "extra_body": {
+        "enable_thinking": false
+      }
+    },
+    "maximum_sdk_requests": 1,
+    "sdk_max_retries": 0,
+    "timeout_seconds": 60,
+    "accepted_response_character_stop": 1024,
+    "sdk_versions": {
+      "openai": "2.43.0",
+      "httpx": "0.28.1"
+    },
+    "probe_sha256": "e9ebf0faffadb20b5c5ab819eae05422098770c791b50b3a371a3a55c9e6e182",
+    "http_status": 200,
+    "response_model": "deepseek-v4.1-flash",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 2,
+      "prompt_tokens": 8,
+      "total_tokens": 10,
+      "completion_tokens_details": {
+        "accepted_prediction_tokens": null,
+        "audio_tokens": null,
+        "reasoning_tokens": null,
+        "rejected_prediction_tokens": null,
+        "text_tokens": 2
+      },
+      "prompt_tokens_details": {
+        "audio_tokens": null,
+        "cached_tokens": 0,
+        "image_tokens": 0,
+        "text_tokens": 8
+      }
+    },
+    "actual_billed_cost_usd": null,
+    "invoice_verified": false,
+    "started_at": "2026-12-10T01:52:47.461228+00:00",
+    "observed_content_characters": 2,
+    "elapsed_seconds": 1.352,
+    "finished_at": "2026-12-10T01:52:48.813891+00:00"
+  },
+  "maximum_probe_interpretation": {
+    "requested_max_tokens_accepted": 1000000,
+    "actual_output_ceiling_measured": false,
+    "limit_refusal_observed": false,
+    "inference": "The endpoint accepted max_tokens=1000000 for a short prompt. This is not a million-token generation or proof that the server does not silently clamp the budget.",
+    "list_price_estimate_usd": "0.0000048",
+    "pricing_period": "peak",
+    "pricing_usd_per_million": {
+      "input": "0.30",
+      "cached_input": "0.006",
+      "output": "1.20"
+    },
+    "pricing_source": "https://www.alibabacloud.com/help/en/model-studio/deepseek-v4-1-flash",
+    "invoice_verified": false
+  }
+}
