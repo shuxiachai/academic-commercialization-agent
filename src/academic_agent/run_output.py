@@ -424,6 +424,60 @@ def _normalize_qwen_score_phrase(rationale: str, delivered_score: Any) -> str:
     )
 
 
+# The 1-to-5 dimensions whose shown scale cannot hold a number from 10 to 50,
+# so such a number written as a score or tier is on the scorer's x10 scale.
+# TRL and MRL are left out: their shown scale overlaps the raw one.
+_TIER_RATIONALE_FIELDS = ("patent_rationale", "market_rationale", "evidence_rationale")
+_TIER_NUMBER = r"(?<![\d.])(?P<number>[1-4]\d|50)(?![\d%％]|\.\d)"
+_EN_COMPARATOR = (
+    r"(?:at\s+least|at\s+most|not\s+above|not\s+below|above|below|over|under|"
+    r"greater\s+than|less\s+than)"
+)
+_EN_TIER_PATTERNS = (
+    # "a score of 35", "score above 20"
+    re.compile(
+        rf"(?P<prefix>\b(?:score|rating)s?\s+"
+        rf"(?:of\s+)?(?:{_EN_COMPARATOR}\s+)?){_TIER_NUMBER}"
+        r"(?!\s*(?:percent|per\s*cent)\b)",
+        re.IGNORECASE,
+    ),
+    # "threshold of at least 25 points", "the tier of 30." A threshold or a
+    # tier can be of anything ("a payback threshold of 18 months"), so the
+    # number is rewritten only before "points" or at the end of its clause.
+    re.compile(
+        rf"(?P<prefix>\b(?:tier|threshold)s?\s+"
+        rf"(?:of\s+)?(?:{_EN_COMPARATOR}\s+)?){_TIER_NUMBER}"
+        r"(?=\s*(?:points?\b|[,.;:)]|$))",
+        re.IGNORECASE,
+    ),
+    # "at least 25 points" with no noun before it
+    re.compile(
+        rf"(?P<prefix>\b{_EN_COMPARATOR}\s+){_TIER_NUMBER}(?=\s*points?\b)",
+        re.IGNORECASE,
+    ),
+)
+_ZH_TIER_PATTERNS = (
+    # "（20分）", "至少25分", "25分门槛"; not 分钟 (minutes) or 分之 (fractions)
+    re.compile(rf"(?P<prefix>){_TIER_NUMBER}(?=\s*分(?![钟之]))"),
+    # "不高于25", closing its clause
+    re.compile(
+        r"(?P<prefix>(?:至少|不低于|不高于|不超过|高于|低于|超过|达到)\s*)"
+        rf"{_TIER_NUMBER}(?=\s*(?:[，。；、：:,.;)）]|$))"
+    ),
+)
+
+
+def _rescale_tier_phrases(rationale: str) -> str:
+    """Write a number from 10 to 50 used as a score or tier on the 5-point scale."""
+
+    def shown(match: re.Match[str]) -> str:
+        return f"{match.group('prefix')}{int(match.group('number')) / 10:g}"
+
+    for pattern in (*_EN_TIER_PATTERNS, *_ZH_TIER_PATTERNS):
+        rationale = pattern.sub(shown, rationale)
+    return rationale
+
+
 def _normalize_delivered_score_rationales(scores_json: str) -> str:
     """Repair only bounded raw-scale phrases at the persisted client seam.
 
@@ -456,6 +510,8 @@ def _normalize_delivered_score_rationales(scores_json: str) -> str:
         normalized = _normalize_qwen_score_phrase(
             rationale, payload.get(score_field)
         )
+        if rationale_field in _TIER_RATIONALE_FIELDS:
+            normalized = _rescale_tier_phrases(normalized)
         if normalized != rationale:
             payload[rationale_field] = normalized
             changed = True
