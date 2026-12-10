@@ -26,7 +26,11 @@ Two code-written parts of it read badly as delivered:
   report saved with the English ones is shown under the table's.
 - The writer's contract spells the verdict vocabulary "GO/NO_GO" and reports
   repeat it; the page writes "GO / NO-GO" everywhere else. Shown, the report
-  writes it the page's way.
+  writes it the page's way. A lone NO_GO or CONDITIONAL_GO is written as the
+  conclusion card writes it ("NO-GO", "有条件 GO").
+- The contract quotes some terms in English ("not established", "gated action
+  plan", "analyst proposal"), and a report in another language can keep that
+  English as a gloss after its translation. Shown, that gloss goes; others stay.
 - The writer is also told the gate's mode by its code, and a report can say
   "Assessment mode: decision_support." Shown, the code is a word: "decision
   support", "orientation" (决策支持, 方向性简报 in a Chinese report).
@@ -48,8 +52,10 @@ codes in the saved paragraph, and an unknown code keeps the saved wording.
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
+from academic_agent.decision_verdict import _CARD_COPY
 from academic_agent.report_applicability import (
     _COPY,
     _OPENING_TITLE,
@@ -64,6 +70,11 @@ from academic_agent.report_applicability import (
 # word character.
 _GO_NO_GO = re.compile(r"`GO\s*/\s*NO[_-]GO`|(?<![A-Za-z0-9_])GO\s*/\s*NO[_-]GO(?![A-Za-z0-9_])")
 GO_NO_GO = "GO / NO-GO"
+# The single verdicts as the contract spells them, which the writer repeats
+# ("则转为 NO_GO"). Shown in the conclusion card's words for the report's
+# language (decision_verdict._CARD_COPY), with the same edges as GO/NO_GO.
+_VERDICT_CODE = re.compile(r"`(NO_GO|CONDITIONAL_GO)`|(?<![A-Za-z0-9_])(NO_GO|CONDITIONAL_GO)(?![A-Za-z0-9_])")
+_VERDICT_KEYS = {"NO_GO": "no_go", "CONDITIONAL_GO": "conditional_go"}
 
 _SCOPE: dict[str, dict[str, str]] = {
     "English": {
@@ -302,11 +313,43 @@ def fixed_headings(language: str | None) -> tuple[str, ...] | None:
     return HEADING_TRANSLATIONS.get(language or "")
 
 
+# The writer's contract quotes these terms in English (config/tasks.yaml),
+# and a model writing another language translates each one and keeps the
+# English beside it: "未确立（not established）". Only these go, and only after
+# a word in the report's own script; other glosses ("（FTO）", "（BIPV）") are
+# abbreviations a reader may need, and stay.
+_CONTRACT_GLOSS = re.compile(r"[ \t]*[(（](?:not established|gated action plan|analyst proposal)[)）]")
+
+
+def _after_own_word(text: str, at: int) -> bool:
+    """Whether the gloss at `at` follows a letter outside ASCII, of any script.
+
+    This stands in for "a word in the report's language". It fits CJK
+    reports; in a Latin-script report it only catches words ending in an
+    accented letter ("établi" yes, "plan" no), so most glosses there stay.
+    """
+    before = text[:at].rstrip(" \t")
+    return bool(before) and not before[-1].isascii() and unicodedata.category(before[-1])[0] in "LM"
+
+
+def _without_contract_glosses(text: str, language: str | None) -> str:
+    if (language or "English") == "English":
+        return text
+    return _CONTRACT_GLOSS.sub(lambda m: "" if _after_own_word(text, m.start()) else m.group(0), text)
+
+
+def _verdict_words(text: str, language: str | None) -> str:
+    copy = _CARD_COPY.get(language or "", _CARD_COPY["English"])
+    return _VERDICT_CODE.sub(lambda m: copy[_VERDICT_KEYS[m.group(1) or m.group(2)]], text)
+
+
 def text_for_display(text: str, language: str | None = None) -> str:
-    """Report prose with the verdict vocabulary written the page's way, and
-    the gate's mode codes as words of the report's `language` (English
-    otherwise)."""
-    return _mode_words(_GO_NO_GO.sub(GO_NO_GO, text), language)
+    """Report prose with the verdict vocabulary written the page's way, the
+    gate's mode codes as words of the report's `language` (English
+    otherwise), and the contract's English terms not glossed again after
+    their translation."""
+    text = _verdict_words(_GO_NO_GO.sub(GO_NO_GO, text), language)
+    return _without_contract_glosses(_mode_words(text, language), language)
 
 
 def _delivered_block(report: str) -> re.Match[str] | None:

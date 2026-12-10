@@ -156,6 +156,41 @@ def test_chinese_prose_says_the_mode_in_chinese(saved, shown):
     assert text_for_display(saved, "Simplified Chinese") == shown
 
 
+# ── Lone verdict codes and the contract's glosses ─────────────────────────
+
+def test_a_lone_verdict_code_is_shown_in_the_cards_words():
+    """As the live report of 2026-12-08 wrote it (#876)."""
+    saved = "触发转为 NO_GO 的证据条件；GO/NO_GO 决策。CONDITIONAL_GO"
+    assert text_for_display(saved, "Simplified Chinese") == "触发转为 NO-GO 的证据条件；GO / NO-GO 决策。有条件 GO"
+    assert text_for_display("Then NO_GO; else `CONDITIONAL_GO`.") == "Then NO-GO; else Conditional GO."
+
+
+def test_a_longer_name_keeps_its_verdict_code():
+    saved = "NO_GO_RULE and IS_CONDITIONAL_GO and NO-GO"
+    assert text_for_display(saved, "Simplified Chinese") == saved
+
+
+def test_a_chinese_report_drops_the_contracts_english_glosses():
+    saved = ("负责人未确立（not established）；带门控的行动计划 (gated action plan)；"
+             "门槛为分析师提议（analyst proposal）。")
+    assert text_for_display(saved, "Simplified Chinese") == "负责人未确立；带门控的行动计划；门槛为分析师提议。"
+
+
+@pytest.mark.parametrize("saved", [
+    "自由实施（FTO）分析；光伏建筑一体化（BIPV）。",       # an abbreviation a reader may need
+    "owner（not established）",                           # not after a Chinese word
+    "未确立（not established yet）",                       # not exactly the term
+])
+def test_a_chinese_report_keeps_every_other_gloss(saved):
+    assert text_for_display(saved, "Simplified Chinese") == saved
+
+
+def test_an_english_report_keeps_the_contracts_terms():
+    saved = "Owner: not established (not established); a gated action plan (gated action plan)."
+    assert text_for_display(saved) == saved
+    assert text_for_display(saved, "English") == saved
+
+
 def test_a_chinese_report_says_its_mode_in_chinese_on_the_page():
     """Through report_for_display, as the page and the PDF read it, not only text_for_display."""
     report = _report(_entry("A1", "某论文", "某期刊", "academic_paper"),
