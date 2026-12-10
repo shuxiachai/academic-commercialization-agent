@@ -19,7 +19,7 @@ _SCRIPT = Path(__file__).with_name("js") / "sidebar_history_contract.mjs"
 
 
 @pytest.mark.parametrize("scenario", [
-    "first_page", "beyond_one_request", "search", "capped", "short_history", "shifting",
+    "first_page", "beyond_one_request", "search", "search_folding_and_status", "capped", "short_history", "shifting",
     "search_shrinking", "search_shrinking_incomplete", "reset", "states",
     # A resumed run and the run it continues, shown as one piece of work (sidebar.js grouped).
     "resumed", "chains",
@@ -48,8 +48,12 @@ def test_the_search_box_is_in_the_page_and_both_languages_name_everything():
     box = markup.index('id="run-search"')
     assert box < markup.index('id="runlist"'), "The box sits above the list it filters"
     assert 'type="search"' in markup[box - 80:box + 300] and " hidden>" in markup[box:box + 300]
+    status = markup.index('id="run-search-status"')
+    assert box < status < markup.index('id="runlist"')
+    assert 'role="status"' in markup[status:status + 160] and 'aria-live="polite"' in markup[status:status + 160]
     strings = (_ROOT / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
-    for key in ("runs_search", "runs_no_match", "runs_show_more", "runs_search_capped",
+    for key in ("runs_search", "runs_no_match", "runs_search_one", "runs_search_many",
+                "runs_show_more", "runs_search_capped",
                 "runs_search_incomplete",
                 "run_again", "run_again_title", "copy_link", "msg_link_copied", "msg_link_copy_failed"):
         assert strings.count(f"    {key}: ") == 2, key

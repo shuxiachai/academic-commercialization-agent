@@ -36,11 +36,17 @@ COPY = {
         "show_more": "Show more ({left} older)",
         "read_failed": "Your runs could not be read just now.",
         "retry": "Try again",
+        "search_one": "1 run matches",
+        "search_many": "{count} runs match",
+        "no_match": "No run matches",
     },
     "zh-CN": {
         "show_more": "显示更多（还有 {left} 条更早的）",
         "read_failed": "暂时读不到你的运行记录。",
         "retry": "重试",
+        "search_one": "找到 1 条匹配运行",
+        "search_many": "找到 {count} 条匹配运行",
+        "no_match": "没有匹配的运行",
     },
 }
 
@@ -184,18 +190,35 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
 
         # Search for "  hyperloop " (only past offset 200): loads 200,0 -> 200,200 -> 200,400.
         search = page.locator("#run-search")
+        search_status = page.locator("#run-search-status")
         expect(search).to_be_visible()
         audit["runs_requests"].clear()
         search.fill("  hyperloop ")
         expect(run_items).to_have_count(2)
+        expect(search_status).to_have_text(copy["search_many"].format(count=2))
         assert audit["runs_requests"] == [(200, 0), (200, 200), (200, 400)], audit["runs_requests"]
         expect(run_items.nth(0)).to_contain_text(HYPERLOOP_PRIMARY_TOPIC)
         expect(run_items.nth(1)).to_contain_text(HYPERLOOP_OLDER_TOPIC)
 
-        # Clearing search restores the 150 rows previously shown.
+        # Full-width letters and doubled spaces find the same topics, and no-match announces cleanly.
+        search.fill("ｈｙｐｅｒｌｏｏｐ")
+        expect(run_items).to_have_count(2)
+        expect(search_status).to_have_text(copy["search_many"].format(count=2))
+
+        search.fill("hyperloop  for")
+        expect(run_items).to_have_count(1)
+        expect(search_status).to_have_text(copy["search_one"])
+
+        search.fill("zzz-nothing")
+        expect(run_items).to_have_count(0)
+        expect(search_status).to_have_text(copy["no_match"])
+
+        # Pressing Escape in the search box clears it and restores the 150 rows previously shown.
         audit["runs_requests"].clear()
-        search.fill("")
+        search.press("Escape")
+        expect(search).to_have_value("")
         expect(run_items).to_have_count(150)
+        expect(search_status).to_have_text("")
         expect(more_btn).to_have_text(copy["show_more"].format(left=310))
         assert audit["runs_requests"] == [(150, 0)], audit["runs_requests"]
 
