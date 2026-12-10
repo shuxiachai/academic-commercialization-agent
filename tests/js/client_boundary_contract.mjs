@@ -203,6 +203,41 @@ if (scenario === "credentials") {
     assert.equal(sent[0].options.headers['Content-Type'], 'application/json');
     assert.equal(sent[1].options.method, 'DELETE');
   } finally { AbortSignal.timeout = originalTimeout; }
+} else if (scenario === "send_feedback_timeout") {
+  // #835: sendFeedback ends after 15 seconds and reaches callers as network_unreachable.
+  const originalAbortTimeout = AbortSignal.timeout;
+  try {
+    let timeoutMs, controller;
+    AbortSignal.timeout = (ms) => {
+      timeoutMs = ms;
+      controller = new AbortController();
+      return controller.signal;
+    };
+    globalThis.fetch = (url, options) => new Promise((resolve, reject) => {
+      assert.equal(url, '/api/runs/fixture/feedback');
+      assert.equal(options.method, 'POST');
+      assert.equal(options.signal, controller.signal);
+      options.signal.addEventListener('abort', () => reject(new Error('aborted fixture')));
+    });
+    const pending = api.sendFeedback('fixture', { changed_view: true, part: 'verdict' });
+    assert.equal(timeoutMs, 15000, 'sendFeedback must have a 15-second deadline');
+    controller.abort();
+    await assert.rejects(pending, err => err.code === 'network_unreachable' && err.status === 0,
+      'sendFeedback stalled past its deadline must reach its caller as network_unreachable');
+
+    let settleTimeoutMs;
+    AbortSignal.timeout = (ms) => {
+      settleTimeoutMs = ms;
+      return new AbortController().signal;
+    };
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, '/api/runs/fixture/feedback');
+      assert.equal(options.method, 'POST');
+      return new Response('{"recorded":true}', { headers: { 'Content-Type': 'application/json' } });
+    };
+    assert.deepEqual(await api.sendFeedback('fixture', { changed_view: true, part: null }), { recorded: true });
+    assert.equal(settleTimeoutMs, 15000);
+  } finally { AbortSignal.timeout = originalAbortTimeout; }
 } else if (scenario.startsWith("poll_")) {
   const timers = [], connections = [], updates = [], errors = [], done = [], cursors = [];
   let response, reject;
