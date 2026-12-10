@@ -1902,7 +1902,21 @@ export function isPlainCompletion(terminal, state = "") {
     && terminal.reason_code === "worker_completed";
 }
 
-/** Raw reason and stop method for the run-header tooltip and audit inspection. */
+const TERMINAL_REASON_DETAILS = {
+  worker_completed: "terminal_detail_completed",
+  worker_exception: "terminal_detail_exception",
+  user_cancelled: "terminal_detail_cancelled",
+  hard_timeout: "terminal_detail_timeout",
+};
+
+const TERMINAL_METHOD_DETAILS = {
+  worker_exit: "terminal_detail_worker_exit",
+  terminate: "terminal_detail_terminate",
+  kill: "terminal_detail_kill",
+  already_exited: "terminal_detail_already_exited",
+};
+
+/** Explain the terminal record while keeping unfamiliar values inspectable. */
 export function terminalTitle(terminal, state = "") {
   if (state === "running") return "";
   if (!terminal) {
@@ -1914,10 +1928,14 @@ export function terminalTitle(terminal, state = "") {
 
   const lines = [];
   if (terminal.reason_code) {
-    lines.push(t("terminal_reason_detail").replace("{reason}", terminal.reason_code));
+    const code = terminal.reason_code;
+    const reason = Object.hasOwn(TERMINAL_REASON_DETAILS, code) ? t(TERMINAL_REASON_DETAILS[code]) : code;
+    lines.push(t("terminal_reason_detail").replace("{reason}", () => reason));
   }
   if (terminal.termination_method) {
-    lines.push(t("terminal_method_detail").replace("{method}", terminal.termination_method));
+    const code = terminal.termination_method;
+    const method = Object.hasOwn(TERMINAL_METHOD_DETAILS, code) ? t(TERMINAL_METHOD_DETAILS[code]) : code;
+    lines.push(t("terminal_method_detail").replace("{method}", () => method));
   }
   return lines.join("\n");
 }

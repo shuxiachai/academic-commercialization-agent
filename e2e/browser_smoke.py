@@ -3001,7 +3001,7 @@ def _exercise_browser(
             expect(terminal).to_have_text("· worker completed")
             expect(terminal).to_have_attribute(
                 "title",
-                "Reason: worker_completed\nTermination: worker_exit",
+                "Reason: the worker finished\nTermination: the process exited on its own",
             )
 
             # With scores present the first visible tab is the scorecard.
