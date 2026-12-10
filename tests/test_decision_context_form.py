@@ -162,7 +162,7 @@ class DecisionContextFormTests(unittest.TestCase):
     def test_the_line_agrees_with_the_backend_gate_on_every_case(self):
         with TemporaryDirectory() as tmp:
             work = Path(tmp)
-            for name in ("decision_context.js", "i18n.js"):
+            for name in ("decision_context.js", "field_limit.js", "i18n.js"):
                 (work / name).write_text((WEB / name).read_text(encoding="utf-8"), encoding="utf-8")
             (work / "run.mjs").write_text(_HARNESS, encoding="utf-8")
             result = subprocess.run([shutil.which("node"), str(work / "run.mjs"), json.dumps(CASES)], cwd=work,
@@ -189,7 +189,7 @@ class DecisionContextFormTests(unittest.TestCase):
         multi-line field is as tall as its text."""
         with TemporaryDirectory() as tmp:
             work = Path(tmp)
-            for name in ("decision_context.js", "i18n.js"):
+            for name in ("decision_context.js", "field_limit.js", "i18n.js"):
                 (work / name).write_text((WEB / name).read_text(encoding="utf-8"), encoding="utf-8")
             (work / "run.mjs").write_text(_FORM_HARNESS, encoding="utf-8")
             result = subprocess.run([shutil.which("node"), str(work / "run.mjs")], cwd=work,

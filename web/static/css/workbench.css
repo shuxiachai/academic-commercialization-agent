@@ -841,6 +841,9 @@
   font-size: var(--text-xs);
   color: var(--text-tertiary);
 }
+.composer__count.is-limit {
+  color: var(--text-secondary);
+}
 
 .chip-btn,
 .chip-select {
