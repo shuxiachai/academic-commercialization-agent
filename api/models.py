@@ -564,6 +564,14 @@ _RETRIEVAL_SHORTFALL_DESCRIPTION = (
 )
 
 
+_STARTED_WITH_SEARCH_PLAN_DESCRIPTION = (
+    "Whether the run was started with the search plan of a search preview (POST /api/plan), from a marker "
+    "the API writes at launch from the spec it has just saved. The preview is a request made before the run "
+    "exists, so neither usage ledger counts it. Null when unknown: the run was launched before the marker "
+    "existed, or its marker is missing, unreadable or malformed."
+)
+
+
 class RunProgress(BaseModel):
     """Everything a client needs to render live progress in one request.
 
@@ -590,6 +598,10 @@ class RunProgress(BaseModel):
         default=None, description=_SAVED_DECISION_CONTEXT_DESCRIPTION,
     )
     auxiliary_usage: dict | None = None
+    started_with_search_plan: bool | None = Field(
+        default=None,
+        description=_STARTED_WITH_SEARCH_PLAN_DESCRIPTION,
+    )
     state: RunState
     status_record_state: Literal["absent", "readable", "unreadable"] | None = None
     runtime_metadata_unreadable: list[str] = Field(
@@ -815,6 +827,10 @@ class RunStatus(BaseModel):
         default=None, description=_SAVED_DECISION_CONTEXT_DESCRIPTION,
     )
     auxiliary_usage: dict | None = None
+    started_with_search_plan: bool | None = Field(
+        default=None,
+        description=_STARTED_WITH_SEARCH_PLAN_DESCRIPTION,
+    )
     state: RunState
     # A valid immutable terminal can coexist with an unreadable live status.
     # Surface that loss even when the stronger outcome still says completed.

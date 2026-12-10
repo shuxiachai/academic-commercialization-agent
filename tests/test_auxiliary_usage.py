@@ -652,6 +652,62 @@ def test_recovery_copies_only_pdf_reference_before_parent_deletion(paid_api):
     assert aux.read_ledger(child).pdf_reference == reference
 
 
+def _preview_plan_runs(client, root):
+    """Status bodies of runs started with a preview's plan, without one, and with the marker gone."""
+    plan = {"search_topic": "hyperloop transport", "aliases": ["vacuum tube trains"]}
+    bodies = {}
+    for name, extra in (("with", {"search_plan": plan}), ("without", {}), ("unknown", {"search_plan": plan})):
+        accepted = client.post("/api/runs", headers=headers(), json={"topic": "Hyperloop transport", **extra})
+        assert accepted.status_code == 202, accepted.text
+        run_id = accepted.json()["run_id"]
+        if name == "unknown":
+            # A run launched before the marker existed has none.
+            (root / run_id / runs._SEARCH_PLAN_FILE).unlink()
+        if name == "with":
+            # Still running: its ledger is not finished yet.
+            bodies["with_running"] = client.get(f"/api/runs/{run_id}", headers=headers()).json()
+        aux.Collector(root / run_id / aux.FILE_NAME).finish()
+        bodies[name] = client.get(f"/api/runs/{run_id}", headers=headers()).json()
+    return bodies
+
+
+def test_status_says_whether_the_run_started_with_a_preview_plan(paid_api):
+    client, _, root = paid_api
+    bodies = _preview_plan_runs(client, root)
+    expected = {"with_running": True, "with": True, "without": False, "unknown": None}
+    assert {name: body["started_with_search_plan"] for name, body in bodies.items()} == expected
+    for name in ("with", "without", "unknown"):
+        progress = client.get(f"/api/runs/{bodies[name]['run_id']}/progress", headers=headers())
+        assert progress.status_code == 200, progress.text
+        assert progress.json()["started_with_search_plan"] is expected[name]
+
+    marker = root / bodies["with"]["run_id"] / runs._SEARCH_PLAN_FILE
+    for broken in (b'{"search_plan":', b'{"search_plan": "yes"}', b"[true]", b"{}"):
+        marker.write_bytes(broken)
+        for path in ("", "/progress"):
+            body = client.get(f"/api/runs/{bodies['with']['run_id']}{path}", headers=headers()).json()
+            assert body["started_with_search_plan"] is None, broken
+
+
+def test_resumed_run_keeps_its_parents_preview_plan_marker(paid_api):
+    client, _, root = paid_api
+    parent = runs.create_run_id()
+    directory = root / parent
+    directory.mkdir()
+    spec = RunSpec(topic="Offline recovery topic", search_plan={"search_topic": "offline recovery topic"})
+    spec.save(directory)
+    (directory / "status.json").write_text(json.dumps({"done": True, "error": "offline failure"}))
+    (directory / ".owner").write_text(access.owner_id("offline-owner-a"))
+    CheckpointStore(directory).commit(retrieval_identity(spec, revision="offline", as_of_date=date(2026, 9, 10)),
+                                      json.dumps({"topic": spec.topic}), output_format="json")
+    response = client.post(f"/api/runs/{parent}/resume", headers=headers(), json={})
+    assert response.status_code == 202, response.text
+    child = response.json()["run_id"]
+    marker = root / child / runs._SEARCH_PLAN_FILE
+    assert json.loads(marker.read_text(encoding="utf-8")) == {"search_plan": True}
+    assert client.get(f"/api/runs/{child}", headers=headers()).json()["started_with_search_plan"] is True
+
+
 def test_shipped_js_preserves_unknown_and_observed_numbers(tmp_path):
     """Unknown -> 0 must fail at the shipped renderer, not a Python imitation."""
     node = shutil.which("node")
@@ -746,8 +802,15 @@ def test_actual_run_header_keeps_auxiliary_scope_separate_and_clears_stale_dom(p
     # worker must still hit paid_api's mock. This direct handle cannot run it.
     assert runs.subprocess.Popen is launch
 
+    # Runs started with and without a preview's search plan, as the same owner reads them (#908).
+    # Their launches are counted here, so the reads below must still launch nothing.
+    launch.assert_called_once()
+    plans = _preview_plan_runs(client, root)
+    launched = launch.call_count
+
     def run_header(fault):
-        command = [node, str(script), json.dumps(known), json.dumps(missing), json.dumps(unreadable), fault]
+        command = [node, str(script), json.dumps(known), json.dumps(missing), json.dumps(unreadable), fault,
+                   json.dumps(plans)]
         # Popen.__exit__ waits without a deadline. Keep both ordinary execution
         # and timeout cleanup bounded instead of using its context manager.
         process = _NODE_POPEN(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -773,7 +836,7 @@ def test_actual_run_header_keeps_auxiliary_scope_separate_and_clears_stale_dom(p
     assert "AssertionError [ERR_ASSERTION]: run header lost auxiliary observation" in stderr, stderr
     assert "PASS run_auxiliary_header" not in stdout
     assert runs.subprocess.Popen is launch
-    launch.assert_called_once()
+    assert launch.call_count == launched
 
 
 @pytest.mark.parametrize("mode", ["known", "missing", "corrupt", "failed"])

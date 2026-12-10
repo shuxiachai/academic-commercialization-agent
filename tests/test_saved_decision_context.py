@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from academic_agent.run_spec import DecisionContext, RUN_SPEC_FILENAME, RunSpec
 from api import access, accounts, runs
 from api.main import app
+from tests.test_server_receipts import headers, paid_api  # noqa: F401
 
 
 RUN_ID = "20261125T010203Z-0123456789abcdef0123456789abcdef"
@@ -122,6 +123,20 @@ def test_only_failed_reads_open_the_spec(failed_run, state):
     with patch.object(runs, "get_state", return_value={"run_id": RUN_ID, "state": state}), \
          patch.object(RunSpec, "load", side_effect=AssertionError("must not read spec")):
         _assert_saved_context(client, None)
+
+
+def test_running_reads_say_whether_a_preview_plan_was_used_without_opening_the_spec(paid_api):
+    client, _, _ = paid_api
+    accepted = client.post("/api/runs", headers=headers(), json={
+        "topic": "Hyperloop transport", "search_plan": {"search_topic": "hyperloop transport"}})
+    assert accepted.status_code == 202, accepted.text
+    run_id = accepted.json()["run_id"]
+    with patch.object(RunSpec, "load", side_effect=AssertionError("must not read spec")):
+        for path in (f"/api/runs/{run_id}", f"/api/runs/{run_id}/progress"):
+            response = client.get(path, headers=headers())
+            assert response.status_code == 200, response.text
+            assert response.json()["state"] == "running"
+            assert response.json()["started_with_search_plan"] is True
 
 
 def test_partial_saved_context_preserves_only_supplied_fields(failed_run):

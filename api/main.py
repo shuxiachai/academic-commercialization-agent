@@ -3324,6 +3324,7 @@ def get_progress(
         usage=state.get("usage"),
         usage_accounting=state.get("usage_accounting"),
         auxiliary_usage=state.get("auxiliary_usage"),
+        started_with_search_plan=state.get("started_with_search_plan"),
         runtime_budget=state.get("runtime_budget"),
         terminal=state.get("terminal"),
         claim_grounding=state.get("claim_grounding"),
