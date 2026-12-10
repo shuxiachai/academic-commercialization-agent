@@ -338,11 +338,30 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
     return None
 
 
+# One bracketed gloss right after the verdict token: "DEFER（暂缓）", "DEFER (defer)".
+_BRACKETED_GLOSS = re.compile(r"\s*(?:\(\s*([^()]+?)\s*\)|（\s*([^（）]+?)\s*）)")
+_CJK_LATIN_GAP = re.compile(r"(?<=[\u4e00-\u9fff])\s+(?=[a-z])|(?<=[a-z])\s+(?=[\u4e00-\u9fff])")
+
+
+def _gloss_key(text: str) -> str:
+    return _CJK_LATIN_GAP.sub("", text.strip().casefold())
+
+
+def _verdict_names(code: str, token: str) -> set[str]:
+    """Words that name the same verdict as `code`: the card's strings in every
+    language (verdict_defer is "暂缓" in Chinese, verdict_conditional_go is
+    "有条件 GO") and the matched token itself."""
+    names = {_gloss_key(copy[code]) for copy in _CARD_COPY.values() if code in copy}
+    names.add(_gloss_key(token))
+    return names
+
+
 def _says_only_the_verdict(statement: str) -> bool:
     """Whether a conclusion line holds its verdict and nothing more:
     "Conclusion: DEFER.", "Decision applicability and conclusion: DEFER.",
-    "DEFER.", "结论：暂缓。". Not "Decision: DEFER until module data exist",
-    which carries its condition."""
+    "DEFER.", "结论：暂缓。", "决策结论：DEFER（暂缓）。". Not "Decision:
+    DEFER until module data exist" or "决策结论：DEFER（待模块数据）。",
+    which carry a condition or reason."""
     plain = _plain(_CITATION.sub("", statement))
     for label in (_LABEL, _CHINESE_LABEL):
         match = label.match(plain)
@@ -351,7 +370,16 @@ def _says_only_the_verdict(statement: str) -> bool:
             break
     for pattern in (_LABELLED_TOKEN, _CHINESE_TOKEN):
         token = pattern.search(plain)
-        if token and not re.search(r"\w", plain[:token.start()] + plain[token.end():]):
+        if not token:
+            continue
+        code = _CODES[token.lastgroup or ""]
+        after = plain[token.end():]
+        gloss = _BRACKETED_GLOSS.match(after)
+        if gloss:
+            text = gloss.group(1) or gloss.group(2) or ""
+            if _gloss_key(text) in _verdict_names(code, token.group()):
+                after = after[gloss.end():]
+        if not re.search(r"\w", plain[:token.start()] + after):
             return True
     return False
 

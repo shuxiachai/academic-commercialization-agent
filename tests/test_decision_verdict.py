@@ -432,6 +432,13 @@ def test_bare_is_a_conclusion_line_that_says_the_verdict_and_nothing_else():
         ("**Conclusion:** **DEFER**", True), ("**Conclusion: DEFER.**", True),
         ("**Decision applicability and conclusion: DEFER.**", True), ("**DEFER.** Module data are missing.", True),
         ("Recommendation: Conditional GO.", True), ("结论：暂缓。", True), ("**Decision:** NO_GO [P1].", True),
+        # One bracketed gloss naming the same verdict (full or half width) is still bare.
+        ("决策结论：DEFER（暂缓）。", True), ("Conclusion: DEFER (defer).", True),
+        ("结论：暂缓（DEFER）。", True), ("决策结论：Conditional GO（有条件 GO）。", True),
+        ("决策结论：Conditional GO（有条件GO）。", True),
+        # Any other bracket, or a second bracket / trailing reason, carries more than the verdict.
+        ("决策结论：DEFER（待模块数据）。", False), ("决策结论：DEFER（NO-GO）。", False),
+        ("决策结论：DEFER（暂缓）（待模块数据）。", False), ("决策结论：DEFER（暂缓），待模块数据。", False),
         ("**Decision:** DEFER until module-scale data are available [A2].", False),
         # Its reason between the label and the word.
         ("**Decision for the office:** given the missing module data, DEFER.", False),
