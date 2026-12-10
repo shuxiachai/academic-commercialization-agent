@@ -426,3 +426,17 @@ def test_unanswered_run_mutations_release_controls_and_reconcile(language, kind)
                             encoding="utf-8", timeout=30, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS mutation_timeout" in result.stdout
+
+
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+def test_keyboard_focus_is_kept_across_attach_remove_and_refused_resume(language):
+    """Issue #791: Attach stays focusable via aria-disabled while reading,
+    removing a paper moves focus back to Attach, and a refused Resume returns
+    focus to the current Resume button unless the reader moved focus away."""
+    node = shutil.which("node")
+    assert node, "Node is required for the focus preservation seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+                             "focus_preservation", language], capture_output=True, text=True,
+                            encoding="utf-8", timeout=30, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS focus_preservation" in result.stdout

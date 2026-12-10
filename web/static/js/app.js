@@ -1070,13 +1070,16 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
       // What this run had saved when the reader asked: the toast says what the
       // resume does again from it, as the note beside this button did.
       const saved = checkpointing?.committed_nodes;
+      const hadFocus = document.activeElement === resume;
       pendingResumes.add(sourceRunId);
       resume.disabled = true;
+      let accepted = false;
       try {
-        await performPaidRequest((key) => api.resumeRun(sourceRunId, key), async (accepted) => {
-          requirePaidIdentity(accepted, "run_id");
-          rememberAcceptedRun(accepted);
-          await openRun(accepted.run_id, { known: accepted });
+        await performPaidRequest((key) => api.resumeRun(sourceRunId, key), async (res) => {
+          requirePaidIdentity(res, "run_id");
+          accepted = true;
+          rememberAcceptedRun(res);
+          await openRun(res.run_id, { known: res });
           toast(runView.resumedToast(saved), "success");
         }, "resume");
       } catch (err) {
@@ -1086,9 +1089,20 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
         resume.disabled = paidReceipts.state().uncertain;
         // A re-render may have replaced the element while fetch was pending.
         // Unlock only this parent's current controls, never another operation.
+        let currentResume = null;
         $$('[data-resume-run]').forEach((button) => {
-          if (button.dataset.resumeRun === sourceRunId) button.disabled = paidReceipts.state().uncertain;
+          if (button.dataset.resumeRun === sourceRunId) {
+            button.disabled = paidReceipts.state().uncertain;
+            if (!currentResume) currentResume = button;
+          }
         });
+        if (!accepted && hadFocus) {
+          const active = document.activeElement;
+          if (!active || active === document.body || active === resume) {
+            const target = currentResume || resume;
+            if (!target.disabled) target.focus();
+          }
+        }
       }
     });
     actions.append(resume);
@@ -2007,7 +2021,14 @@ function syncComposer() {
     // "Change topic" stays: it starts nothing, and is the way back to the field.
     control.disabled = submitting || paidReceipts.state().uncertain || (busy && control.id === "plan-start");
   });
-  attachBtn.disabled = extracting || submitting || paidReceipts.state().uncertain || busy;
+  attachBtn.disabled = submitting || paidReceipts.state().uncertain || busy;
+  // Keep Attach focusable while a paper is read so keyboard/screen-reader focus
+  // stays on the control; the click handler refuses a second pick while extracting.
+  if (extracting && !attachBtn.disabled) {
+    attachBtn.setAttribute("aria-disabled", "true");
+  } else {
+    attachBtn.removeAttribute("aria-disabled");
+  }
   // What happens to a PDF's text, while there is a PDF: being read, or
   // attached. Before one is chosen it is the Paper button's description.
   $("#paper-privacy").hidden = !(extracting || attachedPaper);
@@ -2510,7 +2531,11 @@ function paintAttachment(paper, { suggestTopic = true } = {}) {
   remove.setAttribute("aria-label", t("remove_paper"));
   remove.textContent = "×";
   remove.addEventListener("click", () => {
-    if (!submitting) clearAttachment();
+    if (submitting) return;
+    const active = document.activeElement;
+    const returnFocus = !active || active === document.body || active === remove || attachment.contains(active);
+    clearAttachment();
+    if (returnFocus && !attachBtn.disabled) attachBtn.focus();
   });
 
   attachment.append(title, remove);
@@ -2541,6 +2566,7 @@ async function uploadPaper(file) {
     return;
   }
 
+  const focusOnAttach = document.activeElement === attachBtn || document.activeElement === pdfInput;
   extracting = true;
   const generation = ++uploadGeneration;
   attachment.hidden = false;
@@ -2608,6 +2634,12 @@ async function uploadPaper(file) {
     // Always update the control, even when an existing topic meant that
     // paintAttachment did not auto-fill it (and therefore did not sync it).
     syncComposer();
+    if (focusOnAttach) {
+      const active = document.activeElement;
+      if (!active || active === document.body || active === attachBtn || active === pdfInput) {
+        if (!attachBtn.disabled) attachBtn.focus();
+      }
+    }
     refreshQuota();
   }
 }
