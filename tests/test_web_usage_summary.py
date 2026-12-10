@@ -99,6 +99,7 @@ class UsageSummaryTests(unittest.TestCase):
         *,
         terminal=None,
         state: str = "",
+        language=None,
         runtime_fields=None,
         pipeline_revision=None,
     ) -> dict:
@@ -107,6 +108,7 @@ class UsageSummaryTests(unittest.TestCase):
             "accounting": accounting,
             "terminal": terminal,
             "state": state,
+            "language": language,
             "runtimeFields": runtime_fields,
             "pipelineRevision": pipeline_revision,
         }
@@ -298,8 +300,38 @@ class UsageSummaryTests(unittest.TestCase):
         )
 
         self.assertEqual(out["terminalSummary"], "worker completed")
-        self.assertIn("Reason: worker_completed", out["terminalTitle"])
-        self.assertIn("Termination: worker_exit", out["terminalTitle"])
+        self.assertIn("Reason: the worker finished", out["terminalTitle"])
+        self.assertIn("Termination: the process exited on its own", out["terminalTitle"])
+
+    def test_terminal_tooltip_explains_known_endings_in_both_languages(self):
+        """Technical details should explain the worker record without raw codes."""
+        cases = (
+            ("completed", "worker_completed", "already_exited",
+             ("the worker finished", "the process had already exited"),
+             ("工作进程已完成", "进程此前已退出")),
+            ("failed", "worker_exception", "worker_exit",
+             ("the worker stopped on an error. See the reason above", "the process exited on its own"),
+             ("工作进程因错误停止，请查看上方的原因", "进程自行退出")),
+            ("cancelled", "user_cancelled", "terminate",
+             ("you cancelled the run", "the process was stopped"),
+             ("你取消了本次运行", "进程已被停止")),
+            ("timeout", "hard_timeout", "kill",
+             ("the run reached its time limit", "the process was forcibly stopped"),
+             ("运行已达到时限", "进程已被强制停止")),
+        )
+        for state, reason, method, english, chinese in cases:
+            for language, expected in (("English", english), ("Simplified Chinese", chinese)):
+                with self.subTest(state=state, language=language):
+                    title = self._render(
+                        None, state=state, language=language,
+                        terminal={"reason_code": reason, "termination_method": method},
+                    )["terminalTitle"]
+                    lines = (
+                        [f"Reason: {expected[0]}", f"Termination: {expected[1]}"]
+                        if language == "English"
+                        else [f"原因：{expected[0]}", f"终止方式：{expected[1]}"]
+                    )
+                    self.assertEqual(title.splitlines(), lines)
 
     def test_every_frozen_terminal_reason_has_a_distinct_summary(self):
         expected = {
@@ -330,14 +362,14 @@ class UsageSummaryTests(unittest.TestCase):
             terminal={
                 "record_state": "committed",
                 "reason_code": "future_supervisor_stop",
-                "termination_method": "kill",
+                "termination_method": "future_method",
             },
             state="failed",
         )
 
         self.assertIn("future_supervisor_stop", out["terminalSummary"])
         self.assertIn("future_supervisor_stop", out["terminalTitle"])
-        self.assertIn("kill", out["terminalTitle"])
+        self.assertIn("future_method", out["terminalTitle"])
 
     def test_missing_and_unreadable_terminal_records_do_not_look_clean(self):
         missing = self._render(None, terminal=None, state="completed")
