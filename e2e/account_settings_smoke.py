@@ -458,7 +458,7 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         wait_for_count(page, audit["check"], 2, "saved-key checks")
         checked = page.locator("#byok-saved-check")
         _visible_text(checked, copy["checked"])
-        expect(checked).to_contain_text("Qwen")
+        expect(checked).to_contain_text("Alibaba Model Studio")
         expect(checked).to_contain_text("Tavily")
 
         page.locator("#byok-saved-remove").click()

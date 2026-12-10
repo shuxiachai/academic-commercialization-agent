@@ -3914,7 +3914,7 @@ function paintInviteHint(shown) {
  * Names the service, never quotes it: provider error text can repeat part of
  * the key. A model the provider does not list is reported the same way, since
  * a misspelt model name fails a run exactly as a wrong key does. */
-const PROVIDER_NAMES = { deepseek: "DeepSeek", qwen: "Qwen", openai: "OpenAI", anthropic: "Anthropic" };
+const PROVIDER_NAMES = { deepseek: "DeepSeek", qwen: "Alibaba Model Studio", openai: "OpenAI", anthropic: "Anthropic" };
 const SEARCH_NAMES = { tavily: "Tavily", serper: "Serper" };
 /** What a check found wrong with a key set, one sentence each; none when the
  * providers accepted it, gave no answer, or were not asked. */

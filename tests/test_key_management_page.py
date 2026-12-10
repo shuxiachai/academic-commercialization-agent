@@ -271,6 +271,25 @@ def test_what_a_check_says_is_said_in_both_languages(strings):
     assert "whole set" in english("byok_saved_check_next") and "整组" in chinese("byok_saved_check_next")
 
 
+def test_a_check_names_model_studio_as_the_form_does_not_one_of_its_models(strings):
+    """Seen on production, 2026-12-09 (#914): a passing check on Model
+    Studio keys running deepseek-v4.1-flash said "Qwen 接受了模型密钥".
+    Model Studio serves DeepSeek models too, so "Qwen" named the wrong model.
+    The name is the one the form's option gives in brackets, and keyProblems()
+    reads the same table."""
+    english, chinese, _ = strings
+    app = (JS / "app.js").read_text(encoding="utf-8")
+    table = re.search(r"const PROVIDER_NAMES = \{([^}]*)\}", app)[1]
+    names = dict(re.findall(r'(\w+): "([^"]*)"', table))
+    option = re.search(r'<option value="qwen">[^<(]*\(([^)]*)\)</option>', INDEX)[1]
+    assert names["qwen"] == option == "Alibaba Model Studio"
+    assert "PROVIDER_NAMES[creds.provider]" in app and "PROVIDER_NAMES[keys.llm_provider]" in app
+    for table_of in (english, chinese):
+        for key in ("byok_saved_check_ok", "byok_rejected_llm", "byok_model_not_listed"):
+            said = table_of(key).replace("{provider}", names["qwen"])
+            assert "Alibaba Model Studio" in said and "Qwen" not in said, key
+
+
 def test_the_prose_says_what_the_new_controls_do(strings):
     """Prose is not covered by tests unless a test quotes it: the privacy
     page says what saved keys are used for, and a check on request is one
