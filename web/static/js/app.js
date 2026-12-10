@@ -989,6 +989,10 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     paintCancel();
     cancel.addEventListener("click", async () => {
       if (cancelling.has(runId)) return;
+      // Ask before taking the pending lock; declining leaves the control untouched.
+      const question = t("confirm_cancel_run")
+        + (facts?.daily_charge === "charged" ? ` ${t("confirm_cancel_charged")}` : "");
+      if (!confirm(`${question}\n\n"${facts?.topic ?? ""}"`)) return;
       cancelling.add(runId);
       paintCancel();
       try {
