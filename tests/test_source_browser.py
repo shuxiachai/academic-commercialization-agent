@@ -280,7 +280,7 @@ def test_missing_null_blank_invalid_excerpts_and_recorded_labels_remain_distinct
     _assert_exact_excerpt(rows[3], " \t\r\n ")
     assert rows[4]["excerpt_state"] == ["The saved excerpt has an invalid type and cannot be displayed or searched."]
     assert rows[4]["excerpts"] == []
-    assert rows[5]["summary_source"] == ["Unrecognized recorded summary_source label: <img src=x>"]
+    assert rows[5]["summary_source"] == ["Saved text type (unrecognized): <img src=x>"]
     _assert_exact_excerpt(rows[5], EXACT_TEXT)
     assert result["states"][0]["source_html_writes"] == result["states"][0]["forbidden_tags"] == []
 
@@ -495,7 +495,7 @@ def test_saved_excerpt_disclosure_names_recorded_kind_in_both_languages(language
     by_id = {row["id"]: row for row in result["states"][0]["rows"]}
     for sid, label in expected.items():
         assert by_id[sid]["summary_text"] == label
-    names = ("abstract", "search_snippet") if language == "English" else ("摘要", "搜索片段")
+    names = ("abstract", "search snippet") if language == "English" else ("摘要", "搜索片段")
     assert any(names[0] in line for line in by_id["A1"]["summary_source"])
     assert any(names[1] in line for line in by_id["A2"]["summary_source"])
     assert by_id["A1"]["excerpts"] == ["Abstract text"]
