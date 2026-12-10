@@ -352,6 +352,8 @@ if (input.report_lang_parts) {
   const noteSpan = byCls(cardNodes, "notes__text")[0];
   const noteChip = flat(noteSpan).find(n => n.className === "cite");
   const verdictSpans = byCls(verdictNodes, "verdict-card__text");
+  const rationale = byCls(cardNodes, "dim__rationale")[0];
+  const why = byCls(cardNodes, "dim__why")[0];
   out.report_lang_parts = {
     summary_q: { lang: langOf(summaryQ), dir: dirOf(summaryQ) },
     risk_span: { lang: langOf(byCls(briefNodes, "brief__text")[1]), dir: dirOf(byCls(briefNodes, "brief__text")[1]) },
@@ -362,6 +364,9 @@ if (input.report_lang_parts) {
     note_span: { lang: langOf(noteSpan), dir: dirOf(noteSpan) },
     note_chip: { lang: langOf(noteChip), dir: dirOf(noteChip) },
     note_title_lang: langOf(byCls(cardNodes, "notes__title")[0]),
+    rationale: { lang: langOf(rationale), dir: dirOf(rationale) },
+    why_summary_lang: langOf(flat(why).find(n => n.tagName === "SUMMARY")),
+    level_lang: langOf(byCls(cardNodes, "dim__level")[0]),
     verdict_langs: verdictSpans.map(langOf),
     verdict_dirs: verdictSpans.map(dirOf),
     verdict_label_langs: byCls(verdictNodes, "verdict-card__label").map(langOf),
@@ -812,6 +817,7 @@ class ResultReadabilityTests(unittest.TestCase):
         scores = {
             "overall_score": 68.5,
             "trl_score": 5,
+            "trl_rationale": "已在相关环境中完成中试验证",
             "key_risks": ["关键风险 [M1]"],
             "key_opportunities": [],
         }
@@ -841,6 +847,11 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertTrue(all(lang == "" for lang in zh["empty_langs"]))
         self.assertTrue(all(lang == "" for lang in zh["brief_label_langs"]))
         self.assertEqual(zh["note_title_lang"], "")
+        # A dimension's explanation is the report's words (#788); the "Why" line
+        # and the TRL level read under it are the interface's.
+        self.assertEqual(zh["rationale"]["lang"], "zh-CN")
+        self.assertEqual(zh["why_summary_lang"], "")
+        self.assertEqual(zh["level_lang"], "")
         self.assertTrue(all(lang == "" for lang in zh["verdict_label_langs"]))
         # Unknown report language adds nothing.
         unknown = self._run(report_lang_parts={
@@ -849,6 +860,7 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual(unknown["summary_q"]["lang"], "")
         self.assertEqual(unknown["risk_span"]["lang"], "")
         self.assertEqual(unknown["note_span"]["lang"], "")
+        self.assertEqual(unknown["rationale"], {"lang": "", "dir": ""})
         self.assertEqual(unknown["verdict_langs"], ["", ""])
         # Arabic report quotes also carry dir="rtl", while citation chips stay ltr.
         ar = self._run(report_lang_parts={
@@ -856,6 +868,7 @@ class ResultReadabilityTests(unittest.TestCase):
         })["report_lang_parts"]
         self.assertEqual(ar["summary_q"], {"lang": "ar", "dir": "rtl"})
         self.assertEqual(ar["note_span"], {"lang": "ar", "dir": "rtl"})
+        self.assertEqual(ar["rationale"], {"lang": "ar", "dir": "rtl"})
         self.assertEqual(ar["note_chip"], {"lang": "en", "dir": "ltr"})
         self.assertEqual(ar["verdict_dirs"], ["rtl", "rtl"])
 

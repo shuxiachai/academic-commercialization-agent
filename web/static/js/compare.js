@@ -11,8 +11,8 @@
 
 import * as api from "./api.js";
 import { locale, t } from "./i18n.js";
-import { DIMENSIONS, comparedDimensions, decisionAsked, decisionBrief, decisionVerdict, expandButton, verdictLine }
-  from "./result.js";
+import { DIMENSIONS, comparedDimensions, decisionAsked, decisionBrief, decisionVerdict, expandButton, markReportText,
+  reportLanguageTag, verdictLine } from "./result.js";
 import { stateLabel } from "./run.js";
 import { markTopicLanguage } from "./topic.js";
 
@@ -131,6 +131,9 @@ function side(run) {
     overall,
     dims,
     brief: scored ? decisionBrief({ scores: scored, markdown: run.markdown }) : null,
+    // The language its report is written in, for the rows that quote it; null
+    // when the run does not say or names one the page has no tag for.
+    reportLang: reportLanguageTag(status.output_language),
     decision: decisionSide(run, status),
   };
 }
@@ -212,24 +215,26 @@ function runCard(s, letter, onOpen) {
 }
 
 /** One row under the table. A cell is text, or `{ text, whole, tone }`: with
- * `whole` the text was cut to fit and one press shows the rest. */
-function briefRow(label, cells) {
+ * `whole` the text was cut to fit and one press shows the rest. `langs` gives
+ * each side's report language for a row that quotes the report: only the
+ * report's words get it, not the button or the "—" of a missing value. */
+function briefRow(label, cells, langs = []) {
   const shown = cells.map(cell => (typeof cell === "string" ? { text: cell } : cell));
   if (shown.every(cell => !cell?.text)) return null;
   const row = el("div", "compare__brief-row");
   row.dataset.row = label;
   row.append(el("div", "compare__brief-label", t(label)));
-  for (const cell of shown) {
+  shown.forEach((cell, i) => {
     // Text straight on the cell, as every row had it; a cut one gets a span
     // for its text beside the button that completes it.
     const node = el("div", "compare__brief-cell", cell?.whole ? null : cell?.text || "—");
     if (cell?.tone) node.dataset.tone = cell.tone;
     if (cell?.whole) {
-      const text = el("span", "compare__brief-text", cell.text);
+      const text = markReportText(el("span", "compare__brief-text", cell.text), langs[i]);
       node.append(text, expandButton(text, cell.whole));
-    }
+    } else if (cell?.text) markReportText(node, langs[i]);
     row.append(node);
-  }
+  });
   return row;
 }
 
@@ -294,18 +299,21 @@ export function render(container, model, { onOpen = () => {} } = {}) {
 
   const briefs = el("div", "compare__briefs");
   const pick = (fn) => model.sides.map(s => (s.brief ? fn(s.brief) : null));
+  // The rows that quote each report are read in that report's language.
+  const reportLangs = model.sides.map(s => s.reportLang);
   for (const row of [
     // What each run was asked and what its report answered, ahead of the rest:
     // two runs asked different questions are not two answers to one.
     briefRow("compare_context", model.sides.map(s => contextText(s.decision.context))),
     briefRow("compare_verdict", model.sides.map(s => verdictText(s.decision.verdict))),
-    briefRow("compare_summary", pick(brief => brief.summary)),
+    briefRow("compare_summary", pick(brief => brief.summary), reportLangs),
     // As the brief says them, TRL as a level and a score (result.js trlReading),
     // every tied dimension named and marked as tied (result.js dimensionsLine).
     briefRow("compare_strongest", pick(brief => comparedDimensions(brief.strongestTied))),
     briefRow("compare_weakest", pick(brief => comparedDimensions(brief.weakestTied))),
-    briefRow("compare_risk", pick(brief => brief.risk)),
-    briefRow("compare_next", pick(brief => (brief.next ? { text: brief.next, whole: brief.nextWhole } : null))),
+    briefRow("compare_risk", pick(brief => brief.risk), reportLangs),
+    briefRow("compare_next", pick(brief => (brief.next ? { text: brief.next, whole: brief.nextWhole } : null)),
+      reportLangs),
     briefRow("compare_sources", model.sides.map(s => (s.sources ? sourcesText(s.sources) : null))),
   ]) if (row) briefs.append(row);
   if (briefs.children.length) container.append(briefs);
