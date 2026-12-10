@@ -112,7 +112,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
   fixtureDocument = { querySelector: get, querySelectorAll: (selector) => selector === '[data-resume-run]'
     ? get("#run-actions").children.filter((el) => el.dataset?.resumeRun)
     : selector === '.starter' ? starters : [], createElement: () => new Element(),
-    addEventListener: () => {}, hidden: false, activeElement: null };
+    addEventListener: () => {}, hidden: false, body: new Element(), activeElement: null };
   const context = vm.createContext({
     createPaidReceipts: () => createPaidReceipts(() => ({
       getItem: key => receiptStore.get(key) ?? null,
@@ -168,7 +168,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     now = until;
   };
   return { get, run, topic, submit, upload, respond, requests, opened, reloads, windowEvents, advance,
-    intervals: () => intervals.size };
+    document: fixtureDocument, intervals: () => intervals.size };
 }
 
 // The node with this id under `node`, searched depth first; null when there is none.
@@ -3539,6 +3539,77 @@ const scenarios = {
     assert.equal(f.get("#account-badge").hidden, false, "account badge should stay visible");
     assert.equal(f.get("#gate").hidden, true, "sign-in card should not open for coded 401");
     assert.equal(f.get("#toasts").children.at(-1).textContent, "Sign in to continue.");
+  },
+  async focus_preservation() {
+    const language = process.argv[3] || "English";
+    // 1. Attach keeps focus on #attach-btn while reading (aria-disabled instead of disabled)
+    //    and after the paper is attached; refuses a second click while reading.
+    const f = fixture(new Map(), { language });
+    const attachBtn = f.get("#attach-btn");
+    const pdfInput = f.get("#pdf-input");
+    let pickerClicks = 0;
+    pdfInput.click = () => { pickerClicks += 1; };
+    attachBtn.focus();
+    const upload = f.upload();
+    assert.equal(attachBtn.disabled, false, "Attach stays focusable while extracting");
+    assert.equal(attachBtn.getAttribute("aria-disabled"), "true", "Attach is announced unavailable while extracting");
+    attachBtn.listeners.click();
+    assert.equal(pickerClicks, 0, "Attach refuses a second file while extracting");
+    f.respond(0, { paper_id: "p1", title: "Solid-state battery", commercialization_topic: "Battery" }, 200);
+    await upload;
+    assert.equal(attachBtn.getAttribute("aria-disabled"), null, "aria-disabled clears after extract");
+    assert.equal(f.document.activeElement, attachBtn, "Focus stays on Attach after paper is attached");
+
+    // 2. Remove paper moves focus back to #attach-btn.
+    const removeBtn = f.get("#attachment").children.find((el) => el.textContent === "×");
+    assert.ok(removeBtn, "Remove button must exist");
+    removeBtn.focus();
+    removeBtn.listeners.click();
+    assert.equal(f.get("#attachment").hidden, true, "Attachment row hides on remove");
+    assert.equal(f.document.activeElement, attachBtn, "Removing paper moves focus to Attach");
+
+    // 3. Attach still becomes hard-disabled while submitting a run.
+    f.topic("Solid-state battery");
+    const sub = f.submit();
+    assert.equal(attachBtn.disabled, true, "Attach stays disabled while submitting");
+    assert.equal(attachBtn.getAttribute("aria-disabled"), null);
+    f.respond(1, { run_id: "r1", topic: "Solid-state battery" }, 202);
+    await sub;
+
+    // 4. Focus moved elsewhere by the reader while reading a paper stays where they put it.
+    const fMoved = fixture(new Map(), { language });
+    const attachMoved = fMoved.get("#attach-btn");
+    const topicMoved = fMoved.get("#topic");
+    attachMoved.focus();
+    const uploadMoved = fMoved.upload();
+    topicMoved.focus();
+    fMoved.respond(0, { paper_id: "p2", title: "Perovskite" }, 200);
+    await uploadMoved;
+    assert.equal(fMoved.document.activeElement, topicMoved, "Reader-moved focus is preserved after extract");
+
+    // 5. Refused Resume returns focus to the current (even re-rendered) Resume button.
+    const fResume = fixture(new Map(), { language });
+    const firstBtn = paintResume(fResume);
+    firstBtn.focus();
+    const resumePending = firstBtn.listeners.click();
+    // Simulate a real browser dropping focus to document.body when the button is disabled.
+    fResume.document.activeElement = fResume.document.body;
+    const replacementBtn = paintResume(fResume);
+    fResume.respond(0, { detail: "rate limit" }, 429, "rate_limited");
+    await resumePending;
+    assert.equal(replacementBtn.disabled, false);
+    assert.equal(fResume.document.activeElement, replacementBtn, "Refused resume returns focus to current Resume button");
+
+    // 6. Focus moved elsewhere while Resume is pending stays where the reader put it.
+    const fResumeMoved = fixture(new Map(), { language });
+    const btnMoved = paintResume(fResumeMoved);
+    const otherEl = fResumeMoved.get("#topic");
+    btnMoved.focus();
+    const resumePending2 = btnMoved.listeners.click();
+    otherEl.focus();
+    fResumeMoved.respond(0, { detail: "rate limit" }, 429, "rate_limited");
+    await resumePending2;
+    assert.equal(fResumeMoved.document.activeElement, otherEl, "Reader-moved focus is preserved after refused resume");
   },
 };
 assert.ok(scenarios[process.argv[2]], "Unknown contract scenario");

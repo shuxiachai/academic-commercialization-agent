@@ -873,6 +873,10 @@
   border-color: var(--accent-border);
   color: var(--accent);
 }
+.chip-btn[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 
 .chip-select {
   appearance: none;
