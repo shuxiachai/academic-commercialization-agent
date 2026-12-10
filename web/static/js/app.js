@@ -2226,7 +2226,7 @@ async function previewPlan(submittedTopic) {
       else toast(operationErrorMessage(err), "error");
       return;
     } else {
-      next = { topic: submittedTopic, plan: null, reason: errorText(err),
+      next = { topic: submittedTopic, plan: null, reason: operationErrorMessage(err).replace(/[.。]$/, ""),
         failure: err.code === "plan_preview_limit" ? "limit" : "unavailable" };
     }
   } finally {

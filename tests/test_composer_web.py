@@ -151,6 +151,17 @@ def test_the_waiting_preview_does_not_outlive_its_question(kind):
     assert "PASS preview_waiting" in result.stdout
 
 
+@pytest.mark.parametrize("kind", ["network", "rate_limit", "disabled", "server_error"])
+def test_preview_failure_reason_uses_interface_language_and_punctuation(kind):
+    """Known preview errors are localized and the surrounding sentence owns the final stop."""
+    node = shutil.which("node")
+    assert node, "Node is required for the preview-error seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "preview_error_reason", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS preview_error_reason" in result.stdout
+
+
 @pytest.mark.parametrize("kind", ["cancel", "answer", "unavailable", "limit"])
 def test_the_preview_wait_is_counted_and_can_be_cancelled_past_its_usual_range(kind):
     """2026-11-27: the preview took 55-60 s and said only "Reading the topic…" all along.

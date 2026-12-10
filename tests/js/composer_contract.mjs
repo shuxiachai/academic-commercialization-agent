@@ -2070,6 +2070,35 @@ const scenarios = {
       assert.notEqual(panel.children[1].textContent, actualRunView.planLabel('previewing'));
     }
   },
+  async preview_error_reason() {
+    const kind = process.argv[3];
+    for (const language of ["English", "Simplified Chinese"]) {
+      const f = fixture(new Map(), { language });
+      api.setAccessCode("fixture-code");
+      f.run("planPreviewEnabled = true");
+      f.topic("hyperloop");
+      const submitted = f.submit();
+      assert.equal(f.requests[0].url, "/api/plan");
+      let reason;
+      if (kind === "network") {
+        f.requests[0].reject(new TypeError("Failed to fetch"));
+        reason = actualI18n.t("msg_network").slice(0, -1);
+      } else if (kind === "rate_limit") {
+        f.respond(0, { detail: "Slow down and retry shortly." }, 429, "rate_limited");
+        reason = actualI18n.t("msg_rate_limited").slice(0, -1);
+      } else if (kind === "disabled") {
+        f.respond(0, { detail: "Plan previews are turned off." }, 404);
+        reason = "Plan previews are turned off";
+      } else {
+        assert.equal(kind, "server_error");
+        f.respond(0, {}, 500);
+        reason = "Request failed (500)";
+      }
+      await submitted;
+      assert.equal(f.get("#plan-panel").children[1].textContent,
+        actualRunView.planLabel("unavailable").replace("{reason}", reason), language);
+    }
+  },
   async preview_wait_clock() {
     // 2026-11-27: "Check the search before starting" took 55-60 s and said
     // only "Reading the topic…" all that time, with nothing to say how long
@@ -2105,7 +2134,7 @@ const scenarios = {
       assert.equal(f.intervals(), 0, 'The count stops when the reply comes');
       assert.equal(wait(), null, 'No waiting line is left under the reason');
       assert.equal(panel.children[1].textContent, kind === 'limit' ? label('limit')
-        : label('unavailable').replace('{reason}', 'The planner is unavailable.'));
+        : label('unavailable').replace('{reason}', 'The planner is unavailable'));
       assert.ok(byId(panel, 'plan-start'), 'The way on is still there');
       await f.advance(10_000);
       assert.equal(wait(), null);
