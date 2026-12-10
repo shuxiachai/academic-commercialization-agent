@@ -185,6 +185,27 @@ def strings():
     return (lambda key: entry(english, key)), (lambda key: entry(chinese, key)), text
 
 
+def test_the_saved_model_field_is_named_by_a_label_a_reader_can_see(strings):
+    """Seen on production, 2026-12-09 (#913): the field had only an
+    aria-label, so a sighted reader saw an unnamed box. "Change the model" on
+    a failure page sends readers to exactly this field."""
+    english, chinese, _ = strings
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    labels = re.findall(r'<label\b[^>]*\bfor="byok-saved-model"[^>]*>(.*?)</label>', index, re.S)
+    assert len(labels) == 1
+    label = re.search(r'<label\b[^>]*\bfor="byok-saved-model"[^>]*>', index)[0]
+    assert 'data-i18n="aria_saved_model"' in label and "hidden" not in label
+    assert labels[0] == english("aria_saved_model") == "Model used with the saved keys"
+    assert chinese("aria_saved_model") == "已保存密钥所用的模型"
+    # The label is the field's accessible name: nothing on the field overrides it.
+    field = re.search(r'<input\b[^>]*\bid="byok-saved-model"[^>]*>', index)[0]
+    assert "aria-label" not in field and "aria-labelledby" not in field
+    assert 'aria-describedby="byok-saved-model-kind"' in field
+    css = (ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
+    rule = re.search(r"\.gate__saved-model-label \{([^}]*)\}", css)[1]
+    assert "display: none" not in rule and "var(--text-sm)" in rule
+
+
 def test_what_the_page_says_about_keys_is_what_happens_to_them(strings):
     """Every sentence said "this server never stores them". The keys are
     saved with the account now, and each of those sentences says so."""
