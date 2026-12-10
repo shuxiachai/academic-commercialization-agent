@@ -403,8 +403,17 @@ def main() -> None:
                              "it to ask whether a fix held, rather than reading "
                              "a lifetime average as the current rate.")
     args = parser.parse_args()
+    root = Path(args.root)
+    # collect() reads a missing folder as empty, which would print "No runs
+    # found" for a mistyped path; check here so collect() stays as tests use it.
+    try:
+        is_folder = root.is_dir()
+    except OSError:  # e.g. a name too long to stat
+        is_folder = False
+    if not is_folder:
+        parser.error(f"--root is not a directory: {root}")
 
-    runs = collect(Path(args.root))
+    runs = collect(root)
     if args.since is not None:
         runs = [r for r in runs if r["date"] >= args.since]
 
