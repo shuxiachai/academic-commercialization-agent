@@ -1869,6 +1869,9 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
    the field takes the row; beside the button it had 185 px, and cut names. */
 .gate__saved-model .gate__input { flex: 1 1 260px; width: auto; min-width: 0; margin: 0; }
 .gate__saved-model .btn { flex: none; }
+/* Its name, on a line of its own above the field, in the words and size of
+   the form's other labels ("Save these keys to my account"). */
+.gate__saved-model-label { flex-basis: 100%; font-size: var(--text-sm); color: var(--text-secondary); }
 /* Advice about a model name: under its field, in the colour of a caution, and absent when there is none. */
 .gate__kind { color: var(--warning); }
 .gate__kind[hidden] { display: none; }

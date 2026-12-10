@@ -173,8 +173,10 @@ def test_the_saved_model_has_a_field_of_its_own_and_a_button_that_is_not_a_submi
     assert field["tag"] == "input" and field["attrs"]["type"] == "text", "A model name is not a secret, and no key goes here"
     assert "value" not in field["attrs"], "Filled by the page from what the server says is saved, never in the markup"
     assert field["attrs"]["maxlength"] == "100" and field["attrs"]["autocomplete"] == "off"
-    assert field["attrs"]["aria-label"] == english("aria_saved_model") == "Model used with the saved keys"
-    assert field["attrs"]["data-i18n-aria-label"] == "aria_saved_model" and chinese("aria_saved_model") == "已保存密钥所用的模型"
+    # Named by its visible label (#913), not by an aria-label only a screen reader hears.
+    assert "aria-label" not in field["attrs"] and "aria-labelledby" not in field["attrs"]
+    assert english("aria_saved_model") == "Model used with the saved keys"
+    assert chinese("aria_saved_model") == "已保存密钥所用的模型"
     assert field["attrs"]["list"] == "byok-saved-model-options" and by_id["byok-saved-model-options"]["tag"] == "datalist"
     assert "required" not in field["attrs"], "The form below is for new keys; this field is not part of it"
     assert button["tag"] == "button" and button["attrs"]["type"] == "button"
