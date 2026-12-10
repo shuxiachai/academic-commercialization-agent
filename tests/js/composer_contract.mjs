@@ -1659,7 +1659,7 @@ const scenarios = {
       if (answer) {
         f.respond(1, answer); await asking;
         const said = line.textContent;
-        if (kind === 'check_ok') assert.match(said, /^\d\d:\d\d \| Qwen \| Tavily$/, 'When, and who accepted what');
+        if (kind === 'check_ok') assert.match(said, /^\d\d:\d\d \| Alibaba Model Studio \| Tavily$/, 'When, and who accepted what');
         else if (kind === 'check_rejected') assert.match(said, /^\d\d:\d\d:\nbyok_rejected_llm\nbyok_saved_check_next$/);
         else if (kind === 'check_model') assert.match(said, /^\d\d:\d\d:\nbyok_model_not_listed\nbyok_rejected_search\nbyok_saved_check_next$/);
         else if (kind === 'check_unverified') assert.equal(said, 'byok_saved_check_unverified', 'No answer is not "accepted"');
