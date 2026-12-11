@@ -2072,6 +2072,9 @@ class DecisionBriefTests(unittest.TestCase):
         self.assertEqual(shown["verdict"], "早期 · 50.0 / 100")
         self.assertTrue(shown["lines"][0].startswith("最强维度：专利地位 3 / 5；最弱维度：制造就绪度 3.5 / 10。"))
         self.assertEqual(shown["changers"][0][1], "更多高可信度来源：证据可信度目前 2 / 5。")
+        # The report's own summary follows its full-width colon without a space.
+        self.assertEqual(shown["lines"][1], "报告自己的摘要：The technology shows promise for higher energy density, "
+                                            "yet barriers remain unresolved.")
         self.assertEqual(shown["note"], "取自本次评估自己的评分卡、报告和检查结果，不产生额外费用；每一行都能在下方打开。")
         english = self._run(brief={"scores": _SCORES, "markdown": _REPORT, "sources": _SOURCES,
                                    "progress": _PROGRESS})["brief_view"]
@@ -2945,14 +2948,15 @@ class DecisionConclusionTests(unittest.TestCase):
         self.assertEqual(card["title"], "决策结论")
         self.assertEqual(card["asked"], "决策负责人：技术转移办公室 · 待作决策：是否许可这项技术")
         self.assertEqual(card["headline"], "暂缓")
-        self.assertTrue(card["says"].startswith("报告原文： In sum, the actor-specific conclusion is DEFER"))
+        # The full-width colon carries its own spacing: no space follows it.
+        self.assertTrue(card["says"].startswith("报告原文：In sum, the actor-specific conclusion is DEFER"))
         self.assertEqual(card["where"], "出自报告“Executive Summary”一节。 在报告中查看")
         none = self._card(_reply(status="not_stated", verdict=None, statement=None), "Simplified Chinese")["card"]
         self.assertEqual(none["headline"], "报告没有给出明确结论")
         # Chinese sentences follow one another without a space.
         chinese = self._card(_reply(statement="决策结论为暂缓许可 [A2]。", follows=["待取得户外数据后重新评估 [A3]。", "第三句。"]),
                              "Simplified Chinese")["card"]
-        self.assertEqual(chinese["says"], "报告原文： 决策结论为暂缓许可 [A2]。待取得户外数据后重新评估 [A3]。第三句。")
+        self.assertEqual(chinese["says"], "报告原文：决策结论为暂缓许可 [A2]。待取得户外数据后重新评估 [A3]。第三句。")
 
     def test_a_conclusion_line_with_no_stop_is_not_run_into_its_reasons(self):
         """Production run 20261120T131247Z-55c7… wrote "**Conclusion:** **DEFER**"
@@ -3059,6 +3063,9 @@ class DecisionConclusionTests(unittest.TestCase):
         self.assertEqual(line(), {"text": f"DEFER: “{_STATEMENT}”", "tone": "warning"})
         self.assertEqual(line(statement="Decision: DEFER until module data exist [A2].", bare=False, follows=["Next."]),
                          {"text": "DEFER: “Decision: DEFER until module data exist [A2].”", "tone": "warning"})
+        # In Chinese the verdict and its quote are joined by the interface's full-width colon.
+        chinese = self._card(_reply(statement="决策结论为暂缓许可 [A2]。", follows=[]), "Simplified Chinese")["line"]
+        self.assertEqual(chinese, {"text": "暂缓：“决策结论为暂缓许可 [A2]。”", "tone": "warning"})
 
     def test_the_passage_is_found_by_its_text_then_by_its_heading(self):
         blocks = [{"tagName": "H2", "textContent": "Executive Summary"},

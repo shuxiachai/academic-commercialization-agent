@@ -1159,13 +1159,20 @@ export function verdictLine(view) {
   if (!view) return null;
   if (view.state === "stated") {
     const reason = view.bare ? view.follows?.[0] : view.statement;
-    return { text: reason ? `${verdictName(view.verdict)}: “${reason}”` : verdictName(view.verdict), tone: view.tone };
+    return { text: reason ? `${verdictName(view.verdict)}${t("verdict_label_colon")}“${reason}”` : verdictName(view.verdict), tone: view.tone };
   }
   if (view.state === "conflicting") {
     const names = [...new Set(view.statements.map(item => verdictName(item.verdict)))].join(" / ");
     return { text: `${t("verdict_conflicting")}: ${names}`, tone: view.tone };
   }
   return { text: t(view.state === "not_stated" ? "verdict_not_stated" : "verdict_unread"), tone: view.tone };
+}
+
+/** A label before a quote: a space after it, except after a full-width
+ * colon, which carries its own spacing ("报告原文：…", not "报告原文： …"). */
+function labelBefore(key) {
+  const label = t(key);
+  return label.endsWith("：") ? label : label + " ";
 }
 
 /** The card. `onOpen(needle, section)` shows the passage in the report tab;
@@ -1195,7 +1202,7 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null, rep
     const says = el("p", "verdict-card__says");
     const quote = el("q", "verdict-card__quote");
     quote.append(citedText(view.shown, "verdict-card__text", reportLang));
-    says.append(el("span", "verdict-card__label", t("verdict_says") + " "), quote);
+    says.append(el("span", "verdict-card__label", labelBefore("verdict_says")), quote);
     // What a passage ending with a colon introduces: under the passage, once
     // the passage is shown whole, as the report has it under that sentence.
     const rest = el("div", "verdict-card__rest");
@@ -1952,7 +1959,7 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
   if (data.summary) {
     const line = el("p", "brief__line brief__summary");
     const quote = markReportText(el("q", null, data.summary), reportLang);
-    line.append(el("span", "brief__label", t("brief_report_says") + " "), quote);
+    line.append(el("span", "brief__label", labelBefore("brief_report_says")), quote);
     if (data.summaryWhole) {
       // The sentence was cut to fit; one press shows it as the report has it.
       const whole = el("button", "brief__expand", t("brief_expand"));
