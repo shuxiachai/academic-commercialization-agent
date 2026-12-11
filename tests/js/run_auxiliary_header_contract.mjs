@@ -132,26 +132,63 @@ assertKnownHeader();
 paint(unreadable);
 assertUnavailableAuxiliary(/usage record of helper calls .* could not be read/);
 
-// Runs started with and without a preview's search plan (#908): only a known
-// "yes" says the planning happened before the run; "no" and unknown read as before.
+// Runs started with and without a preview's search plan (#908) and a running
+// ledger with 0 recorded calls (#909): only a known "yes" says the planning
+// happened before the run; "no" and unknown read as before; while running with
+// 0 calls it says "so far" rather than "0 more", keeping PDF/write-failure notes.
 const plans = process.argv[6] && JSON.parse(process.argv[6]);
 if (plans) {
   assert.deepEqual(Object.fromEntries(Object.entries(plans).map(([name, body]) => [name, body.started_with_search_plan])),
     { with_running: true, with: true, without: false, unknown: null });
   globalThis.document ??= { querySelectorAll: () => [], documentElement: {} };
-  for (const [language, running, during, none, plan] of [
-    ["English", /made 0 more requests/, "There were no helper calls during the run",
+  const runningWithoutPlan = { ...plans.with_running, started_with_search_plan: false };
+  const runningWriteFailedWithPdf = {
+    ...runningWithoutPlan,
+    auxiliary_usage: {
+      ...plans.with_running.auxiliary_usage,
+      coverage: "partial",
+      record_state: "write_failed",
+      pdf_reference: known.auxiliary_usage.pdf_reference,
+    },
+  };
+  for (const [language, soFar, soFarRun, noZeroMore, noLowerBound, writeFailed, pdfNote, during, none, plan] of [
+    ["English", /No helper calls for search planning.*so far/,
+      "No helper calls during the run for search planning, translation or reading a PDF so far",
+      /0 more/i, /lower bound/i,
+      "saving this record failed", "counted when it was read, not again here",
+      "There were no helper calls during the run",
       "There were no helper calls for search planning",
       "The search terms (and any translation of the topic) came from the search preview before the run started: "
         + "one request on the same key, not counted here."],
-    ["Simplified Chinese", /另有 0 次规划搜索/, "本次运行期间没有", "本次没有规划搜索",
+    ["Simplified Chinese", /至今尚无规划搜索/,
+      "本次运行期间至今尚无规划搜索、翻译或读取 PDF 的辅助调用",
+      /0\s*次/, /下限/,
+      "保存失败", "不重复计算",
+      "本次运行期间没有", "本次没有规划搜索",
       "检索词（以及题目的翻译，如有）来自开始前的搜索预览：用同一个密钥发出的一次请求，未计入这里。"],
   ]) {
     actualI18n.setLanguage(language);
     paint(plans.with_running); // Polled while running: its ledger is not finished yet.
     for (const text of [usage.textContent, usage.title]) {
-      assert.match(text, running);
+      assert.ok(text.includes(soFarRun), text);
+      assert.doesNotMatch(text, noZeroMore);
+      assert.doesNotMatch(text, noLowerBound);
       assert.ok(text.trimEnd().endsWith(plan), text);
+    }
+    paint(runningWithoutPlan);
+    for (const text of [usage.textContent, usage.title]) {
+      assert.match(text, soFar);
+      assert.ok(!text.includes(soFarRun), text);
+      assert.doesNotMatch(text, noZeroMore);
+      assert.doesNotMatch(text, noLowerBound);
+      assert.ok(!text.includes(plan) && !text.includes(none), text);
+    }
+    paint(runningWriteFailedWithPdf);
+    for (const text of [usage.textContent, usage.title]) {
+      assert.match(text, soFar);
+      assert.doesNotMatch(text, noZeroMore);
+      assert.doesNotMatch(text, noLowerBound);
+      assert.ok(text.includes(writeFailed) && text.includes(pdfNote), text);
     }
     paint(plans.with);
     for (const text of [usage.textContent, usage.title]) {
