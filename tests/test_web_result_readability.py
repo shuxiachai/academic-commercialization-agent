@@ -1090,6 +1090,19 @@ class MarketEstimatesTests(unittest.TestCase):
         self.assertEqual(found["unscoped"], ["M1"])
         self.assertEqual(found["scopes"], 1)
 
+    def test_an_amount_its_own_clause_ties_to_a_funding_round_is_no_market_size(self):
+        """Production, 2026-12-11: one company's seed round was listed as a third
+        market-size figure, "[M7] $1.2 Million"."""
+        seed = "Entirety Biomedical Closes $1.2 Million Seed Financing to Advance Absorbable Magnesium Implants"
+        found = self._run(estimates=_market(
+            (seed, seed, "Businesswire"),
+            ("Magnesium Implant Startup", "The company raised USD 20 million in a Series B round", "Techcrunch"),
+            ("Magnesium Implant Market", "The magnesium implant market was valued at USD 0.5 billion in 2024", "Sns"),
+        ))["estimates"]
+        self.assertEqual([(r["id"], r["figure"], r["year"]) for r in found["rows"]],
+                         [("M3", "USD 0.5 billion", "2024")])
+        self.assertEqual((found["firms"], found["unscoped"]), (1, []))
+
     def test_malformed_sources_yield_no_figures_and_no_error(self):
         for bad in (None, [], {}, {"market_sources": "x"}, {"market_sources": [None, 3, {"source_id": "A1", "title": 1}]},
                     {"market_sources": [{"source_id": "M1", "title": None, "evidence_summary": None}]}):
