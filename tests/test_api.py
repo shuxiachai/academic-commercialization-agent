@@ -1075,6 +1075,21 @@ class ListRunsTests(_ApiTestCase):
         self.assertEqual(body["total"], 2)
         self.assertEqual(len(body["runs"]), 2)
 
+    def test_a_run_stopped_before_its_status_keeps_its_saved_topic(self):
+        """A deploy restarted the server 30 s into a run, before the worker wrote
+        status.json: the list read "—", the page title stayed "…" and Run again
+        left the topic box empty, though start_run() had saved the topic in the spec."""
+        stopped = self._make_run("20260101T000000Z-0a0a0a0a0a")
+        RunSpec(topic="Solid oxide fuel cells").save(self.tmp / stopped)
+        recorded = self._make_run("20260102T000000Z-0b0b0b0b0b", status={"done": True, "topic": "From the status"})
+        RunSpec(topic="From the spec").save(self.tmp / recorded)
+        self._make_run("20260103T000000Z-0c0c0c0c0c")
+        unreadable = self._make_run("20260104T000000Z-0d0d0d0d0d")
+        (self.tmp / unreadable / RUN_SPEC_FILENAME).write_text("{", encoding="utf-8")
+        listed = self.client.get("/api/runs").json()["runs"]
+        self.assertEqual([run["topic"] for run in listed], ["—", "—", "From the status", "Solid oxide fuel cells"])
+        self.assertEqual(self.client.get(f"/api/runs/{stopped}").json()["topic"], "Solid oxide fuel cells")
+
     def test_limit_respected(self):
         for i in range(5):
             self._make_run(f"2026010{i}T000000Z-cccccccccc", status={"done": True})
