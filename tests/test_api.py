@@ -1549,3 +1549,69 @@ class FailedRunOutcomeTests(_ApiTestCase):
                     (self.tmp / rid / ".daily_charge").write_text(text, encoding="utf-8")
                 for body in self._both(rid):
                     self.assertEqual(body["daily_charge"], name.split("-")[0])
+
+    def test_interrupted_run_before_server_start_reads_server_restart(self):
+        from datetime import UTC, datetime, timedelta
+        from unittest.mock import patch
+
+        server_start = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
+        earlier_id = (server_start - timedelta(minutes=2)).strftime("%Y%m%dT%H%M%SZ") + "-aaaa1111"
+        later_id = (server_start + timedelta(minutes=2)).strftime("%Y%m%dT%H%M%SZ") + "-bbbb2222"
+        charge_marker = json.dumps(
+            {"schema_version": 1, "charged": True, "charged_on": "2026-12-11", "refunded": False}
+        )
+
+        with patch.object(runs, "_SERVER_STARTED_AT", server_start):
+            rid_restart = self._make_run(run_id=earlier_id, status={"stage": "sources", "done": False})
+            (self.tmp / rid_restart / ".daily_charge").write_text(charge_marker, encoding="utf-8")
+            for body in self._both(rid_restart):
+                self.assertEqual(body["state"], "failed")
+                self.assertEqual(body["error_code"], "server_restart")
+                self.assertIn("server restarted", body["error"].lower())
+                self.assertEqual(body["daily_charge"], "charged")
+
+            rid_later = self._make_run(run_id=later_id, status={"stage": "sources", "done": False})
+            (self.tmp / rid_later / ".daily_charge").write_text(charge_marker, encoding="utf-8")
+            for body in self._both(rid_later):
+                self.assertEqual(body["state"], "failed")
+                self.assertEqual(body["error_code"], "unknown")
+                self.assertEqual(body["daily_charge"], "charged")
+
+            rid_err = self._make_run(
+                run_id=earlier_id[:-1] + "2",
+                status={
+                    "stage": "sources",
+                    "done": False,
+                    "error": "AuthenticationError: Error code: 401 - Incorrect API key provided",
+                },
+            )
+            (self.tmp / rid_err / ".daily_charge").write_text(charge_marker, encoding="utf-8")
+            for body in self._both(rid_err):
+                self.assertEqual(body["state"], "failed")
+                self.assertEqual(body["error_code"], "provider_auth")
+                self.assertEqual(body["daily_charge"], "charged")
+
+            rid_generic_err = self._make_run(
+                run_id=earlier_id[:-1] + "5",
+                status={"stage": "sources", "done": False, "error": "boom"},
+            )
+            (self.tmp / rid_generic_err / ".daily_charge").write_text(charge_marker, encoding="utf-8")
+            for body in self._both(rid_generic_err):
+                self.assertEqual(body["state"], "failed")
+                self.assertEqual(body["error_code"], "unknown")
+                self.assertEqual(body["daily_charge"], "charged")
+
+            rid_cancel = self._make_run(run_id=earlier_id[:-1] + "3", status={"stage": "sources", "done": False})
+            (self.tmp / rid_cancel / runs._CANCEL_MARKER).write_text("1", encoding="utf-8")
+            (self.tmp / rid_cancel / ".daily_charge").write_text(charge_marker, encoding="utf-8")
+            for body in self._both(rid_cancel):
+                self.assertEqual(body["state"], "cancelled")
+                self.assertEqual(body["error_code"], "cancelled")
+                self.assertEqual(body["daily_charge"], "charged")
+
+            rid_done = self._make_run(run_id=earlier_id[:-1] + "4", status={"stage": "done", "done": True})
+            (self.tmp / rid_done / ".daily_charge").write_text(charge_marker, encoding="utf-8")
+            for body in self._both(rid_done):
+                self.assertEqual(body["state"], "completed")
+                self.assertIsNone(body["error_code"])
+                self.assertEqual(body["daily_charge"], "charged")

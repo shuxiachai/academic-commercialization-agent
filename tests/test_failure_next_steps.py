@@ -104,6 +104,7 @@ EXPECTED = {
     "timeout": ("again", "again"),
     "timeout_resumable": ("resume", "resume"),
     "run_time_limit": ("resume", "resume"),
+    "server_restart": ("resume", "resume"),
     "cancelled": ("resume", "resume"),
     "unknown": ("resume", "resume"),
 }
@@ -111,7 +112,7 @@ EXPECTED = {
 
 def test_the_table_has_a_row_for_every_cause_the_api_can_name(page):
     table = page([EN, "table", []])[0]
-    api = {runs._UNKNOWN_FAILURE[0], "cancelled", "timeout_resumable",
+    api = {runs._UNKNOWN_FAILURE[0], runs._SERVER_RESTART_FAILURE[0], "cancelled", "timeout_resumable",
            *(category.code for category in runs._PUBLIC_FAILURE_CATEGORIES)}
     assert set(table) == api == set(EXPECTED)
     assert {code: tuple(row) for code, row in table.items()} == EXPECTED
