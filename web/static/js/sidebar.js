@@ -215,9 +215,10 @@ export function render(container, runs, {
     const dot = document.createElement("span");
     dot.className = "runitem__state";
     dot.dataset.state = run.state;
-    // The dot says the state by colour alone. Every state gets its word:
-    // as the dot's tooltip, and as text only a screen reader meets, after
-    // the topic. The state nobody could read keeps the sentence it had.
+    // The dot says the state by its colour and, once the run has finished,
+    // by its shape (workbench.css). Every state also gets its word: as the
+    // dot's tooltip, and as text only a screen reader meets, after the
+    // topic. The state nobody could read keeps the sentence it had.
     let spoken = null;
     if (run.state === "unknown") {
       dot.title = t("run_state_unknown");
