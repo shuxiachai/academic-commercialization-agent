@@ -355,9 +355,14 @@ export function auxiliarySentence(value, searchPlan = null) {
     + (fromPreview ? say("usage_detail_search_plan") : "");
   const state = auxiliaryState(value);
   if (state !== "recorded") return limits(say(`usage_detail_helpers_${state}`));
-  if (value.call_count === 0 && value.coverage === "complete") {
-    return limits(say(fromPreview ? "usage_detail_helpers_none_run" : "usage_detail_helpers_none")
-      + (value.pdf_reference?.relation === "reference_only" ? say("usage_detail_helpers_pdf") : ""));
+  if (value.call_count === 0) {
+    const pdf = value.pdf_reference?.relation === "reference_only" ? say("usage_detail_helpers_pdf") : "";
+    if (value.coverage === "complete") {
+      return limits(say(fromPreview ? "usage_detail_helpers_none_run" : "usage_detail_helpers_none") + pdf);
+    }
+    return limits(say(fromPreview ? "usage_detail_helpers_none_run_so_far" : "usage_detail_helpers_none_so_far")
+      + (value.record_state === "write_failed" ? say("usage_detail_helpers_write_failed") : "")
+      + pdf);
   }
   const tokens = value.observed_tokens === null
     ? say("usage_detail_helper_tokens_unknown")
@@ -515,6 +520,8 @@ const HEADER_STRINGS = {
     usage_detail_helpers_none: "There were no helper calls for search planning, translation or reading a PDF",
     // After a run started with a preview's plan (auxiliarySentence): the planning happened before the run.
     usage_detail_helpers_none_run: "There were no helper calls during the run for search planning, translation or reading a PDF",
+    usage_detail_helpers_none_so_far: "No helper calls for search planning, translation or reading a PDF so far",
+    usage_detail_helpers_none_run_so_far: "No helper calls during the run for search planning, translation or reading a PDF so far",
     usage_detail_helpers: "Helper calls for search planning, translation or reading a PDF made {calls} more {requests}{usage}",
     usage_detail_helpers_uncounted: "Helper calls for search planning, translation or reading a PDF were made, how many is not on record{usage}",
     usage_detail_request_one: "request",
@@ -686,6 +693,8 @@ const HEADER_STRINGS = {
     usage_detail_scope_unknown: "（没有记录统计了哪些部分）",
     usage_detail_helpers_none: "本次没有规划搜索、翻译或读取 PDF 的辅助调用",
     usage_detail_helpers_none_run: "本次运行期间没有规划搜索、翻译或读取 PDF 的辅助调用",
+    usage_detail_helpers_none_so_far: "至今尚无规划搜索、翻译或读取 PDF 的辅助调用",
+    usage_detail_helpers_none_run_so_far: "本次运行期间至今尚无规划搜索、翻译或读取 PDF 的辅助调用",
     usage_detail_helpers: "另有 {calls} 次规划搜索、翻译或读取 PDF 的辅助调用{usage}",
     usage_detail_helpers_uncounted: "另有规划搜索、翻译或读取 PDF 的辅助调用，次数没有记录{usage}",
     usage_detail_request_one: "",
