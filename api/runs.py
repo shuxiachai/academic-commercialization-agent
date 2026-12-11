@@ -1853,6 +1853,26 @@ _TIMEOUT_FAILURE_MARKERS = ("timed out", "timeout", "deadline exceeded")
 _OPERATOR_SIDE = " Nothing in your request caused this; the operator can find it by the run ID."
 _OWN_KEYS, _DEPLOYMENT = "own_keys", "deployment"
 _UNKNOWN_FAILURE = ("unknown", "The analysis failed. Retry or contact the operator with the run ID.")
+_SERVER_RESTART_FAILURE = (
+    "server_restart",
+    "The server restarted while this run was going (for example, for an update), "
+    "which stopped it. This is not a problem with your topic or key.",
+)
+_SERVER_STARTED_AT = datetime.now(UTC)
+
+
+def _run_started_at(run_id: str) -> datetime | None:
+    """Parse the UTC timestamp prefix of a run ID (`YYYYMMDDTHHMMSSZ-<hex>`)."""
+    prefix = run_id.split("-", 1)[0]
+    try:
+        return datetime.strptime(prefix, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _started_before_server(run_id: str) -> bool:
+    started = _run_started_at(run_id)
+    return started is not None and started < _SERVER_STARTED_AT
 
 
 @dataclass(frozen=True)
@@ -2719,6 +2739,8 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
                 reason = _failure_reason(run_dir)
                 state = "timeout" if _is_timeout_failure(reason) else "failed"
                 error_code, error = _public_failure(reason, funded_by=funded_by)
+                if state == "failed" and error_code == _UNKNOWN_FAILURE[0] and _started_before_server(run_id):
+                    error_code, error = _SERVER_RESTART_FAILURE
 
     usage = status.get("usage")
     usage_accounting = status.get("usage_accounting")
