@@ -382,6 +382,8 @@ const STRINGS = {
     // Run pane
     cancel: "Cancel",
     cancelling: "Cancelling…",
+    confirm_cancel_run: "Cancel this run? It will stop now.",
+    confirm_cancel_charged: "This run will still count toward today's runs.",
     deleting_run: "Deleting…",
     resume: "Resume from checkpoint",
     delete_run: "Delete",
@@ -1382,6 +1384,8 @@ const STRINGS = {
 
     cancel: "取消",
     cancelling: "正在取消…",
+    confirm_cancel_run: "确定取消本次运行吗？运行将立即停止。",
+    confirm_cancel_charged: "本次运行仍计入今日运行次数。",
     deleting_run: "正在删除…",
     resume: "从检查点续跑",
     delete_run: "删除",

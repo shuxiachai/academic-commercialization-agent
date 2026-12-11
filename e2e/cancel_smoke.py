@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from playwright.sync_api import Error, Locator, Page, Route, expect, sync_playwright
+from playwright.sync_api import Dialog, Error, Locator, Page, Route, expect, sync_playwright
 
 from e2e.landing_reads import answer_landing_read
 from e2e.saved_source_smoke import PROJECT_ROOT, _serve
@@ -25,6 +25,8 @@ COPY = {
         "cancel": "Cancel", "pending": "Cancelling…", "cancelled": "Cancelled",
         "again": "Run again", "copy": "Copy link", "delete": "Delete",
         "success": "Run cancelled.",
+        "confirm": "Cancel this run? It will stop now.",
+        "charged": "This run will still count toward today's runs.",
         "conflict": "This run is starting or already stopping. Checking its status.",
         "unavailable": "The run could not be stopped. Checking its status before you try again.",
     },
@@ -32,6 +34,8 @@ COPY = {
         "cancel": "取消", "pending": "正在取消…", "cancelled": "已取消",
         "again": "再跑一次", "copy": "复制链接", "delete": "删除",
         "success": "运行已取消。",
+        "confirm": "确定取消本次运行吗？运行将立即停止。",
+        "charged": "本次运行仍计入今日运行次数。",
         "conflict": "本次运行正在启动或停止，正在查询其状态。",
         "unavailable": "未能停止本次运行，正在查询其状态，请确认后再试。",
     },
@@ -46,13 +50,15 @@ def _tab_to_cancel(page: Page, cancel: Locator) -> None:
     raise AssertionError("Tab did not reach Cancel")
 
 
-def _journey(browser, base: str, locale: str) -> None:
+def _journey(browser, base: str, locale: str, *, charged: bool) -> None:
     copy = COPY[locale]
     state = "running"
     requests: list[Route] = []
     held: list[Route] = []
     unexpected: list[str] = []
     page_errors: list[str] = []
+    confirmations: list[str] = []
+    accept_cancel = False
     context = browser.new_context(locale=locale, service_workers="block")
     context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
 
@@ -61,6 +67,7 @@ def _journey(browser, base: str, locale: str) -> None:
             "run_id": run_id, "topic": TOPIC,
             "state": state if run_id == OWN else "running",
             "viewer_can_modify": run_id == OWN,
+            "daily_charge": "charged" if charged else "not_charged",
             "elapsed_seconds": 3, "steps": [], "artifacts": [],
         }
 
@@ -101,6 +108,16 @@ def _journey(browser, base: str, locale: str) -> None:
     context.route("**/*", intercept)
     page = context.new_page()
     page.on("pageerror", lambda error: page_errors.append(str(error)))
+
+    def answer_cancel(dialog: Dialog) -> None:
+        assert dialog.type == "confirm"
+        assert TOPIC in dialog.message
+        assert copy["confirm"] in dialog.message
+        assert (copy["charged"] in dialog.message) == charged
+        confirmations.append(dialog.message)
+        dialog.accept() if accept_cancel else dialog.dismiss()
+
+    page.on("dialog", answer_cancel)
     actions = page.locator("#run-actions")
     cancel = actions.get_by_role("button", name=re.compile(f"^(?:{re.escape(copy['cancel'])}|{re.escape(copy['pending'])})$"))
     toasts = page.locator("#toasts")
@@ -115,12 +132,22 @@ def _journey(browser, base: str, locale: str) -> None:
         # Playwright's request callbacks are dispatched while processing browser events.
         assert not unexpected, unexpected
         assert len(requests) == expected_requests, f"Expected {expected_requests} cancel request(s), got {len(requests)}"
+        assert len(confirmations) == expected_requests + 1, "Ask once per intentional cancel, plus the declined click"
         return requests[-1]
 
     try:
         page.goto(f"{base}/run/{OWN}", wait_until="domcontentloaded")
         expect(cancel).to_have_text(copy["cancel"])
         _tab_to_cancel(page, cancel)
+
+        # Refusing the native question keeps the keyboard user on an unchanged control.
+        page.keyboard.press("Enter")
+        expect(cancel).to_have_text(copy["cancel"])
+        expect(cancel).to_be_enabled()
+        expect(cancel).to_be_focused()
+        assert len(confirmations) == 1
+        assert not requests, "Declining sent a cancel request"
+        accept_cancel = True
 
         for count, status, code, key in (
             (1, 409, "run_cancel_pending", "conflict"),
@@ -138,6 +165,7 @@ def _journey(browser, base: str, locale: str) -> None:
         page.keyboard.press("Enter")
         expect(cancel).to_have_text(copy["pending"])
         expect(cancel).to_be_disabled()
+        assert len(confirmations) == 4, "A pending cancel asked again"
         state = "cancelled"
         pending.fulfill(json={"run_id": OWN, "action": "cancelled"})
         held.remove(pending)
@@ -157,7 +185,7 @@ def _journey(browser, base: str, locale: str) -> None:
         assert not unexpected, unexpected
         assert not page_errors, page_errors
     except Exception:  # noqa: BLE001 - preserve the original failure with a screenshot
-        capture_failure(page, {"locale": locale, "unexpected": unexpected, "page_errors": page_errors})
+        capture_failure(page, {"locale": locale, "charged": charged, "unexpected": unexpected, "page_errors": page_errors})
         raise
     finally:
         for pending in held:
@@ -190,12 +218,14 @@ def main() -> None:
         browser = playwright.chromium.launch(headless=True)
         try:
             for locale in COPY:
-                _journey(browser, base, locale)
+                for charged in (True, False):
+                    _journey(browser, base, locale, charged=charged)
         finally:
             browser.close()
 
     assert not reached_server, reached_server
-    print(json.dumps({"status": "passed", "languages": list(COPY), "api_requests_reaching_server": 0}))
+    print(json.dumps({"status": "passed", "languages": list(COPY), "charge_states": ["charged", "not_charged"],
+                      "api_requests_reaching_server": 0}))
 
 
 if __name__ == "__main__":

@@ -13,6 +13,21 @@ import subprocess
 import pytest
 
 
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+@pytest.mark.parametrize("charge", ["charged", "not_charged", "refunded", "null", "missing", "unknown"])
+def test_cancel_confirmation_precedes_request_and_pending_state(language, charge):
+    """Cancel used to stop a run without first disclosing its daily charge."""
+    node = shutil.which("node")
+    assert node is not None, "Node is required for the shipped cancellation contract."
+    script = Path(__file__).with_name("js") / "composer_contract.mjs"
+    result = subprocess.run(
+        [node, str(script), "cancel_confirmation", language, charge],
+        capture_output=True, text=True, encoding="utf-8", timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS cancel_confirmation" in result.stdout
+
+
 @pytest.mark.parametrize("operation,intent", [("cancelRun", "cancel"), ("deleteRun", "delete")])
 def test_shipped_client_carries_exact_mutation_intent(operation, intent):
     node = shutil.which("node")

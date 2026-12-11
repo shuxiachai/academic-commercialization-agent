@@ -2636,6 +2636,58 @@ const scenarios = {
       }
     } finally { AbortSignal.timeout = originalTimeout; }
   },
+  async cancel_confirmation() {
+    const language = process.argv[3];
+    const charge = process.argv[4];
+    const f = fixture(new Map(), { language });
+    const topic = 'Battery "A" <prototype> 电池';
+    const facts = { topic };
+    if (charge !== 'missing') facts.daily_charge = charge === 'null' ? null : charge;
+    f.run(`activeRunId = "running-one";
+      paintActions("running", null, true, ${JSON.stringify(facts)});
+      globalThis.confirmations = [];
+      globalThis.acceptCancel = false;
+      confirm = (message) => {
+        confirmations.push({ message, pending: cancelling.has("running-one"),
+          label: liveCancel.button.textContent, disabled: liveCancel.button.getAttribute("aria-disabled") });
+        return acceptCancel;
+      };`);
+    const button = f.get('#run-actions').children.find((el) => el.textContent === actualI18n.t('cancel'));
+    button.focus();
+    const declined = button.listeners.click();
+    assert.equal(f.requests.length, 0, 'Declining must send no request');
+    await declined;
+    assert.equal(f.run('confirmations.length'), 1, 'Ask before cancelling');
+    const first = f.run('confirmations[0]');
+    assert.ok(first.message.includes(topic), 'Name the exact topic as plain text');
+    const chinese = language === 'Simplified Chinese';
+    assert.match(first.message, chinese ? /运行将立即停止/ : /It will stop now/);
+    const chargeNotice = chinese ? '本次运行仍计入今日运行次数。' : "This run will still count toward today's runs.";
+    assert.equal(first.message.includes(chargeNotice), charge === 'charged', 'Only a recorded charge warrants the notice');
+    assert.equal(first.pending, false, 'Confirmation precedes the cancellation lock');
+    assert.equal(first.label, actualI18n.t('cancel'));
+    assert.equal(first.disabled, 'false');
+    assert.equal(f.run('cancelling.size'), 0);
+    assert.equal(button.textContent, actualI18n.t('cancel'));
+    assert.equal(button.getAttribute('aria-disabled'), 'false');
+    assert.equal(button.disabled, false);
+    assert.equal(f.document.activeElement, button);
+    assert.equal(f.get('#toasts').children.length, 0);
+
+    f.run('acceptCancel = true');
+    const accepted = button.listeners.click();
+    assert.equal(f.run('confirmations.length'), 2, 'A later intentional click asks again');
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].url, '/api/runs/running-one?intent=cancel');
+    assert.equal(f.requests[0].options.method, 'DELETE');
+    assert.equal(button.textContent, actualI18n.t('cancelling'));
+    assert.equal(button.getAttribute('aria-disabled'), 'true');
+    await button.listeners.click();
+    assert.equal(f.run('confirmations.length'), 2, 'A pending request must not ask again');
+    assert.equal(f.requests.length, 1, 'A pending request must not be duplicated');
+    f.respond(0, {});
+    await accepted;
+  },
   async cancel_feedback() {
     // A poll replaces the button, but neither a pending request nor its
     // refusal may lose the keyboard user's place or send a second DELETE.
