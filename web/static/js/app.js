@@ -1910,6 +1910,11 @@ $("#run-search").addEventListener("input", (event) => {
     refreshSidebar();
   }, 200);
 });
+$("#run-search").addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && event.target.value) {
+    event.stopPropagation();
+  }
+});
 
 /* ── Composer ──────────────────────────────────────────────────────── */
 

@@ -14,9 +14,10 @@ import { locale, t } from "./i18n.js";
 import { DIMENSIONS, comparedDimensions, decisionAsked, decisionBrief, decisionVerdict, expandButton, markReportText,
   reportLanguageTag, verdictLine } from "./result.js";
 import { stateLabel } from "./run.js";
-import { markTopicLanguage } from "./topic.js";
+import { markTopicLanguage, topicKey } from "./topic.js";
 
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
+
 const number = (value, max) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max;
 
 /** When a run started, from its id: 20261021T022241Z-… is the start in UTC. */
@@ -27,17 +28,6 @@ export function startedAt(runId) {
   const date = new Date(Date.UTC(y, mo - 1, d, h, mi, s));
   return Number.isNaN(date.getTime()) ? null : date;
 }
-
-/** A topic as it is compared: case, letter width, spacing and punctuation
- * aside, so "Hyperloop." and "hyperloop" are one topic. The suffixes that
- * name languages (C++, C#) are kept as words, so they do not collapse into
- * C. Nothing cleverer: two wordings of one subject are two topics here, and
- * the notice that follows from this says only that the topics differ. */
-const topicKey = (topic) => (typeof topic === "string"
-  ? topic.normalize("NFKC").toLowerCase()
-    .replace(/(\p{L})\s*\+\+/gu, "$1plusplus")
-    .replace(/(\p{L})\s*#/gu, "$1sharp")
-    .replace(/[\p{P}\p{S}\s]+/gu, " ").trim() : "");
 
 /** True or false for two topics on record; null when either is not, since a
  * run whose topic is unknown cannot be said to differ from anything. */

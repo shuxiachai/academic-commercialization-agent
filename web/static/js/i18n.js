@@ -66,6 +66,8 @@ const STRINGS = {
     run_loading_failed: "This assessment could not be read just now; retrying. This does not mean anything is wrong with it.",
     runs_search: "Search runs",
     runs_no_match: "No run matches",
+    runs_search_one: "1 run matches",
+    runs_search_many: "{count} runs match",
     runs_show_more: "Show more ({left} older)",
     // A resumed run's row, and the runs it continues folded under it (sidebar.js grouped).
     runs_earlier_one: "1 earlier attempt, continued by the run above",
@@ -1089,6 +1091,8 @@ const STRINGS = {
     run_loading_failed: "暂时读不到这份评估，正在自动重试；这不代表评估本身有问题。",
     runs_search: "搜索运行记录",
     runs_no_match: "没有匹配的运行",
+    runs_search_one: "找到 1 条匹配运行",
+    runs_search_many: "找到 {count} 条匹配运行",
     runs_show_more: "显示更多（还有 {left} 条更早的）",
     runs_earlier_one: "此前的 1 次尝试（已由上一条续跑）",
     runs_earlier_many: "此前的 {count} 次尝试（已由上一条续跑）",
