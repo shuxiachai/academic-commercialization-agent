@@ -717,15 +717,34 @@ function titleScope(title) {
 
 const CURRENCY_NAMES = { "$": "USD", "US$": "USD", "USD": "USD", "C$": "CAD", "€": "EUR", "EUR": "EUR", "£": "GBP", "GBP": "GBP" };
 
-// The year within 45 characters of the amount and inside its own sentence: the
-// first one after it, else the last one before it.
-function estimateYear(text, start, end) {
+// The text within 45 characters of the amount and inside its own sentence.
+function estimateWindow(text, start, end) {
   let from = Math.max(0, start - 45);
   let to = end + 45;
   for (const boundary of text.matchAll(ESTIMATE_SENTENCE_END_RE)) {
     if (boundary.index < start) from = Math.max(from, boundary.index + boundary[0].length);
     else { to = Math.min(to, boundary.index); break; }
   }
+  return [from, to];
+}
+
+// An amount its own clause ties to a funding round is one company's raise, not
+// the size of a market: "Closes $1.2 Million Seed Financing", "raised USD 20
+// million in a Series B round". Only the words right next to the amount count,
+// so "the market closes 2025 at USD 3 billion" and an order ("a USD 12 million
+// order") stay.
+const FUNDING_BEFORE_RE = /\b(?:raises|raised|closes)\s+(?:(?:a|an|another)\s+)?$/iu;
+const FUNDING_AFTER_RE = /^\s*(?:(?:in|of)\s+)?(?:(?:a|an|the|its|their)\s+)?(?:seed\b|series\s+[a-f]\b|financing\b|funding\s+round\b)/iu;
+
+function fundingAmount(text, start, end) {
+  const [from, to] = estimateWindow(text, start, end);
+  return FUNDING_BEFORE_RE.test(text.slice(from, start)) || FUNDING_AFTER_RE.test(text.slice(end, to));
+}
+
+// The year within 45 characters of the amount and inside its own sentence: the
+// first one after it, else the last one before it.
+function estimateYear(text, start, end) {
+  const [from, to] = estimateWindow(text, start, end);
   const after = text.slice(end, to).match(ESTIMATE_YEAR_RE);
   if (after) return after[1];
   const before = [...text.slice(from, start).matchAll(ESTIMATE_YEARS_RE)];
@@ -747,6 +766,7 @@ export function marketEstimates(sources) {
     for (const match of text.matchAll(ESTIMATE_RE)) {
       const value = Number(match[2].replace(/,/g, ""));
       if (!Number.isFinite(value) || value <= 0) continue;
+      if (fundingAmount(text, match.index, match.index + match[0].length)) continue;
       const unit = (match[3] || match[4]).toLowerCase();
       const billions = value * (unit === "trillion" ? 1000 : unit === "million" || unit === "mn" || unit === "m" ? 0.001 : 1);
       const currency = CURRENCY_NAMES[match[1].toUpperCase()] ?? match[1].toUpperCase();
