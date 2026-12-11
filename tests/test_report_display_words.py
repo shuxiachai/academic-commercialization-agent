@@ -176,6 +176,23 @@ def test_a_chinese_report_drops_the_contracts_english_glosses():
     assert text_for_display(saved, "Simplified Chinese") == "负责人未确立；带门控的行动计划；门槛为分析师提议。"
 
 
+@pytest.mark.parametrize(("saved", "shown"), [
+    ("本节为决策支持（decision_support）模式；相关细节为 not established [M8]；（证据缺口，not established）",
+     "本节为决策支持模式；相关细节为未确立 [M8]；（证据缺口，未确立）"),
+    ("本评估采用决策支持模式 (decision_support)。", "本评估采用决策支持模式。"),
+    ("决策背景不完整（`decision_context_incomplete`）", "决策背景不完整"),
+    ("目前 not established 的是实施条件。", "目前未确立的是实施条件。"),
+    ("（not established：证据缺口）", "（未确立：证据缺口）"),
+    ("not established [M8]", "未确立 [M8]"),
+    ("该情况为 not established（证据缺口）", "该情况为未确立（证据缺口）"),
+    ("责任主体为 not established (未确立)。", "责任主体为 not established (未确立)。"),
+    ("决策支持（decision_context_incomplete）", "决策支持（决策背景不完整）"),
+    ("was_not established or not established_field", "was_not established or not established_field"),
+])
+def test_chinese_report_words_drop_repeated_codes_and_translate_standalone_terms(saved, shown):
+    assert text_for_display(saved, "Simplified Chinese") == shown
+
+
 @pytest.mark.parametrize("saved", [
     "自由实施（FTO）分析；光伏建筑一体化（BIPV）。",       # an abbreviation a reader may need
     "owner（not established）",                           # not after a Chinese word
@@ -186,17 +203,20 @@ def test_a_chinese_report_keeps_every_other_gloss(saved):
 
 
 def test_an_english_report_keeps_the_contracts_terms():
-    saved = "Owner: not established (not established); a gated action plan (gated action plan)."
-    assert text_for_display(saved) == saved
-    assert text_for_display(saved, "English") == saved
+    saved = "Owner: not established (not established); a gated action plan (gated action plan) in decision_support mode."
+    shown = saved.replace("decision_support", "decision support")
+    assert text_for_display(saved) == shown
+    assert text_for_display(saved, "English") == shown
 
 
 def test_a_chinese_report_says_its_mode_in_chinese_on_the_page():
     """Through report_for_display, as the page and the PDF read it, not only text_for_display."""
-    report = _report(_entry("A1", "某论文", "某期刊", "academic_paper"),
+    report = _report(_entry("A1", "Terms not established", "某期刊", "academic_paper"),
                      legend=report_display._LEGENDS["Simplified Chinese"])
-    report = report.replace("The evidence is thin [A1].", "本报告为 decision_support 模式，证据有限 [A1]。")
-    assert "本报告为决策支持模式，证据有限 [A1]。" in report_for_display(report)
+    report = report.replace("The evidence is thin [A1].", "本报告为决策支持（decision_support）模式，监管时限 not established [A1]。")
+    shown = report_for_display(report)
+    assert "本报告为决策支持模式，监管时限未确立 [A1]。" in shown
+    assert "[A1] Terms not established. 某期刊." in shown
 
 
 def test_the_reference_list_keeps_a_code_in_a_title():
