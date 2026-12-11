@@ -17,6 +17,7 @@
  * this module's listener rewrites the line. */
 
 import { locale, t } from "./i18n.js";
+import { createLimitTracker, fieldMaxLength } from "./field_limit.js";
 
 export const CORE_FIELDS = ["asset_description", "target_application", "decision_owner", "decision_type"];
 
@@ -79,6 +80,20 @@ function wire() {
     }
   };
   const fitAll = () => { for (const field of growing) fitHeight(field); };
+  const limitLive = document.querySelector("#composer-limit-live");
+  const limitTracker = createLimitTracker({ liveEl: limitLive, t });
+  const limited = inputs
+    .filter((input) => fieldMaxLength(input) > 0 && input.id)
+    .map((input) => ({ input, countEl: document.querySelector(`#${input.id}-count`) }))
+    .filter(({ countEl }) => countEl);
+  const syncLimits = () => {
+    for (const { input, countEl } of limited) limitTracker.sync(input, countEl);
+  };
+  for (const { input, countEl } of limited) {
+    input.addEventListener("beforeinput", (e) => limitTracker.noteBeforeInput(input, e));
+    input.addEventListener("paste", (e) => limitTracker.noteBeforeInput(input, e));
+    input.addEventListener("input", () => limitTracker.sync(input, countEl));
+  }
   for (const input of inputs) {
     input.addEventListener("input", refresh);
     input.addEventListener("input", mark);
@@ -99,9 +114,10 @@ function wire() {
     fold.addEventListener("toggle", fitAll);
   }
   if (typeof window !== "undefined") window.addEventListener?.("resize", fitAll);
-  document.querySelector("#ui-lang")?.addEventListener("change", () => { refresh(); mark(); });
+  document.querySelector("#ui-lang")?.addEventListener("change", () => { refresh(); mark(); syncLimits(); });
   refresh();
   mark();
+  syncLimits();
   fitAll();
 }
 

@@ -10,6 +10,7 @@ import { markTopicLanguage, needsScopeWarning } from "./topic.js";
 import { createPaidReceipts } from "./paid_receipts.js";
 import { modelKind } from "./model_kind.js";
 import { showToast } from "./toast.js";
+import { createLimitTracker } from "./field_limit.js";
 const t = i18n.t;
 
 // For whoever is looking at a page that does not respond: "scripts" once
@@ -1977,6 +1978,8 @@ let lastQuota = null;
 
 const topic = $("#topic");
 const count = $("#topic-count");
+const limitLive = $("#composer-limit-live");
+const topicLimit = createLimitTracker({ liveEl: limitLive, t });
 const runBtn = $("#run-btn");
 const composer = $("#composer");
 const planPanel = $("#plan-panel");
@@ -2039,10 +2042,12 @@ function syncComposer() {
   }
   $$(".starter").forEach((button) => { button.disabled = submitting; });
   attachment.querySelectorAll("button").forEach((button) => { button.disabled = submitting; });
-  count.textContent = topic.value.length > 240 ? `${topic.value.length} / 300` : "";
+  topicLimit.sync(topic, count, 300);
   autosize();
 }
 
+topic.addEventListener("beforeinput", (e) => topicLimit.noteBeforeInput(topic, e, 300));
+topic.addEventListener("paste", (e) => topicLimit.noteBeforeInput(topic, e, 300));
 topic.addEventListener("input", syncComposer);
 function hidePlanForChangedTopic() {
   if (planState && topic.value.trim() !== planState.topic) hidePlan();
