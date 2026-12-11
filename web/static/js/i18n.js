@@ -133,7 +133,7 @@ const STRINGS = {
     terminal_user_cancelled: "cancelled by user",
     terminal_hard_timeout: "hard timeout",
     terminal_other_reason: "terminal: {reason}",
-    terminal_missing: "terminal details unavailable",
+    terminal_missing: "how it ended was not recorded",
     terminal_unreadable: "terminal record unreadable",
     status_record_unreadable: "progress record unreadable; audit metadata unavailable",
     terminal_reason_detail: "Reason: {reason}",
@@ -146,7 +146,7 @@ const STRINGS = {
     terminal_detail_terminate: "the process was stopped",
     terminal_detail_kill: "the process was forcibly stopped",
     terminal_detail_already_exited: "the process had already exited",
-    terminal_missing_detail: "This terminal run has no inspectable immutable terminal record.",
+    terminal_missing_detail: "The server did not record how this run ended.",
     terminal_unreadable_detail: "The immutable terminal record exists but could not be validated.",
 
     // Composer
@@ -1155,7 +1155,7 @@ const STRINGS = {
     terminal_user_cancelled: "用户已取消",
     terminal_hard_timeout: "达到运行时限",
     terminal_other_reason: "终态：{reason}",
-    terminal_missing: "终态详情不可用",
+    terminal_missing: "没有记录结束方式",
     terminal_unreadable: "终态记录无法读取",
     status_record_unreadable: "进度记录无法读取，审计元数据不可用",
     terminal_reason_detail: "原因：{reason}",
@@ -1168,7 +1168,7 @@ const STRINGS = {
     terminal_detail_terminate: "进程已被停止",
     terminal_detail_kill: "进程已被强制停止",
     terminal_detail_already_exited: "进程此前已退出",
-    terminal_missing_detail: "该运行已经结束，但没有可检查的不可变终态记录。",
+    terminal_missing_detail: "服务器没有记下这次运行是怎么结束的。",
     terminal_unreadable_detail: "不可变终态记录存在，但未能通过结构校验。",
 
     compose_title: "要评估什么技术？",

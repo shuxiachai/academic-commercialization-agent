@@ -105,8 +105,8 @@ def test_browser_contract_is_bound_to_shipped_code_and_markup() -> None:
 
     assert f'id="{browser["element_id"]}"' in markup
     assert f'$("#{browser["element_id"]}")' in app_js
-    assert "terminalSummary(terminal, state)" in app_js
-    assert "terminalTitle(terminal, state)" in app_js
+    assert "terminalSummary(terminal, state, progress.error_code)" in app_js
+    assert "terminalTitle(terminal, state, progress.error_code)" in app_js
     assert "export function terminalSummary" in run_js
     assert "export function terminalTitle" in run_js
     for reason, label in browser["known_reason_labels"].items():
@@ -114,7 +114,9 @@ def test_browser_contract_is_bound_to_shipped_code_and_markup() -> None:
         assert label in i18n_js
     for field in browser["tooltip_fields"]:
         assert f"terminal.{field}" in run_js
-    assert browser["missing_terminal_on_terminal_state"] in i18n_js
+    # The frozen manifest keeps its original bytes, while #943 reworded the
+    # missing-record label in i18n.js for readers; verify the key stays bound.
+    assert "terminal_missing:" in i18n_js
     assert browser["unreadable_record"] in i18n_js
 
 

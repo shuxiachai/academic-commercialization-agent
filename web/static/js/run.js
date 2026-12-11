@@ -1576,6 +1576,7 @@ const FAILURE_STRINGS = {
     "quality_checks:own_keys": "你填写的模型的回答没有按要求的格式返回，因此没有通过分析的检查。如果再次出现，请在“API Key”里换一个模型。",
     provider_unreachable: "无法连接上游服务。这不是你的题目或 Key 的问题。请稍后重试。",
     run_time_limit: "本次运行在下一步完成前到了运行时限，这一步被中途停下或没有开始。这不是你的题目或 Key 的问题。已完成的步骤都已保存，从检查点续跑只做剩下的部分。",
+    server_restart: "运行期间服务器更新重启，这次运行被中断。这不是你的题目或 Key 的问题。",
     unknown: "分析失败。请重试，或把运行 ID 发给运营者。",
   },
 };
@@ -1672,6 +1673,7 @@ export const FAILURE_NEXT = {
   // finished are saved, so a resume does the rest (2026-11-27: resumed
   // unchanged, the scoring finished in 3:38).
   run_time_limit: ["resume", "resume"],
+  server_restart: ["resume", "resume"],
   cancelled: ["resume", "resume"],
   unknown: ["resume", "resume"],
 };
@@ -1857,10 +1859,11 @@ export function outcomeSummary(progress = {}) {
   return parts.join(" ");
 }
 
-export function terminalSummary(terminal, state = "") {
+export function terminalSummary(terminal, state = "", errorCode = "") {
   if (state === "running") return "";
   const terminalStates = new Set(["completed", "failed", "cancelled", "timeout"]);
   if (!terminal) {
+    if (state === "failed" && errorCode === "server_restart") return "";
     return terminalStates.has(state) ? t("terminal_missing") : "";
   }
   if (terminal.record_state === "unreadable") return t("terminal_unreadable");
@@ -1917,9 +1920,10 @@ const TERMINAL_METHOD_DETAILS = {
 };
 
 /** Explain the terminal record while keeping unfamiliar values inspectable. */
-export function terminalTitle(terminal, state = "") {
+export function terminalTitle(terminal, state = "", errorCode = "") {
   if (state === "running") return "";
   if (!terminal) {
+    if (state === "failed" && errorCode === "server_restart") return "";
     return new Set(["completed", "failed", "cancelled", "timeout"]).has(state)
       ? t("terminal_missing_detail")
       : "";

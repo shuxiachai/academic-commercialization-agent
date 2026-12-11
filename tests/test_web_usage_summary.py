@@ -67,11 +67,12 @@ class UsageSummaryTests(unittest.TestCase):
             const accounting = payload?.accounting ?? null;
             const terminal = payload?.terminal ?? null;
             const state = payload?.state ?? "";
+            const errorCode = payload?.errorCode ?? "";
             console.log(JSON.stringify({
                 summary: usageSummary(usage, accounting),
                 title: usageTitle(usage, accounting),
-                terminalSummary: terminalSummary(terminal, state),
-                terminalTitle: terminalTitle(terminal, state),
+                terminalSummary: terminalSummary(terminal, state, errorCode),
+                terminalTitle: terminalTitle(terminal, state, errorCode),
                 runtimeSummary: runtimeMetadataSummary(payload?.runtimeFields ?? []),
                 identity: identitySummary(usage, payload?.pipelineRevision ?? null),
                 outcome: outcomeSummary(payload?.outcome ?? {}),
@@ -99,6 +100,7 @@ class UsageSummaryTests(unittest.TestCase):
         *,
         terminal=None,
         state: str = "",
+        error_code: str = "",
         language=None,
         runtime_fields=None,
         pipeline_revision=None,
@@ -108,6 +110,7 @@ class UsageSummaryTests(unittest.TestCase):
             "accounting": accounting,
             "terminal": terminal,
             "state": state,
+            "errorCode": error_code,
             "language": language,
             "runtimeFields": runtime_fields,
             "pipelineRevision": pipeline_revision,
@@ -379,10 +382,27 @@ class UsageSummaryTests(unittest.TestCase):
             state="failed",
         )
 
-        self.assertEqual(missing["terminalSummary"], "terminal details unavailable")
-        self.assertIn("no inspectable", missing["terminalTitle"])
+        self.assertEqual(missing["terminalSummary"], "how it ended was not recorded")
+        self.assertIn("did not record how this run ended", missing["terminalTitle"])
         self.assertEqual(unreadable["terminalSummary"], "terminal record unreadable")
         self.assertIn("could not be validated", unreadable["terminalTitle"])
+
+        missing_zh = self._render(None, terminal=None, state="completed", language="Simplified Chinese")
+        self.assertEqual(missing_zh["terminalSummary"], "没有记录结束方式")
+        self.assertEqual(missing_zh["terminalTitle"], "服务器没有记下这次运行是怎么结束的。")
+
+    def test_server_restart_omits_missing_terminal_line(self):
+        for lang in (None, "Simplified Chinese"):
+            with self.subTest(lang=lang):
+                out = self._render(
+                    None,
+                    terminal=None,
+                    state="failed",
+                    error_code="server_restart",
+                    language=lang,
+                )
+                self.assertEqual(out["terminalSummary"], "")
+                self.assertEqual(out["terminalTitle"], "")
 
     def test_live_run_without_terminal_record_remains_silent(self):
         out = self._render(None, terminal=None, state="running")
@@ -396,8 +416,8 @@ class UsageSummaryTests(unittest.TestCase):
         source = _APP_JS.read_text(encoding="utf-8")
         markup = _INDEX_HTML.read_text(encoding="utf-8")
 
-        self.assertIn("terminalSummary(terminal, state)", source)
-        self.assertIn("terminalTitle(terminal, state)", source)
+        self.assertIn("terminalSummary(terminal, state, progress.error_code)", source)
+        self.assertIn("terminalTitle(terminal, state, progress.error_code)", source)
         self.assertIn('id="run-terminal"', markup)
 
     # ── Why a run ended, and whether it spent one of today's runs ────────
