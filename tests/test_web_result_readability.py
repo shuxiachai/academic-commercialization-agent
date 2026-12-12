@@ -377,7 +377,12 @@ if (input.report_lang_parts) {
 if (input.gate) {
   const nodes = flat(mod._testRenderDecisionApplicability(input.gate));
   out.scope = { text: nodes.filter(n => n.className === "decision-applicability__detail").map(n => n.textContent),
-                mode: nodes[0].dataset.mode, codes: nodes.filter(n => n.tagName === "CODE").length };
+                mode: nodes[0].dataset.mode, provenance: nodes[0].dataset.provenance,
+                codes: nodes.filter(n => n.tagName === "CODE").length,
+                // Everything a reader or a screen reader can meet on the block:
+                // its text and every attribute but the data- ones.
+                said: nodes.flatMap(n => [n.text, n.textContent, n.title, ...Object.values(n.attributes ?? {})])
+                  .filter(v => typeof v === "string" && v !== "") };
 }
 if (input.checks) {
   const c = input.checks;
@@ -758,6 +763,26 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertIn("analyst's proposals", scope["text"][0])
         zh = self._run(gate=gate, language="Simplified Chinese")["scope"]
         self.assertIn("方向性简报", zh["text"][0])
+
+    def test_no_code_reaches_the_scope_block_outside_its_data_attributes(self):
+        modes = ("orientation", "decision_context_incomplete", "decision_support")
+        provenances = ("not_established", "user_supplied_unapproved", "owner_approved")
+        for language in ("English", "Simplified Chinese"):
+            for mode in modes:
+                for provenance in provenances:
+                    gate = {"mode": mode, "go_no_go_allowed": mode == "decision_support",
+                            "threshold_provenance": {"status": provenance}}
+                    with self.subTest(language=language, mode=mode, provenance=provenance):
+                        scope = self._run(gate=gate, language=language)["scope"]
+                        self.assertEqual((scope["mode"], scope["provenance"]), (mode, provenance))
+                        self.assertTrue(scope["said"])
+                        for said in scope["said"]:
+                            # Every code but "orientation" is snake_case; that
+                            # one is also an English word, so only Chinese can
+                            # tell it apart from the sentence.
+                            self.assertNotRegex(said, r"[a-z]+(?:_[a-z]+)+")
+                            if language != "English":
+                                self.assertNotIn("orientation", said)
 
     # ── Reader feedback ───────────────────────────────────────────────────
 
