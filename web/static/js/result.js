@@ -1381,6 +1381,14 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
 // uneven.** Robotic-assisted surgery appears established in…"): alone it says
 // little, so a short one is quoted with the sentence it heads.
 const TITLE_LIMIT = 60;
+// A summary sentence that restates the decision context the reader typed in
+// ("评估对象为……，决策方为……，决策事项为……（上述决策背景为委托方提供的未经核实数据）。")
+// tells the reader nothing new: it carries the writer's note on where the
+// context came from, or names two or more of its fields.
+const CONTEXT_NOTE = /上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified/iu;
+function restatesContext(sentence) {
+  return CONTEXT_NOTE.test(sentence) || new Set(sentence.match(/决策(?:方|事项|期限)为/gu) ?? []).size >= 2;
+}
 
 // Where a full stop is not the end of a sentence. Until 2026-11-12 every one
 // was, and the brief's two quoted lines stopped wherever a report wrote a
@@ -1483,7 +1491,8 @@ function executiveSummaryLead(markdown) {
     const sentences = sentencesOf(block);
     if (!item) first ??= sentences[0] ?? null;
     // "Key findings:" on a line of its own only leads in.
-    const at = sentences.findIndex(s => !ABOUT_THE_REPORT.test(s) && !(s.length <= LABEL_LIMIT && /[:：]$/.test(s)));
+    const at = sentences.findIndex(s => !ABOUT_THE_REPORT.test(s) && !restatesContext(s)
+      && !(s.length <= LABEL_LIMIT && /[:：]$/.test(s)));
     if (at < 0) continue;
     const title = at === 0 ? block.match(/^\*\*[^*]+\*\*/) : null;
     const heads = title && sentences.length > 1 && sentences[0].length <= TITLE_LIMIT
@@ -1500,7 +1509,7 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|背景))/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景))/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -1527,7 +1536,7 @@ const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|
 // ("**Recommendation:** Companies could…"). The step is what follows it.
 // Under a sub-heading that already says "Primary route", the line is labelled
 // "**Route: …**" and no more.
-const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导)商业化(?:路线|路径)";
+const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)商业化(?:路线|路径)";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
   + LABEL_REMARK + "\\s*[:：.。]\\s*", "iu");

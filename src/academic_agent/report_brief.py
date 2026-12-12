@@ -117,6 +117,16 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|本(?:报告|评估|分析|文)|需要(?:明确|说明|指出)的是|评估模式"
     + ")"), _AI)
 _TITLE_LIMIT = 60
+# A summary sentence that restates the decision context the reader typed in
+# ("评估对象为……，决策方为……，决策事项为……（上述决策背景为委托方提供的未经核实数据）。")
+# tells the reader nothing new: it carries the writer's note on where the
+# context came from, or names two or more of its fields.
+_CONTEXT_NOTE = re.compile(r"上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified", _AI)
+_CONTEXT_FIELD = re.compile(r"决策(?:方|事项|期限)为", _A)
+
+
+def _restates_context(sentence: str) -> bool:
+    return bool(_CONTEXT_NOTE.search(sentence)) or len(set(_CONTEXT_FIELD.findall(sentence))) >= 2
 
 _NEVER_ENDS = re.compile(_js(
     r"(?:^|[\s(\[“\"'‘/—-])(?:e\.g|i\.e|vs|cf|et al|approx|ca|Dr|Inc|Ltd|Corp|Co|Nos?|Figs?|U\.S|U\.K)\Z"), _A)
@@ -198,14 +208,14 @@ def _quoted_at_clause(sentence: str) -> str | None:
 
 
 _RECOMMENDATION_PREAMBLE = re.compile(
-    r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|背景))", _AI)
+    r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景))", _AI)
 _BARE_LABEL = re.compile(
     r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z", _AI)
 _LABEL_LIMIT = 80
 _SECTION_NOTE = re.compile(_js(
     r"^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|es|e)|rationale|cost, capital and time"
     r"|provenance legend|责任决策者|证据基础|推荐理由)\s*[:：.。]"), _AI)
-_ROUTE_LABEL = r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导)商业化(?:路线|路径)"
+_ROUTE_LABEL = r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)商业化(?:路线|路径)"
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
 _LEADING_LABEL = re.compile(_js(
     "^(?:" + _ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)" + _LABEL_REMARK + r"\s*[:：.。]\s*"), _AI)
@@ -250,7 +260,7 @@ def _executive_summary_lead(markdown: str) -> str | None:
         if not item and first is None:
             first = sentences[0] if sentences else None
         at = next((i for i, s in enumerate(sentences)
-                   if not _ABOUT_THE_REPORT.search(s)
+                   if not _ABOUT_THE_REPORT.search(s) and not _restates_context(s)
                    and not (_length(s) <= _LABEL_LIMIT and re.search(r"[:：]\Z", s))), -1)
         if at < 0:
             continue
