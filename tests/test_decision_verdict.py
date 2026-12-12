@@ -379,6 +379,10 @@ def test_a_conclusion_alone_in_its_paragraph_takes_its_reasons_from_the_next_one
     assert decision_verdict.joined(["Conclusion: DEFER. [A2]", "Next."]) == "Conclusion: DEFER. [A2] Next."
     assert decision_verdict.joined(["Conclusion: DEFER [A2]", "Next."]) == "Conclusion: DEFER [A2]\nNext."
     assert decision_verdict.joined(["结论：暂缓", "原因如下。"]) == "结论：暂缓\n原因如下。"
+    # A full-width citation is a citation too, as result.js passage() reads it.
+    assert decision_verdict.joined(["Conclusion: DEFER.（A2）", "Next."]) == "Conclusion: DEFER.（A2） Next."
+    assert decision_verdict.joined(["Conclusion: DEFER:（P4，M1）", "Next."]) == "Conclusion: DEFER:（P4，M1） Next."
+    assert decision_verdict.joined(["结论：暂缓（A2）", "原因如下。"]) == "结论：暂缓（A2）\n原因如下。"
 
 
 @pytest.mark.parametrize(("between", "after"), [

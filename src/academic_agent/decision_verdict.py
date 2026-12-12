@@ -50,7 +50,8 @@ STATED = "stated"
 NOT_STATED = "not_stated"
 CONFLICTING = "conflicting"
 
-_CITATION = re.compile(r"\s*[\[(]\s*[APM]\d+(?:\s*[-,;]\s*[APM]\d+)*\s*[\])]")
+# Full-width brackets and separators too, as result.js CITATION_RUN reads them: "（A2）", "（P4，M1）".
+_CITATION = re.compile(r"\s*[\[(（]\s*[APM]\d+(?:\s*[-,;，；、]\s*[APM]\d+)*\s*[\])）]")
 
 # The vocabulary named as a vocabulary: "GO/NO_GO", "GO, NO_GO, or DEFER",
 # "GO or NO-GO". It says what may be concluded, never what was.
