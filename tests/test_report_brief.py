@@ -92,6 +92,13 @@ _LONG = ("The technology has moved from laboratory demonstrations to early pilot
          "and a growing number of manufacturers announcing capacity plans for the second half of the decade [A1].")
 _LONG_NO_CLAUSE = "Word " * 70 + "end."
 
+_CONTEXT_SUMMARY = ("本报告基于公开专利与文献进行评估。评估对象为高校课题组持有的可降解镁合金骨钉专利族及动物实验数据，"
+                    "决策方为技术转移办公室，决策事项为是否许可该技术，决策期限为 2027 年 6 月前"
+                    "（上述决策背景为委托方提供的未经核实数据）。\n\n主要结论如下：该技术处于动物实验阶段，权属尚待核实 [A1]。")
+_CONTEXT_STEPS = ("**评估模式：** 决策支持。\n\n**决策责任人：** 技术转移办公室（由委托方决策背景提供）。\n\n"
+                  "**主商业化路线：** 本报告建议的主路线为——以可降解镁合金骨钉/螺钉为许可标的。\n\n"
+                  "- 联系骨科器械企业 [A1]。")
+
 # Each case is aimed at one rule of result.js; the comment names it.
 _EDGE_REPORTS = [
     # A sentence about the report is passed over (ABOUT_THE_REPORT).
@@ -139,6 +146,14 @@ _EDGE_REPORTS = [
     _report("Pilot lines exist [A1].", "- e-beam lithography through a foundry [A1]."),
     _report("Pilot lines exist [A1].", "- ǆungla partnership, ꞵeta and ﬀ [A1]."),
     _report("Pilot lines exist [A1].", "- 𐐨ostly a pilot [A1]."),
+    # The decision context restated is not the summary; "决策责任人" opens section 5 as "决策负责人" does,
+    # and "主商业化路线" labels the route (restatesContext, RECOMMENDATION_PREAMBLE, ROUTE_LABEL).
+    _report(_CONTEXT_SUMMARY, _CONTEXT_STEPS),
+    _report("评估对象为某专利族（the decision context was supplied by the client and not verified）。该技术已有试点 [A1]。"),
+    _report("该技术适合以许可方式转让给骨科器械企业。决策方为技术转移办公室 [A1]。",
+            "**决策负责人：** 技术转移办公室。\n\n**主要商业化路线：** 向骨科器械企业许可 [A1]。"),
+    _report("决策期限为 2027 年 6 月前，届时需完成大动物实验。其后再谈许可 [A1]。",
+            "**决策责任人：** 技术转移办公室。\n\n- 与骨科器械企业洽谈许可 [A1]。"),
     # Nothing to find.
     _report("", ""),
     "No headings at all.",
@@ -149,6 +164,24 @@ def test_each_rule_s_edge_gives_the_page_s_lines():
     scores = {"overall_score": 61.0, "key_risks": ["  Durability is unproven [A1].  "],
               "key_opportunities": ["A fallback opportunity."]}
     _same([{"scores": scores, "markdown": markdown} for markdown in _EDGE_REPORTS])
+
+
+def test_a_chinese_brief_passes_over_the_decision_context():
+    """A Chinese decision-support report on magnesium-alloy bone implants
+    (live site, 2026-12-11) showed the owner line "决策责任人：……" as its
+    first step and the restated decision context as its summary (#947)."""
+    lines = brief_lines({}, _report(_CONTEXT_SUMMARY, _CONTEXT_STEPS))
+    assert lines["summary"] == "主要结论如下：该技术处于动物实验阶段，权属尚待核实。"
+    assert lines["next"] == "本报告建议的主路线为——以可降解镁合金骨钉/螺钉为许可标的。"
+    kept = brief_lines({}, _report("该技术适合以许可方式转让给骨科器械企业。决策方为技术转移办公室 [A1]。",
+                                   "**决策负责人：** 技术转移办公室。\n\n**主要商业化路线：** 向骨科器械企业许可 [A1]。"))
+    assert kept["summary"] == "该技术适合以许可方式转让给骨科器械企业。"
+    assert kept["next"] == "向骨科器械企业许可。"
+    # With no route label, the first step is the line after the owner; one field named is not a restatement.
+    unlabelled = brief_lines({}, _report("决策期限为 2027 年 6 月前，届时需完成大动物实验。其后再谈许可 [A1]。",
+                                         "**决策责任人：** 技术转移办公室。\n\n- 与骨科器械企业洽谈许可 [A1]。"))
+    assert unlabelled["summary"] == "决策期限为 2027 年 6 月前，届时需完成大动物实验。"
+    assert unlabelled["next"] == "与骨科器械企业洽谈许可。"
 
 
 def test_a_first_step_cut_from_behind_its_label_starts_with_a_capital():
