@@ -1441,6 +1441,15 @@
   font-size: var(--text-sm);
   line-height: var(--leading-relaxed);
 }
+/* The summary's checks that have no section here, named after the last one. */
+.checks__summary-only {
+  max-width: 820px;
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
 .check {
   max-width: 820px;
   padding: var(--space-5) 0;

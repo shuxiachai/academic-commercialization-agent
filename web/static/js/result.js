@@ -2801,6 +2801,16 @@ export function renderChecks(checks, rows) {
     section.append(fold);
     wrap.append(section);
   }
+  // The panel above the tabs lists more checks than have details here
+  // (independent review, source coverage, ...). Name them, so the two lists
+  // do not seem to disagree about what was checked.
+  const shown = new Set(checks.map(check => check.id));
+  const others = [...new Set(rows.filter(row => !shown.has(row.id)).map(row => row.label))];
+  if (others.length) {
+    wrap.append(el("p", "checks__summary-only", t("checks_summary_only")
+      .replace("{checks}", () => others.length < 2 ? others[0]
+        : others.slice(0, -1).join(t("brief_dims_sep")) + t("brief_dims_and") + others.at(-1))));
+  }
   return wrap;
 }
 
