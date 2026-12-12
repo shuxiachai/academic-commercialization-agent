@@ -496,7 +496,7 @@ function paintHeader(progress) {
   const spendEl = $("#run-usage");
   const helpers = reader ? "" : runView.auxiliarySentence(auxiliary_usage, started_with_search_plan);
   spendEl.textContent = [spend, helpers].filter(Boolean).join(runView.headerLabel("usage_detail_join"));
-  spendEl.title = reader ? "" : [runView.usageTitle(usage, usage_accounting), helpers].filter(Boolean).join("\n");
+  spendEl.title = reader ? "" : [runView.usageTitle(usage, usage_accounting, state), helpers].filter(Boolean).join("\n");
   // Folded, never dropped: the full accounting text with its caveats stays in
   // the DOM and one click away, while the header leads with the outcome.
   $("#run-usage-details").hidden = !spendEl.textContent;

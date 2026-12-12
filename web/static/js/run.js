@@ -438,11 +438,40 @@ export function usageHeadline(usage, accounting = null, fundedBy = null) {
   return `${head} · ${cost}`;
 }
 
-/** Tooltip spelling out where the cost figure came from, if anywhere. */
-export function usageTitle(usage, accounting = null) {
+/* The stage each step's line is named by in the usage tooltip, matched on
+ * the start of the crew's role (agents.yaml) as shortEvidenceAnswers() does:
+ * the role ends in the run's topic, which read as "Academic Literature
+ * Analyst for <topic>: 4986 · —" (production, 2026-12-09). The three
+ * analysts share the evidence stage, so each also says which part it is. */
+const STEP_STAGES = [
+  ["Academic Literature Analyst", "stage_evidence", "group_academic"],
+  ["Patent Landscape Analyst", "stage_evidence", "group_patents"],
+  ["Market and Competitive Intelligence Analyst", "stage_evidence", "group_market"],
+  ["Technology Commercialization Report Writer", "stage_report", null],
+  ["Scientific Report Quality Reviewer", "stage_review", null],
+  ["Commercialization Readiness Scorer", "stage_scoring", null],
+];
+
+function stepName(role) {
+  const text = typeof role === "string" ? role.trim() : "";
+  const hit = STEP_STAGES.find(([start]) => text.startsWith(start));
+  if (!hit) return role;
+  const [, stage, part] = hit;
+  return part ? t("usage_step_part").replace("{stage}", t(stage)).replace("{part}", t(part)) : t(stage);
+}
+
+/**
+ * Tooltip spelling out where the cost figure came from, if anywhere.
+ *
+ * `state` is the run's state: a lower bound on a finished run is a request
+ * cut off when the run stopped, not one in flight. The "partial estimate"
+ * line needs a model with a price beside one without; where none had one,
+ * the fold's heading already says so.
+ */
+export function usageTitle(usage, accounting = null, state = "") {
   const lines = [];
   if (accounting?.state === "lower_bound") {
-    lines.push(t("usage_partial_detail"));
+    lines.push(t(TERMINAL.has(state) ? "usage_partial_detail_finished" : "usage_partial_detail"));
   } else if (accounting?.state === "unavailable") {
     lines.push(t("usage_unavailable_detail"));
   }
@@ -450,12 +479,15 @@ export function usageTitle(usage, accounting = null) {
   lines.push(t(usage.accounting_scope === "crew_nodes" ? "usage_scope_detail" : "usage_scope_unknown"));
   if (usage.pricing_warnings?.length) lines.push(t("usage_pricing_warning"));
   if (usage.price_basis) lines.push(`${t("price_basis")}: ${usage.price_basis}`);
-  if (usage.cost_complete === false && usage.unpriced_models?.length) {
+  const somePriced = usage.agents?.length
+    ? usage.agents.some((agent) => Number.isFinite(agent.cost_usd))
+    : Number.isFinite(usage.cost_usd);
+  if (usage.cost_complete === false && usage.unpriced_models?.length && somePriced) {
     lines.push(t("cost_partial").replace("{models}", usage.unpriced_models.join(", ")));
   }
   for (const agent of usage.agents ?? []) {
-    const cost = agent.cost_usd == null ? "—" : `$${agent.cost_usd.toFixed(4)}`;
-    lines.push(`${agent.role}: ${agent.total_tokens} · ${cost}`);
+    const cost = agent.cost_usd == null ? t("usage_step_no_price") : `$${agent.cost_usd.toFixed(4)}`;
+    lines.push(`${stepName(agent.role)}: ${agent.total_tokens} · ${cost}`);
   }
   return lines.join("\n");
 }
