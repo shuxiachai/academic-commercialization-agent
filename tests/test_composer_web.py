@@ -38,6 +38,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "accepted_history_failure", "resume_rerender", "lost_acknowledgement", "malformed_history",
     "gate_pending", "gate_finished", "cross_tab_exit", "receipt_handoff", "receipt_storage_failure",
     "receipt_navigation_failure", "session_ended_on_start", "session_ended_on_plan_preview", "coded_401_not_session_ended",
+    "topic_field_limit", "decision_context_field_limit",
 ])
 def test_composer_delivers_one_intended_operation(scenario):
     """Input events and delayed extraction cannot duplicate or change paid intent."""

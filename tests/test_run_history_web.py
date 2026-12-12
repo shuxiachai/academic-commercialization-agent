@@ -8,18 +8,21 @@ exactly that.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.test_web_chrome import _style_rules
+
 _ROOT = Path(__file__).resolve().parents[1]
 _SCRIPT = Path(__file__).with_name("js") / "sidebar_history_contract.mjs"
 
 
 @pytest.mark.parametrize("scenario", [
-    "first_page", "beyond_one_request", "search", "capped", "short_history", "shifting",
+    "first_page", "beyond_one_request", "search", "search_folding_and_status", "capped", "short_history", "shifting",
     "search_shrinking", "search_shrinking_incomplete", "reset", "states",
     # A resumed run and the run it continues, shown as one piece of work (sidebar.js grouped).
     "resumed", "chains",
@@ -48,8 +51,12 @@ def test_the_search_box_is_in_the_page_and_both_languages_name_everything():
     box = markup.index('id="run-search"')
     assert box < markup.index('id="runlist"'), "The box sits above the list it filters"
     assert 'type="search"' in markup[box - 80:box + 300] and " hidden>" in markup[box:box + 300]
+    status = markup.index('id="run-search-status"')
+    assert box < status < markup.index('id="runlist"')
+    assert 'role="status"' in markup[status:status + 160] and 'aria-live="polite"' in markup[status:status + 160]
     strings = (_ROOT / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
-    for key in ("runs_search", "runs_no_match", "runs_show_more", "runs_search_capped",
+    for key in ("runs_search", "runs_no_match", "runs_search_one", "runs_search_many",
+                "runs_show_more", "runs_search_capped",
                 "runs_search_incomplete",
                 "run_again", "run_again_title", "copy_link", "msg_link_copied", "msg_link_copy_failed"):
         assert strings.count(f"    {key}: ") == 2, key
@@ -74,3 +81,80 @@ def test_a_shown_topic_is_marked_with_the_language_its_characters_settle(scenari
                             encoding="utf-8", timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"PASS {scenario}" in result.stdout
+
+
+# The dot before a run's topic, as each state draws it (workbench.css .runitem__state).
+_STATES = ("running", "completed", "failed", "cancelled", "timeout", "unknown")
+_DOT = re.compile(r'\.runitem__state(?:\[data-state="(\w+)"\])?(::before|::after)?')
+_FORCED = "@media (forced-colors: active)"
+# The dots before #915: one disc for every state, told apart by its colour alone.
+_COLOUR_ONLY = """
+.runitem__state { width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--text-disabled); }
+.runitem__state[data-state="running"] { background: var(--accent); animation: pulse-dot 1.8s var(--ease) infinite; }
+.runitem__state[data-state="completed"] { background: var(--success); }
+.runitem__state[data-state="failed"]    { background: var(--danger); }
+.runitem__state[data-state="cancelled"] { background: var(--text-disabled); }
+.runitem__state[data-state="timeout"]   { background: var(--warning); }
+"""
+
+
+def _marks(css: str, media: tuple[str, ...] = ("",)) -> dict[str, frozenset[tuple[str, str, str]]]:
+    """Each state's (box, property, value) declarations for the dot, with every token blanked.
+
+    `media` names the @media blocks whose rules apply, "" being the top level.
+    The stylesheets take their colours only from tokens (test_web_chrome.py),
+    so once each `var(--...)` is blanked, two states whose rules differ only
+    in colour come out the same. A state's own rules apply after the plain
+    dot's, as their specificity orders them.
+    """
+    plain: list[tuple[str, str]] = []
+    own: dict[str, list[tuple[str, str]]] = {}
+    for where, selectors, body, _ in _style_rules(css):
+        for selector in selectors:
+            match = _DOT.fullmatch(selector)
+            if match and where in media:
+                state, box = match.groups()
+                (own.setdefault(state, []) if state else plain).append((box or "", body))
+    marks = {}
+    for state in _STATES:
+        drawn: dict[tuple[str, str], str] = {}
+        for box, body in plain + own.get(state, []):
+            for declaration in body.split(";"):
+                name, _, value = declaration.partition(":")
+                if name.strip():
+                    drawn[box, name.strip()] = " ".join(re.sub(r"var\(--[\w-]+\)", "var()", value).split())
+        marks[state] = frozenset((box, name, value) for (box, name), value in drawn.items())
+    return marks
+
+
+def _assert_each_state_draws_its_own_mark(css: str, media: tuple[str, ...] = ("",)) -> dict:
+    """Fail when two states draw the same mark in different colours; return the marks."""
+    marks = _marks(css, media)
+    alike: dict[frozenset, list[str]] = {}
+    for state, mark in marks.items():
+        alike.setdefault(mark, []).append(state)
+    shared = [states for states in alike.values() if len(states) > 1]
+    assert not shared, f"These states draw the same mark, only in other colours: {shared}"
+    return marks
+
+
+def test_run_states_differ_in_shape_not_only_in_colour():
+    """#915: the dot before a run's topic said its state by colour alone.
+
+    Completed was a green disc and failed a red one, so a reader who cannot
+    tell red from green could not tell a failed run from a completed one, and
+    a cancelled run's grey disc was the one for a state nobody could read.
+    With its colours taken out, each state must still draw a mark of its own.
+    """
+    css = (_ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
+    marks = _assert_each_state_draws_its_own_mark(css)
+    assert any(box == "" and name == "animation" and "pulse-dot" in value and "infinite" in value
+               for box, name, value in marks["running"]), "The running dot keeps its pulse"
+    # In forced colours the dot keeps its own colours (#680) and its ::before
+    # and ::after inherit that; no rule may turn the adjustment back on for a
+    # state there, or flatten its mark.
+    for state, mark in _assert_each_state_draws_its_own_mark(css, ("", _FORCED)).items():
+        assert {value for _, name, value in mark if name == "forced-color-adjust"} == {"none"}, state
+    # A negative control: the colour-only dots fail the same check.
+    with pytest.raises(AssertionError, match=r"'completed', 'failed', 'cancelled', 'timeout'"):
+        _assert_each_state_draws_its_own_mark(_COLOUR_ONLY)

@@ -717,15 +717,34 @@ function titleScope(title) {
 
 const CURRENCY_NAMES = { "$": "USD", "US$": "USD", "USD": "USD", "C$": "CAD", "€": "EUR", "EUR": "EUR", "£": "GBP", "GBP": "GBP" };
 
-// The year within 45 characters of the amount and inside its own sentence: the
-// first one after it, else the last one before it.
-function estimateYear(text, start, end) {
+// The text within 45 characters of the amount and inside its own sentence.
+function estimateWindow(text, start, end) {
   let from = Math.max(0, start - 45);
   let to = end + 45;
   for (const boundary of text.matchAll(ESTIMATE_SENTENCE_END_RE)) {
     if (boundary.index < start) from = Math.max(from, boundary.index + boundary[0].length);
     else { to = Math.min(to, boundary.index); break; }
   }
+  return [from, to];
+}
+
+// An amount its own clause ties to a funding round is one company's raise, not
+// the size of a market: "Closes $1.2 Million Seed Financing", "raised USD 20
+// million in a Series B round". Only the words right next to the amount count,
+// so "the market closes 2025 at USD 3 billion" and an order ("a USD 12 million
+// order") stay.
+const FUNDING_BEFORE_RE = /\b(?:raises|raised|closes)\s+(?:(?:a|an|another)\s+)?$/iu;
+const FUNDING_AFTER_RE = /^\s*(?:(?:in|of)\s+)?(?:(?:a|an|the|its|their)\s+)?(?:seed\b|series\s+[a-f]\b|financing\b|funding\s+round\b)/iu;
+
+function fundingAmount(text, start, end) {
+  const [from, to] = estimateWindow(text, start, end);
+  return FUNDING_BEFORE_RE.test(text.slice(from, start)) || FUNDING_AFTER_RE.test(text.slice(end, to));
+}
+
+// The year within 45 characters of the amount and inside its own sentence: the
+// first one after it, else the last one before it.
+function estimateYear(text, start, end) {
+  const [from, to] = estimateWindow(text, start, end);
   const after = text.slice(end, to).match(ESTIMATE_YEAR_RE);
   if (after) return after[1];
   const before = [...text.slice(from, start).matchAll(ESTIMATE_YEARS_RE)];
@@ -747,6 +766,7 @@ export function marketEstimates(sources) {
     for (const match of text.matchAll(ESTIMATE_RE)) {
       const value = Number(match[2].replace(/,/g, ""));
       if (!Number.isFinite(value) || value <= 0) continue;
+      if (fundingAmount(text, match.index, match.index + match[0].length)) continue;
       const unit = (match[3] || match[4]).toLowerCase();
       const billions = value * (unit === "trillion" ? 1000 : unit === "million" || unit === "mn" || unit === "m" ? 0.001 : 1);
       const currency = CURRENCY_NAMES[match[1].toUpperCase()] ?? match[1].toUpperCase();
@@ -1159,13 +1179,20 @@ export function verdictLine(view) {
   if (!view) return null;
   if (view.state === "stated") {
     const reason = view.bare ? view.follows?.[0] : view.statement;
-    return { text: reason ? `${verdictName(view.verdict)}: “${reason}”` : verdictName(view.verdict), tone: view.tone };
+    return { text: reason ? `${verdictName(view.verdict)}${t("verdict_label_colon")}“${reason}”` : verdictName(view.verdict), tone: view.tone };
   }
   if (view.state === "conflicting") {
     const names = [...new Set(view.statements.map(item => verdictName(item.verdict)))].join(" / ");
     return { text: `${t("verdict_conflicting")}: ${names}`, tone: view.tone };
   }
   return { text: t(view.state === "not_stated" ? "verdict_not_stated" : "verdict_unread"), tone: view.tone };
+}
+
+/** A label before a quote: a space after it, except after a full-width
+ * colon, which carries its own spacing ("报告原文：…", not "报告原文： …"). */
+function labelBefore(key) {
+  const label = t(key);
+  return label.endsWith("：") ? label : label + " ";
 }
 
 /** The card. `onOpen(needle, section)` shows the passage in the report tab;
@@ -1195,7 +1222,7 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null, rep
     const says = el("p", "verdict-card__says");
     const quote = el("q", "verdict-card__quote");
     quote.append(citedText(view.shown, "verdict-card__text", reportLang));
-    says.append(el("span", "verdict-card__label", t("verdict_says") + " "), quote);
+    says.append(el("span", "verdict-card__label", labelBefore("verdict_says")), quote);
     // What a passage ending with a colon introduces: under the passage, once
     // the passage is shown whole, as the report has it under that sentence.
     const rest = el("div", "verdict-card__rest");
@@ -1952,7 +1979,7 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
   if (data.summary) {
     const line = el("p", "brief__line brief__summary");
     const quote = markReportText(el("q", null, data.summary), reportLang);
-    line.append(el("span", "brief__label", t("brief_report_says") + " "), quote);
+    line.append(el("span", "brief__label", labelBefore("brief_report_says")), quote);
     if (data.summaryWhole) {
       // The sentence was cut to fit; one press shows it as the report has it.
       const whole = el("button", "brief__expand", t("brief_expand"));

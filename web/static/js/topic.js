@@ -99,3 +99,16 @@ export function markTopicLanguage(element, topic) {
   else element.removeAttribute("lang");
   return element;
 }
+
+/** A topic as it is compared or searched: case, letter width, spacing and
+ * punctuation aside, so "Hyperloop." and "ｈｙｐｅｒｌｏｏｐ" match "hyperloop".
+ * The suffixes that name languages (C++, C#) are kept as words, so they do not
+ * collapse into C. */
+export function topicKey(topic) {
+  return typeof topic === "string"
+    ? topic.normalize("NFKC").toLowerCase()
+      .replace(/(\p{L})\s*\+\+/gu, "$1plusplus")
+      .replace(/(\p{L})\s*#/gu, "$1sharp")
+      .replace(/[\p{P}\p{S}\s]+/gu, " ").trim()
+    : "";
+}

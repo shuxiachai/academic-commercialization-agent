@@ -2,7 +2,7 @@
 
 import * as api from "./api.js";
 import { locale, t } from "./i18n.js";
-import { markTopicLanguage } from "./topic.js";
+import { markTopicLanguage, topicKey } from "./topic.js";
 
 /* Runs are grouped by recency rather than shown as a flat list: with a few
  * dozen entries, "which of these did I run this morning" is the question
@@ -215,9 +215,10 @@ export function render(container, runs, {
     const dot = document.createElement("span");
     dot.className = "runitem__state";
     dot.dataset.state = run.state;
-    // The dot says the state by colour alone. Every state gets its word:
-    // as the dot's tooltip, and as text only a screen reader meets, after
-    // the topic. The state nobody could read keeps the sentence it had.
+    // The dot says the state by its colour and, once the run has finished,
+    // by its shape (workbench.css). Every state also gets its word: as the
+    // dot's tooltip, and as text only a screen reader meets, after the
+    // topic. The state nobody could read keeps the sentence it had.
     let spoken = null;
     if (run.state === "unknown") {
       dot.title = t("run_state_unknown");
@@ -361,8 +362,16 @@ let query = "";
 export function setQuery(text) { query = String(text ?? "").trim(); }
 export function showMore() { wanted += PAGE; }
 export function resetView() { wanted = PAGE; query = ""; }
-export const matches = (run, needle) => [run.topic, run.owner_label, run.run_id]
-  .some((text) => String(text ?? "").toLocaleLowerCase().includes(needle));
+export const matches = (run, needle) => {
+  const raw = String(needle ?? "").normalize("NFKC").toLowerCase().trim();
+  if (!raw) return true;
+  const folded = topicKey(raw);
+  if (folded && [run.topic, run.owner_label].some((text) => topicKey(text).includes(folded))) {
+    return true;
+  }
+  return [run.topic, run.owner_label, run.run_id]
+    .some((text) => String(text ?? "").normalize("NFKC").toLowerCase().includes(raw));
+};
 
 /* The first page, asked for before the rail is drawn: while the boot's
  * access check is still out (app.js startBootReads), since the list is asked
@@ -536,6 +545,23 @@ export async function refresh(container, {
     }
     const box = document.querySelector("#run-search");
     if (box) box.hidden = !searching && total < SEARCH_FROM;
+    const status = document.querySelector("#run-search-status");
+    if (status) {
+      if (!searching) {
+        status.textContent = "";
+      } else if (incomplete && !shown.length) {
+        status.textContent = t("runs_search_incomplete");
+      } else {
+        const parts = [
+          shown.length === 0 ? t("runs_no_match")
+          : shown.length === 1 ? t("runs_search_one")
+          : t("runs_search_many").replace("{count}", String(shown.length)),
+        ];
+        if (incomplete) parts.push(t("runs_search_incomplete"));
+        else if (total > runs.length) parts.push(t("runs_search_capped").replace("{count}", String(runs.length)));
+        status.textContent = parts.join(" ");
+      }
+    }
     if (searching && incomplete) {
       const note = document.createElement("div");
       note.className = shown.length ? "runlist__note runlist__incomplete" : "runlist__empty runlist__failed";

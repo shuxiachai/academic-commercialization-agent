@@ -35,11 +35,15 @@ function harness(history, words = null) {
   const requests = [];
   const box = new Element();
   box.hidden = true;
+  const status = new Element();
   const api = { listRuns: async (limit = 50, offset = 0) => {
     requests.push({ limit, offset });
     return { runs: history.slice(offset, offset + limit), total: history.length };
   } };
-  const document = { createElement: () => new Element(), querySelector: (selector) => (selector === "#run-search" ? box : null) };
+  const document = {
+    createElement: () => new Element(),
+    querySelector: (selector) => (selector === "#run-search" ? box : selector === "#run-search-status" ? status : null),
+  };
   const t = (key) => (words && Object.hasOwn(words, key) ? words[key] : key);
   const module = new Function("api", "t", "locale", "document",
     `${source}; return { render, refresh, setQuery, showMore, resetView, matches, grouped, paintDeleting };`)(api, t, () => "en-GB", document);
@@ -47,7 +51,7 @@ function harness(history, words = null) {
   const shown = () => list.children.filter((node) => node.className === "runitem-row")
     .map((row) => row.children[0].dataset.runId);
   const refresh = (options = {}) => module.refresh(list, { onSelect() {}, ...options });
-  return { ...module, requests, box, list, shown, refresh };
+  return { ...module, requests, box, status, list, shown, refresh };
 }
 
 const run = (index, topic = `topic ${index}`) => ({
@@ -196,6 +200,57 @@ const scenarios = {
     await h.refresh();
     assert.deepEqual(h.requests, [{ limit: 50, offset: 0 }]);
     assert.equal(h.shown().length, 50);
+  },
+  async search_folding_and_status() {
+    const history = many(12);
+    history[1] = run(1, "Solar cells for roofs");
+    history[4] = run(4, "Perovskite solar, cells!");
+    history[7] = run(7, "SOLAR thermal storage");
+    const words = {
+      runs_no_match: "No run matches",
+      runs_search_one: "1 run matches",
+      runs_search_many: "{count} runs match",
+      runs_search_capped: "Searched the {count} most recent runs; older ones are not included.",
+      runs_search_incomplete: "The run list changed while searching, so results may be incomplete.",
+    };
+    const h = harness(history, words);
+
+    // Full-width letters match the same runs as ASCII.
+    h.setQuery("ｓｏｌａｒ");
+    await h.refresh();
+    assert.deepEqual(h.shown(), ["run-0001", "run-0004", "run-0007"]);
+    assert.equal(h.status.textContent, "3 runs match");
+
+    // Doubled spaces and punctuation fold like Compare's topicKey().
+    h.setQuery("solar  cells");
+    await h.refresh();
+    assert.deepEqual(h.shown(), ["run-0001", "run-0004"]);
+    assert.equal(h.status.textContent, "2 runs match");
+
+    // Partial run id still matches and announces the singular form.
+    h.setQuery("0007");
+    await h.refresh();
+    assert.deepEqual(h.shown(), ["run-0007"]);
+    assert.equal(h.status.textContent, "1 run matches");
+
+    // No match announces runs_no_match.
+    h.setQuery("zzz-nothing");
+    await h.refresh();
+    assert.deepEqual(h.shown(), []);
+    assert.equal(h.status.textContent, "No run matches");
+
+    // Clearing the box clears the status region.
+    h.setQuery("");
+    await h.refresh();
+    assert.equal(h.shown().length, 12);
+    assert.equal(h.status.textContent, "");
+
+    // Capped search includes both the match count and the capped note.
+    const capped = harness(many(1100), words);
+    capped.setQuery("topic 12");
+    await capped.refresh();
+    assert.ok(capped.status.textContent.includes("runs match"), capped.status.textContent);
+    assert.ok(capped.status.textContent.includes("Searched the 1000 most recent runs"), capped.status.textContent);
   },
   async capped() {
     const h = harness(many(1300));

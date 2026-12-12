@@ -8,6 +8,7 @@
  */
 import fs from "node:fs";
 import vm from "node:vm";
+import { createLimitTracker } from "../../web/static/js/field_limit.js";
 import { markTopicLanguage } from "../../web/static/js/topic.js";
 
 const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -45,7 +46,7 @@ const get = (selector) => {
 const context = vm.createContext({
   api: { pendingReceiptKeys: () => [], receiptStorageDegraded: () => false, discardBrowserKeys: () => true,
     getSessionToken: () => null, getAccessCode: () => null, getByok: () => null, getByokRuns: () => [] },
-  runView: { ...actualRunView }, sidebar: {}, result: {}, needsScopeWarning: () => false, markTopicLanguage,
+  runView: { ...actualRunView }, sidebar: {}, result: {}, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
   createPaidReceipts: () => ({ subscribe() {}, state: () => ({ active: false }), begin: () => () => {},
     acknowledge: () => false }),
   i18n: { t: actualI18n.t, language: actualI18n.language, apply() {}, pageTitle: actualI18n.pageTitle },

@@ -373,6 +373,7 @@
     <input class="runsearch" id="run-search" type="search" autocomplete="off" spellcheck="false"
            maxlength="120" data-i18n-placeholder="runs_search" placeholder="Search runs"
            aria-label="Search runs" data-i18n-aria-label="runs_search" hidden>
+    <p id="run-search-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
 
     <!-- Loading rows until the history has answered (sidebar.js loading draws
          the same). The markup said "No runs yet" here until 2026-11-28, and
@@ -560,6 +561,7 @@
                 class="composer__input"
                 id="topic"
                 aria-label="Research topic or paper" data-i18n-aria-label="aria_topic"
+                aria-describedby="topic-count"
                 rows="1"
                 maxlength="300"
                 autocomplete="off"
@@ -610,6 +612,7 @@
                 <span class="composer__spacer"></span>
                 <span class="composer__quota tabular" id="quota" hidden></span>
                 <span class="composer__count tabular" id="topic-count"></span>
+                <span class="visually-hidden" id="composer-limit-live" aria-live="polite"></span>
 
                 <button type="submit" class="send-btn" id="run-btn" disabled
                         aria-label="Run analysis" title="Run analysis  (Enter)" data-i18n-aria-label="aria_run">
@@ -662,23 +665,29 @@
                 <label>
                   <span data-i18n="decision_asset">Asset or research output *</span>
                   <textarea id="decision-asset" data-context-field="asset_description"
+                            aria-describedby="decision-asset-count"
                             maxlength="500" rows="2"
                             data-i18n-placeholder="decision_asset_placeholder"
                             placeholder="Prototype, paper result, patent family, or code package"></textarea>
+                  <span class="composer__count tabular" id="decision-asset-count"></span>
                 </label>
                 <label>
                   <span data-i18n="decision_application">Target application *</span>
                   <textarea id="decision-application" data-context-field="target_application"
+                            aria-describedby="decision-application-count"
                             maxlength="500" rows="2"
                             data-i18n-placeholder="decision_application_placeholder"
                             placeholder="Specific customer problem and operating setting"></textarea>
+                  <span class="composer__count tabular" id="decision-application-count"></span>
                 </label>
                 <div class="decision-context__field">
                   <label>
                     <span id="decision-owner-label" data-i18n="decision_owner">Decision owner *</span>
                     <input id="decision-owner" data-context-field="decision_owner"
+                           aria-describedby="decision-owner-count"
                            maxlength="300" data-i18n-placeholder="decision_owner_placeholder"
                            placeholder="TTO manager, founder, investor, R&amp;D lead">
+                    <span class="composer__count tabular" id="decision-owner-count"></span>
                   </label>
                   <div class="decision-picks" role="group" aria-labelledby="decision-owner-label">
                     <button type="button" class="chip-btn decision-pick" aria-pressed="false" data-fills="decision-owner" data-i18n="decision_owner_pick_investor">Investor</button>
@@ -691,8 +700,10 @@
                   <label>
                     <span id="decision-type-label" data-i18n="decision_type">Decision to make *</span>
                     <input id="decision-type" data-context-field="decision_type"
+                           aria-describedby="decision-type-count"
                            maxlength="300" data-i18n-placeholder="decision_type_placeholder"
                            placeholder="License, spin out, pilot, invest, or stop">
+                    <span class="composer__count tabular" id="decision-type-count"></span>
                   </label>
                   <div class="decision-picks" role="group" aria-labelledby="decision-type-label">
                     <button type="button" class="chip-btn decision-pick" aria-pressed="false" data-fills="decision-type" data-i18n="decision_type_pick_invest">Invest or pass</button>
@@ -708,28 +719,36 @@
                   <label>
                     <span data-i18n="decision_jurisdiction">Jurisdiction</span>
                     <input id="decision-jurisdiction" data-context-field="jurisdiction"
+                           aria-describedby="decision-jurisdiction-count"
                            maxlength="300" data-i18n-placeholder="decision_jurisdiction_placeholder"
                            placeholder="Country or regulatory market">
+                    <span class="composer__count tabular" id="decision-jurisdiction-count"></span>
                   </label>
                   <label>
                     <span data-i18n="decision_horizon">Time horizon</span>
                     <input id="decision-horizon" data-context-field="time_horizon"
+                           aria-describedby="decision-horizon-count"
                            maxlength="300" data-i18n-placeholder="decision_horizon_placeholder"
                            placeholder="Decision deadline or planning window">
+                    <span class="composer__count tabular" id="decision-horizon-count"></span>
                   </label>
                   <label class="decision-context__wide">
                     <span data-i18n="decision_constraints">Known constraints</span>
                     <textarea id="decision-constraints" data-context-field="constraints"
+                              aria-describedby="decision-constraints-count"
                               maxlength="1200" rows="3"
                               data-i18n-placeholder="decision_constraints_placeholder"
                               placeholder="Budget, evidence threshold, manufacturing, policy, or risk limits"></textarea>
+                    <span class="composer__count tabular" id="decision-constraints-count"></span>
                   </label>
                   <label class="decision-context__wide">
                     <span data-i18n="decision_success_criteria">Success criteria or decision thresholds</span>
                     <textarea id="decision-success-criteria" data-context-field="success_criteria"
+                              aria-describedby="decision-success-criteria-count"
                               maxlength="1200" rows="3"
                               data-i18n-placeholder="decision_success_criteria_placeholder"
                               placeholder="Exact measures the decision owner will use, if already defined"></textarea>
+                    <span class="composer__count tabular" id="decision-success-criteria-count"></span>
                   </label>
                   <label>
                     <span data-i18n="decision_success_authority">Criteria authority</span>

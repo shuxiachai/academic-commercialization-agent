@@ -2628,6 +2628,19 @@ def _runtime_budget_projection(
     return budget
 
 
+def _saved_topic(run_dir: Path) -> str:
+    """The topic start_run() saved in the run's spec; "" when it is missing or unreadable.
+
+    A worker that stopped before its first status write, and a restarted server
+    holding no handle for it, leave the spec as the only record of the topic.
+    get_state() reads it only then: the run list calls get_state() for every run.
+    """
+    try:
+        return RunSpec.load(run_dir).topic
+    except (OSError, ValueError):
+        return ""
+
+
 def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
     """Derive the full state of a run from disk plus the live registry."""
     if not _is_valid_run_id(run_id):
@@ -2820,7 +2833,7 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
         "audit_metadata_unreadable": audit_metadata_unreadable,
         "runtime_metadata_unreadable": runtime_metadata_unreadable,
         "stage": stage,
-        "topic": status.get("topic") or (handle.topic if handle else ""),
+        "topic": status.get("topic") or (handle.topic if handle else "") or _saved_topic(run_dir),
         "output_language": status.get("output_language") or "English",
         # This is the immutable identity persisted by the executing worker.
         # Never backfill it from the live API process: an old run served after

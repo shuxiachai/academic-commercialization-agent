@@ -257,6 +257,7 @@ const jsUrl = (name) => pathToFileURL(path.join(root, "web", "static", "js", nam
 const api = await import(jsUrl("api.js"));
 const runView = await import(jsUrl("run.js"));
 const i18n = await import(jsUrl("i18n.js"));
+const { createLimitTracker } = await import(jsUrl("field_limit.js"));
 const toastSource = fs.readFileSync(path.join(root, "web", "static", "js", "toast.js"), "utf8").replace(/^export /gm, "");
 const appSource = fs.readFileSync(path.join(root, "web", "static", "js", "app.js"), "utf8").replace(/^import .*;\r?\n/gm, "") + "\n" + toastSource;
 
@@ -340,6 +341,7 @@ function makeFixture(language) {
     t: i18n.t,
     modelKind: () => null,
     markTopicLanguage: () => {},
+    createLimitTracker,
     createPaidReceipts: () => ({ state: () => ({ uncertain: false }), clear: () => true, subscribe() {} }),
     sidebar: { forgetPrefetch() {}, render() {}, update() {}, setActive() {}, load() {} },
     compareView: { wire() {} },

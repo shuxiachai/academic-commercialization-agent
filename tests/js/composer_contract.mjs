@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { createPaidReceipts } from "../../web/static/js/paid_receipts.js";
 import { modelKind } from "../../web/static/js/model_kind.js";
 import { markTopicLanguage } from "../../web/static/js/topic.js";
+import { createLimitTracker } from "../../web/static/js/field_limit.js";
 
 process.env.TZ = "UTC";
 
@@ -122,7 +123,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     api, runView: { ...actualRunView }, compareView, Event, modelKind,
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
     sidebar: { paintDeleting: () => {}, refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
-    result: {}, needsScopeWarning: () => false, markTopicLanguage,
+    result: {}, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
     i18n: { t: language ? actualI18n.t : (key) => translations[key] || key, language: () => language ?? "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
     document: fixtureDocument,
@@ -2635,6 +2636,58 @@ const scenarios = {
       }
     } finally { AbortSignal.timeout = originalTimeout; }
   },
+  async cancel_confirmation() {
+    const language = process.argv[3];
+    const charge = process.argv[4];
+    const f = fixture(new Map(), { language });
+    const topic = 'Battery "A" <prototype> 电池';
+    const facts = { topic };
+    if (charge !== 'missing') facts.daily_charge = charge === 'null' ? null : charge;
+    f.run(`activeRunId = "running-one";
+      paintActions("running", null, true, ${JSON.stringify(facts)});
+      globalThis.confirmations = [];
+      globalThis.acceptCancel = false;
+      confirm = (message) => {
+        confirmations.push({ message, pending: cancelling.has("running-one"),
+          label: liveCancel.button.textContent, disabled: liveCancel.button.getAttribute("aria-disabled") });
+        return acceptCancel;
+      };`);
+    const button = f.get('#run-actions').children.find((el) => el.textContent === actualI18n.t('cancel'));
+    button.focus();
+    const declined = button.listeners.click();
+    assert.equal(f.requests.length, 0, 'Declining must send no request');
+    await declined;
+    assert.equal(f.run('confirmations.length'), 1, 'Ask before cancelling');
+    const first = f.run('confirmations[0]');
+    assert.ok(first.message.includes(topic), 'Name the exact topic as plain text');
+    const chinese = language === 'Simplified Chinese';
+    assert.match(first.message, chinese ? /运行将立即停止/ : /It will stop now/);
+    const chargeNotice = chinese ? '本次运行仍计入今日运行次数。' : "This run will still count toward today's runs.";
+    assert.equal(first.message.includes(chargeNotice), charge === 'charged', 'Only a recorded charge warrants the notice');
+    assert.equal(first.pending, false, 'Confirmation precedes the cancellation lock');
+    assert.equal(first.label, actualI18n.t('cancel'));
+    assert.equal(first.disabled, 'false');
+    assert.equal(f.run('cancelling.size'), 0);
+    assert.equal(button.textContent, actualI18n.t('cancel'));
+    assert.equal(button.getAttribute('aria-disabled'), 'false');
+    assert.equal(button.disabled, false);
+    assert.equal(f.document.activeElement, button);
+    assert.equal(f.get('#toasts').children.length, 0);
+
+    f.run('acceptCancel = true');
+    const accepted = button.listeners.click();
+    assert.equal(f.run('confirmations.length'), 2, 'A later intentional click asks again');
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].url, '/api/runs/running-one?intent=cancel');
+    assert.equal(f.requests[0].options.method, 'DELETE');
+    assert.equal(button.textContent, actualI18n.t('cancelling'));
+    assert.equal(button.getAttribute('aria-disabled'), 'true');
+    await button.listeners.click();
+    assert.equal(f.run('confirmations.length'), 2, 'A pending request must not ask again');
+    assert.equal(f.requests.length, 1, 'A pending request must not be duplicated');
+    f.respond(0, {});
+    await accepted;
+  },
   async cancel_feedback() {
     // A poll replaces the button, but neither a pending request nor its
     // refusal may lose the keyboard user's place or send a second DELETE.
@@ -3610,6 +3663,115 @@ const scenarios = {
     fResumeMoved.respond(0, { detail: "rate limit" }, 429, "rate_limited");
     await resumePending2;
     assert.equal(fResumeMoved.document.activeElement, otherEl, "Reader-moved focus is preserved after refused resume");
+  },
+  async topic_field_limit() {
+    const f = fixture(new Map(), { language: "English" });
+    const count = f.get("#topic-count");
+    const live = f.get("#composer-limit-live");
+    const topicEl = f.get("#topic");
+
+    f.topic("a".repeat(240));
+    assert.equal(count.textContent, "");
+    assert.equal(live.textContent, "");
+
+    f.topic("a".repeat(241));
+    assert.equal(count.textContent, "241 / 300");
+    assert.equal(live.textContent, "");
+
+    f.topic("a".repeat(300));
+    assert.match(count.textContent, /^300 \/ 300 · .*300/);
+    assert.equal(live.textContent, "Limit of 300 characters reached; extra text was not added.");
+
+    live.textContent = "";
+    f.topic("a".repeat(300));
+    assert.equal(live.textContent, "", "staying at limit must not re-announce");
+
+    f.topic("a".repeat(290));
+    assert.equal(count.textContent, "290 / 300");
+    topicEl.selectionStart = 290;
+    topicEl.selectionEnd = 290;
+    topicEl.listeners.beforeinput({
+      type: "beforeinput",
+      inputType: "insertFromPaste",
+      data: "b".repeat(25),
+    });
+    f.topic("a".repeat(290) + "b".repeat(10));
+    assert.equal(live.textContent, "Limit of 300 characters reached; pasted text was cut and the rest was not added.");
+    assert.match(count.textContent, /^300 \/ 300 · .*300/);
+  },
+  async decision_context_field_limit() {
+    const makeEl = (id = "", attrs = {}) => {
+      const listeners = {};
+      return {
+        id,
+        tagName: "TEXTAREA",
+        value: "",
+        dataset: {},
+        style: {},
+        textContent: "",
+        scrollHeight: 40,
+        classList: { add() {}, remove() {} },
+        getAttribute(name) { return attrs[name] ?? null; },
+        setAttribute(name, val) { attrs[name] = String(val); },
+        addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
+        dispatch(type, event = {}) {
+          for (const fn of listeners[type] ?? []) fn({ type, ...event });
+        },
+      };
+    };
+    const asset = makeEl("decision-asset", { maxlength: "500" });
+    asset.dataset.contextField = "asset_description";
+    const assetCount = makeEl("decision-asset-count");
+    const live = makeEl("composer-limit-live");
+    const status = makeEl("decision-context-status");
+    const uiLang = makeEl("ui-lang");
+    const byIdMap = new Map([
+      ["#decision-asset", asset],
+      ["#decision-asset-count", assetCount],
+      ["#composer-limit-live", live],
+      ["#decision-context-status", status],
+      ["#ui-lang", uiLang],
+    ]);
+    globalThis.document = {
+      documentElement: {},
+      querySelector: (sel) => byIdMap.get(sel) ?? null,
+      querySelectorAll: (sel) => (sel === "[data-context-field]" ? [asset] : []),
+      getElementById: (id) => byIdMap.get(`#${id}`) ?? null,
+    };
+    actualI18n.setLanguage("English");
+    await import(`../../web/static/js/decision_context.js?case=${Date.now()}`);
+
+    asset.value = "x".repeat(400);
+    asset.dispatch("input");
+    assert.equal(assetCount.textContent, "");
+    assert.equal(live.textContent, "");
+
+    asset.value = "x".repeat(401);
+    asset.dispatch("input");
+    assert.equal(assetCount.textContent, "401 / 500");
+    assert.equal(live.textContent, "");
+
+    asset.value = "x".repeat(500);
+    asset.dispatch("input");
+    assert.equal(live.textContent, "Limit of 500 characters reached; extra text was not added.");
+    assert.match(assetCount.textContent, /^500 \/ 500 · .*500/);
+
+    live.textContent = "";
+    asset.dispatch("input");
+    assert.equal(live.textContent, "", "repeated input at limit must not re-announce");
+
+    actualI18n.setLanguage("Simplified Chinese");
+    uiLang.dispatch("change");
+    assert.match(assetCount.textContent, /500/);
+
+    asset.value = "x".repeat(490);
+    asset.dispatch("input");
+    asset.selectionStart = 490;
+    asset.selectionEnd = 490;
+    asset.dispatch("paste", { clipboardData: { getData: () => "y".repeat(25) } });
+    asset.value = "x".repeat(490) + "y".repeat(10);
+    asset.dispatch("input");
+    assert.equal(live.textContent, "已达 500 字符上限，粘贴内容已截断，其余部分未添加。");
   },
 };
 assert.ok(scenarios[process.argv[2]], "Unknown contract scenario");

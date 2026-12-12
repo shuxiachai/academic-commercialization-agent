@@ -249,8 +249,19 @@
   box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--border-subtle);
 }
 
+/* A run's state is told by the shape of this 8px mark as well as by its
+   colour (#915). As coloured dots alone, a failed run and a completed one
+   looked the same to a reader who cannot tell red from green. A check is
+   completed, a cross failed, a hollow ring cancelled, and a ring half filled
+   in, like a clock face swept half way round, timed out. A running run
+   keeps its pulsing disc; a state the list cannot read keeps the grey one.
+   The marks are borders and backgrounds of the dot and its ::before and
+   ::after, not characters: a glyph's size and weight would follow whichever
+   font the system falls back to, and its text would join the button's
+   accessible name. */
 .runitem__state {
-  width: 7px; height: 7px;
+  position: relative;
+  width: 8px; height: 8px;
   border-radius: var(--radius-full);
   flex-shrink: 0;
   background: var(--text-disabled);
@@ -259,14 +270,40 @@
   background: var(--accent);
   animation: pulse-dot 1.8s var(--ease) infinite;
 }
-.runitem__state[data-state="completed"] { background: var(--success); }
-.runitem__state[data-state="failed"]    { background: var(--danger); }
-.runitem__state[data-state="cancelled"] { background: var(--text-disabled); }
-.runitem__state[data-state="timeout"]   { background: var(--warning); }
+.runitem__state[data-state="completed"],
+.runitem__state[data-state="failed"] { background: none; }
+.runitem__state[data-state="completed"]::before {
+  content: "";
+  position: absolute;
+  left: 2px; top: 0;
+  width: 4px; height: 7px;
+  border: solid var(--success);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.runitem__state[data-state="failed"]::before,
+.runitem__state[data-state="failed"]::after {
+  content: "";
+  position: absolute;
+  left: 3px; top: -0.5px;
+  width: 2px; height: 9px;
+  background: var(--danger);
+  transform: rotate(45deg);
+}
+.runitem__state[data-state="failed"]::after { transform: rotate(-45deg); }
+.runitem__state[data-state="cancelled"] {
+  background: none;
+  border: 2px solid var(--text-disabled);
+}
+.runitem__state[data-state="timeout"] {
+  background: linear-gradient(to right, transparent 50%, var(--warning) 50%);
+  border: 1.5px solid var(--warning);
+}
 
 @media (forced-colors: active) {
   .runitem[aria-current="true"] { border: 2px solid Highlight; }
-  /* Keep the state colours on the dots and give each dot a system-colour edge. */
+  /* Keep the state colours and shapes on the dots (::before and ::after
+     inherit forced-color-adjust) and give each dot a system-colour edge. */
   .runitem__state {
     forced-color-adjust: none;
     outline: 1px solid CanvasText;
@@ -840,6 +877,9 @@
 .composer__count {
   font-size: var(--text-xs);
   color: var(--text-tertiary);
+}
+.composer__count.is-limit {
+  color: var(--text-secondary);
 }
 
 .chip-btn,
