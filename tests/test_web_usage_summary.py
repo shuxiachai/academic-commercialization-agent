@@ -69,7 +69,7 @@ class UsageSummaryTests(unittest.TestCase):
             const state = payload?.state ?? "";
             console.log(JSON.stringify({
                 summary: usageSummary(usage, accounting),
-                title: usageTitle(usage, accounting),
+                title: usageTitle(usage, accounting, state),
                 terminalSummary: terminalSummary(terminal, state),
                 terminalTitle: terminalTitle(terminal, state),
                 runtimeSummary: runtimeMetadataSummary(payload?.runtimeFields ?? []),
@@ -165,7 +165,7 @@ class UsageSummaryTests(unittest.TestCase):
         # Said as what it counts, the assessment's steps (no "Crew", 2026-11-30).
         self.assertTrue(out["summary"].startswith("This assessment's steps used 150 tokens"), out["summary"])
         self.assertNotIn("Crew", out["summary"])
-        self.assertIn("PDF extraction", out["title"])
+        self.assertIn("reading a PDF", out["title"])
         self.assertIn("not a full invoice", out["title"])
 
     def test_legacy_scope_and_price_configuration_warning_are_not_hidden(self):
@@ -213,13 +213,108 @@ class UsageSummaryTests(unittest.TestCase):
         self.assertIn("Academic", out["title"])
         self.assertIn("$0.0150", out["title"])
 
-    def test_agent_without_a_price_shows_a_dash_not_a_zero(self):
+    def test_agent_without_a_price_says_no_price_not_a_zero(self):
         out = self._render({
             "total_tokens": 100, "cost_usd": None, "cost_complete": False,
             "agents": [{"role": "Academic", "total_tokens": 100, "cost_usd": None}],
         })
-        self.assertIn("—", out["title"])
+        self.assertIn("Academic: 100 · no price", out["title"])
+        self.assertNotIn("—", out["title"])
         self.assertNotIn("$0.0000", out["title"])
+
+    # Production, 2026-12-09: a completed run's tooltip said "Crew-node
+    # estimate only", named each step by its role with the topic, and said
+    # "Partial estimate" when no model had a price at all.
+    _TOPIC = "Direct regeneration of cathode materials"
+    _UNPRICED_RUN = {
+        "total_tokens": 4986 + 3000, "cost_usd": None, "cost_complete": False,
+        "accounting_scope": "crew_nodes", "unpriced_models": ["deepseek-v4.1-flash"],
+        "agents": [
+            {"role": f"Academic Literature Analyst for {_TOPIC}", "model": "deepseek-v4.1-flash",
+             "total_tokens": 4986, "cost_usd": None},
+            {"role": "Technology Commercialization Report Writer", "model": "deepseek-v4.1-flash",
+             "total_tokens": 3000, "cost_usd": None},
+            {"role": "Some Future Role", "model": "deepseek-v4.1-flash",
+             "total_tokens": 0, "cost_usd": None},
+        ],
+    }
+
+    def test_tooltip_names_steps_by_stage_without_crew_or_topic(self):
+        expected = {
+            None: ["Academic · Patent · Market analysis (Academic): 4986 · no price",
+                   "Writing the report: 3000 · no price"],
+            "Simplified Chinese": ["学术 · 专利 · 市场分析（学术部分）: 4986 · 无价格",
+                                   "撰写报告: 3000 · 无价格"],
+        }
+        for language, lines in expected.items():
+            with self.subTest(language=language):
+                title = self._render(self._UNPRICED_RUN, state="completed", language=language)["title"]
+                self.assertNotIn("Crew", title)
+                self.assertNotIn(self._TOPIC, title)
+                self.assertNotIn("Analyst", title)
+                for line in lines:
+                    self.assertIn(line, title)
+                # A role the table does not know keeps its own text.
+                self.assertIn("Some Future Role: 0", title)
+
+    def test_no_partial_line_when_no_model_had_a_price(self):
+        for language, word in ((None, "Partial"), ("Simplified Chinese", "部分估算")):
+            with self.subTest(language=language):
+                title = self._render(self._UNPRICED_RUN, state="completed", language=language)["title"]
+                self.assertNotIn(word, title)
+
+    def test_every_role_in_agents_yaml_is_named_by_a_stage(self):
+        """STEP_STAGES copies the roles by hand; a renamed role would quietly
+        go back to showing the role and the topic."""
+        import yaml
+        config = yaml.safe_load((_REPO / "src" / "academic_agent" / "config" / "agents.yaml")
+                                .read_text(encoding="utf-8"))
+        roles = [agent["role"].strip().replace("{research_topic}", self._TOPIC)
+                 for agent in config.values()]
+        self.assertEqual(len(roles), 6)
+        usage = {"total_tokens": 0, "cost_usd": None, "cost_complete": False,
+                 "accounting_scope": "crew_nodes",
+                 "agents": [{"role": role, "total_tokens": 0, "cost_usd": None} for role in roles]}
+        title = self._render(usage, state="completed")["title"]
+        for role in roles:
+            with self.subTest(role=role):
+                self.assertNotIn(role, title)
+        self.assertNotIn(self._TOPIC, title)
+
+    def test_no_partial_line_when_the_total_is_zero_but_no_step_had_a_price(self):
+        usage = dict(self._UNPRICED_RUN, cost_usd=0)
+        self.assertNotIn("Partial", self._render(usage, state="completed")["title"])
+
+    def test_partial_line_when_one_model_is_priced_and_one_is_not(self):
+        usage = {
+            "total_tokens": 300, "cost_usd": 0.01, "cost_complete": False,
+            "unpriced_models": ["mystery-model"],
+            "agents": [
+                {"role": "Scientific Report Quality Reviewer", "model": "qwen3.5-plus",
+                 "total_tokens": 100, "cost_usd": 0.01},
+                {"role": "Commercialization Readiness Scorer for x", "model": "mystery-model",
+                 "total_tokens": 200, "cost_usd": None},
+            ],
+        }
+        for language, line in ((None, "Partial estimate — no usable price for: mystery-model"),
+                               ("Simplified Chinese", "部分估算 —— 以下模型无可用价格：mystery-model")):
+            with self.subTest(language=language):
+                title = self._render(usage, state="completed", language=language)["title"]
+                self.assertIn(line, title)
+
+    def test_finished_run_lower_bound_is_not_in_flight(self):
+        accounting = {"state": "lower_bound", "in_flight_request_may_have_spent": True}
+        usage = {"total_tokens": 5000, "cost_usd": 0.01, "cost_complete": True, "agents": []}
+        for state in ("completed", "failed", "cancelled", "timeout"):
+            for language, gone, said in ((None, "in-flight", "cut off when the run stopped"),
+                                         ("Simplified Chinese", "正在执行", "运行停止时被中断")):
+                with self.subTest(state=state, language=language):
+                    title = self._render(usage, accounting, state=state, language=language)["title"]
+                    self.assertNotIn(gone, title)
+                    self.assertIn(said, title)
+        # A run still going may well have a request in flight.
+        title = self._render(usage, accounting, state="running")["title"]
+        self.assertIn("in-flight", title)
 
     def test_absent_or_empty_usage_renders_nothing(self):
         """Runs that predate this feature, and runs that died before the crew
