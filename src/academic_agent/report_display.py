@@ -167,6 +167,13 @@ _MODE_CODE = re.compile(
     r"`(decision_support|decision_context_incomplete|orientation)`"
     r"|(?<![A-Za-z0-9_])(decision_support|decision_context_incomplete)(?![A-Za-z0-9_])"
 )
+# An English code following its own Chinese mode name is a gloss. Match
+# the name and code as a pair so that a different mode in parentheses stays.
+_CHINESE_MODE_GLOSSES = tuple(
+    re.compile(rf"({re.escape(_MODE_WORDS['Simplified Chinese'][code])}(?:模式)?)[ \t]*[(（][ \t]*"
+               rf"(?:`{code}`|{code})[ \t]*[)）]")
+    for code in ("decision_support", "decision_context_incomplete")
+)
 # A Chinese character or full-width mark; a space between one and the word
 # that replaces a code was there to set the code off, and goes with it.
 _CJK = re.compile(r"[　-〿㐀-鿿＀-￯]")
@@ -177,6 +184,8 @@ def _mode_words(text: str, language: str | None) -> str:
     words = _MODE_WORDS["Simplified Chinese" if chinese else "English"]
     if not chinese:
         return _MODE_CODE.sub(lambda m: words[m.group(1) or m.group(2)], text)
+    for gloss in _CHINESE_MODE_GLOSSES:
+        text = gloss.sub(r"\1", text)
     out, last = [], 0
     for match in _MODE_CODE.finditer(text):
         start, end = match.start(), match.end()
@@ -319,6 +328,15 @@ def fixed_headings(language: str | None) -> tuple[str, ...] | None:
 # a word in the report's own script; other glosses ("（FTO）", "（BIPV）") are
 # abbreviations a reader may need, and stay.
 _CONTRACT_GLOSS = re.compile(r"[ \t]*[(（](?:not established|gated action plan|analyst proposal)[)）]")
+# Leave English-only glosses to the rule above, and preserve a phrase already
+# followed by its Chinese translation. The bare phrase can touch Chinese prose
+# but cannot be part of a name.
+_CHINESE_UNESTABLISHED = re.compile(
+    r"(?P<gloss>[(（][ \t]*(?:[A-Za-z]+[ \t]+)*not established(?:[ \t]+[A-Za-z]+)*[ \t]*[)）])"
+    rf"|(?:(?<={_CJK.pattern}) )?(?<![A-Za-z0-9_])not established(?![A-Za-z0-9_])"
+    r"(?![ \t]*[(（][ \t]*(?:未确立|未建立)[ \t]*[)）])"
+    rf"(?: (?={_CJK.pattern}))?"
+)
 
 
 def _after_own_word(text: str, at: int) -> bool:
@@ -347,9 +365,12 @@ def text_for_display(text: str, language: str | None = None) -> str:
     """Report prose with the verdict vocabulary written the page's way, the
     gate's mode codes as words of the report's `language` (English
     otherwise), and the contract's English terms not glossed again after
-    their translation."""
+    their translation. In Chinese prose, translate a standalone "not established"."""
     text = _verdict_words(_GO_NO_GO.sub(GO_NO_GO, text), language)
-    return _without_contract_glosses(_mode_words(text, language), language)
+    text = _without_contract_glosses(_mode_words(text, language), language)
+    if language == "Simplified Chinese":
+        text = _CHINESE_UNESTABLISHED.sub(lambda m: m["gloss"] or "未确立", text)
+    return text
 
 
 def _delivered_block(report: str) -> re.Match[str] | None:
