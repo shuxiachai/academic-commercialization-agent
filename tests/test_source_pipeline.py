@@ -1691,3 +1691,115 @@ class PatentHostCredibilityTests(TestCase):
         self.assertIsNotNone(source)
         self.assertEqual(source.credibility_tier, "medium")
         self.assertIn("Secondary patent aggregator", source.credibility_reason)
+
+
+class PublisherAndCitationFormattingTests(TestCase):
+    """Regulator/country-SLD publisher names and singular/plural citation notes (#949)."""
+
+    def test_publisher_for_host_regulators_and_country_slds(self):
+        from academic_agent.source_pipeline import _publisher_for_host
+
+        cases = [
+            ("www.fda.gov", "FDA"),
+            ("www.tga.gov.au", "TGA"),
+            ("www.mhra.gov.uk", "MHRA"),
+            ("www.pmda.go.jp", "PMDA"),
+            ("www.ema.europa.eu", "EMA"),
+            ("www.nih.gov", "NIH"),
+            ("www.who.int", "WHO"),
+            ("www.example.co.uk", "Example"),
+            ("finance.yahoo.com", "Yahoo"),
+            ("www.energy.gov", "Energy"),
+        ]
+        for host, expected in cases:
+            with self.subTest(host=host):
+                self.assertEqual(_publisher_for_host(host), expected)
+
+    def test_openalex_and_s2_citation_count_singular_and_plural(self):
+        from academic_agent.source_pipeline import (
+            _academic_source_from_openalex,
+            _academic_source_from_s2,
+        )
+
+        long_abstract = (
+            "This peer-reviewed study evaluates a novel battery electrolyte chemistry "
+            "across 500 charge-discharge cycles with verified coulombic efficiency."
+        )
+        short_abstract = (
+            "Short abstract summarizing a solid-state battery electrolyte experiment."
+        )
+        def always_match(*_args):
+            return True
+
+        def make_oa_work(cited: int, abstract_text: str) -> dict:
+            inv = {}
+            for idx, word in enumerate(abstract_text.split()):
+                inv.setdefault(word, []).append(idx)
+            return {
+                "title": "Solid-state battery study",
+                "doi": "https://doi.org/10.1000/test-oa",
+                "publication_date": "2024-01-15",
+                "cited_by_count": cited,
+                "primary_location": {"source": {"display_name": "Journal of Power"}},
+                "abstract_inverted_index": inv,
+            }
+
+        oa_one = _academic_source_from_openalex(
+            make_oa_work(1, long_abstract), "S1", date(2026, 12, 11), "battery", title_gate=always_match
+        )[0]
+        self.assertIsNotNone(oa_one)
+        self.assertIn(", 1 citation.", oa_one.credibility_reason)
+        self.assertNotIn("1 citations", oa_one.credibility_reason)
+
+        oa_one_sparse = _academic_source_from_openalex(
+            make_oa_work(1, short_abstract), "S2", date(2026, 12, 11), "battery", title_gate=always_match
+        )[0]
+        self.assertIsNotNone(oa_one_sparse)
+        self.assertIn(", 1 citation. Brief evidence summary", oa_one_sparse.credibility_reason)
+
+        oa_twelve = _academic_source_from_openalex(
+            make_oa_work(12, long_abstract), "S3", date(2026, 12, 11), "battery", title_gate=always_match
+        )[0]
+        self.assertIsNotNone(oa_twelve)
+        self.assertIn(", 12 citations.", oa_twelve.credibility_reason)
+
+        oa_zero = _academic_source_from_openalex(
+            make_oa_work(0, long_abstract), "S4", date(2026, 12, 11), "battery", title_gate=always_match
+        )[0]
+        self.assertIsNotNone(oa_zero)
+        self.assertIn("0 citations after", oa_zero.credibility_reason)
+
+        s2_one = _academic_source_from_s2(
+            {
+                "title": "S2 paper",
+                "externalIds": {"DOI": "10.1000/test-s2"},
+                "publicationDate": "2024-01-15",
+                "citationCount": 1,
+                "venue": "Nature Energy",
+                "abstract": long_abstract,
+            },
+            "S5",
+            date(2026, 12, 11),
+            "battery",
+            title_gate=always_match,
+        )[0]
+        self.assertIsNotNone(s2_one)
+        self.assertIn(", 1 citation.", s2_one.credibility_reason)
+        self.assertNotIn("1 citations", s2_one.credibility_reason)
+
+        s2_twelve = _academic_source_from_s2(
+            {
+                "title": "S2 paper",
+                "externalIds": {"DOI": "10.1000/test-s2-12"},
+                "publicationDate": "2024-01-15",
+                "citationCount": 12,
+                "venue": "Nature Energy",
+                "abstract": long_abstract,
+            },
+            "S6",
+            date(2026, 12, 11),
+            "battery",
+            title_gate=always_match,
+        )[0]
+        self.assertIsNotNone(s2_twelve)
+        self.assertIn(", 12 citations.", s2_twelve.credibility_reason)

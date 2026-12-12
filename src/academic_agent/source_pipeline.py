@@ -1472,7 +1472,7 @@ def _academic_source_from_openalex(
         credibility_tier: str = "medium"
         credibility_reason = (
             f"OpenAlex record: DOI resolves; journal record (peer-review status not independently verified), "
-            f"{cited:,} citations. Brief evidence summary — detailed findings may be limited."
+            f"{_format_citations(cited)}. Brief evidence summary — detailed findings may be limited."
         )
     elif cited == 0 and days_since_pub is not None and days_since_pub <= _ZERO_CITATION_RECENCY_DAYS:
         credibility_tier = "high"
@@ -1493,7 +1493,7 @@ def _academic_source_from_openalex(
         credibility_tier = "high"
         credibility_reason = (
             f"OpenAlex record: DOI resolves; journal record (peer-review status not independently verified), "
-            f"{cited:,} citations."
+            f"{_format_citations(cited)}."
         )
     # Publisher quality override: downgrade regardless of citation count.
     if _is_predatory_publisher(publisher):
@@ -1580,7 +1580,7 @@ def _academic_source_from_s2(
         "medium" if summary_sparse else "high",
         f"Semantic Scholar record: DOI resolves; journal record "
         f"(peer-review status not independently verified), "
-        f"{cited:,} citations."
+        f"{_format_citations(cited)}."
         + (" Brief evidence summary — detailed findings may be limited." if summary_sparse else ""),
         doi=doi, publisher=publisher, cited=cited,
     )
@@ -1850,9 +1850,30 @@ def _patent_source_from_lens(
     )
 
 
+_COUNTRY_SECOND_LEVEL_LABELS = frozenset({"gov", "go", "co", "com", "ac", "edu", "org", "net"})
+
+
+def _format_citations(count: int) -> str:
+    return "1 citation" if count == 1 else f"{count:,} citations"
+
+
 def _publisher_for_host(host: str) -> str:
-    labels = host.removeprefix("www.").split(".")
-    return labels[-2].replace("-", " ").title() if len(labels) >= 2 else host
+    labels = [part for part in host.strip().lower().rstrip(".").removeprefix("www.").split(".") if part]
+    if len(labels) < 2:
+        return host
+    tld = labels[-1]
+    sld = labels[-2]
+    has_country_sld = len(labels) >= 3 and len(tld) == 2 and sld in _COUNTRY_SECOND_LEVEL_LABELS
+    has_europa_eu = len(labels) >= 3 and tld == "eu" and sld == "europa"
+    site_label = labels[-3] if (has_country_sld or has_europa_eu) else sld
+    is_gov_or_regulator = (
+        tld in {"gov", "int"}
+        or (has_country_sld and sld in {"gov", "go"})
+        or has_europa_eu
+    )
+    if is_gov_or_regulator and len(site_label) <= 4 and "-" not in site_label:
+        return site_label.upper()
+    return site_label.replace("-", " ").title()
 
 
 def _host_matches(host: str, domains: set[str]) -> bool:
@@ -4073,7 +4094,7 @@ def collect_source_collection(
         elif "0 citation" in _reason and _src.citation_count > 0:
             _src.credibility_tier = "high"
             _src.credibility_reason = (
-                f"Upgraded after backfill: {_src.citation_count} citations"
+                f"Upgraded after backfill: {_format_citations(_src.citation_count)}"
             )
 
     if len(academic) < minimum_sources:
