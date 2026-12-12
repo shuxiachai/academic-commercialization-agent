@@ -2024,21 +2024,27 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
 
   const changers = el("div", "brief__changers");
   changers.append(el("span", "brief__label", t(data.decided ? "brief_changers" : "brief_changers_assessment")));
-  if (data.changers.some(item => item.key === "brief_change_report")) {
-    changers.append(el("p", "brief__changers-from", t("brief_changers_from")));
-  }
-  const list = el("ul", "brief__changer-list");
+  // Each group gets a lead of its own: the report's gaps under the report's
+  // lead line, the checks' lines under one of their own.
   const items = data.changers.length ? data.changers : [{ key: "brief_change_none" }];
-  for (const item of items) {
+  const changerItem = (item) => {
     // The report's own words, quoted; every other line is the page's.
     const li = item.key === "brief_change_report" ? el("li", "brief__changer") : el("li", "brief__changer", fillText(item.key, {
       value: item.value, n: item.n, domain: item.domain ? t(DOMAIN_LABELS[item.domain]) : "",
     }));
     if (item.key === "brief_change_report") li.append(markReportText(el("q", null, item.text), reportLang));
     li.dataset.reason = item.key.replace("brief_change_", "");
-    list.append(li);
-  }
-  changers.append(list);
+    return li;
+  };
+  const renderChangerGroup = (group, leadKey) => {
+    if (!group.length) return;
+    changers.append(el("p", "brief__changers-from", t(leadKey)));
+    const list = el("ul", "brief__changer-list");
+    for (const item of group) list.append(changerItem(item));
+    changers.append(list);
+  };
+  renderChangerGroup(items.filter(item => item.key === "brief_change_report"), "brief_changers_from");
+  renderChangerGroup(items.filter(item => item.key !== "brief_change_report"), "brief_changers_checks");
   wrap.append(changers);
   wrap.append(el("p", "brief__note", note));
   return wrap;
