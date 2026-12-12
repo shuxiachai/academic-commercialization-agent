@@ -77,7 +77,9 @@ if (input.checks_tab) {
       tone: one(s, "check__verdict").dataset.tone, fold: fold.children[0].textContent, open: fold.open,
       body: flat(one(s, "check__body")).filter(n => n !== one(s, "check__body")).map(n => [n.className, n.textContent]) };
   });
-  out.checks_tab = { classes: root.className, lede: one(root, "checks__lede")?.textContent, before: view() };
+  out.checks_tab = { classes: root.className, lede: one(root, "checks__lede")?.textContent, before: view(),
+    summary_only: one(root, "checks__summary-only")?.textContent ?? null,
+    summary_labels: Object.fromEntries(mod.reliabilityRows(input.checks_tab.progress).map(row => [row.id, row.label])) };
   for (const section of sections) {
     const fold = flat(section).find(n => n.tagName === "DETAILS");
     fold.open = true; await fold.ontoggle();
@@ -2413,6 +2415,27 @@ class ChecksTabTests(unittest.TestCase):
         self.assertEqual(zh["before"][0]["fold"], "详情")
         self.assertIn("不算通过", zh["lede"])
         self.assertNotRegex(zh["before"][1]["verdict"], "电解质")
+
+    # The run of issue #878: six rows in the summary above the tabs, three of them with details in this tab.
+    _SIX = {**_PROGRESS, "quality_review": {"status": "passed"}, "authority_coverage": {"status": "not_applicable"},
+            "component_coverage": {"status": "complete"}}
+
+    def test_the_tab_names_the_summary_checks_it_has_no_details_for(self):
+        seen = self._checks(progress=self._SIX)
+        self.assertEqual(len(seen["summary_labels"]), 6)
+        self.assertEqual(seen["summary_only"], "In the summary above, with no details here: "
+                         "Independent quality review, Source coverage and Combined-system evidence coverage.")
+        zh = self._checks(language="Simplified Chinese", progress=self._SIX)
+        self.assertEqual(zh["summary_only"], "以下检查只在上方摘要中，这里没有详情：独立质量审查、来源覆盖、复合系统证据覆盖。")
+        # A summary with no check beyond the tab's adds no line.
+        only = {key: self._PROGRESS[key] for key in ("consistency", "claim_grounding", "report_audit")}
+        self.assertIsNone(self._checks(progress=only)["summary_only"])
+
+    def test_each_check_has_the_same_name_in_the_tab_and_the_summary(self):
+        for language in (None, "Simplified Chinese"):
+            seen = self._checks(language=language, progress=self._SIX)
+            for check in seen["before"]:
+                self.assertEqual(check["title"], seen["summary_labels"][check["id"]], (language, check["id"]))
 
     def test_a_check_with_no_summary_on_record_is_not_a_pass(self):
         """An old run has the detail file and no summary of it. The line says
