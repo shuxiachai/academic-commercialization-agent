@@ -533,6 +533,14 @@ export async function refresh(container, {
     const focused = document.activeElement;
     const fromMore = focused?.className === "runlist__more" && container.contains(focused);
     const before = new Set(fromMore ? reachable(container).map((item) => item.dataset.runId) : []);
+    // A row's own control loses focus the same way when the list is read
+    // again (every 15 s while a run is going, #785): the run and which of its
+    // two controls, and its place, so the redraw can hand focus back.
+    const heldRow = fromMore ? -1 : rowIndex(container, focused);
+    const held = heldRow < 0 ? null : {
+      runId: focused.closest(".runitem-row").querySelector(".runitem")?.dataset.runId,
+      onDelete: focused.classList?.contains("runitem__delete") === true,
+    };
     let more = null;
     if (searching && incomplete && !shown.length) {
       container.innerHTML = "";
@@ -594,6 +602,14 @@ export async function refresh(container, {
     if (fromMore) {
       const items = reachable(container);
       (items.find((item) => !before.has(item.dataset.runId)) ?? more ?? items.at(-1))?.focus();
+    }
+    // The same control in the same run's row while it is listed, wherever the
+    // redraw put it; a run no longer listed hands focus to the row in its place.
+    if (held) {
+      const item = reachable(container).find((node) => node.dataset.runId === held.runId);
+      const target = item && (held.onDelete ? item.parentElement.querySelector(".runitem__delete") ?? item : item);
+      if (target) target.focus();
+      else focusNear(container, heldRow);
     }
     return runs;
   } catch {

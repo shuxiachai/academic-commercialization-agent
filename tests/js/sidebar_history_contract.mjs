@@ -16,8 +16,21 @@ const source = `${read("topic.js")}\n${read("sidebar.js")}`;
 
 class Element {
   constructor() { Object.assign(this, { children: [], dataset: {}, hidden: false, textContent: "", listeners: {} }); }
-  set innerHTML(_value) { this.children = []; }
-  append(...nodes) { this.children.push(...nodes); }
+  // Focus on a node the redraw removes falls to the page, as in a browser.
+  set innerHTML(_value) {
+    if (page.activeElement !== this && this.contains(page.activeElement)) page.activeElement = page.body;
+    this.children = [];
+  }
+  append(...nodes) {
+    for (const node of nodes) if (node instanceof Element) node.parentElement = this;
+    this.children.push(...nodes);
+  }
+  get classList() { return { contains: (name) => String(this.className ?? "").split(" ").includes(name) }; }
+  closest(selector) {
+    for (let node = this; node; node = node.parentElement) if (node.classList.contains(selector.slice(1))) return node;
+    return null;
+  }
+  querySelector(selector) { return flat(this).slice(1).find((node) => node.classList?.contains(selector.slice(1))) ?? null; }
   setAttribute(name, value) { (this.attributes ??= {})[name] = String(value); }
   removeAttribute(name) { if (name === "lang") delete this.lang; else delete this.attributes?.[name]; }
   addEventListener(name, handler) { this.listeners[name] = handler; }
@@ -28,8 +41,8 @@ class Element {
   }
   focus() { page.activeElement = this; }
 }
-// What has focus, for the scenarios that read it (show_more_focus).
-const page = { activeElement: null };
+// What has focus, for the scenarios that read it (show_more_focus, row_focus).
+const page = { activeElement: null, body: { dataset: {} } };
 
 function harness(history, words = null) {
   const requests = [];
@@ -861,6 +874,53 @@ const scenarios = {
     assert.notEqual(more().className, "runlist__more", "The last page");
     assert.equal(focusedRun(), "run-0049", "The last visible run, not the closed fold");
   },
+  // The list read again (every 15 s while a run is going) replaced the rows,
+  // and a row that had keyboard focus went with them: focus fell to the
+  // page and the next Tab started from the top (#785).
+  async row_focus() {
+    let history = many(5);
+    const m = build({ listRuns: async (limit = 50, offset = 0) => (
+      { runs: history.slice(offset, offset + limit), total: history.length }) });
+    const list = new Element();
+    const options = { onSelect() {}, onDelete() {}, onChange() {} };
+    const row = (id) => list.children.find((node) => node.className === "runitem-row" && node.children[0].dataset.runId === id);
+    const runButton = (id) => row(id).children[0];
+    const deleteButton = (id) => row(id).querySelector(".runitem__delete");
+    m.resetView();
+    await m.refresh(list, options);
+    // The same rows: the same run's button, in its new row.
+    const old = runButton("run-0002");
+    old.focus();
+    await m.refresh(list, options);
+    assert.notEqual(runButton("run-0002"), old, "The row was drawn anew");
+    assert.equal(page.activeElement, runButton("run-0002"), "The same run's button");
+    // Its Delete button: the same control, not the run.
+    deleteButton("run-0002").focus();
+    await m.refresh(list, options);
+    assert.equal(page.activeElement, deleteButton("run-0002"), "The same run's Delete button");
+    // A new run pushes the focused row down: focus goes with its run.
+    runButton("run-0002").focus();
+    history = [{ ...run(9, "new run"), state: "running" }, ...history];
+    await m.refresh(list, options);
+    const rows = list.children.filter((node) => node.className === "runitem-row");
+    assert.equal(rows.indexOf(row("run-0002")), 3, "One place lower");
+    assert.equal(page.activeElement, runButton("run-0002"), "Still the same run");
+    // The focused run is gone: the row now in its place, by its Delete button.
+    deleteButton("run-0002").focus();
+    history = history.filter((item) => item.run_id !== "run-0002");
+    await m.refresh(list, options);
+    assert.equal(page.activeElement, deleteButton("run-0003"), "The run that followed it");
+    // The last row gone: the row above it.
+    deleteButton("run-0004").focus();
+    history = history.filter((item) => item.run_id !== "run-0004");
+    await m.refresh(list, options);
+    assert.equal(page.activeElement, deleteButton("run-0003"), "The row above, past the end");
+    // Focus elsewhere is left where it is.
+    const box = new Element();
+    box.focus();
+    await m.refresh(list, options);
+    assert.equal(page.activeElement, box, "A control outside the list keeps focus");
+  },
 };
 
 // The new scenarios build the module themselves, naming only what exists, so
@@ -871,6 +931,7 @@ function build(api) {
   const document = {
     createElement: () => new Element(), querySelector: (selector) => (selector === "#run-search" ? box : null),
     get activeElement() { return page.activeElement; },
+    get body() { return page.body; },
   };
   const names = ["render", "refresh", "setQuery", "resetView", "loading", "prefetch", "forgetPrefetch"];
   const module = new Function("api", "t", "locale", "document",
