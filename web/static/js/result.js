@@ -1378,6 +1378,13 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\\b"
   + "|本(?:报告|评估|分析|文)|需要(?:明确|说明|指出)的是|评估模式"
   + ")", "iu");
+// The mode can also be stated after a clause, where the anchored pattern above
+// does not see it: "该工艺属于直接再生技术家族中的“补锂—缺陷修复”路线，本报告在决策支持模式下
+// 针对决策背景所载的投资决策提供支持性分析。" was a decision-support report's summary on
+// the live site (2026-12-09). Anywhere in a sentence, the mode after "本报告" or
+// "this report" makes it about the report; the decision named without the mode,
+// or the report named without it, does not.
+const REPORT_MODE = /本报告.*(?:决策支持|导向)模式|\bthis\s+report\b.*\b(?:decision[- ]support|orientation)[\s-]mode\b/iu;
 // A point's bold title is the heading of its first sentence ("**Maturity is
 // uneven.** Robotic-assisted surgery appears established in…"): alone it says
 // little, so a short one is quoted with the sentence it heads.
@@ -1492,7 +1499,7 @@ function executiveSummaryLead(markdown) {
     const sentences = sentencesOf(block);
     if (!item) first ??= sentences[0] ?? null;
     // "Key findings:" on a line of its own only leads in.
-    const at = sentences.findIndex(s => !ABOUT_THE_REPORT.test(s) && !restatesContext(s)
+    const at = sentences.findIndex(s => !ABOUT_THE_REPORT.test(s) && !REPORT_MODE.test(s) && !restatesContext(s)
       && !(s.length <= LABEL_LIMIT && /[:：]$/.test(s)));
     if (at < 0) continue;
     const title = at === 0 ? block.match(/^\*\*[^*]+\*\*/) : null;

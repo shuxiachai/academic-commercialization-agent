@@ -99,12 +99,24 @@ _CONTEXT_STEPS = ("**评估模式：** 决策支持。\n\n**决策责任人：**
                   "**主商业化路线：** 本报告建议的主路线为——以可降解镁合金骨钉/螺钉为许可标的。\n\n"
                   "- 联系骨科器械企业 [A1]。")
 
+_MODE_SUMMARY_ZH = ("本报告基于公开文献与专利进行评估。"
+                    "该工艺属于直接再生技术家族中的“补锂—缺陷修复”路线，本报告在决策支持模式下针对决策背景所载的投资决策提供支持性分析。"
+                    "该工艺已完成中试验证，再生正极材料的成本低于火法回收 [A1]。")
+_MODE_SUMMARY_EN = ("This assessment draws on public papers and patents. "
+                    "The process belongs to the direct-recycling family, and this report gives supporting analysis "
+                    "for the investment decision in decision-support mode. "
+                    "Pilot lines have regenerated cathode material at a lower cost than smelting [A1].")
+
 # Each case is aimed at one rule of result.js; the comment names it.
 _EDGE_REPORTS = [
     # A sentence about the report is passed over (ABOUT_THE_REPORT).
     _report("This assessment synthesizes four papers. The cell reached 33% efficiency [A1]."),
     _report("It is written in decision support mode. Pilot lines exist [A1]."),
     _report("本报告综合了公开证据。该技术已进入试点生产阶段 [A1]。"),
+    # So is one that names the report's mode after a clause (REPORT_MODE); the decision alone is kept.
+    _report(_MODE_SUMMARY_ZH),
+    _report(_MODE_SUMMARY_EN),
+    _report("该工艺针对决策背景所载的投资决策具有吸引力，本报告引用的中试数据支持这一点 [A1]。其后再谈许可。"),
     # A decimal, an abbreviation and a heading letter do not end a sentence (fullStopEnds).
     _report("Efficiency rose to 33.9% in the U.S. and e.g. Japan. Next sentence here [A1]."),
     _report("A. Pilot lines exist in Europe. They are small [A1]."),
@@ -182,6 +194,30 @@ def test_a_chinese_brief_passes_over_the_decision_context():
                                          "**决策责任人：** 技术转移办公室。\n\n- 与骨科器械企业洽谈许可 [A1]。"))
     assert unlabelled["summary"] == "决策期限为 2027 年 6 月前，届时需完成大动物实验。"
     assert unlabelled["next"] == "与骨科器械企业洽谈许可。"
+
+
+def test_a_sentence_naming_the_report_s_mode_is_not_the_summary():
+    """A Chinese decision-support report (live site, 2026-12-09) showed its
+    executive summary's second sentence as its summary: "该工艺属于直接再生技术
+    家族中的“补锂—缺陷修复”路线，本报告在决策支持模式下……提供支持性分析。" It
+    names the report's mode after a clause, so the sentence-start rule for
+    sentences about the report let it through (#917). The page and the PDF
+    must both go on to the third sentence; a sentence that names the decision,
+    or quotes the report, without its mode is still the summary."""
+    cases = [
+        (_MODE_SUMMARY_ZH, "该工艺已完成中试验证，再生正极材料的成本低于火法回收。"),
+        (_MODE_SUMMARY_EN, "Pilot lines have regenerated cathode material at a lower cost than smelting."),
+        (_MODE_SUMMARY_EN.replace("decision-support mode", "orientation mode"),
+         "Pilot lines have regenerated cathode material at a lower cost than smelting."),
+        (_MODE_SUMMARY_ZH.replace("决策支持模式", "导向模式"), "该工艺已完成中试验证，再生正极材料的成本低于火法回收。"),
+        ("该工艺针对决策背景所载的投资决策具有吸引力，本报告引用的中试数据支持这一点 [A1]。其后再谈许可。",
+         "该工艺针对决策背景所载的投资决策具有吸引力，本报告引用的中试数据支持这一点。"),
+    ]
+    scores = {"overall_score": 61.0}
+    pages = _page([{"scores": scores, "markdown": _report(summary)} for summary, _ in cases])
+    for (summary, lead), page in zip(cases, pages, strict=True):
+        assert brief_lines(scores, _report(summary))["summary"] == lead
+        assert page["summary"] == lead
 
 
 def test_a_first_step_cut_from_behind_its_label_starts_with_a_capital():
