@@ -9,10 +9,12 @@ Two code-written parts of it read badly as delivered:
   marker (applicability_for_display).
 - The reference list is written by the pinned evidence.py: a title or reason
   that already ends in a full stop gets a second one, and a Chinese report
-  carries English labels and codes. Shown, the doubled stops go, and a Chinese
-  report gets Chinese labels. A Chinese report also shows each credibility note
-  source_pipeline.py writes in Chinese (credibility_notes_zh); a note that table
-  does not know stays as written.
+  carries English labels and codes. Shown, the doubled stops go (a cut title's
+  "..." stays as one ellipsis character), and a Chinese report gets Chinese
+  labels, including "个人发明人" for a patent with no company applicant. A
+  Chinese report also shows each credibility note source_pipeline.py writes in
+  Chinese (credibility_notes_zh); a note that table does not know stays as
+  written.
 - The proofreading record ("## Reviewer Notes") is written by code under an
   English heading. A Chinese report shows that heading in Chinese; the notes
   stay as saved.
@@ -479,6 +481,23 @@ def _notes_heading(report: str, language: str) -> str:
     return body + _NOTES_ZH + notes if marker else report
 
 
+# source_pipeline.py writes this publisher for a patent whose page lists no
+# company, followed by the inventors' names when it has any. Shown in Chinese
+# as "个人发明人", with a full-width colon only when names follow; the saved
+# record stays in English.
+_INDIVIDUAL_INVENTOR = re.compile(r"(?<![A-Za-z])Individual inventor(?![A-Za-z])(?::[ \t]*)?")
+
+
+def _individual_inventor_zh(head: str) -> str:
+    def shown(match: re.Match[str]) -> str:
+        rest = match.string[match.end():]
+        if ":" in match.group(0) and rest.strip() and not rest.lstrip().startswith("."):
+            return "个人发明人："
+        return "个人发明人"
+
+    return _INDIVIDUAL_INVENTOR.sub(shown, head)
+
+
 def _references(report: str, language: str) -> str:
     marker = _REFERENCES
     at = report.find(marker)
@@ -491,7 +510,16 @@ def _references(report: str, language: str) -> str:
         if entry is None:
             lines.append(line)
             continue
-        head = without_site_name(re.sub(r"\.{2,}", ".", entry["head"]).rstrip(". "))
+        # A cut title's "..." is an ellipsis, not doubled stops: turn it into
+        # the one character before runs of dots are collapsed, so "..." plus
+        # the separator full stop reads "…." A title ending in one full stop
+        # still collapses its doubled stop (the title's and the separator's)
+        # to one.
+        head = without_site_name(
+            re.sub(r"\.{2,}", ".", entry["head"].replace("...", "…")).rstrip(". ")
+        )
+        if language == "Simplified Chinese":
+            head = _individual_inventor_zh(head)
         why = entry["why"].rstrip(". ")
         published = entry["published"]
         # An unknown code (a type evidence.py did not have when this was

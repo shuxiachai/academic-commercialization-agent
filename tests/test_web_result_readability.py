@@ -299,6 +299,8 @@ if (input.sources) {
     .filter(n => n.className === "source__age").map(n => n.textContent));
   out.tiers = rows.map(row => flat(mod._testRenderSavedSource(row))
     .filter(n => n.className === "tier").map(n => [n.textContent, n.dataset.tier ?? null]));
+  out.publishers = rows.map(row => flat(mod._testRenderSavedSource(row))
+    .filter(n => n.className === "source__meta").map(n => n.children[0]?.textContent ?? null));
 }
 if (input.followed_source !== undefined) {
   const rows = (input.followed_source ?? []).map(spec => {
@@ -685,6 +687,19 @@ class ResultReadabilityTests(unittest.TestCase):
                                       row("M4", "2024-08-09", accessed=None)]}
         self.assertEqual(self._run(sources=sources)["ages"],
                          [[], ["Over 2 years old when collected"], [], [], []])
+
+    def test_the_sources_tab_shows_an_individual_inventor_in_the_interface_language(self):
+        def row(source_id, publisher):
+            return {"source_id": source_id, "title": f"Title {source_id}", "publisher": publisher,
+                    "published_date": None, "accessed_date": "2026-12-13", "url": f"https://e.test/{source_id}",
+                    "evidence_summary": "Saved text.", "summary_source": "search_snippet"}
+        sources = {"academic_sources": [],
+                   "patent_sources": [row("P5", "Individual inventor: A; B"), row("P6", "Individual inventor")],
+                   "market_sources": []}
+        self.assertEqual(self._run(sources=sources, language="Simplified Chinese")["publishers"],
+                         [["个人发明人：A; B"], ["个人发明人"]])
+        self.assertEqual(self._run(sources=sources, language="English")["publishers"],
+                         [["Individual inventor: A; B"], ["Individual inventor"]])
 
     def test_prose_citations_are_not_mistaken_for_references(self):
         index = self._run(markdown="Efficiency rose [A1].\n\n## References\n\n[A1] Title. Venue. Published: 2021-05-01. https://e.test/a")["index"]
