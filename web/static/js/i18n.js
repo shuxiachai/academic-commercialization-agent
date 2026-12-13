@@ -458,7 +458,7 @@ const STRINGS = {
     // evidence agents' structured findings, and the report is written from
     // those afterwards. A reader who took the old sentence at face value would
     // have credited the final text with a check it never received.
-    grounding_lede: "Whether the figures the analysis relies on appear in the saved text of the sources cited for them. What is checked is the findings the report was written from, not every sentence of the finished report.",
+    grounding_lede: "Whether the figures the analysis relies on appear in the saved text of the sources cited for them. What is checked is the findings the report was written from, not every sentence of the finished report. The claims are quoted as the academic, patent and market agents recorded them, in English.",
     grounding_checked: "checked",
     grounding_ungrounded: "figure not in the cited source",
     grounding_unverifiable: "could not be checked",
@@ -466,6 +466,10 @@ const STRINGS = {
     grounding_no_figures: "no numeric claims",
     grounding_missing: "not found in the cited sources: {figures}",
     grounding_detail: "Claims needing a look",
+    // A row's domain in words before its finding number (result.js findingLabel).
+    grounding_finding_academic: "Academic finding {id}",
+    grounding_finding_patent: "Patent finding {id}",
+    grounding_finding_market: "Market finding {id}",
     grounding_duplicates: "{count} repeated claim occurrences were collapsed; the counts above represent distinct claim/source pairs.",
 
     // Report-versus-scorecard
@@ -1449,7 +1453,7 @@ const STRINGS = {
     retrieval_flow_low_score: "相关度 {score}，低于 {min}",
     retrieval_flow_abstracts: "另有 {n} 篇标题对题的论文因为拿不到摘要没有采用，见下方查询审计。",
     retrieval_flow_abstracts_one: "另有 1 篇标题对题的论文因为拿不到摘要没有采用，见下方查询审计。",
-    grounding_lede: "分析所依据的数字，是否出现在所引来源保存下来的文本里。核对的是报告所依据的结论，不是成文报告的每一句话。",
+    grounding_lede: "分析所依据的数字，是否出现在所引来源保存下来的文本里。核对的是报告所依据的结论，不是成文报告的每一句话。结论按学术、专利、市场三个智能体记录的原文引用，均为英文。",
     grounding_checked: "已核对",
     grounding_ungrounded: "来源正文中没有该数字",
     grounding_unverifiable: "无法核对",
@@ -1457,6 +1461,9 @@ const STRINGS = {
     grounding_no_figures: "无量化结论",
     grounding_missing: "在被引来源中未找到：{figures}",
     grounding_detail: "需要留意的结论",
+    grounding_finding_academic: "学术发现 {id}",
+    grounding_finding_patent: "专利发现 {id}",
+    grounding_finding_market: "市场发现 {id}",
     grounding_duplicates: "已合并 {count} 个完全重复的结论；以上数量按不同的“结论＋来源”组合计算。",
 
     tab_consistency: "报告与评分",

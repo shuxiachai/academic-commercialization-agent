@@ -88,7 +88,7 @@ setImmediate(async()=>{
  for(const fold of all(context.container).filter(n=>n.className==='check__details')){fold.open=true; await fold.ontoggle();}
  function walk(n){
   if(typeof n==='string') return [{text:n,cls:'',tag:'#text'}];
-  return [{text:String(n.textContent||''),cls:n.className,tag:n.tag},...n.children.flatMap(walk)];
+  return [{text:String(n.textContent||''),cls:n.className,tag:n.tag,lang:n.lang??null},...n.children.flatMap(walk)];
  }
  const rows=walk(context.container); console.log(JSON.stringify(rows));
 });
@@ -138,6 +138,33 @@ def test_nested_grounding_fault_preserves_healthy_counts_and_row(tmp_path, monke
     assert "2/3" in text
     assert any(row["cls"] == "grounding__stats" for row in rows)
     assert not any(row["tag"] == "img" for row in rows)
+
+
+@pytest.mark.parametrize("language,labels,lede", [
+    ("English", ["Academic finding AF2", "Patent finding PF1", "Market finding MF3"], "in English"),
+    ("Simplified Chinese", ["学术发现 AF2", "专利发现 PF1", "市场发现 MF3"], "英文"),
+])
+def test_citation_check_rows_name_their_domain_and_mark_claims_english(tmp_path, monkeypatch, language, labels, lede):
+    """A Chinese report listed rows like "AF2 Li0.85FePO4 ..." with a code the
+    page never explained and an English claim read with Chinese voices (#874).
+    The evidence tasks number their findings AF/PF/MF and set no language, so
+    each row names its domain in words and each claim is marked as English. A
+    number without one of those prefixes is shown alone, as before."""
+    reason = "unrecognised numeric or unit notation prevents numeric comparison"
+    ids = ["AF2", "PF1", "MF3", "F4", "AF2b"]
+    payload = {**GROUNDING, "unverifiable": len(ids), "findings": [
+        {"finding_id": finding_id, "status": "unverifiable", "claim": f"claim {finding_id} 3.75 wt% Li",
+         "unverifiable_reason": reason} for finding_id in ids]}
+    text, rows = display(payload, "grounding", tmp_path, monkeypatch, language)
+    assert "no conclusion" not in text and "不能据此得出结论" not in text
+    shown = [row["text"] for row in rows if row["cls"] == "grounding__id"]
+    assert shown == [*labels, "F4", "AF2b"]
+    claims = [row for row in rows if row["cls"] == "grounding__claim"]
+    assert [row["text"] for row in claims] == [f"claim {finding_id} 3.75 wt% Li" for finding_id in ids]
+    assert all(row["lang"] == "en" for row in claims)
+    assert not any(row["lang"] == "en" for row in rows if row["cls"] == "grounding__id")
+    ledes = [row["text"] for row in rows if row["cls"] == "grounding__lede"]
+    assert ledes and lede in ledes[0]
 
 
 @pytest.mark.parametrize("payload", [{**CONSISTENCY, "checked": False}, {**CONSISTENCY, "error": "check failed"}])
