@@ -3042,10 +3042,13 @@ const GROUNDING_REASONS = new Map([
     "grounding_reason_snippets"],
   ["unrecognised numeric or unit notation prevents numeric comparison", "grounding_reason_notation"],
 ]);
+const GROUNDING_NOTATION_NAMED = /^unrecognised numeric or unit notation prevents numeric comparison: (.+)$/s;
 
 /** Why a numeric claim could not be checked, in the reader's language. */
 function groundingReason(reason) {
-  return GROUNDING_REASONS.has(reason) ? t(GROUNDING_REASONS.get(reason)) : reason;
+  if (GROUNDING_REASONS.has(reason)) return t(GROUNDING_REASONS.get(reason));
+  const named = GROUNDING_NOTATION_NAMED.exec(reason);
+  return named ? t("grounding_reason_notation_named").replace("{figures}", () => named[1]) : reason;
 }
 
 // The search layer's rejection notes. Each pattern captures the parts that

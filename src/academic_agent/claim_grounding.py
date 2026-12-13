@@ -83,16 +83,58 @@ _SI_UNITS = {
     "mol": "mol", "Hz": "hz", "kHz": "khz", "MHz": "mhz", "GHz": "ghz",
 }
 
+_COMPOUND_NUMS = {
+    "A": "a", "mA": "ma", "µA": "µa",
+    "g": "g", "kg": "kg", "mg": "mg", "µg": "µg",
+    "V": "v", "mV": "mv", "W": "w", "mW": "mw", "kW": "kw",
+    "J": "j", "kJ": "kj", "mol": "mol", "C": "c",
+}
+_COMPOUND_DENOMS = {
+    "cm": "cm", "mm": "mm", "µm": "µm", "nm": "nm",
+    "L": "l", "l": "l", "mL": "ml", "ml": "ml", "s": "s",
+}
+_SUPERSCRIPT_EXPONENTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
+_COMPOUND_UNIT_RE = re.compile(
+    r"(?P<p1>[A-Za-zµμ]+)(?P<sep>\s*[·/]\s*|\s+)(?P<p2>[A-Za-zµμ]+)"
+    r"(?P<exp>\^[+\-−]?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|[+\-−]\d+)(?![\w°℃%/^²³·*])"
+)
+
+
+def _parse_compound_unit(unit: str) -> str | None:
+    match = _COMPOUND_UNIT_RE.fullmatch(unit)
+    if not match:
+        return None
+    p1 = _COMPOUND_NUMS.get(match.group("p1"))
+    p2 = _COMPOUND_DENOMS.get(match.group("p2"))
+    if not p1 or not p2:
+        return _UNKNOWN_UNIT + unit
+    exp_raw = match.group("exp").lstrip("^").replace("−", "-").translate(_SUPERSCRIPT_EXPONENTS)
+    try:
+        exp = int(exp_raw)
+    except ValueError:
+        return _UNKNOWN_UNIT + unit
+    if exp == 0:
+        return _UNKNOWN_UNIT + unit
+    sep = match.group("sep").strip()
+    eff_exp = -exp if sep == "/" else exp
+    if eff_exp < 0:
+        power = "" if eff_exp == -1 else f"^{abs(eff_exp)}"
+        return f"{p1}/{p2}{power}"
+    return f"{p1}·{p2}^{eff_exp}"
+
 
 def _normalize_unit(unit: str) -> str:
-    raw = re.sub(r"\s*/\s*", "/", (unit or "").strip().rstrip(".,;:)"))
+    raw = re.sub(r"\s*/\s*", "/", (unit or "").strip().rstrip(".,;:)").replace("μ", "µ"))
+    compound = _parse_compound_unit(raw)
+    if compound is not None:
+        return compound
     # SI prefixes are case-sensitive. Lowercasing mW into MW's canonical key
     # erases six orders of magnitude; these spellings must remain distinct.
     milli = {"mW": "milliwatt", "mWh": "milliwatt-hour", "mPa": "millipascal",
              "mHz": "millihertz"}
     if raw in milli:
         return milli[raw]
-    cleaned = raw.lower()
+    cleaned = raw.lower().replace("μ", "µ")
     # Weight, atomic and volume percent are units of their own, not "%":
     # 26 wt% of lithium is not 26% of anything else the source measures.
     fraction = re.fullmatch(r"(wt|at|vol)\s*\.?\s*%|(weight)\s+percent", cleaned)
@@ -103,13 +145,25 @@ def _normalize_unit(unit: str) -> str:
     return _UNIT_SYNONYMS.get(cleaned, cleaned)
 
 
+_COMPOUND_PATTERN = (
+    r"(?:(?:" + "|".join(re.escape(k) for k in _COMPOUND_NUMS) + r")"
+    r"(?:\s*[·/]\s*|\s+)"
+    r"(?:" + "|".join(re.escape(k) for k in _COMPOUND_DENOMS) + r")"
+    r"(?:\^[+\-−]?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|[+\-−]\d+)"
+    r"(?![\w°℃%/^²³·*]))"
+)
+
 _FIGURE_RE = re.compile(
     # Consume the entire exponent and a spaced unary sign. Otherwise 1e-3%
     # restarts at the exponent suffix and a detached minus becomes unsigned.
     # Do not restart inside a malformed exponent or a leading-decimal value.
-    r"(?<![\w.])((?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
+    # Also consume an attached ± uncertainty so "a ± b unit" and "(a ± b) unit"
+    # bind `unit` to `a` without emitting `b` as a separate figure.
+    r"(?<![\w.])(?P<num>(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
     r"(?:e[\d+\-−. \t]*|[ \t]*[×*][ \t]*10[ \t]*\^[+\-−\d. \t]*"
-    r"|[ \t]*[–—-][ \t]*\d+(?:\.\d+)?)?)\s*(?:" + _UNIT_PATTERN + r")?",
+    r"|[ \t]*[–—-][ \t]*\d+(?:\.\d+)?)?)"
+    r"(?:\s*±\s*(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:\s*\))?)?"
+    r"\s*(?P<unit>" + _COMPOUND_PATTERN + r"|" + _UNIT_PATTERN + r")?",
     re.IGNORECASE,
 )
 
@@ -124,12 +178,12 @@ _UNKNOWN_UNIT = "?unknown:"
 
 
 def _figure_unit(match: re.Match, text: str) -> str:
-    raw = match.group(0)[len(match.group(1)):].strip()
+    raw = (match.group("unit") or "").strip()
     tail = text[match.end():]
     extra = _UNIT_TAIL.match(tail)
     # Space is also legal inside a compound suffix. kg / m2 and kg m^-2
     # cannot acquire kg's meaning by dropping everything after whitespace.
-    compound = re.match(r"\s+[A-Za-zµΩ]+(?:\^[-+−]?\d+|[²³]|\d+)(?!\w)", tail)
+    compound = re.match(r"\s+[A-Za-zµμΩ]+(?:\^[-+−]?\d+|[²³]|\d+)(?!\w)", tail)
     if raw and (tail.lstrip().startswith(("/", "^", "²", "³", "·", "*")) or compound or extra or tail[:1].isalnum()):
         return _UNKNOWN_UNIT + raw + tail.split()[0]
     if not raw and extra and extra.group().lower() not in _PROSE_AFTER_NUMBER:
@@ -262,7 +316,8 @@ def checkable_figures(text: str) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     seen: set[str] = set()
     for match in _FIGURE_RE.finditer(text or ""):
-        raw = match.group(1)
+        raw = match.group("num")
+        unit_raw = (match.group("unit") or "").strip()
         unit = _figure_unit(match, text)
         # Structured publication dates join the source haystack too. Preserve
         # their old non-quantity exclusion instead of letting the range lexer
@@ -279,7 +334,7 @@ def checkable_figures(text: str) -> list[tuple[str, str]]:
             # never checkable. Unsupported *quantities* stay visible without
             # expanding the denominator to ordinary counts and calendar prose.
             count_range = re.fullmatch(r"(\d+)\s*[-–—]\s*(\d+)", raw.strip())
-            if (count_range and not match.group(0)[len(raw):].strip()
+            if (count_range and not unit_raw
                     and all(int(x) < _LARGE_ENOUGH for x in count_range.groups())):
                 continue
             found.append((raw, _UNKNOWN_UNIT + "numeric notation"))
@@ -305,7 +360,7 @@ def checkable_figures(text: str) -> list[tuple[str, str]]:
 
         # A recognised base with an unsupported suffix (1 cm², 2 kg/foo) is
         # still a quantity requiring abstention, not a disposable small count.
-        has_unit_prefix = bool(match.group(0)[len(raw):].strip())
+        has_unit_prefix = bool(unit_raw)
         distinctive = has_unit_prefix or "." in number or "e" in raw.lower() or abs(value) >= _LARGE_ENOUGH
         key = f"{number}|{unit}"
         if distinctive and key not in seen:
@@ -486,35 +541,58 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
 
         haystack = " ".join(_source_text(s) for s in checkable)
         present = checkable_figures(haystack)
-        if any(unit.startswith(_UNKNOWN_UNIT) for _, unit in figures) or any(
-            source_unit.startswith(_UNKNOWN_UNIT) and (
-                source_unit == _UNKNOWN_UNIT + "numeric notation" or _same_numeric_value(number, source_number)
-            )
-            and not _supported(number, unit, present, haystack)
-            for number, unit in figures for source_number, source_unit in present
-        ):
-            # Unknown units cannot earn a pass or a false accusation. Keep
-            # this outside the checked denominator, visible in the audit.
-            checks.append(ClaimCheck(
-                finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
-                source_ids=cited_ids, unverifiable_reason="unrecognised numeric or unit notation prevents numeric comparison",
-            ))
-            unverifiable += 1
-            continue
+        readable = [(number, unit) for number, unit in figures if not unit.startswith(_UNKNOWN_UNIT)]
+        unreadable = [(number, unit) for number, unit in figures if unit.startswith(_UNKNOWN_UNIT)]
+
         hit, miss = [], []
-        for number, unit in figures:
+        source_unknown_collision = False
+        for number, unit in readable:
             if _supported(number, unit, present, haystack):
                 hit.append(_render(number, unit))
+            elif any(
+                source_unit.startswith(_UNKNOWN_UNIT)
+                and (source_unit == _UNKNOWN_UNIT + "numeric notation" or _same_numeric_value(number, source_number))
+                for source_number, source_unit in present
+            ):
+                source_unknown_collision = True
             else:
                 miss.append(_render(number, unit))
 
+        if miss:
+            checks.append(ClaimCheck(
+                finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
+                source_ids=cited_ids, grounded=tuple(hit), ungrounded=tuple(miss),
+            ))
+            checked += 1
+            ungrounded += 1
+            continue
+
+        if unreadable or source_unknown_collision:
+            # Unknown units cannot earn a pass or a false accusation. Keep
+            # this outside the checked denominator, visible in the audit.
+            if unreadable:
+                bad_figures = [
+                    number if unit == _UNKNOWN_UNIT + "numeric notation" else f"{number} {unit[len(_UNKNOWN_UNIT):]}"
+                    for number, unit in unreadable
+                ]
+                reason = (
+                    "unrecognised numeric or unit notation prevents numeric comparison: "
+                    + ", ".join(bad_figures)
+                )
+            else:
+                reason = "unrecognised numeric or unit notation prevents numeric comparison"
+            checks.append(ClaimCheck(
+                finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
+                source_ids=cited_ids, grounded=tuple(hit), unverifiable_reason=reason,
+            ))
+            unverifiable += 1
+            continue
+
         checks.append(ClaimCheck(
             finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
-            source_ids=cited_ids, grounded=tuple(hit), ungrounded=tuple(miss),
+            source_ids=cited_ids, grounded=tuple(hit),
         ))
         checked += 1
-        if miss:
-            ungrounded += 1
 
     return GroundingReport(
         checks=tuple(checks),
