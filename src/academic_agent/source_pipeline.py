@@ -1861,6 +1861,8 @@ def _publisher_for_host(host: str) -> str:
     labels = [part for part in host.strip().lower().rstrip(".").removeprefix("www.").split(".") if part]
     if len(labels) < 2:
         return host
+    if labels == ["patents", "google", "com"]:
+        return "Google Patents"
     tld = labels[-1]
     sld = labels[-2]
     has_country_sld = len(labels) >= 3 and len(tld) == 2 and sld in _COUNTRY_SECOND_LEVEL_LABELS

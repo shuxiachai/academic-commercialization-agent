@@ -1763,6 +1763,7 @@ class PublisherAndCitationFormattingTests(TestCase):
             ("www.example.co.uk", "Example"),
             ("finance.yahoo.com", "Yahoo"),
             ("www.energy.gov", "Energy"),
+            ("patents.google.com", "Google Patents"),
         ]
         for host, expected in cases:
             with self.subTest(host=host):
