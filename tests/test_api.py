@@ -1630,3 +1630,116 @@ class FailedRunOutcomeTests(_ApiTestCase):
                 self.assertEqual(body["state"], "completed")
                 self.assertIsNone(body["error_code"])
                 self.assertEqual(body["daily_charge"], "charged")
+
+
+class ResumePreviewTests(_ApiTestCase):
+    """Before spending another run, tell the reader what this revision/day can reuse."""
+
+    def _parent(self, *, revision=None, earlier_day=False, nodes=None):
+        from datetime import timedelta
+        from uuid import uuid4
+        from academic_agent.checkpoint_runtime import pipeline_revision, retrieval_identity
+        from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, hash_text
+
+        nodes = nodes if nodes is not None else ["retrieval", "academic", "patent", "market", "writer", "reviewer"]
+        rid = self._make_run(run_id=_run_id(uuid4().hex), status={
+            "stage": "Error", "error": "worker failed", "topic": "Synthetic checkpoint preview",
+            "checkpointing": {"state": "partial", "committed_nodes": nodes, "errors": []},
+        })
+        directory = self.tmp / rid
+        spec = RunSpec(topic="Synthetic checkpoint preview")
+        spec.save(directory)
+        revision = revision or pipeline_revision()
+        day = datetime.now(UTC).date() - timedelta(days=int(earlier_day))
+        store = CheckpointStore(directory)
+        store.commit(retrieval_identity(spec, revision=revision, as_of_date=day), '{"topic":"fixture"}',
+                     output_format="json")
+        for node in nodes[1:]:
+            store.commit(CheckpointIdentity(
+                node_id=node, input_sha256=hash_text("input"), evidence_sha256=hash_text("evidence"),
+                config_sha256=hash_text("config"), upstream_sha256={}, pipeline_revision=revision,
+                as_of_date=day, model=None,
+            ), f"# {node}\n", output_format="markdown")
+        return rid, nodes
+
+    def _both(self, rid):
+        for suffix in ("", "/progress"):
+            response = self.client.get(f"/api/runs/{rid}{suffix}")
+            self.assertEqual(response.status_code, 200, response.text)
+            yield response.json()
+
+    def test_preview_uses_the_failed_runs_own_checkpoints_on_both_http_surfaces(self):
+        rid, nodes = self._parent()
+        for body in self._both(rid):
+            self.assertEqual(body["resume_preview"], {"reused_nodes": nodes, "reason": "checkpoint_unavailable"})
+
+    def test_stale_revision_and_utc_day_are_said_before_the_click_without_rewriting_the_parent(self):
+        for facts, reason in (({"revision": "old-deployment"}, "pipeline_revision"),
+                              ({"earlier_day": True}, "as_of_date"),
+                              ({"revision": "old-deployment", "earlier_day": True}, "pipeline_revision")):
+            with self.subTest(reason=reason, facts=facts):
+                rid, _ = self._parent(**facts)
+                directory = self.tmp / rid
+                before = {str(p.relative_to(directory)): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+                for body in self._both(rid):
+                    self.assertEqual(body["resume_preview"], {"reused_nodes": [], "reason": reason})
+                after = {str(p.relative_to(directory)): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+                self.assertEqual(before, after)
+
+    def test_preview_stops_at_a_gap_and_does_not_trust_the_saved_node_summary(self):
+        rid, _ = self._parent(nodes=["retrieval", "academic", "patent", "writer", "reviewer"])
+        for body in self._both(rid):
+            self.assertEqual(body["resume_preview"], {
+                "reused_nodes": ["retrieval", "academic", "patent"], "reason": "checkpoint_unavailable"})
+        (self.tmp / rid / "checkpoints/retrieval/manifest.json").write_text("broken", encoding="utf-8")
+        for body in self._both(rid):
+            self.assertEqual(body["resume_preview"], {"reused_nodes": [], "reason": "checkpoint_unavailable"})
+
+    def test_only_failed_resumable_detail_reads_inspect_checkpoints(self):
+        rid = self._make_run(status={"done": True})
+        with patch.object(runs.CheckpointStore, "inspect_existing", side_effect=AssertionError("unneeded scan")):
+            for body in self._both(rid):
+                self.assertIsNone(body["resume_preview"])
+            self.assertEqual(self.client.get("/api/runs").status_code, 200)
+        rid, _ = self._parent()
+        with patch.object(runs, "_checkpoint_reuse", side_effect=AssertionError("preview history scan")):
+            self.assertEqual(self.client.get("/api/runs").status_code, 200)
+
+    def test_cold_resume_has_whole_run_eta_in_its_first_http_answer(self):
+        from api import eta
+        records = [{"run": "history", "stages": {key: 30 for _, key in eta.STAGES}}]
+        for facts in ({"revision": "old-deployment"}, {"earlier_day": True}, {}):
+            with self.subTest(facts=facts):
+                rid, _ = self._parent(**facts)
+                with patch("api.runs.subprocess.Popen", return_value=self._live_proc()):
+                    accepted = self.client.post(f"/api/runs/{rid}/resume", json={})
+                self.assertEqual(accepted.status_code, 202, accepted.text)
+                child = accepted.json()["run_id"]
+                with patch.object(eta, "_records", return_value=records):
+                    for body in self._both(child):
+                        if facts:
+                            self.assertEqual(body["eta"], eta.estimate("", []))
+                            self.assertIsNotNone(body["eta"])
+                        else:
+                            self.assertIsNone(body["eta"], "partial reuse must not show a whole-run estimate")
+                # The worker can also reject a snapshot that the API expected
+                # to reuse (e.g. on changed model inputs); its word wins.
+                (self.tmp / child / "status.json").write_text(json.dumps({
+                    "stage": "Source Collection & Validation", "recovery": {
+                        "state": "cold_start", "source_run_id": rid, "reused_nodes": [], "inspections": {},
+                    }}), encoding="utf-8")
+                with patch.object(eta, "_records", return_value=records):
+                    for body in self._both(child):
+                        self.assertIsNotNone(body["eta"])
+                        self.assertIsNone(body["resume_expected"])
+                with patch.object(eta, "_records", return_value=[]):
+                    for body in self._both(child):
+                        self.assertIsNone(body["eta"], "no history remains unavailable")
+                runs._registry.clear()
+
+    def test_preview_schema_reaches_both_responses_and_restricts_reason_codes(self):
+        schema = self.client.get("/openapi.json").json()["components"]["schemas"]
+        for name in ("RunStatus", "RunProgress"):
+            self.assertIn("resume_preview", schema[name]["properties"])
+        self.assertEqual(set(schema["ResumePreview"]["properties"]["reason"]["anyOf"][0]["enum"]),
+                         {"pipeline_revision", "as_of_date", "checkpoint_unavailable"})

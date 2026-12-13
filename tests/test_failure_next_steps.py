@@ -385,10 +385,15 @@ def test_a_resume_is_said_to_start_where_the_resumed_run_says_it_started(page):
                             [EN, "reusedStages", [{"state": "reused", "reused_nodes": committed}]])
         first_run_here = next(stage for stage in order if stage not in reused)
         assert step["stage"] == first_run_here, committed
+        label = {"evidence": "the evidence analysis", "report": "writing the report",
+                 "review": "the review", "scoring": "the scoring"}[first_run_here]
+        # Even if the summary lists every task, the API's actual prefix
+        # determines the note's first stage.
+        note = page([EN, "resumeNote", [{"committed": ["retrieval", *checkpoint_runtime.TASK_NODES],
+            "preview": {"reused_nodes": committed, "reason": None}}]])[0]
+        assert f"starts again at {label}" in note
     # Everything saved (a run that stopped after its scorer had answered): the last step.
     assert page([EN, "resumeStep", [["retrieval", *checkpoint_runtime.TASK_NODES]]])[0]["stage"] == "scoring"
-    # The note is worded from that same step.
-    assert "const next = resumeStep(committed);" in RUN_JS
 
 
 def test_the_outcome_line_no_longer_carries_the_resume_sentence(page):
@@ -528,3 +533,39 @@ def test_the_page_refuses_the_scripts_the_worker_refuses(page):
     assert any(problem == "not_english" for problem in said)
     assert page([EN, "searchPhraseProblem", ["drowning rescue"]]) == [None]
     assert page([EN, "searchPhraseProblem", ["ab"]]) == ["too_short"]
+
+
+def test_resume_note_uses_the_validated_prefix_and_explains_a_cold_preview(page):
+    """Old revision/day checkpoints must not promise a scoring-only resume."""
+    saved = ["retrieval", "academic", "patent", "market", "writer", "reviewer"]
+    for language, all_again, revision, day in (
+        (EN, "every step again", "service has been updated", "different UTC day"),
+        (ZH, "从头重做每一步", "服务更新过", "UTC 日期"),
+    ):
+        for reason, explanation in (("pipeline_revision", revision), ("as_of_date", day)):
+            note = page([language, "resumeNote", [{"committed": saved, "quota": True, "model": "fixture-model",
+                "preview": {"reused_nodes": [], "reason": reason}}]])[0]
+            assert all_again in note and explanation in note
+            assert "scoring" not in note and "评分" not in note
+            assert "fixture-model" in note
+        valid = page([language, "resumeNote", [{"committed": saved, "quota": True,
+            "preview": {"reused_nodes": saved, "reason": None}}]])[0]
+        legacy = page([language, "resumeNote", [{"committed": saved, "quota": True}]])[0]
+        assert valid == legacy
+    # A saved reviewer beyond a gap is not part of the reusable prefix.
+    note = page([EN, "resumeNote", [{"committed": saved,
+        "preview": {"reused_nodes": ["retrieval", "academic"], "reason": "checkpoint_unavailable"}}]])[0]
+    assert "starts again at the evidence analysis" in note
+    for reason in (None, "unknown", "checkpoint_unavailable"):
+        note = page([EN, "resumeNote", [{"committed": saved, "preview": {"reused_nodes": [], "reason": reason}}]])[0]
+        assert "every step again" in note
+        assert "updated" not in note and "UTC" not in note
+
+
+def test_resume_preview_reaches_the_shipped_app_note_and_accepted_toast():
+    """The new API field must reach both view calls, not disappear in app.js."""
+    node = shutil.which("node")
+    assert node, "Node must execute the shipped application"
+    done = subprocess.run([node, str(ROOT / "tests/js/composer_contract.mjs"), "resume_preview"],
+                          capture_output=True, text=True, timeout=30, check=False)
+    assert done.returncode == 0, done.stdout + done.stderr

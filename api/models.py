@@ -434,6 +434,19 @@ class RunEta(BaseModel):
         description="Stages ahead with fewer than three recorded times, whose range is widened.")
 
 
+class ResumePreview(BaseModel):
+    """What a stopped run's own saved prefix could contribute to a resume now."""
+
+    reused_nodes: list[str] = Field(
+        description="The intact contiguous prefix saved by the current revision on today's UTC date. "
+                    "An expectation only: the worker also checks inputs, configuration and model identity.")
+    reason: Literal["pipeline_revision", "as_of_date", "checkpoint_unavailable"] | None = Field(
+        default=None,
+        description="Why the prefix stops: another revision, another UTC day, or a missing/unreadable "
+                    "checkpoint. Null when all checkpoints match. Empty reused_nodes means every step "
+                    "would run again; a partial prefix still reuses its nodes.")
+
+
 class ResumeExpectation(BaseModel):
     """What a resumed run is expected to reuse, before its worker has said."""
 
@@ -670,6 +683,12 @@ class RunProgress(BaseModel):
         description="For a running run, how long the rest of its current stage and the later ones took "
                     "earlier runs, fastest to slowest; None when one of those stages has no recorded time.",
     )
+    resume_preview: ResumePreview | None = Field(
+        default=None,
+        description="For a stopped run with saved retrieval: what its own checkpoints could contribute "
+                    "to a resume on this revision and UTC day. Null when not applicable; distinct from "
+                    "an empty prefix, which expects a full rerun. Not the worker's final validation.",
+    )
     resume_expected: ResumeExpectation | None = Field(
         default=None, description=_RESUME_EXPECTED_DESCRIPTION,
     )
@@ -898,6 +917,12 @@ class RunStatus(BaseModel):
         default=None,
         description="For a running run, how long the rest of its current stage and the later ones took "
                     "earlier runs, fastest to slowest; None when one of those stages has no recorded time.",
+    )
+    resume_preview: ResumePreview | None = Field(
+        default=None,
+        description="For a stopped run with saved retrieval: what its own checkpoints could contribute "
+                    "to a resume on this revision and UTC day. Null when not applicable; distinct from "
+                    "an empty prefix, which expects a full rerun. Not the worker's final validation.",
     )
     resume_expected: ResumeExpectation | None = Field(
         default=None, description=_RESUME_EXPECTED_DESCRIPTION,

@@ -292,21 +292,34 @@ class EtaTests(_Root):
 
 
 class ResumeEstimateTests(_Root):
-    """A resume is told nothing until its worker knows which stage it starts in.
+    """A resume expecting reuse waits for its real stage; a cold resume gets a whole-run ETA.
 
     The production resume of 2026-11-18 had only scoring left and was shown
     "about 9 min": an estimate for a whole run, made while its stage still
     read as the first one.
     """
 
-    def _running(self, stage: str, *, resume: bool):
+    def _running(self, stage: str, *, resume: bool, cold: bool = False):
         for durations in EtaTests.THREE:
             self._finished(durations)
         run_id = "20261022T090000Z-" + "d" * 32
         run_dir = self.root / run_id
         run_dir.mkdir()
         if resume:
-            (run_dir / runs.RESUME_SNAPSHOT_DIRECTORY / "checkpoints").mkdir(parents=True)
+            snapshot = run_dir / runs.RESUME_SNAPSHOT_DIRECTORY
+            (snapshot / "checkpoints").mkdir(parents=True)
+            if not cold:
+                from academic_agent.checkpoint_runtime import pipeline_revision, retrieval_identity
+                from academic_agent.checkpoints import CheckpointStore
+                from academic_agent.run_spec import RunSpec
+
+                # A snapshot directory alone is a cold resume. The delayed
+                # estimate control must actually have a reusable prefix.
+                spec = RunSpec(topic="Resume estimate fixture")
+                CheckpointStore(snapshot).commit(
+                    retrieval_identity(spec, revision=pipeline_revision(), as_of_date=datetime.now(UTC).date()),
+                    '{"topic": "Resume estimate fixture"}', output_format="json",
+                )
         now = datetime.now(UTC)
         (run_dir / "status.json").write_text(json.dumps({
             "stage": stage, "done": False, "topic": "t",
@@ -321,8 +334,13 @@ class ResumeEstimateTests(_Root):
         with patch.object(runs, "_registry", {run_id: handle}):
             return runs.get_state(run_id)["eta"]
 
-    def test_a_resume_still_in_its_first_stage_has_no_estimate(self):
+    def test_a_resume_with_expected_reuse_in_its_first_stage_has_no_estimate(self):
         self.assertIsNone(self._running(STAGES[0], resume=True))
+
+    def test_a_cold_resume_in_its_first_stage_is_told_the_whole_run(self):
+        """An empty snapshot has nothing to reuse, so waiting cannot refine its starting stage (#945)."""
+        estimate = self._running(STAGES[0], resume=True, cold=True)
+        self.assertTrue(595 <= estimate["low_seconds"] <= 600 and 675 <= estimate["high_seconds"] <= 680, estimate)
 
     def test_a_resume_in_its_real_stage_is_told_what_is_left_of_that(self):
         estimate = self._running(STAGES[4], resume=True)

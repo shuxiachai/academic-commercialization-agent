@@ -1085,7 +1085,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
           accepted = true;
           rememberAcceptedRun(res);
           await openRun(res.run_id, { known: res });
-          toast(runView.resumedToast(saved), "success");
+          toast(runView.resumedToast(saved, facts?.resume_preview), "success");
         }, "resume");
       } catch (err) {
         toast(operationErrorMessage(err), "error");
@@ -1250,7 +1250,8 @@ async function paintResumeNote() {
   const note = $("#run-resume-note");
   const say = (model) => {
     const text = runView.resumeNote({
-      committed: checkpointing?.committed_nodes, quota: quotaEnabled && lastQuota !== null,
+      committed: checkpointing?.committed_nodes, preview: facts?.resume_preview ?? null,
+      quota: quotaEnabled && lastQuota !== null,
       model, ranOn: runView.runModel(facts?.usage), error_code: facts?.error_code ?? null,
       funded_by: facts?.funded_by ?? null,
     });

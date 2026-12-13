@@ -4292,6 +4292,17 @@ def main() -> None:
                     status["error"] = ("BadRequestError: Error code: 400 - InvalidParameter: The value "
                                        "of the enable_thinking parameter is restricted to True.")
                     status_path.write_text(json.dumps(status), encoding="utf-8")
+                    # The positive resume control must save an actual current
+                    # checkpoint: a committed-node summary alone says nothing
+                    # about whether any saved step can be reused (#945).
+                    from academic_agent.checkpoint_runtime import pipeline_revision, retrieval_identity
+
+                    spec = RunSpec(topic=status["topic"])
+                    spec.save(output_root / runtime_id)
+                    CheckpointStore(output_root / runtime_id).commit(
+                        retrieval_identity(spec, revision=pipeline_revision(), as_of_date=datetime.now(UTC).date()),
+                        json.dumps({"topic": status["topic"]}), output_format="json",
+                    )
                     api_runs._write_daily_charge(output_root / runtime_id, date.today())
             terminal_path.write_text(json.dumps(record), encoding="utf-8")
         with _serve(app) as base_url:

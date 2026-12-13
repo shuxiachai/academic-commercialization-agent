@@ -3042,6 +3042,7 @@ def get_run(run_id: str, http_request: Request, response: Response) -> RunStatus
     response.headers["Cache-Control"] = "private, no-store"
     may_modify = _viewer_can_modify(run_id, http_request)
     return RunStatus(**state, viewer_can_modify=may_modify,
+                     resume_preview=runs.read_resume_preview(run_id, state),
                      retrieval_shortfall=runs.read_retrieval_shortfall(run_id, state),
                      continued_by=_continued_by(run_id, state["state"], may_modify),
                      saved_decision_context=_saved_decision_context(run_id, state["state"], may_modify))
@@ -3308,6 +3309,7 @@ def get_progress(
         elapsed_seconds=state.get("elapsed_seconds"),
         stage_timings=state.get("stage_timings", []),
         eta=state.get("eta"),
+        resume_preview=runs.read_resume_preview(run_id, state),
         resume_expected=state.get("resume_expected"),
         llm_model=state.get("llm_model"),
         lineage=state.get("lineage"),
