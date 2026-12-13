@@ -859,3 +859,27 @@ def test_the_new_stage_is_said_in_a_hidden_polite_status_and_the_step_line_stays
     for quiet in ("run-current-step", "run-deadline", "run-eta", "run-deadline-note", "run-elapsed"):
         tag = re.search(rf'<[^>]*\bid="{quiet}"[^>]*>', INDEX).group(0)
         assert "aria-live" not in tag and "role=" not in tag, tag
+
+
+def test_cold_lineage_explains_the_first_refused_inspection_in_both_languages(page):
+    """Worker inspection reasons must survive the cold-start lineage display."""
+    for reason, english, chinese in (("identity.pipeline_revision", "updated between the two runs", "两次运行之间更新过"),
+                                     ("identity.as_of_date", "different UTC days", "UTC 日期不同")):
+        facts = resumed(recovery={"state": "cold_start", "source_run_id": PARENT, "reused_nodes": [],
+            "inspections": {"retrieval": {"state": "mismatch", "reasons": [reason]}}})
+        en, zh = page([EN, "lineageSummary", [facts]], [ZH, "lineageSummary", [facts]])
+        assert english in en["reuse"] and chinese in zh["reuse"]
+        assert "every step ran again" in en["reuse"] and "每一步都重做了" in zh["reuse"]
+        assert en["earlier"] == PARENT and en["totals"].startswith("In all: 29:19")
+    # A later inspection must not override the first refusal; malformed or
+    # unknown observations keep the general cold sentence, without raw text.
+    for inspections in (None, [], "broken", {}, {"retrieval": None},
+                        {"retrieval": {"state": "mismatch", "reasons": "identity.pipeline_revision"}},
+                        {"retrieval": {"state": "corrupt", "reasons": ["private/path"]}},
+                        {"retrieval": {"state": "missing", "reasons": []},
+                         "academic": {"state": "mismatch", "reasons": ["identity.pipeline_revision"]}}):
+        facts = resumed(recovery={"state": "cold_start", "source_run_id": PARENT, "reused_nodes": [],
+                                  "inspections": inspections})
+        reuse = page([EN, "lineageSummary", [facts]])[0]["reuse"]
+        assert reuse.endswith("so every step ran again.")
+        assert "updated" not in reuse and "private/path" not in reuse

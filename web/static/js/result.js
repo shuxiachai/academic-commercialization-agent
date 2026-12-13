@@ -922,6 +922,7 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
   head.append(figure, caption);
   wrap.append(head);
 
+  const known = sourceIds(sources);
   const grid = el("div", "dims");
   for (const dim of DIMENSIONS) {
     const value = scores[dim.key];
@@ -957,7 +958,8 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
       const shown = level ? trlReading(value, scores.trl_label) : `${value} / ${dim.max}`;
       why.append(el("summary", null, t("dim_why").replace("{value}", () => shown)));
       if (typeof rationale === "string" && rationale) {
-        why.append(markReportText(el("p", "dim__rationale", rationale), reportLang));
+        // Cited ids open their sources, as in the report and the notes below.
+        why.append(citedText(rationale, null, reportLang, { known, into: el("p", "dim__rationale") }));
       }
       if (fraction) why.append(el("p", "dim__level", fraction));
       const ids = scores[base + "_source_ids"];
@@ -1030,7 +1032,7 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
       // The same citations as in the brief above, so the same buttons: they
       // were plain "(M1, M2, M5)" here and opened nothing.
       const li = el("li");
-      li.append(citedText(item, "notes__text", reportLang));
+      li.append(citedText(item, "notes__text", reportLang, { known }));
       ul.append(li);
     }
     block.append(ul);
@@ -1330,19 +1332,26 @@ export function passageIn(blocks, needle, section) {
  * called: a reader who has thirty seconds gets the same facts a reader of
  * the whole report gets, in the order a decision needs them. */
 
-const CITATION_RUN = /[[(]\s*([APM]\d+(?:\s*[,;]\s*[APM]\d+)*)\s*[\])]/g;
+// Half- or full-width: "（A2）" and "（P4，M1）" are common in Chinese scorecards (#872).
+const CITATION_RUN = /[[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]/g;
+const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
 const SUMMARY_HEADINGS = /executive summary|执行摘要/i;
 const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会/i;
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
-function citedText(text, className = "brief__text", reportLang = null) {
-  const span = markReportText(el("span", className), reportLang);
+// `known` is the run's source ids, when its registry was read: an id outside
+// it opens nothing, so it stays text, and a marker with none known stays as
+// written. `into` is filled instead of a new span.
+function citedText(text, className = "brief__text", reportLang = null, { known = null, into = null } = {}) {
+  const span = markReportText(into ?? el("span", className), reportLang);
   const interfaceTag = reportLang ? reportLanguageTag(language()) : null;
   let last = 0;
   for (const match of text.matchAll(CITATION_RUN)) {
+    const ids = match[1].split(CITATION_SEPARATOR).filter((id) => !known || known.has(id));
+    if (!ids.length) continue;
     if (match.index > last) span.append(text.slice(last, match.index));
-    const chip = citeButton(match[1].split(/\s*[,;]\s*/));
+    const chip = citeButton(ids);
     if (interfaceTag) {
       chip.lang = interfaceTag;
       chip.dir = "ltr";
@@ -1430,9 +1439,14 @@ function fullStopEnds(before, after) {
   return !LOWERCASE_WORD.test(after.trimStart()) && !NEVER_ENDS.test(before);
 }
 
-function sentencesOf(text) {
-  const clean = text.replace(CITATION_RUN, "").replace(/\*\*/g, "").replace(/\s+/g, " ")
+/** Text without its citations, bold marks and spare spaces. */
+function cleaned(text) {
+  return text.replace(CITATION_RUN, "").replace(/\*\*/g, "").replace(/\s+/g, " ")
     .replace(/\s+([,.;:!?，。；：！？、])/gu, "$1").replace(/\(\s*\)/g, "").trim();
+}
+
+function sentencesOf(text) {
+  const clean = cleaned(text);
   const sentences = [];
   let start = 0;
   for (const match of clean.matchAll(/[.!?。！？]+/gu)) {
@@ -1644,7 +1658,61 @@ function firstRecommendation(markdown) {
   return capitalized(recommendationIn(lines, true) ?? recommendationIn(lines, false));
 }
 
+/* Under a DEFER or NO_GO conclusion the route is not the first step. The
+ * public sample perovskite-silicon-tandem concludes DEFER, and its brief gave
+ * "Out-license to an established crystalline-silicon module manufacturer…"
+ * as the first step (live site, 2026-12-13, #977): "Defer", then "first step:
+ * license it". Its section 5 says what comes first meanwhile, in the gated
+ * action plan the writer's contract asks for (tasks.yaml): a table with a
+ * gate column and an evidence column, whose first row is the first gate. Its
+ * name and the evidence it needs are the step. A plan written as a list, as
+ * older orientation samples have it, is not read; nor is a table without an
+ * evidence column. Without a gate, the route is given as the route if the
+ * decision is to proceed. A GO, a conditional GO or no stated conclusion
+ * leave the step as it was. report_brief._first_step is the same rule. */
+const NOT_YET = new Set(["defer", "no_go"]);
+const GATE_COLUMN = /^(?:gates?|stages?|门控|关口|阶段)$/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|所需证据|证据需求)/i;
+const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map(cell => cleaned(cell.replace(/<br\s*\/?>/gi, " ")));
+
+/** The first gate of the recommendations section's gated plan, or null. */
+function firstGate(markdown) {
+  let inside = false;
+  let table = [];
+  for (const line of [...markdown.split(/\r?\n/), ""]) {
+    const text = line.trim();
+    if (text.startsWith("|") && inside) { table.push(text); continue; }
+    if (table.length > 2 && /^\|?\s*:?-{3,}/.test(table[1])) {
+      const [head, first] = [cells(table[0]), cells(table[2])];
+      const gate = head.findIndex(cell => GATE_COLUMN.test(cell));
+      const evidence = head.findIndex(cell => EVIDENCE_COLUMN.test(cell));
+      const name = gate >= 0 ? first[gate] ?? "" : "";
+      if (evidence >= 0 && name) {
+        const needed = first[evidence] ?? "";
+        if (!needed) return name;
+        return name + (/[\u3400-\u9fff]/.test(name) ? "：" : ": ") + needed;
+      }
+    }
+    table = [];
+    if (/^##\s/.test(line)) inside = RECOMMENDATION_HEADINGS.test(line);
+  }
+  return null;
+}
+
+/** The brief's first step, given the conclusion the report states. */
+function firstStep(markdown, verdict) {
+  const route = firstRecommendation(markdown);
+  if (!NOT_YET.has(verdict)) return route;
+  return firstGate(markdown) ?? (route ? labelBefore("brief_next_if_proceeding") + route : null);
+}
+
 const SOURCE_LISTS = ["academic_sources", "patent_sources", "market_sources"];
+// The ids in a run's source registry; null without one (a sample, a failed read).
+function sourceIds(sources) {
+  if (!detailRecord(sources)) return null;
+  return new Set(SOURCE_LISTS.flatMap((list) => (Array.isArray(sources[list]) ? sources[list] : [])
+    .filter((row) => detailRecord(row) && typeof row.source_id === "string").map((row) => row.source_id)));
+}
 const TIER_RANK = { high: 0, medium: 1, low: 2 };
 
 // Google Patents ends the page title it serves with " - Google Patents": 2,708
@@ -1841,7 +1909,10 @@ export function sampleTitle(sample) {
   return named ? sample.title_zh.trim() : String(sample?.title ?? sample?.slug ?? "");
 }
 
-export function decisionBrief({ scores, markdown = "", sources = null, progress = null, references = null }) {
+/** `conclusion` is the report's stated conclusion as decisionVerdict reads
+ * it, where the run was asked for one: the first step depends on it. */
+export function decisionBrief({ scores, markdown = "", sources = null, progress = null, references = null,
+  conclusion = null }) {
   if (!detailRecord(scores) || !scoreNumber(scores.overall_score, 100)) return null;
   const overall = scores.overall_score;
   const dims = DIMENSIONS
@@ -1866,7 +1937,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
   const risk = detailStrings(scores.key_risks) && scores.key_risks[0]?.trim() ? scores.key_risks[0].trim() : null;
   const opportunity = detailStrings(scores.key_opportunities) && scores.key_opportunities[0]?.trim()
     ? scores.key_opportunities[0].trim() : null;
-  const step = firstRecommendation(text);
+  const step = firstStep(text, conclusion?.state === "stated" ? conclusion.verdict : null);
   return {
     overall, band: band(overall), trl,
     mrl: scoreNumber(scores.mrl_score, 10) && scores.mrl_score >= 1 ? scores.mrl_score : null,
@@ -2489,13 +2560,17 @@ export async function render(container, runId, progress, { tab = null, onTab = n
     return { nav: toc.nav, headings: toc.headings, observe };
   }
 
+  // The first read of the conclusion, shared by the card and the brief, whose
+  // first step depends on it (firstStep).
+  const decisionRead = verdictSlot ? api.getDecision(runId).catch(() => undefined) : null;
+
   if (verdictSlot) {
     // A read that fails is said to have failed: an empty space here would
     // read as "the report concluded nothing", which nobody found. That card
     // offers the read again; each try is one GET, and its reply replaces the
     // card in place.
-    const readVerdict = (slot) => {
-      api.getDecision(runId).catch(() => undefined).then((reply) => {
+    const readVerdict = (slot, reading = api.getDecision(runId).catch(() => undefined)) => {
+      reading.then((reply) => {
         const view = decisionVerdict(reply);
         if (!view) { slot.remove(); return; }
         const retried = slot !== verdictSlot;
@@ -2513,15 +2588,16 @@ export async function render(container, runId, progress, { tab = null, onTab = n
         }
       });
     };
-    readVerdict(verdictSlot);
+    readVerdict(verdictSlot, decisionRead);
   }
 
   if (briefSlot) {
     // A failed report or sources read costs the brief a line, never the brief;
     // a failed scorecard read removes the slot, since there is nothing to say.
-    Promise.all([scoresOnce(), reportOnce().catch(() => ""), hasSources ? sourcesOnce().catch(() => null) : null])
-      .then(([scores, markdown, sources]) => {
-        const data = decisionBrief({ scores, markdown, sources, progress });
+    Promise.all([scoresOnce(), reportOnce().catch(() => ""), hasSources ? sourcesOnce().catch(() => null) : null,
+      decisionRead])
+      .then(([scores, markdown, sources, decision]) => {
+        const data = decisionBrief({ scores, markdown, sources, progress, conclusion: decisionVerdict(decision) });
         if (!data) { briefSlot.remove(); return; }
         const node = renderDecisionBrief(data, { reportLang: reportLanguageTag(progress.output_language) });
         briefSlot.replaceWith(node);
@@ -2966,10 +3042,13 @@ const GROUNDING_REASONS = new Map([
     "grounding_reason_snippets"],
   ["unrecognised numeric or unit notation prevents numeric comparison", "grounding_reason_notation"],
 ]);
+const GROUNDING_NOTATION_NAMED = /^unrecognised numeric or unit notation prevents numeric comparison: (.+)$/s;
 
 /** Why a numeric claim could not be checked, in the reader's language. */
 function groundingReason(reason) {
-  return GROUNDING_REASONS.has(reason) ? t(GROUNDING_REASONS.get(reason)) : reason;
+  if (GROUNDING_REASONS.has(reason)) return t(GROUNDING_REASONS.get(reason));
+  const named = GROUNDING_NOTATION_NAMED.exec(reason);
+  return named ? t("grounding_reason_notation_named").replace("{figures}", () => named[1]) : reason;
 }
 
 // The search layer's rejection notes. Each pattern captures the parts that

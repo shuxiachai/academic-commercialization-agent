@@ -40,6 +40,11 @@ def _web_rows(titles, *, host="patents.google.com"):
     ]
 
 
+def _listed(title, index=1):
+    """A Google Patents row's title as delivered: its number, then the search title (#992)."""
+    return f"US20260000{index}A1 - {title}"
+
+
 def _market_row(host, path="/news/product", *, item=None):
     """The row under test, or with ``item`` a filler about something else.
 
@@ -144,7 +149,10 @@ class SourceRelevanceProvenanceRegressionTests(TestCase):
             with self.subTest(topic=topic):
                 delivered = _collect(topic=topic, patent_titles=(*_ON_TOPIC, *_OFF_TOPIC))
                 patents = delivered["patent_sources"]
-                self.assertEqual({row["title"] for row in patents}, set(_ON_TOPIC))
+                self.assertEqual(
+                    {row["title"] for row in patents},
+                    {_listed(title, index) for index, title in enumerate(_ON_TOPIC, 1)},
+                )
                 self.assertEqual([row["source_id"] for row in patents], ["P1", "P2", "P3", "P4"])
                 self.assertTrue(all(row["summary_source"] == "search_snippet" for row in patents))
                 rejections = " ".join(
@@ -183,7 +191,7 @@ class SourceRelevanceProvenanceRegressionTests(TestCase):
         ):
             with self.subTest(topic=topic):
                 delivered = _collect(topic=topic, patent_titles=(title,))
-                self.assertEqual([s["title"] for s in delivered["patent_sources"]], [title])
+                self.assertEqual([s["title"] for s in delivered["patent_sources"]], [_listed(title)])
 
     def test_separate_unnegated_battery_mention_still_supplies_a_match(self):
         """Protect the negated occurrence, not every battery word in a mixed topic."""
@@ -192,7 +200,7 @@ class SourceRelevanceProvenanceRegressionTests(TestCase):
             topic="Battery-free RFID tags with battery temperature monitoring",
             patent_titles=(title,),
         )
-        self.assertEqual([s["title"] for s in delivered["patent_sources"]], [title])
+        self.assertEqual([s["title"] for s in delivered["patent_sources"]], [_listed(title)])
 
     def test_compound_only_topics_and_unicode_titles_remain_admissible(self):
         """A complete battery-free phrase must survive without another topic match."""
@@ -204,7 +212,7 @@ class SourceRelevanceProvenanceRegressionTests(TestCase):
                     patent_titles=(title, *_OFF_TOPIC),
                 )
                 self.assertEqual(
-                    [s["title"] for s in delivered["patent_sources"]], [title]
+                    [s["title"] for s in delivered["patent_sources"]], [_listed(title)]
                 )
 
     def test_secondary_financial_hosts_reach_delivery_as_news(self):

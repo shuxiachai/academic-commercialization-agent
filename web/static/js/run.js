@@ -675,6 +675,12 @@ const HEADER_STRINGS = {
     advice_model_kind: "The model this run used, {model}, does not look like a general chat model. Change to a model this project has measured before trying again: resuming repeats the same step on the model that is saved now.",
     advice_model_short: "Each answer {model} gave in the evidence step was under {limit} tokens, where every run this project has saved wrote more. Change to a model this project has measured before trying again: resuming repeats the same step on the model that is saved now.",
     // Beside "Resume from checkpoint" (resumeNote): what it costs, where it starts, on which model.
+    resume_note_cold: "Resuming runs every step again; none of the saved steps can be reused.",
+    resume_note_revision: "The service has been updated since this run; saved steps can only be reused by the version that saved them.",
+    resume_note_date: "This run's checkpoints were saved on a different UTC day; saved steps can only be reused on the day they were saved.",
+    lineage_cold_revision: "The service was updated between the two runs; saved steps can only be reused by the version that saved them.",
+    lineage_cold_date: "The two runs were on different UTC days; saved steps can only be reused on the day they were saved.",
+    resumed_toast_cold: "Resumed: every step runs again.",
     resume_note_quota: "Resuming uses one more of today's runs.",
     resume_note_step: "It starts again at {step} and reuses what was saved before it.",
     resume_note_step_first: "Resuming starts again at {step} and reuses what was saved before it.",
@@ -833,6 +839,12 @@ const HEADER_STRINGS = {
     paper_many: "篇",
     advice_model_kind: "这次运行用的模型 {model} 看起来不是通用对话模型。请先换成本项目实测过的模型再试：续跑会在当前保存的模型上重做同一步。",
     advice_model_short: "{model} 在证据分析这一步的每次回答都不到 {limit} token，而本项目保存的每一次运行都比这长。请先换成本项目实测过的模型再试：续跑会在当前保存的模型上重做同一步。",
+    resume_note_cold: "续跑会从头重做每一步，已保存的步骤都无法沿用。",
+    resume_note_revision: "这次运行之后服务更新过，保存的步骤只能由同一版本沿用。",
+    resume_note_date: "检查点保存时的 UTC 日期与今天不同，保存的步骤只能在保存当天沿用。",
+    lineage_cold_revision: "服务在两次运行之间更新过，保存的步骤只能由同一版本沿用。",
+    lineage_cold_date: "两次运行的 UTC 日期不同，保存的步骤只能在保存当天沿用。",
+    resumed_toast_cold: "已续跑，将从头重做每一步。",
     resume_note_quota: "续跑会再用 1 次今日额度。",
     resume_note_step: "它从{step}重新开始，之前已保存的部分会沿用。",
     resume_note_step_first: "续跑从{step}重新开始，之前已保存的部分会沿用。",
@@ -1046,6 +1058,25 @@ export function tokenAmount(tokens) {
   return tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens);
 }
 
+/* The first refused node owns the cold-start explanation. Later diagnostics
+ * cannot explain why retrieval was refused. Unknown shapes/reasons remain the
+ * general cold sentence; arbitrary worker text never becomes translated copy. */
+function coldStartReason(recovery) {
+  const inspections = recovery?.inspections;
+  if (!inspections || typeof inspections !== "object" || Array.isArray(inspections)) return null;
+  for (const node of ["retrieval", "academic", "patent", "market", "writer", "reviewer", "scorer"]) {
+    if (!Object.hasOwn(inspections, node)) continue;
+    const inspection = inspections[node];
+    if (inspection?.state === "reusable") continue;
+    if (inspection?.state !== "mismatch" || !Array.isArray(inspection.reasons)) return null;
+    if (inspection.reasons.includes("identity.pipeline_revision")) return "pipeline_revision";
+    if (inspection.reasons.includes("identity.as_of_date")) return "as_of_date";
+    return null;
+  }
+  return null;
+}
+
+
 /**
  * What a resumed run says under its header: what it took from the run it
  * continues, and what the two took together.
@@ -1066,6 +1097,7 @@ export function tokenAmount(tokens) {
  * sum that is a floor is said as "at least", a count that is not on record
  * is said to be missing, and neither is ever shown as a plain total.
  */
+
 export function lineageSummary({ state, recovery, lineage, elapsed_seconds, usage, usage_accounting } = {}) {
   const requested = ["reused", "cold_start"].includes(recovery?.state) && typeof recovery?.source_run_id === "string";
   if (!requested && !lineage) return null;
@@ -1075,6 +1107,9 @@ export function lineageSummary({ state, recovery, lineage, elapsed_seconds, usag
   let reuse = "";
   if (recovery?.state === "cold_start") {
     reuse = headerLabel("lineage_cold");
+    const reason = coldStartReason(recovery);
+    if (reason) reuse += (uiLanguage() === "Simplified Chinese" ? "" : " ")
+      + headerLabel(reason === "pipeline_revision" ? "lineage_cold_revision" : "lineage_cold_date");
   } else if (recovery?.state === "reused") {
     const reused = reusedStages(recovery);
     const taken = STAGES.filter((s) => reused.has(s.id)).map((s) => s.id);
@@ -1812,20 +1847,27 @@ export function resumeStep(committed) {
 }
 
 /**
- * The toast once a resume has started: what it does again, from the earlier
- * run's saved checkpoints (the same ones the note beside the button read).
+ * The toast once a resume has started: what it is expected to do again,
+ * from the same preview the note beside the button read.
  * Until 2026-11-27 it said a recovery run had started "with fresh
  * credentials", when nobody had changed any.
  */
-export function resumedToast(committed) {
+export function resumedToast(committed, preview = null) {
   if (!Array.isArray(committed) || !committed.includes("retrieval")) return headerLabel("resumed_toast_plain");
-  const next = resumeStep(committed);
+  const expected = Array.isArray(preview?.reused_nodes) ? preview.reused_nodes : committed;
+  if (!expected.length) return headerLabel("resumed_toast_cold");
+  const next = resumeStep(expected);
   if (next === RESUME_STEPS.at(-1)) return headerLabel("resumed_toast_last").replace("{step}", () => headerLabel(next.label));
   return headerLabel("resumed_toast").replace("{step}", () => headerLabel(next.label));
 }
 
 /**
  * Beside "Resume from checkpoint": what it costs, where it starts, on which model.
+ *
+ * `preview` is the API's inspection of the run's own checkpoints for this
+ * revision and UTC day. Its empty prefix means every step runs again; the
+ * worker's eventual validation remains authoritative. `committed` alone is
+ * the legacy fallback, not a freshness check.
  *
  * `quota` is whether this reader has a daily allowance at all; `model` is
  * what a resume would run on now and `ranOn` what this run used. A part the
@@ -1849,12 +1891,21 @@ export function resumedToast(committed) {
  * them to a setting that cannot affect the run.
  */
 export function resumeNote({ committed, quota = false, model = null, ranOn = null, error_code = null,
-                             funded_by = null } = {}) {
+                             funded_by = null, preview = null } = {}) {
   if (!Array.isArray(committed) || !committed.includes("retrieval")) return "";
-  const next = resumeStep(committed);
+  // The API inspects the actual prefix, not the saved-node summary. Older
+  // responses without a preview retain the existing note.
+  const expected = Array.isArray(preview?.reused_nodes) ? preview.reused_nodes : committed;
+  const next = resumeStep(expected);
   const parts = [];
   if (quota) parts.push(headerLabel("resume_note_quota"));
-  parts.push(headerLabel(quota ? "resume_note_step" : "resume_note_step_first").replace("{step}", () => headerLabel(next.label)));
+  if (!expected.length) {
+    parts.push(headerLabel("resume_note_cold"));
+    if (preview?.reason === "pipeline_revision") parts.push(headerLabel("resume_note_revision"));
+    else if (preview?.reason === "as_of_date") parts.push(headerLabel("resume_note_date"));
+  } else {
+    parts.push(headerLabel(quota ? "resume_note_step" : "resume_note_step_first").replace("{step}", () => headerLabel(next.label)));
+  }
   if (model) {
     parts.push(headerLabel(ranOn && ranOn !== model ? "resume_note_model_changed" : "resume_note_model")
       .replace("{model}", () => model).replace("{ranOn}", () => ranOn ?? ""));

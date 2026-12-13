@@ -71,7 +71,10 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v7 (2026-12-06): citation codes link to their named reference destinations.
 #: v8 (2026-12-09): a list that starts on the line after a sentence is a list,
 #: as in the web report, not part of the sentence.
-DISPLAY_MARK = "report-display:v8"
+#: v9 (2026-12-13): under a DEFER or NO_GO conclusion the summary's first step
+#: is the gated plan's first gate, or the route led as the route if the
+#: decision is to proceed.
+DISPLAY_MARK = "report-display:v9"
 
 # The marks live in the document information's Keywords. Until v3 they were
 # its Subject, which a reader's document properties show as the PDF's subject:

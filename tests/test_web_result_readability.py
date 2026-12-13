@@ -273,7 +273,10 @@ if (input.scores) {
     note: flat(block).find(n => n.className === "market-estimates__note")?.textContent,
   } : null;
   out.why = nodes.filter(n => n.className === "dim__why").map(n => ({
-    summary: n.children[0].textContent, rationale: n.children[1].textContent,
+    // The reason's words and its citation chips, read in order as the page shows them.
+    summary: n.children[0].textContent,
+    rationale: n.children[1].children.length
+      ? n.children[1].children.map(c => c.text ?? c.textContent).join("") : n.children[1].textContent,
     level: flat(n).find(c => c.className === "dim__level")?.textContent ?? null,
     cites: flat(n).filter(c => c.className === "cite").map(c => c.dataset.cite) }));
   const caveat = nodes.find(n => (n.className ?? "").includes("scorecard__market-caveat"));
@@ -372,6 +375,19 @@ if (input.report_lang_parts) {
     verdict_langs: verdictSpans.map(langOf),
     verdict_dirs: verdictSpans.map(dirOf),
     verdict_label_langs: byCls(verdictNodes, "verdict-card__label").map(langOf),
+  };
+}
+if (input.scorecard_cites) {
+  // A reason or note as the reader meets it: its text, and each chip's ids.
+  const { scores, sources } = input.scorecard_cites;
+  const parts = (node) => node.children.map(n => n.text ?? (n.className === "cite" ? { cite: n.dataset.cite } : n.textContent));
+  const card = flat(mod.renderScorecard(scores, sources));
+  const summary = flat(mod.renderScoreSummary(scores));
+  out.scorecard_cites = {
+    reasons: card.filter(n => n.className === "dim__rationale").map(parts),
+    notes: card.filter(n => n.className === "notes__text").map(parts),
+    summary_bars: summary.filter(n => n.className === "dim").length,
+    summary_cites: summary.filter(n => n.className === "cite").length,
   };
 }
 if (input.gate) {
@@ -898,6 +914,36 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual(ar["rationale"], {"lang": "ar", "dir": "rtl"})
         self.assertEqual(ar["note_chip"], {"lang": "en", "dir": "ltr"})
         self.assertEqual(ar["verdict_dirs"], ["rtl", "rtl"])
+
+    def test_scorecard_source_ids_open_their_sources_and_unknown_ids_stay_text(self):
+        """#872: the reasons were one plain string, so "(A2)" opened nothing
+        there while the same id was a button in the report."""
+        registry = {"academic_sources": [{"source_id": "A2"}], "patent_sources": [{"source_id": "P4"}],
+                    "market_sources": [{"source_id": "M1"}]}
+        scores = {
+            "overall_score": 61.0, "trl_score": 5, "mrl_score": 4, "patent_strength": 3,
+            "market_accessibility": 2.5, "evidence_confidence": 3,
+            "patent_rationale": "Two families cover the method (A2).",
+            "market_rationale": "专利与市场均有支撑（P4，M1）。",
+            "evidence_rationale": "One review is cited (A99).",
+            "key_risks": ["Costs are unproven (A99, M1)."],
+            "key_opportunities": ["A pilot line exists [A2]."],
+        }
+        seen = self._run(scorecard_cites={"scores": scores, "sources": registry})["scorecard_cites"]
+        self.assertEqual(seen["reasons"], [
+            ["Two families cover the method ", {"cite": "A2"}, "."],
+            ["专利与市场均有支撑", {"cite": "P4 M1"}, "。"],
+            ["One review is cited (A99)."],
+        ])
+        # A marker's unknown id is dropped from its chip; the known one still opens.
+        self.assertEqual(seen["notes"], [["Costs are unproven ", {"cite": "M1"}, "."],
+                                         ["A pilot line exists ", {"cite": "A2"}, "."]])
+        # The landing's copy draws its bars and offers no button that opens nothing.
+        self.assertEqual(seen["summary_bars"], 5)
+        self.assertEqual(seen["summary_cites"], 0)
+        # Without a registry (a sample page) every marker is still a chip, as before.
+        bare = self._run(scorecard_cites={"scores": scores, "sources": None})["scorecard_cites"]
+        self.assertEqual(bare["reasons"][2], ["One review is cited ", {"cite": "A99"}, "."])
 
     def test_a_support_label_without_permission_is_not_upgraded(self):
         gate = {"mode": "decision_support", "go_no_go_allowed": False,
@@ -2763,6 +2809,7 @@ class CheckWordingTests(unittest.TestCase):
         "every cited source carries only a search snippet, which is a fragment — "
         "a figure missing from it is not evidence the source lacks it",
         "unrecognised numeric or unit notation prevents numeric comparison",
+        "unrecognised numeric or unit notation prevents numeric comparison: 3.05 μA·cm",
         "every cited source carries only a search snippet",  # a truncated historical note
     ]
 
@@ -2777,6 +2824,7 @@ class CheckWordingTests(unittest.TestCase):
             "引用的来源不在来源登记表中",
             "所引来源都只有搜索摘要片段；片段里没有某个数字，不能说明来源本身没有",
             "数字或单位写法无法识别，无法做数值比对",
+            "数字或单位写法无法识别，无法做数值比对：3.05 μA·cm",
             "every cited source carries only a search snippet",
         ])
 

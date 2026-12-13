@@ -158,11 +158,15 @@ def test_the_english_pdf_carries_what_the_page_shows(root):
     assert "Sources: 24 in all · 8 academic · 8 patents · 8 market" in first
     assert "Decision context: Given: decision support · Decision owner: Technology transfer office" in first
     # The brief's three lines, in the words the page finds (report_brief.py).
+    # The report concludes DEFER, so the first step is its gated plan's first
+    # gate, not its route (#977).
     lines = brief_lines(samples.read_sample_scores("perovskite-silicon-tandem"),
-                        report_for_display(samples.read_sample("perovskite-silicon-tandem")))
+                        report_for_display(samples.read_sample("perovskite-silicon-tandem")), verdict="defer")
     for line in ("summary", "risk", "next"):
         whole = lines[f"{line}_whole"] if line != "risk" else None
         assert _flat(whole or lines[line]) in first, line
+    assert ("First recommended step: G1. Asset definition and performance: "
+            "Device area, architecture and independently certified efficiency of the asset") in first
     # After the decision card and before the report's own first section. Since
     # the card quotes the four conditions its passage introduces, the report's
     # first section may begin on the next page.
@@ -744,6 +748,15 @@ def test_a_cached_v7_export_is_regenerated_with_lists_under_text(root):
     assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
     again = _get(_EN_RUN)
     assert again.content == reply.content, "once drawn, the export is served as cached"
+
+
+def test_a_cached_v8_export_is_regenerated_with_the_deferred_first_step(root):
+    """Cached v8 exports gave a DEFER report's route as its first step (#977)."""
+    run_dir = _english(root)
+    stale = b"%PDF-1.4 /Keywords (report-display:v8 decision-card:v1) old pages\n%%EOF"
+    (run_dir / "commercialization_report.pdf").write_bytes(stale)
+    reply = _get(_EN_RUN)
+    assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
 
 
 def test_a_fenced_code_reference_shape_does_not_create_a_dangling_link(tmp_path):

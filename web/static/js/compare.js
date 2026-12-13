@@ -120,7 +120,8 @@ function side(run) {
     sources: record(status.source_counts) ? status.source_counts : null,
     overall,
     dims,
-    brief: scored ? decisionBrief({ scores: scored, markdown: run.markdown }) : null,
+    brief: scored ? decisionBrief({ scores: scored, markdown: run.markdown, conclusion: decisionVerdict(run.decision) })
+      : null,
     // The language its report is written in, for the rows that quote it; null
     // when the run does not say or names one the page has no tag for.
     reportLang: reportLanguageTag(status.output_language),

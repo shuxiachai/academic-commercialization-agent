@@ -746,6 +746,31 @@ const scenarios = {
       if (kind === "run") assert.equal(f.get("#topic").value, "");
     }
   },
+  async resume_preview() {
+    for (const [language, allAgain, revision] of [
+      ["English", "every step again", "service has been updated"],
+      ["Simplified Chinese", "从头重做每一步", "服务更新过"],
+    ]) {
+      const f = fixture(new Map(), { language });
+      const saved = ["retrieval", "academic", "patent", "market", "writer", "reviewer"];
+      f.run(`activeRunId = "parent";
+        paintActions("failed", { committed_nodes: ${JSON.stringify(saved)} }, true, {
+          resume_preview: { reused_nodes: [], reason: "pipeline_revision" },
+        });`);
+      const note = f.get("#run-resume-note");
+      assert.equal(note.hidden, false);
+      assert.ok(note.textContent.includes(allAgain), note.textContent);
+      assert.ok(note.textContent.includes(revision), note.textContent);
+      const button = f.get("#run-actions").children.find((el) => el.dataset?.resumeRun === "parent");
+      const pending = button.listeners.click();
+      f.respond(0, { run_id: "child", topic: "Synthetic resumed run" }, 202);
+      await pending;
+      assert.deepEqual(f.opened, ["child"]);
+      const toast = f.get("#toasts").children.at(-1).textContent;
+      assert.ok(language === "English" ? toast.includes("every step runs again") : toast.includes("重做每一步"), toast);
+    }
+    actualI18n.setLanguage("English");
+  },
   async resume_rerender() {
     const f = fixture();
     const first = paintResume(f).listeners.click();

@@ -279,6 +279,8 @@ const STRINGS = {
     brief_risk_none: "The scorecard lists no risk.",
     brief_next: "First recommended step",
     brief_next_none: "The report gives no numbered recommendation.",
+    // Before the route when the report defers or says no and gives no gated plan.
+    brief_next_if_proceeding: "If the decision is to proceed, the preferred route is:",
     brief_changers: "What would change this verdict",
     // The same list in a brief with no conclusion to change (orientation mode).
     brief_changers_assessment: "What would change this assessment",
@@ -483,6 +485,7 @@ const STRINGS = {
     grounding_reason_no_source: "cites no source present in the registry",
     grounding_reason_snippets: "every cited source carries only a search snippet, which is a fragment — a figure missing from it is not evidence the source lacks it",
     grounding_reason_notation: "unrecognised numeric or unit notation prevents numeric comparison",
+    grounding_reason_notation_named: "unrecognised numeric or unit notation prevents numeric comparison: {figures}",
     // The search layer's rejection notes, word-for-word, with the varying
     // parts as placeholders; {subject} is the title or locator as written.
     reject_relevance_score: "score={score} (min={min}) — removed '{subject}'",
@@ -1295,6 +1298,7 @@ const STRINGS = {
     brief_risk_none: "评分卡没有列出风险。",
     brief_next: "建议的第一步",
     brief_next_none: "报告没有给出编号的建议。",
+    brief_next_if_proceeding: "如果决定推进，首选路线是：",
     brief_changers: "什么会改变这个判断",
     brief_changers_assessment: "什么会改变这个判断",
     brief_changers_from: "报告自己写出的证据局限：",
@@ -1474,6 +1478,7 @@ const STRINGS = {
     grounding_reason_no_source: "引用的来源不在来源登记表中",
     grounding_reason_snippets: "所引来源都只有搜索摘要片段；片段里没有某个数字，不能说明来源本身没有",
     grounding_reason_notation: "数字或单位写法无法识别，无法做数值比对",
+    grounding_reason_notation_named: "数字或单位写法无法识别，无法做数值比对：{figures}",
     reject_relevance_score: "相关度 {score}（最低要求 {min}）——已移除“{subject}”",
     reject_query_limit: "单条查询的来源数已达上限（{n}），后续结果未读取",
     reject_duplicate_doi: "与已有学术来源的 DOI 重复：{subject}",
