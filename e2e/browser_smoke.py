@@ -207,6 +207,14 @@ def _browser_source_fixture() -> dict:
     return collection
 
 
+def _expect_open_tab(page: Page, view: str) -> None:
+    """The run's tabs have `view` selected, alone, and its panel is the one shown."""
+    expect(page.locator('#run-body button.tab[aria-selected="true"]')).to_have_count(1)
+    expect(page.locator(f'#run-body button.tab[data-view="{view}"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator(f'#run-body .panels > .panel[data-view="{view}"]')).to_be_visible()
+    expect(page.locator("#run-body .panels > .panel:visible")).to_have_count(1)
+
+
 def _exercise_sources_panel(page: Page, collection: dict, *, chinese: bool) -> None:
     """Assert real DOM, native keyboard behavior and full saved text on both UIs."""
     panel = page.locator('.panel[data-view="sources"]')
@@ -3152,10 +3160,13 @@ def _exercise_browser(
                 page.unroute(feedback_path, fail_feedback)
 
             # Disk -> real HTTP JSON -> actual Chromium textContent, with one
-            # source GET per render. A render opens the score tab, which reads
-            # the sources once for its market figures and shares them with the
-            # sources tab. Language switching intentionally re-renders;
+            # source GET per render. The first render opens the score tab, which
+            # reads the sources once for its market figures and shares them with
+            # the sources tab; the redraw opens Sources, which reads them once
+            # itself. Language switching intentionally re-renders;
             # searching, expanding, paging and revisiting tabs must not re-fetch.
+            # The English pass ends on Sources, and the redraw in Chinese stays
+            # there, its panel already in Chinese without a click (#589).
             for chinese in (False, True):
                 if chinese:
                     with page.expect_response(
@@ -3164,6 +3175,7 @@ def _exercise_browser(
                         page.locator("#ui-lang").select_option("Simplified Chinese")
                     assert source_read.value.status == 200 and source_read.value.request.method == "GET"
                     expect(page.locator('button.tab[data-view="sources"]')).to_have_text("来源")
+                    _expect_open_tab(page, "sources")
                     # The deployment's slots are an administrator's to watch: a code
                     # holder is shown the line only when every slot is taken.
                     expect(page.locator("#capacity")).to_be_hidden()
@@ -3171,7 +3183,8 @@ def _exercise_browser(
                     expect(starter).to_have_text("电动汽车用固态电池")
                     expect(starter).to_have_attribute("data-topic", "电动汽车用固态电池")
                 before_sources = source_requests
-                page.locator('button.tab[data-view="sources"]').click()
+                if not chinese:
+                    page.locator('button.tab[data-view="sources"]').click()
                 # Outside the page's own network, so it is not counted as a render GET.
                 collection = page.request.get(f"{base_url}/api/runs/{run_id}/sources").json()
                 assert collection == _browser_source_fixture()
@@ -3184,13 +3197,25 @@ def _exercise_browser(
                 expect(page.locator(".source__id")).to_have_count(50)
                 assert source_requests == before_sources, (
                     "Opening, searching, paging and revisiting the sources tab must not re-fetch: "
-                    "the render's one GET, made for the score tab, is shared.")
+                    "the render's one GET is shared.")
             assert source_requests == 2, "Two language renders must produce exactly two source GETs."
+            # Left on Report, the switch back keeps Report the same way.
+            page.locator('button.tab[data-view="report"]').click()
             page.locator("#ui-lang").select_option("English")
             expect(page.locator('button.tab[data-view="sources"]')).to_have_text("Sources")
+            _expect_open_tab(page, "report")
+            expect(page.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
             expect(page.locator("#capacity")).to_be_hidden()
             expect(page.locator("#starters .starter").first).to_have_attribute(
                 "data-topic", "solid-state batteries for electric vehicles")
+            # Only a redraw of the same run keeps the tab: another run opens on
+            # its own first tab, and so does this run when it is opened again.
+            page.locator(f'button.runitem[data-run-id="{cap_run_id}"]').click()
+            expect(page).to_have_url(f"{base_url}/run/{cap_run_id}")
+            _expect_open_tab(page, "score")
+            run_item.click()
+            expect(page).to_have_url(f"{base_url}/run/{run_id}")
+            _expect_open_tab(page, "score")
             page.locator('button.tab[data-view="report"]').click()
             expect(page.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
 
