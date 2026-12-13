@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import sys
 import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from urllib.error import HTTPError, URLError
 
 import pytest
 import httpx
@@ -912,3 +914,76 @@ def test_actual_resumed_worker_records_new_pdf_domain_translation(tmp_path, monk
     assert terminal["schema_version"] == 1 and "auxiliary_usage" not in terminal and terminal["usage"] is None
     from academic_agent.run_terminal import TerminalRecord
     TerminalRecord.model_validate(terminal)  # Old strict extra-forbid reader remains usable.
+
+
+@pytest.fixture(autouse=True)
+def _fresh_helper_watch():
+    aux.reset_helper_calls()
+    yield
+    aux.reset_helper_calls()
+
+
+@pytest.mark.allow_llm
+def test_a_refused_helper_call_keeps_the_http_status_and_not_the_message(tmp_path, monkeypatch):
+    """A 401 is the operator's fact. The provider's words can echo the input."""
+    collector = ledger(tmp_path)
+    http(monkeypatch, [])
+
+    def refuse(request, *, timeout):
+        raise HTTPError(request.full_url, 401, "Unauthorized", {},
+                        io.BytesIO(b'{"error": {"message": "PRIVATE provider detail"}}'))
+
+    monkeypatch.setattr(language, "urlopen", refuse)
+    with aux.bind(collector), pytest.warns(UserWarning, match=r"language\._llm_call failed \(HTTPError 401\)"):
+        assert language.translate_to_english("PRIVATE_PROMPT") == "PRIVATE_PROMPT"
+    collector.finish()
+    call = collector.summary()["calls"][0]
+    assert (call["outcome"], call["http_status"]) == ("call_failed", 401)
+    raw = collector.path.read_text(encoding="utf-8")
+    assert "PRIVATE" not in raw and "Unauthorized" not in raw
+    watch = aux.helper_call_status()
+    assert (watch["recent_calls"], watch["failed_calls"], watch["last_failure_status"]) == (1, 1, 401)
+
+
+@pytest.mark.allow_llm
+def test_a_helper_call_that_got_no_answer_records_no_status(tmp_path, monkeypatch):
+    """A connection that never opened has no HTTP answer to keep."""
+    collector = ledger(tmp_path)
+    http(monkeypatch, [])
+    monkeypatch.setattr(language.time, "sleep", lambda _seconds: None)
+
+    def never_sent(request, *, timeout):
+        raise URLError(ConnectionResetError("PRIVATE socket detail"))
+
+    monkeypatch.setattr(language, "urlopen", never_sent)
+    with aux.bind(collector), pytest.warns(UserWarning, match=r"language\._llm_call failed \(URLError\)"):
+        assert language.translate_to_english("PRIVATE_PROMPT") == "PRIVATE_PROMPT"
+    collector.finish()
+    assert [call["http_status"] for call in collector.summary()["calls"]] == [None, None, None]
+    assert aux.helper_call_status()["last_failure_status"] is None
+
+
+@pytest.mark.allow_llm
+def test_helper_calls_on_an_accounts_own_key_are_not_counted(monkeypatch):
+    """Their failure belongs to the account's page, not the operator's alert."""
+    monkeypatch.setattr(llm_config, "resolve_provider_config", lambda **_: llm_config.ProviderConfig(
+        "qwen", "qwen3.5-plus", "https://provider.invalid/v1", "account-key"))
+
+    def refuse(request, *, timeout):
+        raise HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO(b"{}"))
+
+    monkeypatch.setattr(language, "urlopen", refuse)
+    with pytest.warns(UserWarning, match=r"language\._llm_call failed \(HTTPError 401\)"):
+        assert language._llm_call("PRIVATE", system="s", stage="translation", credentials={
+            "provider": "qwen", "api_key": "account-key", "model": "qwen3.5-plus"}) == ""
+    assert aux.helper_call_status()["recent_calls"] == 0
+
+
+def test_an_older_call_record_without_a_status_still_reads(tmp_path):
+    """The field is optional, so records written before it remain readable."""
+    path = tmp_path / aux.FILE_NAME
+    path.write_text(json.dumps({"schema_version": 1, "operation_complete": True, "calls": [
+        {"sequence": 0, "stage": "translation", "unit": "http_attempt", "model": "qwen3.5-plus",
+         "state": "settled", "outcome": "call_failed"}]}), encoding="utf-8")
+    ledger_value = aux.read_ledger(path)
+    assert ledger_value.calls[0].http_status is None

@@ -1147,6 +1147,27 @@ class AlertStatus(BaseModel):
     last_failed_at: AwareDatetime | None = None
 
 
+class HelperCallStatus(BaseModel):
+    """Recent helper calls on the deployment's own key, from this process's memory.
+
+    Not a provider health check: counts, and the last failure's time and HTTP
+    status. Calls an account made with its own key are not here, and a run's
+    helper calls happen in its worker process, so they are not in this
+    process's window either. A restart starts the window over.
+    """
+
+    recent_limit: int = Field(description="How many of the newest calls are counted.")
+    recent_calls: int = Field(ge=0)
+    failed_calls: int = Field(ge=0, description="How many of those recent calls failed.")
+    consecutive_failures: int = Field(ge=0)
+    alert_after: int = Field(ge=1, description="Failures in a row that compose an operator alert.")
+    last_failure_at: AwareDatetime | None = Field(
+        default=None, description="UTC time of the newest failure, kept after a success.")
+    last_failure_status: int | None = Field(
+        default=None, ge=100, le=599,
+        description="HTTP status of the newest failure; null when the call got no answer.")
+
+
 class MailStatus(BaseModel):
     """Whether the service can send email, not whether any was needed."""
 

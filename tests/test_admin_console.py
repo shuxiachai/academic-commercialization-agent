@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from academic_agent import auxiliary_usage
 from api import access, account_backup, accounts, admin, link_probe, runs
 from api.main import app
 
@@ -88,7 +89,7 @@ _PROBE = {
 
 class WhoMaySeeItTests(_Console):
     def test_only_an_admin_account_gets_anything_but_404(self):
-        for path in ("/api/admin/accounts", "/api/admin/backups"):
+        for path in ("/api/admin/accounts", "/api/admin/backups", "/api/admin/helper-calls"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 401, "anonymous: the gate")
                 self.assertEqual(self.client.get(path, headers=self._as(ALICE)).status_code, 404)
@@ -143,6 +144,13 @@ class WhoMaySeeItTests(_Console):
         client = (_ROOT / "web" / "static" / "js" / "api.js").read_text(encoding="utf-8")
         self.assertIn('request("/api/admin/link-probe", { method: "POST" })', client)
 
+    def test_the_console_offers_the_helper_call_status(self):
+        script = (_ROOT / "web" / "static" / "js" / "admin.js").read_text(encoding="utf-8")
+        self.assertIn("api.adminHelperCalls()", script)
+        self.assertIn('add("f_helper_calls"', script)
+        client = (_ROOT / "web" / "static" / "js" / "api.js").read_text(encoding="utf-8")
+        self.assertIn('boundedRead("/api/admin/helper-calls")', client)
+
     def test_the_page_is_a_plain_document_that_says_nothing_by_itself(self):
         page = self.client.get("/admin")
         self.assertEqual(page.status_code, 200)
@@ -163,6 +171,26 @@ class WhoMaySeeItTests(_Console):
 
 
 class WhatItShowsTests(_Console):
+    def test_failed_helper_calls_on_the_site_key_are_shown_to_the_admin_only(self):
+        """The previews and translations fail on the operator's key; /health stays public and quiet."""
+        auxiliary_usage.reset_helper_calls()
+        self.addCleanup(auxiliary_usage.reset_helper_calls)
+        for status in (401, 401, 500, None, 401):
+            auxiliary_usage.record_helper_call("call_failed", status)
+        body = self.client.get("/api/admin/helper-calls", headers=self._as(ADMIN)).json()
+        self.assertEqual(set(body), {"recent_limit", "recent_calls", "failed_calls", "consecutive_failures",
+                                     "alert_after", "last_failure_at", "last_failure_status"})
+        self.assertEqual((body["recent_calls"], body["failed_calls"], body["consecutive_failures"]), (5, 5, 5))
+        self.assertEqual(body["last_failure_status"], 401)
+        self.assertIsNotNone(body["last_failure_at"])
+        auxiliary_usage.record_helper_call("returned", None)
+        body = self.client.get("/api/admin/helper-calls", headers=self._as(ADMIN)).json()
+        self.assertEqual((body["consecutive_failures"], body["last_failure_status"]), (0, 401),
+                         "the last failure is kept after a success")
+        health = self.client.get("/health").json()
+        self.assertNotIn("helper_calls", health)
+        self.assertNotIn("helper", json.dumps(health))
+
     def test_accounts_are_listed_newest_first_with_what_an_operator_asks(self):
         rows = self.client.get("/api/admin/accounts", headers=self._as(ADMIN)).json()["accounts"]
         self.assertEqual([row["email"] for row in rows], [BOB, ALICE, ADMIN])

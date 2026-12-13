@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.testclient import TestClient
 
+from academic_agent import auxiliary_usage
 from api import alerts, main, runs
 
 KEY = "693a91f6-7c3e-4bc4-97a0-0ec2a1b5c9d7"
@@ -63,6 +64,7 @@ class _Case(unittest.TestCase):
     def setUp(self):
         self._saved = {name: os.environ.pop(name, None) for name in _SETTINGS}
         alerts.reset()
+        auxiliary_usage.reset_helper_calls()
         self.said: list[str] = []
 
     def tearDown(self):
@@ -71,6 +73,7 @@ class _Case(unittest.TestCase):
             if value is not None:
                 os.environ[name] = value
         alerts.reset()
+        auxiliary_usage.reset_helper_calls()
 
     def _on(self, value: str = ADDRESS) -> None:
         os.environ["ALERT_WECOM_WEBHOOK"] = value
@@ -582,6 +585,29 @@ class InTheServiceTests(_Case):
         self.assertIn("provider_billing ×1", text)
         self.assertIn(f"版本 {alerts._short(main._PIPELINE_REVISION)} ·", text)
         self.assertNotIn("/srv/private/path", text)
+
+    def test_a_run_of_helper_failures_is_said_and_its_recovery_too(self):
+        self._on()
+        with patch.object(runs, "drain_operator_failures", return_value={}), \
+                patch.object(alerts, "send", self.said.append):
+            for _ in range(auxiliary_usage.HELPER_FAILURE_STREAK - 1):
+                auxiliary_usage.record_helper_call("call_failed", 401)
+            main._send_alerts()
+            self.assertEqual(self.said, [], "four failures are not yet the run the operator hears about")
+            auxiliary_usage.record_helper_call("call_failed", 500)
+            main._send_alerts()
+            self.assertEqual(len(self.said), 1)
+            self.assertIn("辅助模型调用连续失败", self.said[0])
+            for text in self.said:
+                self.assertNotIn("HTTP 401", text)
+                self.assertNotIn("HTTP 500", text)
+            auxiliary_usage.record_helper_call("call_failed", None)
+            main._send_alerts()
+            self.assertEqual(len(self.said), 1, "a standing problem is not repeated every cycle")
+            auxiliary_usage.record_helper_call("returned", None)
+            main._send_alerts()
+            self.assertEqual(len(self.said), 2)
+            self.assertIn("已恢复：\n· 辅助模型调用", self.said[1])
 
     def test_an_alert_that_goes_wrong_never_costs_the_watchdog_its_loop(self):
         self._on()
