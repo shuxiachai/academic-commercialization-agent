@@ -2831,6 +2831,21 @@ export function renderChecks(checks, rows) {
   return wrap;
 }
 
+// Each evidence task numbers its findings with its own prefix (AF1, PF1,
+// MF1 in config/tasks.yaml, read back by run_output._FINDING_ID_FRAGMENT).
+// Name the domain in words before the number; a number without one of these
+// prefixes is shown alone, since a guessed domain would be worse than none.
+const FINDING_DOMAINS = new Map([
+  ["AF", "grounding_finding_academic"],
+  ["PF", "grounding_finding_patent"],
+  ["MF", "grounding_finding_market"],
+]);
+
+function findingLabel(id) {
+  const m = /^(AF|PF|MF)\d+$/.exec(id);
+  return m ? t(FINDING_DOMAINS.get(m[1])).replace("{id}", () => id) : id;
+}
+
 export function renderGrounding(data) {
   const wrap = el("div", "grounding");
   if (!detailRecord(data) || !["checked", "ungrounded", "unverifiable"].every(key => detailCount(data[key]))
@@ -2908,8 +2923,13 @@ export function renderGrounding(data) {
       list.append(detailUnavailable()); continue;
     }
     const item = el("li", `grounding__item grounding__item--${row.status}`);
-    item.append(el("span", "grounding__id", `${row.finding_id}`));
-    item.append(el("span", "grounding__claim", row.claim ?? ""));
+    item.append(el("span", "grounding__id", findingLabel(row.finding_id)));
+    // The evidence tasks are given no output language, so the claims are
+    // the agents' English, quoted as written. Mark them so a screen reader
+    // in the Chinese interface reads them with an English voice.
+    const claim = el("span", "grounding__claim", row.claim ?? "");
+    claim.lang = "en";
+    item.append(claim);
     const why = row.status === "ungrounded"
       ? t("grounding_missing").replace("{figures}",
           (row.ungrounded_figures ?? []).join(", "))
