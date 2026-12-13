@@ -795,6 +795,15 @@ class ResultReadabilityTests(unittest.TestCase):
         zh = self._run(gate=gate, language="Simplified Chinese")["scope"]
         self.assertIn("方向性简报", zh["text"][0])
 
+    def test_the_scope_line_joins_its_sentences_as_the_language_writes_them(self):
+        gate = {"mode": "decision_support", "go_no_go_allowed": True,
+                "threshold_provenance": {"status": "user_supplied_unapproved"}}
+        zh = self._run(gate=gate, language="Simplified Chinese")["scope"]
+        self.assertIn("决策支持：已提供的决策场景允许针对该决策者给出 GO / NO-GO，结论仍以引用证据为准。"
+                      "已提供成功标准，但未经决策者确认。", zh["text"])
+        en = self._run(gate=gate)["scope"]["text"]
+        self.assertTrue(any(". Success criteria" in line for line in en), en)
+
     def test_no_code_reaches_the_scope_block_outside_its_data_attributes(self):
         modes = ("orientation", "decision_context_incomplete", "decision_support")
         provenances = ("not_established", "user_supplied_unapproved", "owner_approved")
