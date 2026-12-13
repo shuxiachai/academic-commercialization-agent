@@ -110,7 +110,7 @@ def test_saved_sources_api_bytes_drive_searchable_safe_browser_dom(tmp_path, mon
     assert response.status_code == report.status_code == 200
     assert response.json() == collection
     assert report.text == REPORT
-    result = _render(response.json(), report=report.text, actions=[
+    result = _render(response.json(), report=report.text, observe_pager=True, actions=[
         {"search": " A1 "}, {"search": "[a1]"}, {"search": "body mentions A1"},
         {"search": ".*"}, {"search": "TITLE NEEDLE"}, {"search": "市场资料"},
         {"search": "excerpt needle"}, {"search": "EXACT_TAIL"},
@@ -120,6 +120,8 @@ def test_saved_sources_api_bytes_drive_searchable_safe_browser_dom(tmp_path, mon
     states = result["states"]
     expected_ids = ["A1", "A10"] + [f"A{i}" for i in range(2, 55) if i != 10] + ["P1", "M1"]
     assert _ids(states[0]) == expected_ids[:50]
+    assert states[0]["pager"]["hidden"] is False
+    assert states[0]["prev"]["text"] == "Previous page" and states[0]["next"]["text"] == "Next page"
     _assert_exact_excerpt(states[0]["rows"][0], collection["academic_sources"][0]["evidence_summary"])
     assert states[0]["rows"][0]["link"] == {
         "tag": "a", "href": "https://example.test/a1", "target": "_blank", "rel": "noopener noreferrer",
@@ -129,11 +131,16 @@ def test_saved_sources_api_bytes_drive_searchable_safe_browser_dom(tmp_path, mon
     for index, expected in ((3, ["A10"]), (4, ["P1"]), (5, ["P1"]), (6, ["M1"]), (7, ["M1"]), (8, ["A1"])):
         assert _ids(states[index]) == expected
     assert states[9]["notes"] == [NO_MATCH]
+    assert states[2]["pager"]["hidden"] is True  # One whole-ID match.
+    assert states[9]["pager"]["hidden"] is True  # No matches.
     assert _ids(states[10]) == expected_ids[:50]
     assert states[10]["search"]["focused"] and states[10]["clear"]["disabled"]
+    assert states[10]["pager"]["hidden"] is False  # Clearing the search restores two pages.
     assert _ids(states[11]) == expected_ids[50:]
     assert states[11]["next"]["disabled"] and not states[11]["prev"]["disabled"]
+    assert states[11]["pager"]["hidden"] is False
     assert _ids(states[12]) == expected_ids[:50] and states[12]["prev"]["disabled"]
+    assert states[12]["pager"]["hidden"] is False
     assert states[13]["active_tab"] == "report" and REPORT in states[13]["report_html"]
     assert _ids(states[14]) == expected_ids[:50]
     for state in states:
@@ -370,6 +377,30 @@ def test_a_patent_title_is_shown_without_the_sites_name_and_is_still_found_by_it
         assert _ids(state) == ["P1"]
         assert state["rows"][0]["title"] == "US11437537B2 - Perovskite-silicon tandem solar cell"
     assert collection["patent_sources"][0]["title"] == titled
+
+
+@pytest.mark.parametrize("count,hidden", [(24, True), (50, True), (51, False)])
+def test_pager_is_hidden_while_every_matching_record_fits_on_one_page(count, hidden):
+    """A single page still showed disabled Previous 50 / Next 50 buttons,
+    which read as if 50 more records were waiting."""
+    state = _render(_collection(*[_source(f"A{i}") for i in range(1, count + 1)]),
+                    observe_pager=True)["states"][0]
+    assert state["pager"]["hidden"] is hidden
+    if hidden:
+        assert state["prev"]["disabled"] and state["next"]["disabled"]
+
+
+def test_search_narrowing_to_one_page_hides_the_pager_again():
+    """The pager was built once; a search that left three matches kept it."""
+    rows = [_source(f"A{i}", title="shared word" if i <= 3 else f"Title {i}") for i in range(1, 52)]
+    states = _render(_collection(*rows), language="Simplified Chinese", observe_pager=True, actions=[
+        {"search": "shared word"}, {"search": "[a1]"}, {"click": "clear"},
+    ])["states"]
+    assert states[0]["pager"]["hidden"] is False
+    assert len(states[1]["rows"]) == 3 and states[1]["pager"]["hidden"] is True
+    assert len(states[2]["rows"]) == 1 and states[2]["pager"]["hidden"] is True
+    assert states[3]["pager"]["hidden"] is False
+    assert states[0]["prev"]["text"] == "上一页" and states[0]["next"]["text"] == "下一页"
 
 
 def test_row_budget_page_size_and_search_beyond_visible_page():

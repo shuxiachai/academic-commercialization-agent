@@ -3479,6 +3479,9 @@ function renderSources(collection) {
       .replace("{total}", String(admitted.rows.length)).replace("{start}", String(matches.length ? start + 1 : 0))
       .replace("{end}", String(start + visible.length));
     clear.disabled = !search.value;
+    // One page has nothing to page through, and disabled page buttons read as
+    // if more records were waiting; the status line already says what is shown.
+    pager.hidden = matches.length <= SOURCE_PAGE_SIZE;
     previous.disabled = page === 0;
     next.disabled = start + SOURCE_PAGE_SIZE >= matches.length;
   };

@@ -133,8 +133,13 @@ function snapshot() {
   const sourcePanel = byClass(root, "panel").find(n => n.dataset.view === "sources") ?? root;
   const control = name => {
     const node = find(root, name);
-    return node ? { disabled: node.disabled, text: node.textContent, value: node.value,
-      focused: focused === node, attributes: node.attributes } : null;
+    if (!node) return null;
+    const observed = { disabled: node.disabled, text: node.textContent, value: node.value,
+      focused: focused === node, attributes: node.attributes };
+    // Opt-in like observe_title_controls: a frozen baseline reuses this file
+    // with its own exact state shape and must keep seeing the old one.
+    if (input.observe_pager === true) observed.hidden = node.hidden;
+    return observed;
   };
   return {
     rows: byClass(sourcePanel, "source").map(row => {
@@ -183,6 +188,7 @@ function snapshot() {
     })(),
     active_tab: byClass(root, "tab").find(n => n.dataset.active === "true")?.dataset.view ?? null,
     search: control("sources__search"), clear: control("sources__clear"),
+    ...(input.observe_pager === true ? { pager: control("sources__pager") } : {}),
     prev: control("sources__prev"), next: control("sources__next"),
     ...(input.read_failure ? {
       panels: Object.fromEntries(byClass(root, "panel").map(panel => [panel.dataset.view, {

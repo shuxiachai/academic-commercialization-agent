@@ -641,6 +641,7 @@
   gap: var(--space-3);
   margin-top: var(--space-5);
 }
+.sources__pager[hidden] { display: none; }
 .sources--browser button:disabled { opacity: 0.5; }
 .sources--browser .source__id { width: 3rem; overflow-wrap: anywhere; }
 .sources--browser .source__body { flex: 1; overflow-wrap: anywhere; }
