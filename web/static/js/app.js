@@ -1593,10 +1593,10 @@ async function openRun(runId, { known, push = true, scroll, tab } = {}) {
   body.hidden = false;
   if (!known) body.append(runLoadingView());
   returnTo(scroll);
-  // The tab this entry was left on, when Back, Forward or a reload brings it
-  // back (#766). The run's first draw selects it, and then the position it
-  // was measured at applies to it. A run that no longer has that tab opens
-  // as it opens now, at the top.
+  // The tab this entry was left on, when Back, Forward, a reload or a change
+  // of language brings it back (#766, #589). The run's first draw selects
+  // it, and then the position it was measured at applies to it. A run that
+  // no longer has that tab opens as it opens now, at the top.
   let pendingTab = tab;
   let restoredTab = false;
   const onTab = (view) => {
@@ -5032,7 +5032,11 @@ langSelect.addEventListener("change", () => {
   // Re-render whatever is on screen so switching mid-run does not leave a
   // half-translated pane behind.
   refreshSidebar();
-  if (activeRunId) openRun(activeRunId, { push: false });
+  // The same run in the new language, on the tab it was on: the one its entry
+  // keeps (rememberTab), as Back and Forward reopen it. Without it every
+  // switch moved a reader off Sources to the first tab (#589). A tab the run
+  // no longer has gives the first, as render() decides.
+  if (activeRunId) openRun(activeRunId, { push: false, tab: history.state?.tab });
 });
 
 /* ── Boot ──────────────────────────────────────────────────────────── */
