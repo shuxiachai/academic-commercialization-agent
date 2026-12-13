@@ -1904,3 +1904,66 @@ class PublisherAndCitationFormattingTests(TestCase):
         )[0]
         self.assertIsNotNone(s2_twelve)
         self.assertIn(", 12 citations.", s2_twelve.credibility_reason)
+
+
+class WordStartRelevanceTests(TestCase):
+    """A topic word counts toward relevance only where it starts a word (#993)."""
+
+    TOPIC = "lignin-based carbon fibre for automotive body panels"
+
+    @staticmethod
+    def _source(summary: str):
+        from academic_agent.evidence import EvidenceSource
+
+        return EvidenceSource(
+            source_id="P1",
+            title="Resin record",
+            url="https://patents.google.com/patent/US1234567A1/en",
+            publisher="Google Patents",
+            accessed_date=date.today(),
+            source_type="patent",
+            credibility_tier="high",
+            credibility_reason="Patent record from a recognised patent database.",
+            evidence_summary=summary,
+        )
+
+    def test_carbon_inside_polycarbonate_does_not_pass_the_patent_title_gate(self):
+        """Seen live: "carbon" inside "polycarbonate" plus "body" scored 2 and passed."""
+        from academic_agent.source_pipeline import _patent_title_score
+
+        self.assertEqual(
+            _patent_title_score(
+                "WO2014073496 POLYCARBONATE RESIN, PRODUCTION METHOD THEREFOR, "
+                "AND OPTICAL MOLDED BODY",
+                self.TOPIC,
+            ),
+            1,
+        )
+        self.assertGreaterEqual(
+            _patent_title_score(
+                "Precursor fibers of lignin-based carbon fibers, their preparation and use",
+                self.TOPIC,
+            ),
+            2,
+        )
+
+    def test_keyword_counts_at_a_word_start_in_the_summary(self):
+        from academic_agent.source_pipeline import _relevance_score
+
+        keywords = frozenset({"carbon"})
+        self.assertEqual(
+            _relevance_score(
+                self._source("The record describes a polycarbonate resin for optical parts."),
+                keywords,
+                frozenset(),
+            ),
+            0,
+        )
+        self.assertEqual(
+            _relevance_score(
+                self._source("The record describes a carbonised precursor for optical parts."),
+                keywords,
+                frozenset(),
+            ),
+            1,
+        )
