@@ -116,6 +116,9 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\b"
     + r"|本(?:报告|评估|分析|文)|需要(?:明确|说明|指出)的是|评估模式"
     + ")"), _AI)
+_REPORT_MODE = re.compile(_js(
+    "本报告" + _DOT + "*(?:决策支持|导向)模式"
+    + r"|\bthis\s+report\b" + _DOT + r"*\b(?:decision[- ]support|orientation)[\s-]mode\b"), _AI)
 _TITLE_LIMIT = 60
 # A summary sentence that restates the decision context the reader typed in
 # ("评估对象为……，决策方为……，决策事项为……（上述决策背景为委托方提供的未经核实数据）。")
@@ -260,7 +263,7 @@ def _executive_summary_lead(markdown: str) -> str | None:
         if not item and first is None:
             first = sentences[0] if sentences else None
         at = next((i for i, s in enumerate(sentences)
-                   if not _ABOUT_THE_REPORT.search(s) and not _restates_context(s)
+                   if not _ABOUT_THE_REPORT.search(s) and not _REPORT_MODE.search(s) and not _restates_context(s)
                    and not (_length(s) <= _LABEL_LIMIT and re.search(r"[:：]\Z", s))), -1)
         if at < 0:
             continue
