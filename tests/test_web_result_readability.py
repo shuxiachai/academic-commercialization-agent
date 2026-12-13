@@ -2809,6 +2809,7 @@ class CheckWordingTests(unittest.TestCase):
         "every cited source carries only a search snippet, which is a fragment — "
         "a figure missing from it is not evidence the source lacks it",
         "unrecognised numeric or unit notation prevents numeric comparison",
+        "unrecognised numeric or unit notation prevents numeric comparison: 3.05 μA·cm",
         "every cited source carries only a search snippet",  # a truncated historical note
     ]
 
@@ -2823,6 +2824,7 @@ class CheckWordingTests(unittest.TestCase):
             "引用的来源不在来源登记表中",
             "所引来源都只有搜索摘要片段；片段里没有某个数字，不能说明来源本身没有",
             "数字或单位写法无法识别，无法做数值比对",
+            "数字或单位写法无法识别，无法做数值比对：3.05 μA·cm",
             "every cited source carries only a search snippet",
         ])
 

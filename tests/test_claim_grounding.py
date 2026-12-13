@@ -696,3 +696,64 @@ class ScreenEdgeTests(TestCase):
         self.assertFalse(_source_is_checkable(short))
         self.assertTrue(_source_is_checkable(long))
         self.assertFalse(_source_is_checkable(snippet))
+
+    def test_uncertainty_and_compound_units_with_exponents(self):
+        density = checkable_figures("corrosion current density of 3.05 μA·cm⁻² (73.67% inhibition)")
+        self.assertEqual(len(density), 2)
+        self.assertEqual(density[0][0], "3.05")
+        self.assertFalse(density[0][1].startswith("?unknown:"), density)
+        self.assertEqual(density[1], ("73.67", "%"))
+
+        strength = checkable_figures("yield strength of 646.69 ± 12.79 MPa and 103.27 ± 20% elongation")
+        self.assertEqual(strength, [("646.69", "mpa"), ("103.27", "%")])
+        self.assertEqual(checkable_figures("(646.69 ± 12.79) MPa"), [("646.69", "mpa")])
+
+        self.assertEqual(checkable_figures("3.05 μA·cm⁻²"), checkable_figures("3.05 µA/cm²"))
+        self.assertEqual(checkable_figures("3.05 μA·cm⁻²"), checkable_figures("3.05 µA cm-2"))
+        self.assertEqual(checkable_figures("1.85 g·cm⁻³"), checkable_figures("1.85 g/cm³"))
+        self.assertNotEqual(checkable_figures("3.05 μA·cm⁻²"), checkable_figures("3.05 mA·cm⁻²"))
+
+        for source_text, expected_status in (
+            ("Measured current density was 3.05 µA/cm².", "grounded"),
+            ("Measured current density was 3.05 µA cm-2.", "grounded"),
+            ("Measured current density was 3.05 mA·cm⁻².", "ungrounded"),
+        ):
+            with self.subTest(source_text=source_text):
+                report = _Report(
+                    findings=[_Finding("F1", "Corrosion current density of 3.05 μA·cm⁻².", ["A1"])],
+                    sources=[_Source("A1", _abstract(source_text))],
+                )
+                self.assertEqual(check_report(report).checks[0].status, expected_status)
+
+    def test_readable_figures_are_checked_even_when_another_figure_is_unreadable(self):
+        missing_readable = check_report(_Report(
+            findings=[_Finding("F1", "Delivered 328 mAh/g and 73.67% inhibition.", ["A1"])],
+            sources=[_Source("A1", _abstract("Delivered 328 mAh/g and 50.0% inhibition."))],
+        ))
+        self.assertEqual((missing_readable.checked_count, missing_readable.ungrounded_count,
+                          missing_readable.unverifiable_count), (1, 1, 0))
+        self.assertEqual(missing_readable.checks[0].status, "ungrounded")
+        self.assertEqual(missing_readable.checks[0].ungrounded, ("73.67%",))
+
+        all_readable_found = check_report(_Report(
+            findings=[_Finding("F1", "Delivered 328 mAh/g and 73.67% inhibition.", ["A1"])],
+            sources=[_Source("A1", _abstract("Delivered 328 mAh/g and 73.67% inhibition."))],
+        ))
+        self.assertEqual((all_readable_found.checked_count, all_readable_found.ungrounded_count,
+                          all_readable_found.unverifiable_count), (0, 0, 1))
+        self.assertEqual(all_readable_found.checks[0].status, "unverifiable")
+        self.assertIn("328 mAh/g", all_readable_found.checks[0].unverifiable_reason)
+
+    def test_greek_mu_and_micro_sign_match_for_si_units(self):
+        self.assertEqual(checkable_figures("5 μm"), [("5", "µm")])
+        self.assertEqual(checkable_figures("5 μm"), checkable_figures("5 µm"))
+        self.assertEqual(checkable_figures("5 μg"), checkable_figures("5 µg"))
+        self.assertTrue(checkable_figures("5 μM")[0][1].startswith("?unknown:"))
+
+        report = _Report(
+            findings=[_Finding("F1", "Coating thickness reached 5 μm.", ["A1"])],
+            sources=[_Source("A1", _abstract("Measured coating thickness was 5 µm across samples."))],
+        )
+        result = check_report(report)
+        self.assertEqual((result.checked_count, result.ungrounded_count, result.unverifiable_count), (1, 0, 0))
+        self.assertEqual(result.checks[0].status, "grounded")
