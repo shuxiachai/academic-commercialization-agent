@@ -51,7 +51,7 @@ from academic_agent.run_terminal import (
 from api import accounts
 from api.audit_projection import project_audit_metadata
 from api.cleanup import CleanupAudit
-from api.models import RetrievalShortfall, StepEvent
+from api.models import ResumePreview, RetrievalShortfall, StepEvent
 from api.runtime_projection import project_runtime_metadata
 
 # A run is killed after this long. The bound belongs to the worker contract,
@@ -2438,33 +2438,57 @@ def _academic_tally(audit: object) -> dict[str, int | None]:
     }
 
 
-def _expected_reuse(run_dir: Path) -> dict[str, list[str]] | None:
-    """What a resumed run is expected to take from its parent, before its worker says.
+def _checkpoint_reuse(run_dir: Path) -> ResumePreview:
+    """Inspect an intact prefix by the revision/day rule shared with the worker.
 
-    Read from the snapshot the API copied before launch, which is what the
-    worker reads: the unbroken run of intact checkpoints from retrieval on,
-    as CheckpointRuntime.restore_contiguous_prefix takes them, each also
-    saved by this revision today. The worker refuses a checkpoint from
-    another revision or another day, and the whole prefix with it, so none
-    of those is expected. It also compares inputs, settings and the model,
-    which only it can; a resume on another model can therefore be shown as
-    reusing a stage for the few seconds until its worker says it does not.
-    None when nothing is expected.
+    The caller chooses either the stopped run itself or its child's immutable
+    launch snapshot. This is still an expectation: only the worker compares
+    inputs, task configuration and model identity. Keep the first refusal,
+    rather than confusing an empty prefix with an absent observation.
     """
     from academic_agent.checkpoint_runtime import TASK_NODES, pipeline_revision
 
-    store = CheckpointStore(run_dir / RESUME_SNAPSHOT_DIRECTORY)
+    store = CheckpointStore(run_dir)
     revision = pipeline_revision()
     today = datetime.now(UTC).date()
     nodes: list[str] = []
     for node in ("retrieval", *TASK_NODES):
         inspection = store.inspect_existing(node)
         identity = inspection.manifest.identity if inspection.manifest is not None else None
-        if (inspection.state != "reusable" or identity is None
-                or identity.pipeline_revision != revision or identity.as_of_date != today):
-            break
+        if inspection.state != "reusable" or identity is None:
+            return ResumePreview(reused_nodes=nodes, reason="checkpoint_unavailable")
+        if identity.pipeline_revision != revision:
+            return ResumePreview(reused_nodes=nodes, reason="pipeline_revision")
+        if identity.as_of_date != today:
+            return ResumePreview(reused_nodes=nodes, reason="as_of_date")
         nodes.append(node)
-    return {"reused_nodes": nodes} if nodes else None
+    return ResumePreview(reused_nodes=nodes)
+
+
+def read_resume_preview(run_id: str, state: dict) -> ResumePreview | None:
+    """Read a stopped run's own prefix only on detail/progress, never history.
+
+    Match the browser's Resume affordance. These reads neither admit paid
+    work nor change the parent or the checkpoint reuse policy.
+    """
+    if not _is_valid_run_id(run_id) or state.get("state") not in {"failed", "cancelled", "timeout"}:
+        return None
+    checkpointing = state.get("checkpointing")
+    nodes = checkpointing.get("committed_nodes") if isinstance(checkpointing, dict) else None
+    if not isinstance(nodes, list) or "retrieval" not in nodes:
+        return None
+    return _checkpoint_reuse(run_dir_for(run_id))
+
+
+def _expected_reuse(run_dir: Path) -> dict[str, list[str]] | None:
+    """The parent's prefix expected from the snapshot, until the worker says.
+
+    Preserve the running-stage contract: only a nonempty prefix marks stages
+    as expected to be reused. The stopped run's preview retains refusal
+    reasons separately, and an empty snapshot prefix permits a whole-run ETA.
+    """
+    preview = _checkpoint_reuse(run_dir / RESUME_SNAPSHOT_DIRECTORY)
+    return {"reused_nodes": preview.reused_nodes} if preview.reused_nodes else None
 
 
 #: How many earlier runs a resumed run's totals look back through. A resume
@@ -2814,9 +2838,10 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
 
     # A resumed run sits in its first stage for a few seconds, until its
     # worker has inspected the checkpoints and knows where it really starts.
-    # An estimate made then would be for a whole run ("about 9 min" for a
-    # resume that had only scoring left); none is given until the stage is
-    # the run's real one. The snapshot the API took before launch is what
+    # A whole-run estimate is misleading when only scoring is left, so wait
+    # for the real stage if reuse is expected. When the snapshot predicts no
+    # reuse, or the worker confirms a cold start, the whole run is ahead and
+    # its estimate is useful immediately. The snapshot taken at launch is what
     # says, from the first second, that this run is a resume.
     awaiting_resume_stage = (run_dir / RESUME_SNAPSHOT_DIRECTORY).is_dir() and stage_key(stage) in (None, "sources")
     # In those seconds the page drew all five stages as not started, and only
@@ -2835,6 +2860,11 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
         if state == "running" and awaiting_resume_stage
         and (worker_recovery is None or worker_recovery.get("state") == "reused")
         else None
+    )
+
+    cold_resume = awaiting_resume_stage and (
+        (worker_recovery is not None and worker_recovery.get("state") == "cold_start")
+        or (resume_expected is None and (worker_recovery is None or worker_recovery.get("state") == "reused"))
     )
 
     from academic_agent.auxiliary_usage import FILE_NAME, read_summary
@@ -2883,7 +2913,7 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
         "stage_timings": timings,
         # What earlier runs of any model took from this stage on, stage by stage, for a running run only.
         "eta": (estimate(stage, timings)
-                if state == "running" and not awaiting_resume_stage else None),
+                if state == "running" and (not awaiting_resume_stage or cold_resume) else None),
         # For a resume whose worker has not yet said where it starts: the
         # checkpoints of its parent that it is expected to reuse. None after.
         "resume_expected": resume_expected,
