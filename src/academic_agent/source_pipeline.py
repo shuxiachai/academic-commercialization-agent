@@ -2414,6 +2414,12 @@ def _web_source(
         # "Patents Assigned to Azur Space Solar Power GmbH" for a patent.
         if host == "patents.justia.com" and not urlsplit(canonical).path.startswith("/patent/"):
             return None, f"not a patent record (Justia listing page): {canonical}"
+        # Google Patents titles begin with the publication number, but a search
+        # result's title can leave it out; the link still carries it.
+        if host == "patents.google.com":
+            number = publication_number(canonical)
+            if number and number.lower() not in title.lower():
+                title = f"{number} - {title}"
         source_type = "patent"
         patent_year = _parse_patent_year(canonical, snippet)
         if host in _OFFICIAL_PATENT_HOSTS:
