@@ -1,0 +1,11 @@
+/* Loaded from <noscript> in each page's <head>: with scripts off, these
+   controls and loading placeholders would otherwise sit under the notice,
+   doing nothing and shimmering forever. */
+
+#workbench,
+.sample-card--placeholder,
+#sample-reader .skeleton,
+#ui-lang,
+#theme-toggle {
+  display: none;
+}

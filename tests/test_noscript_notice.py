@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -115,3 +116,51 @@ def test_noscript_notices_keep_their_required_location_languages_and_examples_li
         element.tag == "a" and element.attrs.get("href") == EXAMPLES_URL
         for element in notice.descendants()
     )
+
+
+def test_noscript_stylesheet_loads_after_the_other_sheets_and_hides_script_only_ui():
+    """#783: inert controls and endless placeholders sat under the notice."""
+    for page in ("web/index.html", "web/samples.html"):
+        head = _find(_parse(ROOT / page), tag="head")
+        sheets = [
+            child for child in head.children
+            if child.tag == "link" and child.attrs.get("rel") == "stylesheet"
+        ]
+        noscript = [
+            child for child in head.children
+            if child.tag == "noscript"
+            and any(
+                element.attrs.get("href") == "/static/css/noscript.css"
+                for element in child.descendants()
+            )
+        ]
+        assert len(noscript) == 1, page
+        assert head.children.index(noscript[0]) > max(
+            head.children.index(sheet) for sheet in sheets
+        ), page
+        assert all(
+            sheet.attrs.get("href") != "/static/css/noscript.css" for sheet in sheets
+        ), page
+
+    stylesheet = (ROOT / "web/static/css/noscript.css").read_text(encoding="utf-8")
+    stylesheet = re.sub(r"/\*.*?\*/", "", stylesheet, flags=re.S)
+    rules = [
+        (
+            {" ".join(selector.split()) for selector in selectors.split(",")},
+            dict(re.findall(r"([\w-]+)\s*:\s*([^;]+);", body)),
+        )
+        for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", stylesheet, re.S)
+    ]
+    for selector in (
+        "#workbench",
+        ".sample-card--placeholder",
+        "#sample-reader .skeleton",
+        "#ui-lang",
+        "#theme-toggle",
+    ):
+        hiding = [
+            declarations.get("display", "").strip().lower()
+            for selectors, declarations in rules
+            if selector in selectors
+        ]
+        assert any(value.startswith("none") for value in hiding), selector
