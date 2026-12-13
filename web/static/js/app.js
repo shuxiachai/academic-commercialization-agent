@@ -492,11 +492,11 @@ function paintHeader(progress) {
   // sentences, the steps' and the helper calls': the two ledgers joined by
   // dots read as 33.5k tokens and then 0, "Crew nodes only" and then
   // "excludes Crew" (2026-11-30). The helpers' sum is said, never added.
-  const spend = reader ? "" : runView.usageSummary(usage, usage_accounting);
+  const spend = reader ? "" : runView.usageSummary(usage, usage_accounting, progress);
   const spendEl = $("#run-usage");
-  const helpers = reader ? "" : runView.auxiliarySentence(auxiliary_usage, started_with_search_plan);
+  const helpers = reader ? "" : runView.auxiliarySentence(auxiliary_usage, started_with_search_plan, state);
   spendEl.textContent = [spend, helpers].filter(Boolean).join(runView.headerLabel("usage_detail_join"));
-  spendEl.title = reader ? "" : [runView.usageTitle(usage, usage_accounting, state), helpers].filter(Boolean).join("\n");
+  spendEl.title = reader ? "" : [runView.usageTitle(usage, usage_accounting, progress), helpers].filter(Boolean).join("\n");
   // Folded, never dropped: the full accounting text with its caveats stays in
   // the DOM and one click away, while the header leads with the outcome.
   $("#run-usage-details").hidden = !spendEl.textContent;
