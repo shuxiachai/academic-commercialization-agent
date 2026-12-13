@@ -518,9 +518,9 @@ function paintHeader(progress) {
   // finish.  Consume the same projection returned by both public endpoints so
   // the last API-to-browser seam preserves the process reason as well.
   const terminalEl = $("#run-terminal");
-  const terminalSummary = runView.terminalSummary(terminal, state);
+  const terminalSummary = runView.terminalSummary(terminal, state, progress.error_code);
   terminalEl.textContent = terminalSummary ? `· ${terminalSummary}` : "";
-  terminalEl.title = runView.terminalTitle(terminal, state);
+  terminalEl.title = runView.terminalTitle(terminal, state, progress.error_code);
 
   // The model, the revision and a plain "worker completed" are for whoever
   // needs them, under one fold. The state pill already says COMPLETED; the

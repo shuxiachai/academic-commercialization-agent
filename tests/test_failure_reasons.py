@@ -23,7 +23,7 @@ def _page_keys() -> dict[str, str]:
 
 
 def _api_keys() -> set[str]:
-    keys = {runs._UNKNOWN_FAILURE[0], "cancelled", "timeout_resumable"}
+    keys = {runs._UNKNOWN_FAILURE[0], runs._SERVER_RESTART_FAILURE[0], "cancelled", "timeout_resumable"}
     for category in runs._PUBLIC_FAILURE_CATEGORIES:
         keys.add(category.code)
         if category.deployment:
