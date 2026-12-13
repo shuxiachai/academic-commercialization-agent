@@ -707,17 +707,20 @@ class SourcePipelineTests(TestCase):
     def test_patent_family_titles_are_deduplicated(self) -> None:
         def search_with_duplicate_patent_family(query: str) -> dict:
             if "site:patents" in query or "patent applicant" in query:
+                # Justia keeps a search title as it is; a Google Patents row
+                # would start with its number (#992) and reach the family rule
+                # instead of this whole-title check.
                 records = (
-                    ("Test Commercialization Patent Family Method One", "US1"),
-                    ("test commercialization patent family method one", "WO1"),
-                    ("Distinct Test Commercialization Electrolyte Method", "US2"),
-                    ("Distinct Test Commercialization Manufacturing Process", "US3"),
+                    ("Test Commercialization Patent Family Method One", "10000001"),
+                    ("test commercialization patent family method one", "10000002"),
+                    ("Distinct Test Commercialization Electrolyte Method", "10000003"),
+                    ("Distinct Test Commercialization Manufacturing Process", "10000004"),
                 )
                 return {
                     "organic": [
                         {
                             "title": title,
-                            "link": f"https://patents.google.com/patent/{patent_id}",
+                            "link": f"https://patents.justia.com/patent/{patent_id}",
                             "snippet": _LONG_PATENT_SNIPPET,
                         }
                         for title, patent_id in records
@@ -1691,6 +1694,56 @@ class PatentHostCredibilityTests(TestCase):
         self.assertIsNotNone(source)
         self.assertEqual(source.credibility_tier, "medium")
         self.assertIn("Secondary patent aggregator", source.credibility_reason)
+
+
+class GooglePatentsTitleNumberTests(TestCase):
+    """A Google Patents row's title starts with its publication number (#992)."""
+
+    def _title(self, title: str, link: str) -> str:
+        source, reason = _web_source(
+            {
+                "title": title,
+                "link": link,
+                "snippet": (
+                    "The patent record describes an invention, its applicants, "
+                    "publication status, and claimed commercial technology use."
+                ),
+            },
+            "P1",
+            "patent",
+            date.today(),
+            lambda _url: (True, ""),
+        )
+        self.assertIsNotNone(source, reason)
+        return source.title
+
+    def test_missing_number_is_put_in_front(self):
+        self.assertEqual(
+            self._title(
+                "Biodegradable, magnesium-containing bone screws, methods for ... - Google Patents",
+                "https://patents.google.com/patent/US20140243911A1/en",
+            ),
+            "US20140243911A1 - Biodegradable, magnesium-containing bone screws, "
+            "methods for ... - Google Patents",
+        )
+
+    def test_title_that_has_its_number_is_unchanged(self):
+        for title in (
+            "US20240050623A1 - An implant for bone fixation - Google Patents",
+            "us20240050623a1 - An implant for bone fixation - Google Patents",
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(
+                    self._title(title, "https://patents.google.com/patent/US20240050623A1/en"),
+                    title,
+                )
+
+    def test_other_patent_host_is_unchanged(self):
+        title = "Biodegradable magnesium bone screw and method of making it"
+        self.assertEqual(
+            self._title(title, "https://patents.justia.com/patent/11234567"),
+            title,
+        )
 
 
 class PublisherAndCitationFormattingTests(TestCase):
