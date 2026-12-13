@@ -393,7 +393,9 @@ if (scenario === "each_sample") {
   assert.equal(failed()[1].type, "button", "A button, so it never submits a form");
   assert.equal(tocs().length, 0);
   failed()[1].fire("click");
+  assert.equal(document.activeElement, reader(), "Try again moves focus to the reader");
   await settle();
+  assert.equal(document.activeElement, reader(), "A failed retry keeps focus in the reader");
   assert.deepEqual(reads, [first.slug, first.slug], "The retry reads the same sample again");
   assert.deepEqual(failed().map((c) => c.textContent), ["This report could not be loaded.", "Try again"]);
   await switchLanguage("Simplified Chinese");
@@ -402,7 +404,9 @@ if (scenario === "each_sample") {
   assert.deepEqual(failed().map((c) => c.textContent), ["This report could not be loaded.", "Try again"]);
   failReads = false;
   failed()[1].fire("click");
+  assert.equal(document.activeElement, reader(), "Try again moves focus to the reader");
   await settle();
+  assert.equal(document.activeElement, reader(), "A successful retry leaves focus in the reader");
   assert.deepEqual(reads, [first.slug, first.slug, first.slug, first.slug, first.slug],
     "A sample that never rendered is read again");
   expectContents(first);

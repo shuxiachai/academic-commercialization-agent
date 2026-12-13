@@ -460,7 +460,12 @@ async function open(slug, focusLinkedSection = false, scroll = null) {
     // The retry reads the same sample again, through open(): the list and
     // the chosen language stay as they are, and the generation check still
     // drops a slow answer for a sample the reader has since left.
-    if (mine === generation) note("samples_read_failed", () => open(slug, focusLinkedSection, scroll));
+    // Keep keyboard focus in the reader while the retry reads, as the run
+    // page's retry keeps it in its panel; the button is about to be removed.
+    if (mine === generation) note("samples_read_failed", () => {
+      reader.focus({ preventScroll: true });
+      open(slug, focusLinkedSection, scroll);
+    });
     return;
   }
   const scores = await scoresRead;
@@ -507,9 +512,12 @@ async function open(slug, focusLinkedSection = false, scroll = null) {
   else target?.scrollIntoView();
   // The report arrives asynchronously. Do not steal focus from a control the
   // reader reached while waiting, and prevent focus from replacing the
-  // fragment scroll that has already positioned the heading.
+  // fragment scroll that has already positioned the heading. The reader is
+  // where Try again leaves focus, so a retried deep link still moves it on to
+  // the linked heading.
   if (focusLinkedSection && target
-    && (!document.activeElement || document.activeElement === document.body)) {
+    && (!document.activeElement || document.activeElement === document.body
+      || document.activeElement === reader)) {
     target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
   }
