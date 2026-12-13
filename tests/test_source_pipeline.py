@@ -905,6 +905,40 @@ class SourcePipelineTests(TestCase):
         self.assertIn("Crossref abstract", source.credibility_reason)
         self.assertIn("validated direct air capture evidence", source.evidence_summary)
         self.assertNotIn("Search snippet", source.evidence_summary)
+        self.assertEqual(source.summary_source, "abstract")
+
+    def test_search_snippet_summary_records_its_source(self) -> None:
+        item = {
+            "DOI": "10.1234/direct-air-capture",
+            "title": ["Direct Air Capture for Carbon Removal"],
+            "publisher": "Test Publisher",
+            "abstract": "<jats:p>Too short.</jats:p>",
+            "published": {"date-parts": [[2025, 1, 1]]},
+        }
+
+        class StaticCrossref:
+            def lookup_doi(self, doi: str) -> dict | None:
+                return item
+
+            def search_title(self, title: str) -> list[dict]:
+                return [item]
+
+        source, reason = _academic_source(
+            {
+                "title": "Direct Air Capture for Carbon Removal",
+                "link": "https://doi.org/10.1234/direct-air-capture",
+                "snippet": "Direct air capture removes carbon dioxide from ambient air with solid sorbents.",
+            },
+            "A1",
+            StaticCrossref(),
+            date(2026, 7, 2),
+            "Direct air capture for carbon removal",
+        )
+
+        self.assertEqual(reason, "")
+        self.assertIsNotNone(source)
+        self.assertIn("DOI-consistent search snippet", source.credibility_reason)
+        self.assertEqual(source.summary_source, "search_snippet")
 
     def test_research_institutes_are_allowed_and_pmc_is_academic(self) -> None:
         for index, host in enumerate(("www.iea.org", "www.wri.org"), start=1):
