@@ -1060,9 +1060,10 @@ function renderDecisionApplicability(gate) {
   if (!summary) return null;
   const wrap = el("section", "decision-applicability");
   // The codes stay on the element for audit and tests; readers get sentences.
+  // No title: it repeated the codes to hover and screen readers, and the
+  // sentences below already say both things in words.
   wrap.dataset.mode = summary.mode;
   wrap.dataset.provenance = summary.provenance;
-  wrap.title = `${t("decision_mode")}: ${summary.mode} · ${t("decision_threshold_provenance")}: ${summary.provenance}`;
   wrap.append(el("span", "decision-applicability__title", t("decision_scope_title")));
   const mode = DECISION_MODES.includes(summary.mode) ? summary.mode : "unknown";
   // decision_support is the only mode that permits GO/NO_GO; a gate that says
