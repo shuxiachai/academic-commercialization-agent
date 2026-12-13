@@ -333,7 +333,7 @@ async function readScores(slug) {
  * dimensions or the reasons for them. A sample keeps no checks and no source
  * registry, so the brief's lines that come from those are absent and its
  * closing note says so; without a readable verdict neither block is shown. */
-function scoreBlocks(scores, markdown, index, given, lang) {
+function scoreBlocks(scores, markdown, index, given, lang, decision) {
   // The report's own reference list rates its sources, so the brief can name
   // the best-rated one the strongest dimension cites, with its title. It is
   // used for that and nothing else: no line that needs the run's checks or
@@ -342,7 +342,10 @@ function scoreBlocks(scores, markdown, index, given, lang) {
   // A run that was given a decision context says that one thing more. The
   // brief otherwise closes with "a decision context turns this into a
   // GO / NO-GO", which is false of the one sample that had one.
-  const context = given ? { progress: { decision_gate: { mode: "decision_support" } } } : {};
+  // Its brief is also given the conclusion the card quotes: under a DEFER
+  // the first step is the report's first gate, not its route.
+  const context = given
+    ? { progress: { decision_gate: { mode: "decision_support" } }, conclusion: decisionVerdict(decision) } : {};
   const data = scores ? decisionBrief({ scores, markdown, references: index, ...context }) : null;
   if (!data) return [];
   const brief = renderDecisionBrief(data, { note: t("samples_brief_note"), reportLang: lang });
@@ -497,7 +500,7 @@ async function open(slug, focusLinkedSection = false, scroll = null) {
   reader.replaceChildren(
     historicalNotice(sample), downloadLink(sample),
     ...(given ? [decisionContext(given)] : []), ...(verdict ? [verdict] : []),
-    ...scoreBlocks(scores, markdown, index, given, lang),
+    ...scoreBlocks(scores, markdown, index, given, lang, decision),
     ...(toc ? [toc.nav] : []), article, ...(beside ? [beside] : []), nextStep(),
   );
   rendered = slug;

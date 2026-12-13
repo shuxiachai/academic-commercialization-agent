@@ -3792,7 +3792,7 @@ def get_report_pdf(run_id: str) -> FileResponse:
                     card_at=len(head),
                     notice=report_summary.draft_note(draft.stage, language) if draft is not None else None,
                     status_notice=report_summary.failed_status_note(language) if failed_report else None,
-                    summary=_pdf_summary(run_id, run_dir, state, shown, language),
+                    summary=_pdf_summary(run_id, run_dir, state, shown, language, decision),
                     page=report_summary.page_text(
                         topic=topic, run_id=run_id, run_link=f"{origin}/run/{run_id}" if origin else None,
                         date=date, model=state.get("llm_model"), language=language, draft=draft is not None,
@@ -3819,10 +3819,12 @@ def get_report_pdf(run_id: str) -> FileResponse:
     })
 
 
-def _pdf_summary(run_id: str, run_dir: Path, state: dict, shown: str, language: str) -> dict:
+def _pdf_summary(run_id: str, run_dir: Path, state: dict, shown: str, language: str,
+                 decision: RunDecision) -> dict:
     """The first page's summary, from the files /scores and /sources serve and
-    the run's record (report_summary.summary). A file that is missing or
-    cannot be read is None there, and costs the summary what it holds."""
+    the run's record (report_summary.summary), and the conclusion the card
+    quotes, as the page's brief takes it from /decision. A file that is
+    missing or cannot be read is None there, and costs the summary what it holds."""
 
     def read(name: str) -> object:
         path = runs.artifact_path(run_id, name)
@@ -3845,6 +3847,8 @@ def _pdf_summary(run_id: str, run_dir: Path, state: dict, shown: str, language: 
         state=state.get("state", ""), scores=read("scores"), sources=read("sources"),
         mode=gate.get("mode") if isinstance(gate, dict) else None, question=question,
         markdown=shown, language=language,
+        verdict=decision.conclusion.verdict
+        if decision.asked and decision.conclusion and decision.conclusion.status == "stated" else None,
     )
 
 

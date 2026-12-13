@@ -29,13 +29,14 @@ export const renderMarkdown = (md) => [...md.matchAll(/^## (.*)$/gm)].map(([, te
 export const citationIndex = () => (globalThis.lastIndex = new Map());
 export const decisionBrief = ({ scores, markdown, references, ...rest }) =>
   (scores && typeof scores.overall_score === "number"
-    ? { overall: scores.overall_score, markdown, references, extra: Object.keys(rest) } : null);
+    ? { overall: scores.overall_score, markdown, references, extra: Object.keys(rest),
+        verdict: String(rest.conclusion?.verdict) } : null);
 export function renderDecisionBrief(data, { note = "" } = {}) {
   const node = document.createElement("section");
   node.className = "brief";
   Object.assign(node.dataset, { overall: String(data.overall), note, markdown: data.markdown,
     references: data.references === globalThis.lastIndex ? "the report's own" : String(data.references),
-    extra: data.extra.join(",") });
+    extra: data.extra.join(","), verdict: data.verdict });
   return node;
 }
 // The card's name as the real sampleTitle chooses it: the Chinese name in the Chinese interface.

@@ -279,6 +279,8 @@ const STRINGS = {
     brief_risk_none: "The scorecard lists no risk.",
     brief_next: "First recommended step",
     brief_next_none: "The report gives no numbered recommendation.",
+    // Before the route when the report defers or says no and gives no gated plan.
+    brief_next_if_proceeding: "If the decision is to proceed, the preferred route is:",
     brief_changers: "What would change this verdict",
     // The same list in a brief with no conclusion to change (orientation mode).
     brief_changers_assessment: "What would change this assessment",
@@ -1295,6 +1297,7 @@ const STRINGS = {
     brief_risk_none: "评分卡没有列出风险。",
     brief_next: "建议的第一步",
     brief_next_none: "报告没有给出编号的建议。",
+    brief_next_if_proceeding: "如果决定推进，首选路线是：",
     brief_changers: "什么会改变这个判断",
     brief_changers_assessment: "什么会改变这个判断",
     brief_changers_from: "报告自己写出的证据局限：",

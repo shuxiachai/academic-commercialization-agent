@@ -29,7 +29,7 @@ from typing import Any
 from urllib.parse import quote
 
 from academic_agent.decision_verdict import _CARD_COPY
-from academic_agent.report_brief import band, brief_lines
+from academic_agent.report_brief import PROCEED, band, brief_lines
 
 #: The five dimensions, as result.js DIMENSIONS has them, in its order.
 DIMENSIONS: tuple[tuple[str, float, str], ...] = (
@@ -63,6 +63,7 @@ COPY: dict[str, dict[str, str]] = {
         "brief_risk_none": "The scorecard lists no risk.",
         "brief_next": "First recommended step",
         "brief_next_none": "The report gives no numbered recommendation.",
+        "brief_next_if_proceeding": PROCEED["English"],
         "compare_context": "Decision context",
         "compare_context_orientation": "None given: an orientation brief",
         "compare_context_incomplete": "Incomplete: not all four required fields were given",
@@ -117,6 +118,7 @@ COPY: dict[str, dict[str, str]] = {
         "brief_risk_none": "评分卡没有列出风险。",
         "brief_next": "建议的第一步",
         "brief_next_none": "报告没有给出编号的建议。",
+        "brief_next_if_proceeding": PROCEED["Simplified Chinese"],
         "compare_context": "决策场景",
         "compare_context_orientation": "未提供：方向性简报",
         "compare_context_incomplete": "不完整：四个必填项没有填全",
@@ -257,16 +259,17 @@ def _context_line(mode: Any, copy: dict[str, str]) -> str:
 
 
 def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[str, Any] | None,
-            markdown: str, language: str | None) -> dict[str, Any]:
+            markdown: str, language: str | None, verdict: str | None = None) -> dict[str, Any]:
     """The first page's summary block, as lines of text.
 
     `scores` and `sources` are the run's scorecard and source registry as
     parsed JSON, or None where the file is missing or unreadable; `mode` is
     the gate's mode from the run's record; `question` the decision owner
     and the decision from its saved request; `markdown` the report as
-    displayed. Without a readable overall score there is no block, only a
-    sentence saying why (`note`): a run that stopped before scoring, or a
-    scorecard that cannot be read.
+    displayed; `verdict` the conclusion it states, for a run that was asked
+    for one, which the brief's first step depends on. Without a readable
+    overall score there is no block, only a sentence saying why (`note`): a
+    run that stopped before scoring, or a scorecard that cannot be read.
     """
     copy = copy_for(language)
     overall = scores.get("overall_score") if isinstance(scores, dict) else None
@@ -287,7 +290,7 @@ def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[
         if isinstance(value, str) and value.strip():
             asked.append(f"{card[key]}{'：' if chinese else ': '}{value.strip()}")
     context = (copy["compare_context"], _context_line(mode, copy), asked)
-    lines = brief_lines(scores, markdown)
+    lines = brief_lines(scores, markdown, verdict=verdict, language=language)
     # As the page's brief: the summary line only where the report yields
     # one, the risk and the step always, saying so when there is none.
     # Uncut: a PDF has no "Show the whole sentence" button.

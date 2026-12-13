@@ -21,6 +21,7 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from academic_agent.decision_verdict import find_verdict
 from academic_agent.report_brief import BAND_THRESHOLDS, band, brief_lines, sentences_of
 from academic_agent.report_display import report_for_display
 from api import samples
@@ -33,9 +34,11 @@ import { readFileSync } from "node:fs";
 globalThis.localStorage = { getItem: () => null, setItem: () => {} };
 globalThis.document = { createElement: () => ({}), querySelectorAll: () => [], documentElement: {} };
 const mod = await import("./result.mjs");
+const { setLanguage } = await import("./i18n.js");
 const inputs = JSON.parse(readFileSync(process.argv[2], "utf-8"));
-console.log(JSON.stringify(inputs.map(({ scores, markdown }) => {
-  const d = mod.decisionBrief({ scores, markdown });
+console.log(JSON.stringify(inputs.map(({ scores, markdown, verdict = null, lang = "English" }) => {
+  setLanguage(lang);
+  const d = mod.decisionBrief({ scores, markdown, conclusion: verdict && { state: "stated", verdict } });
   return d && { summary: d.summary, summary_whole: d.summaryWhole, risk: d.risk,
                 next: d.next, next_whole: d.nextWhole, band: d.band.name };
 })));
@@ -43,7 +46,9 @@ console.log(JSON.stringify(inputs.map(({ scores, markdown }) => {
 
 
 def _page(cases: list[dict]) -> list[dict]:
-    """result.js decisionBrief on each {scores, markdown}, in Node."""
+    """result.js decisionBrief on each {scores, markdown}, in Node; with a
+    case's `verdict` (the stated conclusion) and `lang` (the interface's
+    language, which the PDF takes from the report's) where it gives them."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node is not installed")
@@ -64,17 +69,22 @@ def _page(cases: list[dict]) -> list[dict]:
 
 def _same(cases: list[dict]) -> None:
     for case, page in zip(cases, _page(cases), strict=True):
-        ours = brief_lines(case["scores"], case["markdown"])
+        ours = brief_lines(case["scores"], case["markdown"], verdict=case.get("verdict"), language=case.get("lang"))
         for field in _FIELDS:
             assert ours[field] == page[field], (field, case["markdown"][:120])
 
 
 def test_every_public_sample_gives_the_page_s_lines():
+    # A sample whose run was given a decision context has its conclusion
+    # read, as the sample reader reads it (/api/samples/<slug>/decision).
     cases = [{"scores": samples.read_sample_scores(s.slug),
-              "markdown": report_for_display(samples.read_sample(s.slug))} for s in samples.SAMPLES]
+              "markdown": report_for_display(samples.read_sample(s.slug)),
+              "verdict": find_verdict(samples.read_sample(s.slug)).get("verdict") if s.decision else None}
+             for s in samples.SAMPLES]
+    assert any(case["verdict"] for case in cases)
     pages = _page(cases)
     for case, page in zip(cases, pages, strict=True):
-        ours = brief_lines(case["scores"], case["markdown"])
+        ours = brief_lines(case["scores"], case["markdown"], verdict=case["verdict"])
         assert {field: ours[field] for field in _FIELDS} == {field: page[field] for field in _FIELDS}
         # Every sample yields all three, so none of this is agreement on nothing.
         assert ours["summary"] and ours["risk"] and ours["next"]
@@ -254,6 +264,79 @@ def test_a_first_step_cut_from_behind_its_label_starts_with_a_capital():
     sample = brief_lines(samples.read_sample_scores("perovskite-silicon-tandem"),
                          report_for_display(samples.read_sample("perovskite-silicon-tandem")))
     assert sample["next"].startswith("Out-license to an established crystalline-silicon module manufacturer")
+
+
+_ROUTE = "- **Primary commercialization route:** out-license to a module maker [M1]."
+_GATED = (_ROUTE + "\n\n**Gated action plan.**\n\n"
+          "| Gate | Evidence needed | Proposed decision criterion | Source |\n|---|---|---|---|\n"
+          "| **G1. Asset performance** | Certified efficiency of the asset [A3][A5] | A pass | [A3] |\n"
+          "| G2. Stability | Stability data | A pass | [A1] |\n")
+_ZH_ROUTE = "**主要商业化路线：** 向骨科器械企业许可 [A1]。"
+_ZH_GATED = (_ZH_ROUTE + "\n\n**分阶段行动计划：**\n\n| 阶段 | 行动项 | 所需证据 |\n| :--- | :--- | :--- |\n"
+             "| **1. 技术验证** | 复现数据 | 第三方实验室测试报告 [A5]。 |\n")
+
+
+def test_a_deferred_conclusion_gives_the_first_gate_or_the_route_as_conditional():
+    """The public sample perovskite-silicon-tandem concludes DEFER, and its
+    brief gave "Out-license to an established crystalline-silicon module
+    manufacturer…" as the first step (live site, 2026-12-13): a reader saw
+    "Defer" and then "first step: license it" (#977). Under a DEFER or NO_GO
+    conclusion the first step is the gated plan's first gate, its name and
+    the evidence it needs; with no gated plan, the route, led by words that
+    say it is the route if the decision is to proceed. A GO, a conditional
+    GO and no stated conclusion give the step as before."""
+    report = samples.read_sample("perovskite-silicon-tandem")
+    assert find_verdict(report)["verdict"] == "defer"
+    case = {"scores": samples.read_sample_scores("perovskite-silicon-tandem"),
+            "markdown": report_for_display(report), "verdict": "defer"}
+    gate = ("G1. Asset definition and performance: "
+            "Device area, architecture and independently certified efficiency of the asset")
+    assert brief_lines(case["scores"], case["markdown"], verdict="defer")["next"] == gate
+    assert _page([case])[0]["next"] == gate
+
+    scores = {"overall_score": 61.0, "key_opportunities": ["A fallback opportunity."]}
+    english, chinese = _report("Pilot lines exist [A1].", _ROUTE), _report("该技术已有试点 [A1]。", _ZH_ROUTE)
+    expected = [
+        # No gated plan: the route, after the lead in the reader's language.
+        (english, "defer", "English",
+         "If the decision is to proceed, the preferred route is: Out-license to a module maker."),
+        (english, "no_go", "English",
+         "If the decision is to proceed, the preferred route is: Out-license to a module maker."),
+        (chinese, "defer", "Simplified Chinese", "如果决定推进，首选路线是：向骨科器械企业许可。"),
+        # A gated plan: its first gate.
+        (_report("Pilot lines exist [A1].", _GATED), "defer", "English",
+         "G1. Asset performance: Certified efficiency of the asset"),
+        (_report("Pilot lines exist [A1].", _GATED), "no_go", "English",
+         "G1. Asset performance: Certified efficiency of the asset"),
+        (_report("该技术已有试点 [A1]。", _ZH_GATED), "defer", "Simplified Chinese", "1. 技术验证：第三方实验室测试报告。"),
+        # GO, a conditional GO and no conclusion: the step as before, gated plan or not.
+        (english, "go", "English", "Out-license to a module maker."),
+        (_report("Pilot lines exist [A1].", _GATED), "go", "English", "Out-license to a module maker."),
+        (_report("Pilot lines exist [A1].", _GATED), "conditional_go", "English", "Out-license to a module maker."),
+        (_report("Pilot lines exist [A1].", _GATED), None, "English", "Out-license to a module maker."),
+        (chinese, None, "Simplified Chinese", "向骨科器械企业许可。"),
+    ]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict, "lang": lang}
+             for markdown, verdict, lang, _ in expected]
+    for case, page, (*_, step) in zip(cases, _page(cases), expected, strict=True):
+        assert brief_lines(scores, case["markdown"], verdict=case["verdict"], language=case["lang"])["next"] == step
+        assert page["next"] == step
+    _same(cases)
+
+
+def test_a_deferred_conclusion_without_a_step_keeps_the_fallback():
+    """With neither a gate nor a route there is nothing to lead: the
+    scorecard's first opportunity stands in, as it does without a conclusion,
+    and a table without an evidence column is not a gated plan."""
+    scores = {"overall_score": 61.0, "key_opportunities": ["A fallback opportunity."]}
+    no_evidence = "| Gate | Decision |\n|---|---|\n| G1 | Pass |\n"
+    cases = [{"scores": scores, "markdown": _report("Pilot lines exist [A1].", ""), "verdict": "defer"},
+             {"scores": scores, "markdown": _report("Pilot lines exist [A1].", _ROUTE + "\n\n" + no_evidence),
+              "verdict": "defer"}]
+    _same(cases)
+    assert brief_lines(scores, cases[0]["markdown"], verdict="defer")["next"] == "A fallback opportunity."
+    assert brief_lines(scores, cases[1]["markdown"], verdict="defer")["next"] == (
+        "If the decision is to proceed, the preferred route is: Out-license to a module maker.")
 
 
 def test_a_scorecard_without_risks_or_opportunities():
