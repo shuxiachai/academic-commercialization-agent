@@ -1871,10 +1871,16 @@ def _format_citations(count: int) -> str:
     return "1 citation" if count == 1 else f"{count:,} citations"
 
 
-def _publisher_for_host(host: str) -> str:
+def _site_label(host: str) -> tuple[str, bool]:
+    """The host's site label and whether it is a government/regulator host.
+
+    The label is the second-level domain, or the third-level label for a
+    country second-level domain (``example.co.uk``) and for ``europa.eu``
+    hosts. A host with fewer than two labels has no site label ("").
+    """
     labels = [part for part in host.strip().lower().rstrip(".").removeprefix("www.").split(".") if part]
     if len(labels) < 2:
-        return host
+        return "", False
     tld = labels[-1]
     sld = labels[-2]
     has_country_sld = len(labels) >= 3 and len(tld) == 2 and sld in _COUNTRY_SECOND_LEVEL_LABELS
@@ -1885,9 +1891,40 @@ def _publisher_for_host(host: str) -> str:
         or (has_country_sld and sld in {"gov", "go"})
         or has_europa_eu
     )
+    return site_label, is_gov_or_regulator
+
+
+def _publisher_for_host(host: str) -> str:
+    site_label, is_gov_or_regulator = _site_label(host)
+    if not site_label:
+        return host
     if is_gov_or_regulator and len(site_label) <= 4 and "-" not in site_label:
         return site_label.upper()
     return site_label.replace("-", " ").title()
+
+
+def _title_matches_site_name(title: str, host: str) -> str | None:
+    """If title ends with ' | Name' and Name matches the host's site label,
+    return Name as written. Otherwise return None."""
+    if " | " not in title:
+        return None
+    name_part = title.rsplit(" | ", 1)[-1].strip()
+    if not name_part:
+        return None
+
+    # Clean Name: remove spaces, hyphens and dots; ignore case
+    cleaned_name = name_part.replace(" ", "").replace("-", "").replace(".", "").lower()
+
+    site_label, _is_gov_or_regulator = _site_label(host)
+    if not site_label:
+        return None
+
+    # Clean site_label the same way
+    cleaned_site_label = site_label.replace(" ", "").replace("-", "").replace(".", "").lower()
+
+    if cleaned_name == cleaned_site_label:
+        return name_part
+    return None
 
 
 def _host_matches(host: str, domains: set[str]) -> bool:
@@ -2545,12 +2582,16 @@ def _web_source(
     # a 60-character minimum. Letting that propagate aborts the entire run over
     # one unusable row, which is exactly what happened once the patent domain
     # started requesting a full budget instead of three results.
+    if domain == "market":
+        publisher = _title_matches_site_name(title, host) or _publisher_for_host(host)
+    else:
+        publisher = _publisher_for_host(host)
     try:
         source = EvidenceSource(
             source_id=source_id,
             title=title,
             url=canonical,
-            publisher=_publisher_for_host(host),
+            publisher=publisher,
             published_date=published_date,
             accessed_date=accessed_date,
             source_type=source_type,

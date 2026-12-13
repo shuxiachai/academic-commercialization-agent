@@ -1428,6 +1428,37 @@ class SectorAndEncyclopediaSourceTests(TestCase):
         reasons = [r for a in audits for r in a.rejected_reasons]
         self.assertEqual(sum("encyclopedia entry is not market evidence" in r for r in reasons), 3)
 
+    # Neither host is on a market allowlist, so these links use a /reports/
+    # content path -- how both sites publish report pages -- which admits
+    # them as company-style candidates in _market_source_profile().
+    def test_title_ends_with_site_name_wise_guy_reports(self):
+        source = self._source(
+            "Sodium-ion Battery Anode Material Market Research Report 2035 | WiseGuyReports",
+            "https://www.wiseguyreports.com/reports/sodium-ion-battery-anode-material-market",
+        )
+        self.assertEqual(source.publisher, "WiseGuyReports")
+
+    def test_title_ends_with_site_name_marqstats(self):
+        source = self._source(
+            "Sodium-ion Battery Anode Material Market | Marqstats",
+            "https://marqstats.com/reports/sodium-ion-battery-anode-material-market",
+        )
+        self.assertEqual(source.publisher, "Marqstats")
+
+    def test_title_ending_reuters_falls_back_to_publisher(self):
+        source = self._source(
+            "Sodium-ion Battery Anode Material Market Research Report 2035 | Reuters",
+            "https://www.wiseguyreports.com/reports/sodium-ion-battery-anode-material-market",
+        )
+        self.assertEqual(source.publisher, "Wiseguyreports")
+
+    def test_title_no_pipe_falls_back_to_publisher(self):
+        source = self._source(
+            "Sodium-ion Battery Anode Material Market Research Report 2035",
+            "https://www.wiseguyreports.com/reports/sodium-ion-battery-anode-material-market",
+        )
+        self.assertEqual(source.publisher, "Wiseguyreports")
+
 
 class AuthorityQueryPlanningTests(TestCase):
     """Clinical-product searches must ask authority systems directly."""
