@@ -10,7 +10,9 @@ Two code-written parts of it read badly as delivered:
 - The reference list is written by the pinned evidence.py: a title or reason
   that already ends in a full stop gets a second one, and a Chinese report
   carries English labels and codes. Shown, the doubled stops go, and a Chinese
-  report gets Chinese labels. The reasons themselves stay as written.
+  report gets Chinese labels. A Chinese report also shows each credibility note
+  source_pipeline.py writes in Chinese (credibility_notes_zh); a note that table
+  does not know stays as written.
 - The proofreading record ("## Reviewer Notes") is written by code under an
   English heading. A Chinese report shows that heading in Chinese; the notes
   stay as saved.
@@ -55,6 +57,7 @@ import re
 import unicodedata
 from typing import Any
 
+from academic_agent.credibility_notes_zh import note_in_chinese
 from academic_agent.decision_verdict import _CARD_COPY
 from academic_agent.report_applicability import (
     _COPY,
@@ -498,7 +501,8 @@ def _references(report: str, language: str) -> str:
             lines.append(
                 f"[{entry['id']}] {head}. 发布：{'未注明' if published == 'n.d.' else published} · "
                 f"访问：{entry['accessed']} · 类型：{kind} · "
-                f"可信度：{_TIERS_ZH[entry['credibility']]} · 依据：{why}. {entry['url']}"
+                f"可信度：{_TIERS_ZH[entry['credibility']]} · 依据：{note_in_chinese(why + '.') or why + '.'} "
+                f"{entry['url']}"
             )
         else:
             lines.append(
