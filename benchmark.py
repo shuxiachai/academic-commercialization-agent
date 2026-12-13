@@ -420,10 +420,18 @@ def run_topic(
                 # Not a silent fall back to live retrieval: the run would then
                 # be a live measurement filed under a fixture summary, which is
                 # the one confusion fixtures exist to prevent.
-                raise FileNotFoundError(
-                    f"no fixture for topic {num} — capture one with "
-                    f"`python benchmark.py --freeze --only {num}`"
-                )
+                builtin_ids = {n for n, *_ in TOPICS}
+                if num in builtin_ids:
+                    raise FileNotFoundError(
+                        f"no fixture for topic {num} — capture one with "
+                        f"`python benchmark.py --freeze --only {num}`"
+                    )
+                else:
+                    raise FileNotFoundError(
+                        f"no fixture for topic {num} — capture one with "
+                        f"`python benchmark.py --freeze --only {num}`"
+                        f" using `--cohort <file>`"
+                    )
             _log(f"  [{label}] evidence: fixture "
                  f"(captured {benchmark_fixtures.age_days(num):.0f}d ago)")
         else:
@@ -810,6 +818,18 @@ def main() -> None:
         if not os.getenv("OPENALEX_API_KEY") and not args.allow_anonymous_openalex:
             parser.error(_anonymous_openalex_message())
 
+    if args.fixtures:
+        missing = []
+        for num, topic, *_ in topics:
+            fp = benchmark_fixtures.fixture_path(num, _slug(topic))
+            if not fp.exists():
+                missing.append(num)
+        if missing:
+            cmd = f"uv run python benchmark.py --freeze --only {','.join(missing)}"
+            if args.cohort:
+                cmd += f" --cohort {args.cohort}"
+            parser.error(f"no fixture for topic(s) {', '.join(missing)} — {cmd}")
+
     batch = None
     if not args.dry_run and not args.freeze:
         from benchmark_identity import prepare_batch
@@ -860,8 +880,13 @@ def main() -> None:
             counts = entry["counts"]
             _log(f"  [{num}] frozen: {counts['academic']}A / {counts['patent']}P "
                  f"/ {counts['market']}M  -> {entry['file']}")
+        replay = "uv run python benchmark.py --fixtures"
+        if args.cohort:
+            replay += f" --cohort {args.cohort}"
+        if args.only:
+            replay += f" --only {args.only}"
         _log(f"\nFixtures written to {benchmark_fixtures.FIXTURE_ROOT}")
-        _log("Replay them with:  uv run python benchmark.py --fixtures")
+        _log(f"Replay them with:  {replay}")
         return
 
     wall_start = time.time()

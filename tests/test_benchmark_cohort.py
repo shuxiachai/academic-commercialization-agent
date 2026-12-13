@@ -217,3 +217,48 @@ class CohortCliTests(unittest.TestCase):
                  self.assertRaises(SystemExit):
                 benchmark.main()
             serial.assert_not_called()
+
+    def test_cohort_no_fixture_is_usage_error(self):
+        """--cohort <file> --fixtures with missing fixtures is a usage error before any batch is written."""
+        with TemporaryDirectory() as tmp:
+            path = _write(tmp, {
+                "schema_version": 1,
+                "cases": [
+                    {"id": "H01", "topic": "test topic 1", "expected_trl": [3, 5], "industry": "Test"},
+                    {"id": "H02", "topic": "test topic 2", "expected_trl": [3, 5], "industry": "Test"},
+                ]
+            })
+            argv = ["benchmark.py", "--cohort", str(path), "--fixtures"]
+            stderr = StringIO()
+            with patch.object(sys, "argv", argv), \
+                 patch.object(benchmark, "_run_serial") as serial, \
+                 patch.object(benchmark, "_log"), \
+                 patch("benchmark_identity.prepare_batch") as prepare_batch, \
+                 redirect_stderr(stderr), \
+                 self.assertRaises(SystemExit) as raised:
+                benchmark.main()
+            self.assertEqual(raised.exception.code, 2)
+            serial.assert_not_called()
+            prepare_batch.assert_not_called()
+            msg = stderr.getvalue()
+            self.assertIn("--cohort", msg)
+            self.assertIn("H01", msg)
+            self.assertIn("H02", msg)
+            # The printed replay command must be pasteable: --only takes a
+            # comma list with no spaces, or the shell splits it apart.
+            self.assertIn(f"--freeze --only H01,H02 --cohort {path}", msg)
+
+    def test_builtin_topics_with_fixtures_pass(self):
+        """--only 01 --fixtures: fixture check passes because 01 has a fixture."""
+        argv = ["benchmark.py", "--only", "01", "--fixtures"]
+        stderr = StringIO()
+        with patch.object(sys, "argv", argv), \
+             patch.object(benchmark, "_run_serial"), \
+             patch.object(benchmark, "_log"), \
+             patch("benchmark_identity.prepare_batch") as prepare_batch, \
+             redirect_stderr(stderr):
+            benchmark.main()
+        # prepare_batch() only runs after the fixture check, so this fails
+        # if main() stopped on any usage error before reaching it.
+        prepare_batch.assert_called_once()
+        self.assertNotIn("no fixture for topic", stderr.getvalue())
