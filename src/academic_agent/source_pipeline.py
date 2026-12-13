@@ -468,6 +468,13 @@ _INDUSTRY_NEWS_DOMAINS = {
     "beckershospitalreview.com",
     "beckersasc.com",
     "mddionline.com",
+    # Steel / commodities and materials trade press (#987): Mysteel's Chinese
+    # and English sites, CompositesWorld and Renewable Carbon News publish
+    # under /news/, which made them company-style candidates.
+    "mysteel.com",
+    "mysteel.net",
+    "compositesworld.com",
+    "renewable-carbon.eu",
 }
 _CONSULTING_RESEARCH_DOMAINS = {
     "mckinsey.com",      # McKinsey & Company
@@ -511,6 +518,10 @@ _MARKET_RESEARCH_DOMAINS = {
     "researchnester.com",
     "kingsresearch.com",
     "snsinsider.com",
+    # Their /reports/ and /news/ pages were typed company disclosure (#987).
+    "wiseguyreports.com",
+    "datamintelligence.com",
+    "marqstats.com",
 }
 _ACADEMIC_PUBLISHER_DOMAINS = {
     "doi.org",
@@ -1905,6 +1916,16 @@ _MARKET_ESTIMATE_TITLE = re.compile(
 )
 
 
+# Named because _web_source tells a URL-shape candidate by its note when a
+# market-estimate title retypes it, and gives it the market-research note.
+_MARKET_RESEARCH_NOTE = "Commercial market estimate with potentially proprietary methodology."
+_URL_SHAPE_CANDIDATE_NOTE = (
+    "Company-style content candidate inferred from URL shape; ownership "
+    "and first-party attribution are unverified. Corroborate claims at "
+    "the original source."
+)
+
+
 def _market_source_profile(
     canonical_url: str,
     host: str,
@@ -2001,11 +2022,7 @@ def _market_source_profile(
             "Specialist trade publication; useful but not an independent primary record.",
         )
     if _host_matches(host, _MARKET_RESEARCH_DOMAINS):
-        return (
-            "market_report",
-            "medium",
-            "Commercial market estimate with potentially proprietary methodology.",
-        )
+        return ("market_report", "medium", _MARKET_RESEARCH_NOTE)
     if _host_matches(host, _CONSULTING_RESEARCH_DOMAINS):
         return (
             "market_report",
@@ -2024,13 +2041,7 @@ def _market_source_profile(
         # Preserve the legacy candidate category and admission budget, but a
         # content-shaped URL proves neither company ownership nor authorship.
         # Known secondary news hosts are classified above by DNS boundary.
-        return (
-            "company_disclosure",
-            "medium",
-            "Company-style content candidate inferred from URL shape; ownership "
-            "and first-party attribution are unverified. Corroborate claims at "
-            "the original source.",
-        )
+        return ("company_disclosure", "medium", _URL_SHAPE_CANDIDATE_NOTE)
     return None
 
 
@@ -2447,6 +2458,12 @@ def _web_source(
             and _MARKET_ESTIMATE_TITLE.search(title)
         ):
             source_type = "market_report"
+            # A candidate admitted only by its URL shape is no longer counted
+            # as a company page, so the company-style sentence would contradict
+            # the one put in front of it (#987). It takes the note a listed
+            # market-research host gets; a news or wire host's note stays.
+            if credibility_reason == _URL_SHAPE_CANDIDATE_NOTE:
+                credibility_reason = _MARKET_RESEARCH_NOTE
             credibility_reason = (
                 f"Market-estimate release carried by {host}; counted as a "
                 "commercial market estimate, not as reporting or a company "
