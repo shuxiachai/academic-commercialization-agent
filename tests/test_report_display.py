@@ -6,10 +6,13 @@ only what a reader sees. Nothing shown may claim more than the saved gate.
 
 from __future__ import annotations
 
+import ast
+import itertools
 from pathlib import Path
 
 import pytest
 
+from academic_agent.credibility_notes_zh import note_in_chinese
 from academic_agent.report_applicability import _MARKER, add_applicability_block, applicability_for_display
 from academic_agent.report_display import HEADING_TRANSLATIONS, report_for_display
 from academic_agent.run_spec import DecisionContext
@@ -270,3 +273,116 @@ def test_the_committed_chinese_sample_reads_in_chinese_and_is_not_changed():
     # Everything above the list is as saved.
     assert shown.split("\n## 参考文献\n", 1)[0] == saved.split("\n## References\n", 1)[0]
     assert saved == path.read_text(encoding="utf-8")
+
+
+# ── The credibility notes in a Chinese report (#950) ─────────────────────
+# Each entry's note is its source's credibility_reason, which
+# source_pipeline.py writes in English. Until #950 a Chinese report showed it
+# in English after the Chinese label "依据：", seen on the live site on
+# 2026-12-11.
+
+def _shown_note(note, legend):
+    entry = ("[A1] A title. Some Journal. Published: 2021-05-01. Accessed: 2026-10-21. Type: academic_paper. "
+             f"Credibility: high. Rationale: {note}. https://doi.org/10.1/x\n")
+    shown = report_for_display("# 报告\n\n正文 [A1]。\n\n## References\n\n" + legend + "\n\n" + entry)
+    line = next(line for line in shown.splitlines() if line.startswith("[A1]"))
+    assert line.endswith(" https://doi.org/10.1/x"), line
+    return line.split("依据：" if legend == ZH_LEGEND else "Rationale: ", 1)[1].removesuffix(" https://doi.org/10.1/x")
+
+
+@pytest.mark.parametrize(("note", "chinese"), [
+    # "1 citations" as reports saved before #949 have it, and "1 citation" as written since.
+    ("OpenAlex record: DOI resolves; journal record (peer-review status not independently verified), 1 citations",
+     "OpenAlex 记录：DOI 可解析；期刊记录（同行评审状态未经独立核实），被引 1 次。"),
+    ("OpenAlex record: DOI resolves; journal record (peer-review status not independently verified), 1 citation",
+     "OpenAlex 记录：DOI 可解析；期刊记录（同行评审状态未经独立核实），被引 1 次。"),
+    ("Secondary patent aggregator record; verify bibliographic and legal status against the issuing office; "
+     "publication year: 2016; legal scope still requires claim review. Applicant: as listed by Google Patents, "
+     "which notes its list may be inaccurate; not a legal title search",
+     "二手专利聚合平台记录；请向授权机构核实著录信息和法律状态；公开年份：2016；法律保护范围仍须经权利要求审查。"
+     "申请人：依据 Google Patents 所列，该网站注明其列表可能不准确；并非法律权属检索。"),
+    ("Company-style content candidate inferred from URL shape; ownership and first-party attribution are "
+     "unverified. Corroborate claims at the original source",
+     "根据网址形态推断的公司类内容候选；所有权和第一方归属均未核实。请在原始来源处佐证相关说法。"),
+    ("Financial news host finance.yahoo.com; content may be syndicated. Hosting does not establish the original "
+     "release author or first-party company provenance. Verify attribution and claims against the original source",
+     "财经新闻网站 finance.yahoo.com；内容可能为转载。刊载于该网站既不能确定原始发布者，也不能确定内容出自公司本身。"
+     "请对照原始来源核实出处和说法。"),
+    ("Official medicines or medical-device regulator record", "药品或医疗器械监管机构的官方记录。"),
+])
+def test_a_chinese_report_shows_the_notes_in_chinese_and_an_english_one_as_written(note, chinese):
+    assert _shown_note(note, ZH_LEGEND) == chinese
+    assert _shown_note(note, EN_LEGEND) == note + "."
+
+
+def test_a_note_the_table_does_not_know_is_shown_as_written():
+    # A wording an older run wrote, and a known sentence followed by an unknown one.
+    for note in ("PubMed indexed: peer-reviewed biomedical journal (Blood Cancer J)",
+                 "Official government source; authoritative within its stated scope. A sentence added later"):
+        assert _shown_note(note, ZH_LEGEND) == note + "."
+
+
+def _notes_source_pipeline_writes():
+    """Every note source_pipeline.py can write, with sample values in its fields.
+
+    A note is what is assigned to a credibility_reason, a profile's third
+    value (_market_source_profile) or _grade_unreviewed's note (it hands back
+    the note it was given otherwise). A field that
+    is a name given only text (record_description, age_note, summary_basis)
+    takes each of those texts; a note added to (credibility_reason + ...) is
+    listed on its own, so it is empty here; any other field is a number.
+    """
+    tree = ast.parse((ROOT / "src/academic_agent/source_pipeline.py").read_text(encoding="utf-8"))
+
+    def is_text(node):
+        return (isinstance(node, ast.JoinedStr) or (isinstance(node, ast.Constant) and isinstance(node.value, str))
+                or (isinstance(node, ast.IfExp) and is_text(node.body) and is_text(node.orelse)))
+
+    texts = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and is_text(node.value):
+            texts.setdefault(node.targets[0].id, []).append(node.value)
+
+    def render(node):
+        if isinstance(node, ast.Constant):
+            return [str(node.value)]
+        if isinstance(node, ast.JoinedStr):
+            return ["".join(parts) for parts in itertools.product(*map(render, node.values))]
+        if isinstance(node, ast.FormattedValue):
+            return render(node.value)
+        if isinstance(node, ast.BinOp):
+            return [left + right for left in render(node.left) for right in render(node.right)]
+        if isinstance(node, ast.IfExp):
+            return render(node.body) + render(node.orelse)
+        if getattr(node, "id", getattr(node, "attr", None)) == "credibility_reason":
+            return [""]
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "_format_citations":
+            return ["1 citation", "1,234 citations"]
+        if isinstance(node, ast.Name) and node.id in texts:
+            return [text for value in texts[node.id] for text in render(value)]
+        return ["7"]
+
+    def assigned(scope, name):
+        return [node.value for node in ast.walk(scope) if isinstance(node, (ast.Assign, ast.AugAssign)) and any(
+            getattr(target, "id", getattr(target, "attr", None)) == name
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]))]
+
+    written = assigned(tree, "credibility_reason")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "credibility_reason":
+            written.append(node.value)
+        elif isinstance(node, ast.Call) and ast.unparse(node.func) == "_grade_unreviewed":
+            written.append(node.args[1])
+        elif isinstance(node, ast.FunctionDef) and node.name == "_grade_unreviewed":
+            written += assigned(node, "note")
+        elif isinstance(node, ast.FunctionDef) and node.name == "_market_source_profile":
+            written += [ret.value.elts[2] for ret in ast.walk(node)
+                        if isinstance(ret, ast.Return) and isinstance(ret.value, ast.Tuple)]
+    return [note.strip() for value in written for note in render(value) if note.strip()]
+
+
+def test_every_note_source_pipeline_writes_has_a_chinese_entry():
+    """A note added to source_pipeline.py without a Chinese entry fails here."""
+    notes = _notes_source_pipeline_writes()
+    assert len(set(notes)) > 40, "the walk no longer finds the notes"
+    assert [note for note in notes if note_in_chinese(note) is None] == []
