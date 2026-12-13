@@ -161,12 +161,17 @@ def _full_stop_ends(before: str, after: str) -> bool:
     return not _lowercase_word(after.lstrip(_WS_CHARS)) and not _NEVER_ENDS.search(before)
 
 
-def sentences_of(text: str) -> list[str]:
-    """result.js sentencesOf."""
+def _cleaned(text: str) -> str:
+    """result.js cleaned(): citations, bold marks and spare spaces taken out."""
     clean = _CITATION_RUN.sub("", text).replace("**", "")
     clean = _RUN_OF_SPACE.sub(" ", clean)
     clean = _SPACE_BEFORE_MARK.sub(r"\1", clean)
-    clean = _trim(_EMPTY_BRACKETS.sub("", clean))
+    return _trim(_EMPTY_BRACKETS.sub("", clean))
+
+
+def sentences_of(text: str) -> list[str]:
+    """result.js sentencesOf."""
+    clean = _cleaned(text)
     sentences: list[str] = []
     start = 0
     for match in _STOPS.finditer(clean):
@@ -346,15 +351,75 @@ def _first_recommendation(markdown: str) -> str | None:
     return _capitalized(_recommendation_in(lines, True) or _recommendation_in(lines, False))
 
 
+_GATE_COLUMN = re.compile(r"^(?:gates?|stages?|门控|关口|阶段)\Z", _AI)
+_EVIDENCE_COLUMN = re.compile(r"^(?:evidence (?:needed|required)|所需证据|证据需求)", _AI)
+_TABLE_RULE = re.compile(_js(r"^\|?\s*:?-{3,}"), _A)
+_LINE_BREAK = re.compile(r"<br\s*/?>", _AI)
+_HAN = re.compile("[\u3400-\u9fff]")
+#: The conclusions under which the route is not yet the first step.
+NOT_YET = frozenset({"defer", "no_go"})
+
+
+def _cells(row: str) -> list[str]:
+    return [_cleaned(_LINE_BREAK.sub(" ", cell)) for cell in re.sub(r"^\||\|\Z", "", row).split("|")]
+
+
+def _first_gate(markdown: str) -> str | None:
+    """result.js firstGate."""
+    inside = False
+    table: list[str] = []
+    for line in [*_lines(markdown), ""]:
+        text = _trim(line)
+        if text.startswith("|") and inside:
+            table.append(text)
+            continue
+        if len(table) > 2 and _TABLE_RULE.search(table[1]):
+            head, first = _cells(table[0]), _cells(table[2])
+            gate = next((i for i, cell in enumerate(head) if _GATE_COLUMN.search(cell)), -1)
+            evidence = next((i for i, cell in enumerate(head) if _EVIDENCE_COLUMN.search(cell)), -1)
+            name = first[gate] if 0 <= gate < len(first) else ""
+            if evidence >= 0 and name:
+                needed = first[evidence] if evidence < len(first) else ""
+                if not needed:
+                    return name
+                return name + ("：" if _HAN.search(name) else ": ") + needed
+        table = []
+        if _H2.search(line):
+            inside = bool(_RECOMMENDATION_HEADINGS.search(line))
+    return None
+
+
+def _first_step(markdown: str, verdict: str | None, proceed: str) -> str | None:
+    """result.js firstStep."""
+    route = _first_recommendation(markdown)
+    if verdict not in NOT_YET:
+        return route
+    gate = _first_gate(markdown)
+    if gate:
+        return gate
+    return (proceed if proceed.endswith("：") else proceed + " ") + route if route else None
+
+
 def _strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def brief_lines(scores: dict[str, Any], markdown: str) -> dict[str, str | None]:
+#: i18n.js brief_next_if_proceeding, by the report's language (report_summary.COPY has it too).
+PROCEED: dict[str, str] = {
+    "English": "If the decision is to proceed, the preferred route is:",
+    "Simplified Chinese": "如果决定推进，首选路线是：",
+}
+
+
+def brief_lines(scores: dict[str, Any], markdown: str, *, verdict: str | None = None,
+                language: str | None = None) -> dict[str, str | None]:
     """The three lines of the page's brief, as result.js decisionBrief has them.
 
     `markdown` is the report as displayed (report_display.report_for_display),
-    which is what the page reads. Each line is given twice: `summary`, `next`
+    which is what the page reads. `verdict` is the conclusion the report
+    states (decision_verdict.find_verdict, for a run that was asked for one)
+    and `language` the report's, for the words that lead a route under a
+    DEFER or NO_GO conclusion. Each line is given twice: `summary`, `next`
     as the brief shows them (cut to 240 characters where longer), and
     `summary_whole`, `next_whole` uncut, which the page shows when "Show the
     whole sentence" is pressed and None where nothing was cut. `risk` is
@@ -367,7 +432,7 @@ def brief_lines(scores: dict[str, Any], markdown: str) -> dict[str, str | None]:
     risk = _trim(risks[0]) if _strings(risks) and risks and _trim(risks[0]) else None
     opportunity = (_trim(opportunities[0])
                    if _strings(opportunities) and opportunities and _trim(opportunities[0]) else None)
-    step = _first_recommendation(text)
+    step = _first_step(text, verdict, PROCEED.get(language or "", PROCEED["English"]))
     return {
         "summary": _quoted_at_clause(lead) if lead else None,
         "summary_whole": lead if lead and _length(lead) > BRIEF_SENTENCE_LIMIT else None,

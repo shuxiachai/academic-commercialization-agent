@@ -119,6 +119,17 @@ def test_the_summary_in_chinese():
                                    f"{_CARD_COPY['Simplified Chinese']['decision']}：License it"]
 
 
+def test_a_deferred_conclusion_leads_the_route_in_the_report_s_language():
+    """A DEFER or NO_GO conclusion and no gated plan: the route is given as
+    the route if the decision is to proceed, in the report's language (#977)."""
+    assert _summary(verdict="defer")["brief"][2] == (
+        "First recommended step", "If the decision is to proceed, the preferred route is: License to a module maker.",
+        False)
+    assert _summary(verdict="no_go", language="Simplified Chinese")["brief"][2] == (
+        "建议的第一步", "如果决定推进，首选路线是：License to a module maker.", False)
+    assert _summary(verdict="go")["brief"][2] == ("First recommended step", "License to a module maker.", False)
+
+
 def test_a_whole_score_is_its_level_and_the_level_follows_the_scorer_s_rounding():
     """The page's rule (result.js trlLevel): the label's level, else the
     score rounded as evidence._trl_label rounds it, to the even level on a tie."""

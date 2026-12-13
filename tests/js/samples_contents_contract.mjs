@@ -1028,13 +1028,15 @@ if (scenario === "each_sample") {
     checks++;
   } else if (scenario === "decision_with_scores") {
     // A run page's order: the conclusion over the brief. The brief is told the
-    // run had a decision context, so it does not say one would help.
+    // run had a decision context, so it does not say one would help, and what
+    // the report concludes, so a DEFER's first step is not its route (#977).
     scorecards[decided.slug] = { overall_score: 69.3 };
     scorecards[plain.slug] = { overall_score: 60 };
     await start(pathOf(decided));
     assert.deepEqual(shape(), orderFor(decided, true));
     const brief = reader().children.find((c) => c.className === "brief");
-    assert.equal(brief.dataset.extra, "progress", "The decided sample's brief knows its run was asked");
+    assert.equal(brief.dataset.extra, "progress,conclusion", "The decided sample's brief knows its run was asked");
+    assert.equal(brief.dataset.verdict, "defer", "...and the conclusion its report states");
     await click(plain);
     assert.deepEqual(shape(), orderFor(plain, true));
     assert.equal(reader().children.find((c) => c.className === "brief").dataset.extra, "", "...and no other sample's does");
