@@ -330,7 +330,9 @@ def _notes_source_pipeline_writes():
     the note it was given otherwise). A field that
     is a name given only text (record_description, age_note, summary_basis)
     takes each of those texts; a note added to (credibility_reason + ...) is
-    listed on its own, so it is empty here; any other field is a number.
+    listed on its own, so it is empty here, and so is a note given a page's
+    year (_note_with_page_year), whose year part is listed with the note that
+    first had it; any other field is a number.
     """
     tree = ast.parse((ROOT / "src/academic_agent/source_pipeline.py").read_text(encoding="utf-8"))
 
@@ -356,6 +358,8 @@ def _notes_source_pipeline_writes():
             return render(node.body) + render(node.orelse)
         if getattr(node, "id", getattr(node, "attr", None)) == "credibility_reason":
             return [""]
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "_note_with_page_year":
+            return render(node.args[0])
         if isinstance(node, ast.Call) and ast.unparse(node.func) == "_format_citations":
             return ["1 citation", "1,234 citations"]
         if isinstance(node, ast.Name) and node.id in texts:
