@@ -922,6 +922,7 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
   head.append(figure, caption);
   wrap.append(head);
 
+  const known = sourceIds(sources);
   const grid = el("div", "dims");
   for (const dim of DIMENSIONS) {
     const value = scores[dim.key];
@@ -957,7 +958,8 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
       const shown = level ? trlReading(value, scores.trl_label) : `${value} / ${dim.max}`;
       why.append(el("summary", null, t("dim_why").replace("{value}", () => shown)));
       if (typeof rationale === "string" && rationale) {
-        why.append(markReportText(el("p", "dim__rationale", rationale), reportLang));
+        // Cited ids open their sources, as in the report and the notes below.
+        why.append(citedText(rationale, null, reportLang, { known, into: el("p", "dim__rationale") }));
       }
       if (fraction) why.append(el("p", "dim__level", fraction));
       const ids = scores[base + "_source_ids"];
@@ -1030,7 +1032,7 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
       // The same citations as in the brief above, so the same buttons: they
       // were plain "(M1, M2, M5)" here and opened nothing.
       const li = el("li");
-      li.append(citedText(item, "notes__text", reportLang));
+      li.append(citedText(item, "notes__text", reportLang, { known }));
       ul.append(li);
     }
     block.append(ul);
@@ -1330,19 +1332,26 @@ export function passageIn(blocks, needle, section) {
  * called: a reader who has thirty seconds gets the same facts a reader of
  * the whole report gets, in the order a decision needs them. */
 
-const CITATION_RUN = /[[(]\s*([APM]\d+(?:\s*[,;]\s*[APM]\d+)*)\s*[\])]/g;
+// Half- or full-width: "（A2）" and "（P4，M1）" are common in Chinese scorecards (#872).
+const CITATION_RUN = /[[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]/g;
+const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
 const SUMMARY_HEADINGS = /executive summary|执行摘要/i;
 const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会/i;
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
-function citedText(text, className = "brief__text", reportLang = null) {
-  const span = markReportText(el("span", className), reportLang);
+// `known` is the run's source ids, when its registry was read: an id outside
+// it opens nothing, so it stays text, and a marker with none known stays as
+// written. `into` is filled instead of a new span.
+function citedText(text, className = "brief__text", reportLang = null, { known = null, into = null } = {}) {
+  const span = markReportText(into ?? el("span", className), reportLang);
   const interfaceTag = reportLang ? reportLanguageTag(language()) : null;
   let last = 0;
   for (const match of text.matchAll(CITATION_RUN)) {
+    const ids = match[1].split(CITATION_SEPARATOR).filter((id) => !known || known.has(id));
+    if (!ids.length) continue;
     if (match.index > last) span.append(text.slice(last, match.index));
-    const chip = citeButton(match[1].split(/\s*[,;]\s*/));
+    const chip = citeButton(ids);
     if (interfaceTag) {
       chip.lang = interfaceTag;
       chip.dir = "ltr";
@@ -1645,6 +1654,12 @@ function firstRecommendation(markdown) {
 }
 
 const SOURCE_LISTS = ["academic_sources", "patent_sources", "market_sources"];
+// The ids in a run's source registry; null without one (a sample, a failed read).
+function sourceIds(sources) {
+  if (!detailRecord(sources)) return null;
+  return new Set(SOURCE_LISTS.flatMap((list) => (Array.isArray(sources[list]) ? sources[list] : [])
+    .filter((row) => detailRecord(row) && typeof row.source_id === "string").map((row) => row.source_id)));
+}
 const TIER_RANK = { high: 0, medium: 1, low: 2 };
 
 // Google Patents ends the page title it serves with " - Google Patents": 2,708

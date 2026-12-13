@@ -100,7 +100,7 @@ def band(score: float) -> str:
     return "nascent"
 
 
-_CITATION_RUN = re.compile(_js(r"[\[(]\s*([APM]\d+(?:\s*[,;]\s*[APM]\d+)*)\s*[\])]"), _A)
+_CITATION_RUN = re.compile(_js(r"[\[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]"), _A)
 _SUMMARY_HEADINGS = re.compile(r"executive summary|执行摘要", _AI)
 _RECOMMENDATION_HEADINGS = re.compile(r"commercialization opportunities|商业化机遇|商业化机会", _AI)
 BRIEF_SENTENCE_LIMIT = 240

@@ -107,6 +107,9 @@ _MODE_SUMMARY_EN = ("This assessment draws on public papers and patents. "
                     "for the investment decision in decision-support mode. "
                     "Pilot lines have regenerated cathode material at a lower cost than smelting [A1].")
 
+_FULL_WIDTH = _report("该技术已有中试线（A2），成本数据仍然稀疏（P4，M1）。其后再谈许可 [A1]。",
+                      "- 与组件制造商洽谈许可（A2），并开展户外实证（P4，M1）。\n- 第二步 [A1]。")
+
 # Each case is aimed at one rule of result.js; the comment names it.
 _EDGE_REPORTS = [
     # A sentence about the report is passed over (ABOUT_THE_REPORT).
@@ -166,6 +169,9 @@ _EDGE_REPORTS = [
             "**决策负责人：** 技术转移办公室。\n\n**主要商业化路线：** 向骨科器械企业许可 [A1]。"),
     _report("决策期限为 2027 年 6 月前，届时需完成大动物实验。其后再谈许可 [A1]。",
             "**决策责任人：** 技术转移办公室。\n\n- 与骨科器械企业洽谈许可 [A1]。"),
+    # A citation in full-width brackets is taken off as a half-width one is (CITATION_RUN).
+    _FULL_WIDTH,
+    _report("该技术已有中试线（A1；A2）。成本数据仍然稀疏。", "**主要商业化路线：** 向组件制造商许可（P4、M1）。"),
     # Nothing to find.
     _report("", ""),
     "No headings at all.",
@@ -218,6 +224,15 @@ def test_a_sentence_naming_the_report_s_mode_is_not_the_summary():
     for (summary, lead), page in zip(cases, pages, strict=True):
         assert brief_lines(scores, _report(summary))["summary"] == lead
         assert page["summary"] == lead
+
+
+def test_full_width_citations_are_taken_off_the_brief_s_lines():
+    """A Chinese report cites as "（A2）" and "（P4，M1）". The page takes those
+    off its summary and first step (CITATION_RUN in result.js), and the PDF's
+    brief has to give the same lines (#872)."""
+    lines = brief_lines({}, _FULL_WIDTH)
+    assert lines["summary"] == "该技术已有中试线，成本数据仍然稀疏。"
+    assert lines["next"] == "与组件制造商洽谈许可，并开展户外实证。"
 
 
 def test_a_first_step_cut_from_behind_its_label_starts_with_a_capital():
