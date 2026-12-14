@@ -94,6 +94,29 @@ _COMPOUND_DENOMS = {
     "L": "l", "l": "l", "mL": "ml", "ml": "ml", "s": "s",
 }
 _SUPERSCRIPT_EXPONENTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
+
+# Specific capacity, specific current and specific surface area, in the
+# spellings papers use: "mAh g−1", "mAh·g⁻¹", "mAh/g", "m2 g−1", "m²/g",
+# "m^2 g^-1", and area alone ("m2", "m²"). Case-sensitive: MA is not mA.
+_PER_GRAM = r"(?:\s*[·/]\s*g|\s*·?\s*g(?:\^[\-−]1|[\-−]1|⁻¹))"
+_SQUARE_METRE = r"m(?:2|²|\^2)"
+_SPECIFIC_UNITS = (
+    (re.compile(r"mAh" + _PER_GRAM), "mah/g"),
+    (re.compile(r"mA" + _PER_GRAM), "ma/g"),
+    (re.compile(_SQUARE_METRE + _PER_GRAM), "m²/g"),
+    (re.compile(r"m(?:2|²)"), "m²"),
+)
+_SPECIFIC_UNIT_PATTERN = (
+    r"(?-i:(?:" + "|".join(pattern.pattern for pattern, _unit in _SPECIFIC_UNITS) + r")"
+    r"(?![\w°℃%/^²³·*⁻]))"
+)
+
+
+def _specific_unit(unit: str) -> str | None:
+    for pattern, canonical in _SPECIFIC_UNITS:
+        if pattern.fullmatch(unit):
+            return canonical
+    return None
 _COMPOUND_UNIT_RE = re.compile(
     r"(?P<p1>[A-Za-zµμ]+)(?P<sep>\s*[·/]\s*|\s+)(?P<p2>[A-Za-zµμ]+)"
     r"(?P<exp>\^[+\-−]?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|[+\-−]\d+)(?![\w°℃%/^²³·*])"
@@ -125,6 +148,9 @@ def _parse_compound_unit(unit: str) -> str | None:
 
 def _normalize_unit(unit: str) -> str:
     raw = re.sub(r"\s*/\s*", "/", (unit or "").strip().rstrip(".,;:)").replace("μ", "µ"))
+    specific = _specific_unit(raw)
+    if specific is not None:
+        return specific
     compound = _parse_compound_unit(raw)
     if compound is not None:
         return compound
@@ -163,7 +189,7 @@ _FIGURE_RE = re.compile(
     r"(?:e[\d+\-−. \t]*|[ \t]*[×*][ \t]*10[ \t]*\^[+\-−\d. \t]*"
     r"|[ \t]*[–—-][ \t]*\d+(?:\.\d+)?)?)"
     r"(?:\s*±\s*(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:\s*\))?)?"
-    r"\s*(?P<unit>" + _COMPOUND_PATTERN + r"|" + _UNIT_PATTERN + r")?",
+    r"\s*(?P<unit>" + _SPECIFIC_UNIT_PATTERN + r"|" + _COMPOUND_PATTERN + r"|" + _UNIT_PATTERN + r")?",
     re.IGNORECASE,
 )
 
@@ -189,7 +215,9 @@ def _figure_unit(match: re.Match, text: str) -> str:
     extra = _UNIT_TAIL.match(tail)
     # Space is also legal inside a compound suffix. kg / m2 and kg m^-2
     # cannot acquire kg's meaning by dropping everything after whitespace.
-    compound = re.match(r"\s+[A-Za-zµμΩ]+(?:\^[-+−]?\d+|[²³]|\d+)(?!\w)", tail)
+    # The exponent may also be signed without a caret (m-2, g−1) or written
+    # in superscript (m⁻², g⁻¹).
+    compound = re.match(r"\s+[A-Za-zµμΩ]+(?:\^[-+−]?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|[-+−]\d+|[²³]|\d+)(?!\w)", tail)
     if raw and (tail.lstrip().startswith(("/", "^", "²", "³", "·", "*")) or compound or extra or tail[:1].isalnum()):
         return _UNKNOWN_UNIT + raw + tail.split()[0]
     if not raw and extra and extra.group().lower() not in _PROSE_AFTER_NUMBER:
