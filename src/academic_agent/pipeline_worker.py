@@ -103,6 +103,27 @@ def _retry_untranslated_headings(source_collection: Any, resume_directory: Path 
     return True
 
 
+def _headings_for_language(source_collection: Any, canonical_lang: str) -> list[str]:
+    """The headings for a report in the language the user chose.
+
+    Retrieval makes the headings in the language of the topic. Until
+    2026-12-14 the worker made them again only when there were none, so a
+    Chinese topic with Japanese chosen gave a Japanese report under Chinese
+    headings. Call this while output_language still holds the language that
+    retrieval detected. When that is the chosen one the headings are kept:
+    for a language the table lacks, asking again would be a second model call.
+    English is the empty list, which crew_inputs() reads as the originals.
+    """
+    if canonical_lang == source_collection.output_language:
+        return source_collection.localized_headings
+    if canonical_lang == "English":
+        return []
+    from academic_agent.evidence import _REQUIRED_REPORT_HEADINGS
+    from academic_agent.language import translate_headings
+
+    return list(translate_headings(_REQUIRED_REPORT_HEADINGS, canonical_lang))
+
+
 def _select_report_and_scores(
     tasks_output: list, fallback_raw: str | None,
 ) -> tuple[str | None, str | None]:
@@ -1016,26 +1037,17 @@ def main() -> None:
             # Map UI dropdown values to canonical API language names.
             _UI_TO_API_LANG: dict[str, str] = {"Chinese": "Simplified Chinese"}
             canonical_lang = _UI_TO_API_LANG.get(args.language, args.language)
+            # Before output_language is replaced: the headings are compared with
+            # the language retrieval detected. The report guardrail checks the
+            # report against them, so they must be in the language of the report.
+            source_collection.localized_headings = _headings_for_language(
+                source_collection, canonical_lang
+            )
             source_collection.output_language = canonical_lang
-            # When the topic was English but the user forced a non-English output
-            # language, localized_headings will be empty — generate them now so
-            # the report guardrail validates Chinese/etc. headings correctly.
-            if canonical_lang != "English" and not source_collection.localized_headings:
-                from academic_agent.language import translate_headings, translate_to_language
-                from academic_agent.evidence import _REQUIRED_REPORT_HEADINGS
-                source_collection.localized_headings = list(
-                    translate_headings(_REQUIRED_REPORT_HEADINGS, canonical_lang)
-                )
+            if canonical_lang != "English":
+                from academic_agent.language import translate_to_language
                 # Translate the report title topic so the heading is fully in the
                 # target language (e.g. English PDF topics stay English otherwise).
-                if source_collection.display_topic:
-                    translated_topic = translate_to_language(
-                        source_collection.display_topic, canonical_lang
-                    )
-                    if translated_topic and translated_topic != source_collection.display_topic:
-                        source_collection.display_topic = translated_topic
-            elif canonical_lang != "English":
-                from academic_agent.language import translate_to_language
                 if source_collection.display_topic:
                     translated_topic = translate_to_language(
                         source_collection.display_topic, canonical_lang
