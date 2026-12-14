@@ -1459,6 +1459,39 @@ class SectorAndEncyclopediaSourceTests(TestCase):
         )
         self.assertEqual(source.publisher, "Wiseguyreports")
 
+    def test_title_ends_with_hyphen_dash_and_leading_the(self):
+        source = self._source(
+            "Pancreatic cancer screening study reports early results - The ASCO Post",
+            "https://ascopost.com/news/april-2024/pancreatic-cancer-screening/",
+        )
+        self.assertEqual(source.publisher, "The ASCO Post")
+
+    def test_title_ends_with_em_dash_site_name(self):
+        source = self._source(
+            "Sodium-ion Battery Anode Material Market — Marqstats",
+            "https://marqstats.com/reports/sodium-ion-battery-anode-material-market",
+        )
+        self.assertEqual(source.publisher, "Marqstats")
+        camel = self._source(
+            "Sodium-ion Battery Anode Material Market — WiseGuyReports",
+            "https://www.wiseguyreports.com/reports/sodium-ion-battery-anode-material-market",
+        )
+        self.assertEqual(camel.publisher, "WiseGuyReports")
+
+    def test_title_ends_with_en_dash_site_name(self):
+        source = self._source(
+            "Sodium-ion Battery Anode Material Market – WiseGuyReports",
+            "https://www.wiseguyreports.com/reports/sodium-ion-battery-anode-material-market",
+        )
+        self.assertEqual(source.publisher, "WiseGuyReports")
+
+    def test_title_ending_hyphen_non_site_falls_back_to_publisher(self):
+        source = self._source(
+            "Sodium-ion Battery Market - Size, Share and Forecast",
+            "https://www.wiseguyreports.com/reports/sodium-ion-battery-anode-material-market",
+        )
+        self.assertEqual(source.publisher, "Wiseguyreports")
+
 
 class AuthorityQueryPlanningTests(TestCase):
     """Clinical-product searches must ask authority systems directly."""

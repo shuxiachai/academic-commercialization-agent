@@ -1934,25 +1934,36 @@ def _publisher_for_host(host: str) -> str:
 
 
 def _title_matches_site_name(title: str, host: str) -> str | None:
-    """If title ends with ' | Name' and Name matches the host's site label,
+    """If title ends with a site-name separator (' | ', ' - ', ' – ', ' — ')
+    and Name matches the host's site label (ignoring an optional leading 'The '),
     return Name as written. Otherwise return None."""
-    if " | " not in title:
+    separators = (" | ", " - ", " – ", " — ")
+    best_idx = -1
+    best_sep = ""
+    for sep in separators:
+        idx = title.rfind(sep)
+        if idx > best_idx:
+            best_idx = idx
+            best_sep = sep
+    if best_idx < 0:
         return None
-    name_part = title.rsplit(" | ", 1)[-1].strip()
+    name_part = title[best_idx + len(best_sep) :].strip()
     if not name_part:
         return None
 
-    # Clean Name: remove spaces, hyphens and dots; ignore case
-    cleaned_name = name_part.replace(" ", "").replace("-", "").replace(".", "").lower()
+    def _clean(value: str) -> str:
+        return value.replace(" ", "").replace("-", "").replace(".", "").lower()
+
+    cleaned_name = _clean(name_part)
+    cleaned_without_the = _clean(name_part[4:]) if name_part[:4].lower() == "the " else None
 
     site_label, _is_gov_or_regulator = _site_label(host)
     if not site_label:
         return None
 
-    # Clean site_label the same way
-    cleaned_site_label = site_label.replace(" ", "").replace("-", "").replace(".", "").lower()
+    cleaned_site_label = _clean(site_label)
 
-    if cleaned_name == cleaned_site_label:
+    if cleaned_name == cleaned_site_label or cleaned_without_the == cleaned_site_label:
         return name_part
     return None
 
