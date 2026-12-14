@@ -27,12 +27,12 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, urlsplit
 
-_NUMBER_PARTS = re.compile(r"^([A-Z]{2})(\d+)([A-Z]\d?)?$")
-_NUMBER_IN_TITLE = re.compile(r"\b[A-Z]{2}\d{4,}[A-Z]?\d?\b")
+_NUMBER_PARTS = re.compile(r"^([A-Z]{2})((?:(?<=^JP)[HS])?\d+)([A-Z]\d?)?$")
+_NUMBER_IN_TITLE = re.compile(r"\b(?:JP[HS]?|[A-Z]{2})\d{4,}[A-Z]?\d?\b")
 # " - Google Patents", including the cut-off forms search titles end with.
 _SITE_SUFFIX = re.compile(
     r"\s+-\s+G(?:o(?:o(?:g(?:l(?:e(?:\s+P(?:a(?:t(?:e(?:n(?:t(?:s)?)?)?)?)?)?)?)?)?)?)?)?\s*$")
-_GOOGLE_PATH = re.compile(r"^/patent/([A-Z]{2}\d+[A-Z]?\d?)(?:/|$)")
+_GOOGLE_PATH = re.compile(r"^/patent/((?:JP[HS]?|[A-Z]{2})\d+[A-Z]?\d?)(?:/|$)")
 _JUSTIA_PATH = re.compile(r"^/patent/(\d{7,11})(?:/|$)")
 _WO_NUMBER = re.compile(r"WO\d{10}")
 _WORD = re.compile(r"[a-z0-9]+")

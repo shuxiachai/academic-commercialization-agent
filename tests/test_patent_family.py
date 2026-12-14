@@ -13,6 +13,10 @@ G = "https://patents.google.com/patent/{}/en"
     ("https://patents.google.com/patent/US9422922B2/en", "US9422922B2"),
     ("https://patents.google.com/patent/AU2022387053A1/enAug", "AU2022387053A1"),
     ("https://patents.google.com/patent/CN202710634U", "CN202710634U"),
+    ("https://patents.google.com/patent/JPH04194029A/en", "JPH04194029A"),
+    ("https://patents.google.com/patent/JPS63123456A", "JPS63123456A"),
+    ("https://patents.google.com/patent/JP2005123456A/en", "JP2005123456A"),
+    ("https://patents.google.com/patent/USH04194029A/en", None),
     ("https://patentscope.wipo.int/search/en/WO2011032127", "WO2011032127"),
     ("https://patentscope.wipo.int/search/en/detail.jsf?docId=WO2023064214&_cid=P1", "WO2023064214"),
     ("https://patentscope.wipo.int/search/en/detail.jsf?docId=CN370180949", None),
@@ -75,3 +79,24 @@ def test_different_titles_or_unknown_numbers_are_never_merged():
                               "EP1234567A1 - Solar powered space weapon", G.format("EP1234567A1"))
     assert not same_invention("Vertical farming systems and methods", "https://patents.justia.com/assignee/x",
                               "Vertical farming systems and methods", G.format("EP4104673A1"))
+
+
+def test_japanese_era_numbers_are_extracted_stripped_and_distinguished_by_era():
+    assert title_key(
+        "JPH04194029A - Process for producing carbon fiber from lignin - Google Patents"
+    ) == ("process for producing carbon fiber from lignin", False)
+    assert title_key("USH04194029A - Process for producing carbon fiber from lignin")[0] == (
+        "ush04194029a process for producing carbon fiber from lignin"
+    )
+    assert same_invention(
+        "JPH04194029A - Process for producing carbon fiber from lignin",
+        G.format("JPH04194029A"),
+        "EP0123456A1 - Process for producing carbon fiber from lignin",
+        G.format("EP0123456A1"),
+    )
+    assert not same_invention(
+        "JPH04194029A - Process for producing carbon fiber from lignin",
+        G.format("JPH04194029A"),
+        "JPS04194029A - Process for producing carbon fiber from lignin",
+        G.format("JPS04194029A"),
+    )
