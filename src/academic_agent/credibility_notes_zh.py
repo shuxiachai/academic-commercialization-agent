@@ -42,6 +42,7 @@ _PARTS: tuple[tuple[str, str], ...] = (
      r"\(peer-review status not independently verified\)",
      "{index} 记录：DOI 可解析；期刊记录（同行评审状态未经独立核实）"),
     (r", (?P<count>[\d,]+) citations?\.", "，被引 {count} 次。"),
+    (r"(?P<count>[\d,]+) citations? \((?P<index>OpenAlex|Semantic Scholar)\)\.", "{index} 统计被引 {count} 次。"),
     (r"Brief evidence summary — detailed findings may be limited\.", "证据摘要简短——详细结论可能有限。"),
     (r"Newly published \((?P<days>\d+)d ago\); 0 citations is expected, not a quality signal\.",
      "新近发表（{days} 天前）；被引 0 次属正常，并非质量信号。"),

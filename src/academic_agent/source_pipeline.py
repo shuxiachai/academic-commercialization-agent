@@ -4212,6 +4212,17 @@ def collect_source_collection(
                 f"Upgraded after backfill: {_format_citations(_src.citation_count)}"
             )
 
+    # A count the backfill found reaches the saved record and the scorer; say it
+    # in the note too, with where it came from, so the reference list shows it.
+    # A note that already states its citations is left as it is.
+    for _src in _needs_citation_doi + _needs_citation_arxiv:
+        if _src.citation_count is None or "citation" in _src.credibility_reason.lower():
+            continue
+        _src.credibility_reason += (
+            f" {_format_citations(_src.citation_count)} "
+            f"({'OpenAlex' if _src.doi else 'Semantic Scholar'})."
+        )
+
     if len(academic) < minimum_sources:
         raise SourceCollectionError(
             f"academic retrieval produced {len(academic)} validated sources "
