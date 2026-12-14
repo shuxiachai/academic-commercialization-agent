@@ -1356,8 +1356,8 @@ export function passageIn(blocks, needle, section) {
 // Half- or full-width: "（A2）" and "（P4，M1）" are common in Chinese scorecards (#872).
 const CITATION_RUN = /[[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]/g;
 const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
-const SUMMARY_HEADINGS = /executive summary|执行摘要/i;
-const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会/i;
+const SUMMARY_HEADINGS = /executive summary|执行摘要|エグゼクティブサマリー/i;
+const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会/i;
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
@@ -1406,7 +1406,7 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|it is written in (?:orientation|decision[- ]support)\\b"
   + "|assessment mode\\b|no actor-specific\\b|actor-specific go\\s*\\/\\s*no[_-]go\\b"
   + "|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\\b"
-  + "|本(?:报告|评估|分析|文)|需要(?:明确|说明|指出)的是|评估模式"
+  + "|本(?:报告|评估|分析|文)|本(?:報告|評価|分析)書?は|需要(?:明确|说明|指出)的是|评估模式|評価モード"
   + ")", "iu");
 // The mode can also be stated after a clause, where the anchored pattern above
 // does not see it: "该工艺属于直接再生技术家族中的“补锂—缺陷修复”路线，本报告在决策支持模式下
@@ -1552,7 +1552,7 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景))/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -1579,7 +1579,8 @@ const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|
 // ("**Recommendation:** Companies could…"). The step is what follows it.
 // Under a sub-heading that already says "Primary route", the line is labelled
 // "**Route: …**" and no more.
-const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)商业化(?:路线|路径)";
+const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
+  + "|主たる(?:事業化|商業化)?ルート";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
   + LABEL_REMARK + "\\s*[:：.。]\\s*", "iu");
@@ -1692,8 +1693,8 @@ function firstRecommendation(markdown) {
  * decision is to proceed. A GO, a conditional GO or no stated conclusion
  * leave the step as it was. report_brief._first_step is the same rule. */
 const NOT_YET = new Set(["defer", "no_go"]);
-const GATE_COLUMN = /^(?:gates?|stages?|门控|关口|阶段)$/i;
-const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|所需证据|证据需求)/i;
+const GATE_COLUMN = /^(?:gates?|stages?|门控|关口|阶段|段階)$/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|证据需求)|所需证据|必要な証拠/i;
 const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map(cell => cleaned(cell.replace(/<br\s*\/?>/gi, " ")));
 
 /** The first gate of the recommendations section's gated plan, or null. */

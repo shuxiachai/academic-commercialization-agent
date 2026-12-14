@@ -101,8 +101,8 @@ def band(score: float) -> str:
 
 
 _CITATION_RUN = re.compile(_js(r"[\[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]"), _A)
-_SUMMARY_HEADINGS = re.compile(r"executive summary|执行摘要", _AI)
-_RECOMMENDATION_HEADINGS = re.compile(r"commercialization opportunities|商业化机遇|商业化机会", _AI)
+_SUMMARY_HEADINGS = re.compile(r"executive summary|执行摘要|エグゼクティブサマリー", _AI)
+_RECOMMENDATION_HEADINGS = re.compile(r"commercialization opportunities|商业化机遇|商业化机会|商業化の機会", _AI)
 BRIEF_SENTENCE_LIMIT = 240
 
 _REPORT_QUALIFIER = _js(r"(?:(?:orientation(?:-mode)?|evidence-linked|commerciali[sz]ation|present|current)\s+)")
@@ -114,7 +114,7 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|it is written in (?:orientation|decision[- ]support)\b"
     + r"|assessment mode\b|no actor-specific\b|actor-specific go\s*\/\s*no[_-]go\b"
     + r"|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\b"
-    + r"|本(?:报告|评估|分析|文)|需要(?:明确|说明|指出)的是|评估模式"
+    + r"|本(?:报告|评估|分析|文)|本(?:報告|評価|分析)書?は|需要(?:明确|说明|指出)的是|评估模式|評価モード"
     + ")"), _AI)
 _REPORT_MODE = re.compile(_js(
     "本报告" + _DOT + "*(?:决策支持|导向)模式"
@@ -216,14 +216,15 @@ def _quoted_at_clause(sentence: str) -> str | None:
 
 
 _RECOMMENDATION_PREAMBLE = re.compile(
-    r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景))", _AI)
+    r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード)", _AI)
 _BARE_LABEL = re.compile(
     r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z", _AI)
 _LABEL_LIMIT = 80
 _SECTION_NOTE = re.compile(_js(
     r"^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|es|e)|rationale|cost, capital and time"
     r"|provenance legend|责任决策者|证据基础|推荐理由)\s*[:：.。]"), _AI)
-_ROUTE_LABEL = r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)商业化(?:路线|路径)"
+_ROUTE_LABEL = (r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
+                r"|主たる(?:事業化|商業化)?ルート")
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
 _LEADING_LABEL = re.compile(_js(
     "^(?:" + _ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)" + _LABEL_REMARK + r"\s*[:：.。]\s*"), _AI)
@@ -351,8 +352,8 @@ def _first_recommendation(markdown: str) -> str | None:
     return _capitalized(_recommendation_in(lines, True) or _recommendation_in(lines, False))
 
 
-_GATE_COLUMN = re.compile(r"^(?:gates?|stages?|门控|关口|阶段)\Z", _AI)
-_EVIDENCE_COLUMN = re.compile(r"^(?:evidence (?:needed|required)|所需证据|证据需求)", _AI)
+_GATE_COLUMN = re.compile(r"^(?:gates?|stages?|门控|关口|阶段|段階)\Z", _AI)
+_EVIDENCE_COLUMN = re.compile(r"^(?:evidence (?:needed|required)|证据需求)|所需证据|必要な証拠", _AI)
 _TABLE_RULE = re.compile(_js(r"^\|?\s*:?-{3,}"), _A)
 _LINE_BREAK = re.compile(r"<br\s*/?>", _AI)
 _HAN = re.compile("[\u3400-\u9fff]")
