@@ -28,6 +28,8 @@ def _report(index: int, host: str) -> dict:
 
 
 def _news(index: int) -> dict:
+    # An unlisted host's /news/ page is typed reputable_news (#1025); the caps
+    # count it as company news all the same.
     return _row(f"Test commercialization topic operator {index} opens a plant",
                 f"https://www.news-site-{index}.com/news/operator-opens-plant", index)
 
@@ -48,7 +50,7 @@ def test_a_fifth_market_report_waits_so_that_company_news_takes_the_slot():
              "marketsandmarkets.com", "snsinsider.com")
     rows = [_report(index, host) for index, host in enumerate(firms, 1)] + [_news(6)]
     sources, audits = _collect(rows, maximum=5)
-    assert [s.source_type for s in sources] == ["market_report"] * 4 + ["company_disclosure"]
+    assert [s.source_type for s in sources] == ["market_report"] * 4 + ["reputable_news"]
     assert _reasons(audits) == [
         "deferred (market-report cap): 'Test commercialization topic Market Size Report 2035'"]
 
@@ -67,7 +69,7 @@ def test_a_fourth_institutional_source_waits_so_that_company_news_takes_the_slot
                  f"https://www.{host}/programmes/test-commercialization-topic", index)
             for index, host in enumerate(hosts, 1)] + [_news(5)]
     sources, audits = _collect(rows, maximum=4)
-    assert [s.source_type for s in sources] == ["government"] * 3 + ["company_disclosure"]
+    assert [s.source_type for s in sources] == ["government"] * 3 + ["reputable_news"]
     assert _reasons(audits) == [
         "deferred (institutional cap): 'Test commercialization topic programme overview 4'"]
 

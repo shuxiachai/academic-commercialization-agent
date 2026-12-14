@@ -247,7 +247,9 @@ class SourceRelevanceProvenanceRegressionTests(TestCase):
                 row = next(s for s in delivered["market_sources"] if host in s["url"])
                 # Retain the legacy candidate category, not its old claim of
                 # verified ownership. Known secondary hosts take a separate path.
-                self.assertEqual(row["source_type"], "company_disclosure")
+                # An unlisted host's /news/ page is typed as news (#1025).
+                expected = "reputable_news" if path.startswith("/news/") else "company_disclosure"
+                self.assertEqual(row["source_type"], expected)
                 self.assertEqual(row["credibility_tier"], "medium")
                 self.assertIn("unverified", row["credibility_reason"].lower())
                 self.assertNotIn("First-party company page", row["credibility_reason"])
