@@ -3398,6 +3398,21 @@ function addSavedSourceTitleControl(body, title, titleObserver, titleControls, u
   titleObserver?.observe(title);
 }
 
+// source_pipeline.py writes "Individual inventor" (with the inventors' names
+// after a colon when it has any) for a patent whose page lists no company.
+// Shown in Chinese as "个人发明人", with a full-width colon only when names
+// follow. Display only: the saved publisher, and the search fields built
+// from it in admitSavedSources, stay in English.
+const shownPublisher = (text) => {
+  if (text == null || language() !== "Simplified Chinese") return text;
+  return text.replace(/^\s*Individual inventor(?![A-Za-z])(?::[ \t]*)?/, (matched, offset, string) => {
+    const leading = matched.slice(0, matched.indexOf("Individual"));
+    const rest = string.slice(offset + matched.length);
+    const named = matched.includes(":") && rest.trim() && !rest.trimStart().startsWith(".");
+    return leading + (named ? "个人发明人：" : "个人发明人");
+  });
+};
+
 function renderSavedSource(source, titleObserver = null, titleControls = new WeakMap(),
                            updateTitleControlVisibility = () => {}) {
   const li = el("li", "source");
@@ -3413,7 +3428,7 @@ function renderSavedSource(source, titleObserver = null, titleControls = new Wea
     title.rel = "noopener noreferrer";
   }
   const meta = el("div", "source__meta");
-  const bits = [source.publisher.text, source.published_date.text?.slice(0, 4)].filter(Boolean);
+  const bits = [shownPublisher(source.publisher.text), source.published_date.text?.slice(0, 4)].filter(Boolean);
   meta.append(el("span", null, bits.join(" · ")));
   if (source.credibility_tier.text) {
     // A rating the page knows is said in the interface's language, as the

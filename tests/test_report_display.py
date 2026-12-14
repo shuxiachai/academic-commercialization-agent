@@ -390,3 +390,45 @@ def test_every_note_source_pipeline_writes_has_a_chinese_entry():
     notes = _notes_source_pipeline_writes()
     assert len(set(notes)) > 40, "the walk no longer finds the notes"
     assert [note for note in notes if note_in_chinese(note) is None] == []
+
+
+def _reference_entry(source_id, title, publisher):
+    return (f"[{source_id}] {title}. {publisher}. Published: 2024-02-15. Accessed: 2026-12-13. "
+            f"Type: patent. Credibility: high. Rationale: Some rationale. https://e.test/{source_id.lower()}\n")
+
+
+def _shown_reference_line(entry, legend):
+    shown = report_for_display("# 报告\n\n正文 [P4]。\n\n## References\n\n" + legend + "\n\n" + entry)
+    return next(line for line in shown.splitlines() if line.startswith("["))
+
+
+@pytest.mark.parametrize("legend", [ZH_LEGEND, EN_LEGEND])
+def test_a_cut_title_keeps_its_ellipsis_in_both_languages(legend):
+    # The saved line carries "..." plus the separator full stop ("....");
+    # collapsing the run alone showed "and a . Acme AG" (seen live 2026-12-11).
+    for title in ("US20240050623A1 - An implant comprising magnesium alloy and a ...",
+                  "US20240050623A1 - An implant comprising magnesium alloy and a …"):
+        line = _shown_reference_line(_reference_entry("P4", title, "Acme AG"), legend)
+        assert "US20240050623A1 - An implant comprising magnesium alloy and a …. Acme AG." in line, line
+        assert "..." not in line and "a . Acme" not in line, line
+
+
+@pytest.mark.parametrize("legend", [ZH_LEGEND, EN_LEGEND])
+def test_a_title_ending_in_one_stop_still_shows_one(legend):
+    line = _shown_reference_line(_reference_entry("P4", "A title ending in a stop.", "Some Journal"), legend)
+    assert "A title ending in a stop. Some Journal." in line, line
+    assert ".." not in line and "…." not in line, line
+
+
+def test_individual_inventor_is_chinese_in_a_chinese_report_and_as_saved_in_an_english_one():
+    named = _reference_entry("P5", "WO2018104965A1 - Something", "Individual inventor: A; B")
+    zh = _shown_reference_line(named, ZH_LEGEND)
+    assert "个人发明人：A; B. 发布：" in zh and "Individual inventor" not in zh, zh
+    en = _shown_reference_line(named, EN_LEGEND)
+    assert "Individual inventor: A; B. Published:" in en, en
+
+    alone = _reference_entry("P5", "WO2018104965A1 - Something", "Individual inventor")
+    zh = _shown_reference_line(alone, ZH_LEGEND)
+    assert "个人发明人. 发布：" in zh and "个人发明人：" not in zh, zh
+    en = _shown_reference_line(alone, EN_LEGEND)
+    assert "Individual inventor. Published:" in en, en
