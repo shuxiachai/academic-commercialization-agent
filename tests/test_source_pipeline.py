@@ -1172,7 +1172,7 @@ class ComponentQueryPlanningTests(TestCase):
             components=components,
         )
 
-        self.assertEqual(len(planned["patent"]), 6)
+        self.assertEqual(len(planned["patent"]), 5)
         self.assertFalse(any(" OR " in query for query in planned["patent"]))
         for component in components:
             with self.subTest(component=component):
@@ -1189,6 +1189,37 @@ class ComponentQueryPlanningTests(TestCase):
                 self.assertTrue(any(
                     query.startswith(component) for query in planned["academic"]
                 ))
+
+    def test_patent_queries_leave_out_espacenet_and_keep_two_full_topic_searches(self):
+        """Espacenet's pages reach the search engine titled "Espacenet – search
+        results" and the like, never with an invention's title, so in 96 saved
+        runs its query gave no patent row. Leaving it out must keep the other
+        searches in their order, and four components must not push out the
+        full-topic PATENTSCOPE search to keep the count at six."""
+        from academic_agent.source_pipeline import _queries
+
+        topic = "Domestic production of harmonic reducers for industrial robots"
+        full_topic = [
+            f"{topic} site:patents.google.com/patent",
+            f"{topic} site:patentscope.wipo.int",
+            f"{topic} site:patents.justia.com",
+            "Domestic production harmonic reducers site:patents.google.com/patent",
+            "Domestic production harmonic reducers site:patentscope.wipo.int",
+        ]
+        components = ("harmonic drives", "flexsplines", "cross roller bearings", "servo motors")
+        own = [f'"{component}" site:patents.google.com/patent' for component in components]
+        expected = {
+            0: full_topic,
+            1: full_topic[:4] + own[:1],
+            2: full_topic[:3] + own[:2],
+            3: full_topic[:2] + own[:3],
+            4: full_topic[:2] + own[:4],
+        }
+        for count, queries in expected.items():
+            with self.subTest(components=count):
+                self.assertEqual(
+                    _queries(topic, components=components[:count])["patent"], queries,
+                )
 
 
 class MarketSlotSharingTests(TestCase):
