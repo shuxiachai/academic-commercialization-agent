@@ -20,6 +20,8 @@ Held here:
 - the spelling: "GO/NO_GO" is shown as "GO / NO-GO", as the page writes it;
 - the resume: the headings are asked for again only where no paid agent
   output would be thrown away for them;
+- the chosen language: a run whose report language is not the topic's gets
+  the headings of the report's language;
 - the page: a report still under English headings says so in one line.
 
 The fixtures are excerpts of the two production runs, read back with the
@@ -876,6 +878,63 @@ def test_the_retry_is_made_only_for_untranslated_headings_of_a_resumed_run(tmp_p
     with patch("academic_agent.language._llm_call", return_value=answer):
         assert _retry_untranslated_headings(other, empty) is True
     assert other.localized_headings == answer.split("\n")
+
+
+# ── The chosen language ───────────────────────────────────────────────────
+
+def _detected(name: str, headings):
+    """What retrieval hands the worker for a topic written in this language."""
+    collection = _untranslated_collection()
+    collection.output_language = name
+    collection.localized_headings = list(headings)
+    return collection
+
+
+@pytest.mark.parametrize(("detected", "made", "chosen", "expected"), [
+    ("Simplified Chinese", _ZH, "Japanese", HEADING_TRANSLATIONS["Japanese"]),
+    ("Simplified Chinese", _ZH, "English", ()),
+    ("English", (), "Japanese", HEADING_TRANSLATIONS["Japanese"]),
+    ("English", (), "English", ()),
+])
+def test_the_headings_are_those_of_the_chosen_language(detected, made, chosen, expected):
+    from academic_agent.pipeline_worker import _headings_for_language
+
+    with patch("academic_agent.language._llm_call", side_effect=AssertionError("the table has this language")):
+        assert _headings_for_language(_detected(detected, made), chosen) == list(expected)
+
+
+@pytest.mark.parametrize(("name", "made"), [
+    ("Simplified Chinese", _ZH),
+    ("Vietnamese", ("# tiêu đề",)),             # the model's own, from a call already paid for
+    ("Vietnamese", REPORT_HEADINGS),            # that call failed: not asked twice in one run
+])
+def test_choosing_the_language_the_topic_is_written_in_keeps_the_headings(name, made):
+    from academic_agent.pipeline_worker import _headings_for_language
+
+    with patch("academic_agent.language.translate_headings") as translate:
+        assert _headings_for_language(_detected(name, made), name) == list(made)
+    translate.assert_not_called()
+
+
+@pytest.mark.parametrize(("chosen", "expected"), [
+    ("Japanese", HEADING_TRANSLATIONS["Japanese"]),
+    ("English", REPORT_HEADINGS),
+    ("Chinese", _ZH),                           # the page's name for Simplified Chinese
+])
+def test_the_writer_is_given_the_chosen_languages_headings_for_a_chinese_topic(tmp_path, chosen, expected):
+    """Production, 2026-12-14: a Chinese topic with Japanese chosen gave a report
+    in Japanese under "执行摘要" and "证据局限性"."""
+    from tests.test_checkpoint_worker import _run_worker
+
+    crew = _ListeningCrew()
+    with patch("academic_agent.language.translate_to_language", side_effect=lambda text, _language: text):
+        directory = _run_worker(tmp_path, "20261214T090000Z-chosenlanguage", _detected("Simplified Chinese", _ZH),
+                                crew, language=chosen)
+    told = crew.told["localized_headings"].split("\n")
+    assert told[0].startswith(expected[0].rstrip()) and told[1:] == list(expected[1:])
+    saved = json.loads((directory / "validated_sources.json").read_text(encoding="utf-8"))
+    assert saved["output_language"] == {"Chinese": "Simplified Chinese"}.get(chosen, chosen)
+    assert saved["localized_headings"] == ([] if chosen == "English" else list(expected))
 
 
 # ── The page ──────────────────────────────────────────────────────────────
