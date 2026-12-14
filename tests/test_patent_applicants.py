@@ -85,6 +85,29 @@ def test_each_web_search_patent_maps_to_its_google_patents_page(url, expected):
     assert google_patents_url(url) == expected
 
 
+def test_a_patentscope_record_id_maps_to_the_page_of_the_number_its_title_starts_with():
+    url = "https://patentscope.wipo.int/search/en/detail.jsf?docId=US464101788"
+    assert google_patents_url(url, "US20250299387 Method for coating an anode") == (
+        "https://patents.google.com/patent/US20250299387/en")
+    assert google_patents_url(url) is None
+
+
+def test_a_patentscope_row_numbered_by_its_title_is_looked_up_on_google_patents():
+    row = patent("P7", "https://patentscope.wipo.int/search/en/detail.jsf?docId=US464101788")
+    row.title = "US20250299387 Method for coating an anode"
+    unnumbered = patent("P8", "https://patentscope.wipo.int/search/en/detail.jsf?docId=CN370180949")
+    asked = []
+
+    def lookup(url):
+        asked.append(url)
+        return ["Anode Corp"], "named", {"publication": date(2025, 9, 25)}
+
+    names, _audits = _name_patent_applicants([row, unnumbered], lookup)
+    assert asked == ["https://patents.google.com/patent/US20250299387/en"]
+    assert names == {"P7": ["Anode Corp"]}
+    assert (row.publisher, row.published_date) == ("Anode Corp", date(2025, 9, 25))
+
+
 class _NoRequests:
     def open(self, *args, **kwargs):
         raise AssertionError("no request may be sent")

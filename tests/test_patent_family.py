@@ -100,3 +100,37 @@ def test_japanese_era_numbers_are_extracted_stripped_and_distinguished_by_era():
         "JPS04194029A - Process for producing carbon fiber from lignin",
         G.format("JPS04194029A"),
     )
+
+
+_PS_US = "https://patentscope.wipo.int/search/en/detail.jsf?docId=US464101788"
+
+
+def test_a_patentscope_record_id_takes_the_number_its_title_starts_with():
+    assert publication_number(_PS_US, "US20250299387 Method for coating an anode") == "US20250299387"
+    assert publication_number(_PS_US, "US20250299387 - Method for coating an anode") == "US20250299387"
+    assert publication_number(_PS_US, "US20250299387") == "US20250299387"
+    assert publication_number(_PS_US) is None
+    assert publication_number("https://patentscope.wipo.int/search/en/detail.jsf?docId=CN370180949",
+                              "Method for coating an anode") is None
+    # A number later in the title is not the row's own.
+    assert publication_number(_PS_US, "Method for coating an anode US20250299387") is None
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://patents.google.com/patent/US9422922B2/en", "US9422922B2"),
+    ("https://patents.justia.com/patent/20100224696", "US20100224696"),
+    ("https://patentscope.wipo.int/search/en/detail.jsf?docId=WO2023064214&_cid=P1", "WO2023064214"),
+    ("https://www.lens.org/lens/patent/123-456-789", None),
+])
+def test_a_link_with_its_own_number_reads_the_same_with_or_without_a_title(url, expected):
+    assert publication_number(url) == expected
+    assert publication_number(url, "EP1234567A1 Some other invention") == expected
+
+
+def test_a_patentscope_row_numbered_by_its_title_matches_its_google_patents_family_member():
+    title = "US20250299387 Method for coating an anode"
+    assert same_invention(title, _PS_US, "US20250299387A1 - Method for coating an anode - Google Patents",
+                          G.format("US20250299387A1"))
+    assert not same_invention("Method for coating an anode", _PS_US,
+                              "US20250299387A1 - Method for coating an anode - Google Patents",
+                              G.format("US20250299387A1"))

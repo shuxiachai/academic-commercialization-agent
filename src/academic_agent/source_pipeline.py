@@ -3217,7 +3217,7 @@ def _collect_domain(
                 # treatment. same_invention compares titles without the numbers
                 # (docs/results-2026-10-22-patent-family-v1.md).
                 kept_number = next(
-                    (publication_number(str(kept.url)) for kept in accepted
+                    (publication_number(str(kept.url), kept.title) for kept in accepted
                      if same_invention(source.title, str(source.url) if source.url else None,
                                        kept.title, str(kept.url) if kept.url else None)),
                     None,
@@ -3799,11 +3799,18 @@ def _name_patent_applicants(
     from concurrent.futures import ThreadPoolExecutor, wait
 
     pending = [source for source in sources
-               if source.url is not None and google_patents_url(str(source.url))]
+               if source.url is not None and google_patents_url(str(source.url), source.title)]
     if not pending:
         return {}, []
+
+    def page_link(source: EvidenceSource) -> str:
+        # A Patentscope row whose link has only an internal record id is looked
+        # up by the Google Patents page of the number its title starts with.
+        url = str(source.url)
+        return url if publication_number(url) else google_patents_url(url, source.title) or url
+
     pool = ThreadPoolExecutor(max_workers=min(_APPLICANT_WORKERS, len(pending)))
-    futures = {pool.submit(lookup, str(source.url)): source for source in pending}
+    futures = {pool.submit(lookup, page_link(source)): source for source in pending}
     done, _late = wait(futures, timeout=_APPLICANT_DEADLINE_SECONDS)
     # Late pages are abandoned rather than awaited; each fetch has its own timeout.
     pool.shutdown(wait=False, cancel_futures=True)

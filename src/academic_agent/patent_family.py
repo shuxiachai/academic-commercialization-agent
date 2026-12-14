@@ -35,12 +35,18 @@ _SITE_SUFFIX = re.compile(
 _GOOGLE_PATH = re.compile(r"^/patent/((?:JP[HS]?|[A-Z]{2})\d+[A-Z]?\d?)(?:/|$)")
 _JUSTIA_PATH = re.compile(r"^/patent/(\d{7,11})(?:/|$)")
 _WO_NUMBER = re.compile(r"WO\d{10}")
+# The publication number a title starts with: "US20250299387 Method for ...".
+_NUMBER_AT_TITLE_START = re.compile(r"\s*((?:JP[HS]?|[A-Z]{2})\d{4,}[A-Z]?\d?)(?=\s|$)")
 _WORD = re.compile(r"[a-z0-9]+")
 _MIN_TRUNCATED_WORDS = 4
 
 
-def publication_number(url: str | None) -> str | None:
-    """The publication number a patent URL points at, with its kind code when the URL has one."""
+def publication_number(url: str | None, title: str | None = None) -> str | None:
+    """The publication number a patent URL points at, with its kind code when the URL has one.
+
+    A Patentscope link without a WO number carries an internal record id, so
+    there the number the row's title starts with is taken, when it starts with one.
+    """
     parts = urlsplit(url or "")
     host = (parts.hostname or "").lower()
     if host == "patents.google.com":
@@ -49,7 +55,10 @@ def publication_number(url: str | None) -> str | None:
     if host == "patentscope.wipo.int":
         # Only WO numbers: other docIds there are internal record ids.
         match = _WO_NUMBER.search(parse_qs(parts.query).get("docId", [""])[0] or parts.path)
-        return match[0] if match else None
+        if match:
+            return match[0]
+        match = _NUMBER_AT_TITLE_START.match(title or "")
+        return match[1] if match else None
     if host == "patents.justia.com":
         match = _JUSTIA_PATH.match(parts.path)
         return f"US{match[1]}" if match else None
@@ -85,7 +94,7 @@ def _offices_differ(a: tuple[str, str, str], b: tuple[str, str, str]) -> bool:
 
 def same_invention(title_a: str, url_a: str | None, title_b: str, url_b: str | None) -> bool:
     """Whether two patent rows are one invention under the rule above."""
-    a, b = _parts(publication_number(url_a)), _parts(publication_number(url_b))
+    a, b = _parts(publication_number(url_a, title_a)), _parts(publication_number(url_b, title_b))
     if a is None or b is None:
         return False
     if a[:2] == b[:2]:

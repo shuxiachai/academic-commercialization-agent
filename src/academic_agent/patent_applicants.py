@@ -57,9 +57,12 @@ _DD_TEXT = re.compile(r">([^<]*)</dd>")
 _DATES = re.compile(r'itemprop="(publicationDate|priorityDate|filingDate)"[^>]*\bdatetime="(\d{4}-\d{2}-\d{2})"')
 
 
-def google_patents_url(url: str | None) -> str | None:
-    """The Google Patents page for a Google Patents, Patentscope WO or Justia patent URL."""
-    number = publication_number(url)
+def google_patents_url(url: str | None, title: str | None = None) -> str | None:
+    """The Google Patents page for a Google Patents, Patentscope or Justia patent URL.
+
+    A Patentscope link without a WO number takes the number its title starts with.
+    """
+    number = publication_number(url, title)
     return f"https://patents.google.com/patent/{number}/en" if number else None
 
 
