@@ -170,6 +170,11 @@ class PlanPreview(BaseModel):
     planned: bool = Field(default=True, description="False when the model gave no usable reading: "
                                                     "search_topic is then the topic as typed (or its "
                                                     "plain translation), not a reading of it.")
+    no_plan_reason: Literal["call_failed", "no_search_phrase"] | None = Field(
+        default=None,
+        description="Why there is no reading when planned is false: call_failed when the request to the "
+                    "model failed, no_search_phrase when it answered without a usable search phrase. "
+                    "null when planned is true.")
     resolved: bool = Field(description="False when no technology or research subject could be identified.")
     search_topic: str = Field(description="English phrase sent to every retrieval backend.")
     aliases: list[str] = Field(description="Equivalent phrasings searched alongside it.")

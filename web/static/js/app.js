@@ -1041,7 +1041,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   const ranOn = runView.runModel(facts?.usage);
   const guide = facts ? runView.failureGuide({
     state, error_code: facts.error_code, funded_by: facts.funded_by, usage: facts.usage, model: ranOn,
-    otherKind: Boolean(modelKind(ranOn)), resumable: canResume, canModify,
+    otherKind: Boolean(modelKind(ranOn)), resumable: canResume, canModify, auxiliary_usage: facts.auxiliary_usage,
   }) : null;
   const main = guide ? guide.primary : (canResume ? "resume" : null);
   if (guide?.advice) {
@@ -2245,7 +2245,7 @@ async function previewPlan(submittedTopic) {
     // button; undefined from a server that sends neither.
     const timing = { eta: plan?.run_eta, limit: plan?.time_limit_seconds };
     next = plan?.planned === false
-      ? { topic: submittedTopic, failure: own ? "no_answer_own" : "no_answer", plan: null, ...timing }
+      ? { topic: submittedTopic, failure: runView.planFailure(plan, submittedTopic, own), plan: null, ...timing }
       : plan?.resolved
         ? { topic: submittedTopic, failure: null, own, funded, ...timing, plan: {
           search_topic: plan.search_topic, aliases: [...plan.aliases], components: [...plan.components] } }

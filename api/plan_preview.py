@@ -63,11 +63,15 @@ def preview(topic: str, credentials: dict | None = None) -> dict:
     `planned` is False when the model gave no answer, or none with a usable
     search topic: what comes back is then the topic as typed (or its plain
     translation), and the caller is told so instead of being shown its own
-    words as a reading.
+    words as a reading. `no_plan_reason` says which of the two (#974): the
+    call to the model failed, or it answered with no usable search phrase.
+    No provider text goes into it.
     """
     plan = plan_topic_search(topic, n=2, credentials=credentials)
+    no_plan_reason = None if plan.planned else ("call_failed" if plan.call_failed else "no_search_phrase")
     return {
         "planned": plan.planned,
+        "no_plan_reason": no_plan_reason,
         "resolved": plan.resolved,
         "search_topic": plan.search_topic,
         "aliases": list(plan.aliases),
