@@ -377,6 +377,7 @@ def _unreviewed_kind(
 def _grade_unreviewed(
     tier: str, reason: str, *, doi: str, publisher: str, cited: int,
     work_type: str | None = None, source_type: str | None = None,
+    publisher_is_venue: bool = False,
 ) -> tuple[str, str]:
     """Cap the tier of a deposit or preprint and say why; never raise it.
 
@@ -384,7 +385,8 @@ def _grade_unreviewed(
     cited), matching the existing arXiv rule. An already stricter grade, such
     as a predatory publisher's low, keeps its own reason. The reason never
     contains "0 citation": the backfill pass upgrades medium sources whose
-    reason does, which would undo this cap.
+    reason does, which would undo this cap. Only a caller with venue metadata
+    may enable the copy/venue note; a DOI registrant is not a publication venue.
     """
     kind = _unreviewed_kind(doi, publisher, work_type=work_type, source_type=source_type)
     if kind is None:
@@ -400,10 +402,26 @@ def _grade_unreviewed(
         )
     else:
         cap = "high" if impact else "medium"
-        note = (
-            f"Preprint ({name}): not peer-reviewed; citations: {cited:,}. State "
-            "findings as provisional and corroborate with published work."
-        )
+        # Only S2 supplies publicationVenue.name. Crossref's publisher names
+        # the DOI registrant, so it cannot establish where a paper is listed.
+        # Either bioRxiv/medRxiv alias still names the server, not a venue.
+        venue = publisher.strip().lower()
+        if (
+            publisher_is_venue
+            and any(doi.lower().startswith(prefix) for prefix in _PREPRINT_DOI_PREFIXES)
+            and venue and venue not in {"semantic scholar", "openalex"}
+            and not any(server.lower() in venue for server in name.split("/"))
+        ):
+            note = (
+                f"Preprint copy ({name}) of a paper listed at {publisher}: "
+                f"the linked copy is not the peer-reviewed version; citations: {cited:,}. "
+                "Check the published version before relying on it."
+            )
+        else:
+            note = (
+                f"Preprint ({name}): not peer-reviewed; citations: {cited:,}. State "
+                "findings as provisional and corroborate with published work."
+            )
     if _TIER_RANK[tier] < _TIER_RANK[cap]:
         return tier, reason
     return cap, note
@@ -1608,7 +1626,7 @@ def _academic_source_from_s2(
         f"(peer-review status not independently verified), "
         f"{_format_citations(cited)}."
         + (" Brief evidence summary — detailed findings may be limited." if summary_sparse else ""),
-        doi=doi, publisher=publisher, cited=cited,
+        doi=doi, publisher=publisher, cited=cited, publisher_is_venue=True,
     )
     return (
         EvidenceSource(
