@@ -250,6 +250,32 @@ def test_the_chinese_pdf_is_in_chinese(root):
     assert unquote(disposition.split("UTF-8''", 1)[1]) == "ACA-特高压直流输电-2026-11-08.pdf"
 
 
+def test_the_english_pdf_catalog_names_its_language_and_title(root):
+    _english(root)
+    reply = _get(_EN_RUN)
+    assert b"/Lang (en)" in reply.content
+    assert b"/ViewerPreferences" in reply.content
+    assert b"/DisplayDocTitle true" in reply.content
+
+
+def test_the_chinese_pdf_catalog_names_its_language_and_title(root):
+    _chinese(root)
+    reply = _get(_ZH_RUN)
+    assert b"/Lang (zh-CN)" in reply.content
+    assert b"/ViewerPreferences" in reply.content
+    assert b"/DisplayDocTitle true" in reply.content
+
+
+def test_a_language_outside_the_table_writes_no_lang(tmp_path):
+    from ui.pdf_export import _generate_pdf
+
+    pdf = _generate_pdf("# Report\n\nBody.\n", tmp_path, output_language="Klingon")
+    data = pdf.read_bytes()
+    assert b"/Lang" not in data
+    assert b"/ViewerPreferences" in data
+    assert b"/DisplayDocTitle true" in data
+
+
 def test_a_failed_run_with_a_saved_report_keeps_its_report_and_score_with_the_status_first(root):
     run_dir = _english(root)
     _fail(run_dir)

@@ -74,7 +74,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v9 (2026-12-13): under a DEFER or NO_GO conclusion the summary's first step
 #: is the gated plan's first gate, or the route led as the route if the
 #: decision is to proceed.
-DISPLAY_MARK = "report-display:v9"
+#: v10 (2026-12-14): the catalog declares the report's language and asks
+#: viewers to show the document title.
+DISPLAY_MARK = "report-display:v10"
 
 # The marks live in the document information's Keywords. Until v3 they were
 # its Subject, which a reader's document properties show as the PDF's subject:
@@ -116,6 +118,28 @@ _CID_FONT_MAP: dict[str, str] = {
     "Japanese":            "HeiseiKakuGo-W5",
     "Korean":              "HYGoThic-Medium",
 }
+
+# Language name -> BCP 47 tag for the PDF catalog /Lang. Kept in step with
+# web/static/js/result.js REPORT_LANGUAGE_TAGS so the PDF and the page agree.
+_REPORT_LANGUAGE_TAGS: dict[str, str] = {
+    "English": "en",
+    "Simplified Chinese": "zh-CN",
+    "Traditional Chinese": "zh-TW",
+    "Japanese": "ja",
+    "Korean": "ko",
+    "German": "de",
+    "French": "fr",
+    "Spanish": "es",
+    "Italian": "it",
+    "Portuguese": "pt",
+    "Russian": "ru",
+    "Arabic": "ar",
+    "Hindi": "hi",
+}
+
+
+def _report_language_tag(name: str) -> str | None:
+    return _REPORT_LANGUAGE_TAGS.get(name)
 
 # Embedded TrueType candidates per language, tried in order.
 _CJK_TTF_CANDIDATES: dict[str, list[str]] = {
@@ -1152,9 +1176,12 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
         marks.append(DECISION_CARD_MARK)
     if status_notice:
         marks.append(FAILED_STATUS_MARK)
-    info = {"keywords": " ".join(marks), "creator": "ACA"}
+    info = {"keywords": " ".join(marks), "creator": "ACA", "displayDocTitle": True}
     if page is not None:
         info.update(title=page["title"], author=page["author"], subject=page["subject"])
+    lang = _report_language_tag(output_language)
+    if lang:
+        info["lang"] = lang
 
     pdf_path = run_dir / file_name
     # Rendering can write bytes before raising. Publishing directly to the
