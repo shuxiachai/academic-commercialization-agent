@@ -586,6 +586,10 @@ _TRACKING_PARAMS: frozenset[str] = frozenset({
     "ref", "referrer", "source",
     "mc_cid", "mc_eid",                                 # Mailchimp
 })
+# Query parameters that carry a session on one host only (see _canonical_url).
+_PATENTSCOPE_SESSION_PARAMS: frozenset[str] = frozenset({"_cid"})
+# A ";jsessionid=..." path parameter, up to the next "/", "?" or "#".
+_JSESSIONID_PATH_PARAM = re.compile(r";jsessionid=[^/?#]*", re.IGNORECASE)
 _MIN_EVIDENCE_SUMMARY_CHARS = 100
 # Minimum number of characters for an abstract/patent body to be considered non-trivial.
 _ABSTRACT_MIN_CHARS: int = 20
@@ -931,11 +935,19 @@ def _safe_summary(snippet: str, title: str) -> str:
 
 def _canonical_url(value: str) -> str:
     parsed = urlsplit(value.strip())
-    path = unquote(parsed.path).rstrip("/.,;)>]") or "/"
+    # A servlet session id rides in the path (";jsessionid=..."), not the query,
+    # so the query filter below never sees it. It names a visit, not a document.
+    path = _JSESSIONID_PATH_PARAM.sub("", parsed.path)
+    path = unquote(path).rstrip("/.,;)>]") or "/"
     # Strip tracking/session parameters that don't identify content (e.g. srsltid,
     # utm_*, gclid) so the same page with different tracking tokens deduplicates.
+    # PATENTSCOPE's _cid is per visit there; elsewhere _cid may name content, so
+    # it is dropped on that host only.
+    dropped = _TRACKING_PARAMS
+    if (parsed.hostname or "") == "patentscope.wipo.int":
+        dropped = _TRACKING_PARAMS | _PATENTSCOPE_SESSION_PARAMS
     if parsed.query:
-        kept = [(k, v) for k, v in parse_qsl(parsed.query) if k.lower() not in _TRACKING_PARAMS]
+        kept = [(k, v) for k, v in parse_qsl(parsed.query) if k.lower() not in dropped]
         clean_query = urlencode(kept) if kept else ""
     else:
         clean_query = ""
