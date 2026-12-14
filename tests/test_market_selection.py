@@ -103,6 +103,9 @@ def test_unrelated_publishers_under_a_shared_suffix_are_different_sites(first, s
     # With and without "www.".
     ("https://www.cbinsights.com/research/leading-brain-computer-interface-startups",
      "https://cbinsights.com/research/leading-brain-computer-interface-startups"),
+    # The German copy of one PatSnap article (lignin carbon fibre run, M3 and M4).
+    ("https://eureka.patsnap.com/resources/blog/articles/lignin-based-carbon-fiber-technology-landscape-2026",
+     "https://www.patsnap.com/de/resources/blog/articles/lignin-based-carbon-fiber-technology-landscape-2026"),
 ])
 def test_one_article_at_two_addresses_of_one_site_is_one_story(first, second):
     """Titles and excerpts are not consulted: the address alone settles it."""
@@ -162,6 +165,9 @@ def test_numbered_articles_under_one_title_are_a_series_not_one_article():
     # The same long slug on two different sites proves nothing by itself.
     ("https://www.grandviewresearch.com/reports/brain-computer-interface-market",
      "https://www.mordorintelligence.com/reports/brain-computer-interface-market"),
+    # One slug under two sections of one site is two pages; only a language segment is dropped.
+    ("https://www.example.com/news/lignin-carbon-fibre-market-outlook-2026",
+     "https://www.example.com/blog/lignin-carbon-fibre-market-outlook-2026"),
 ])
 def test_addresses_that_do_not_show_one_article_are_left_alone(first, second):
     title = "Dry electrode manufacturing for solid-state batteries - PatSnap"
