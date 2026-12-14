@@ -1274,10 +1274,9 @@ def _academic_source(
     days_since_pub = (accessed_date - published).days if published else None
     if cited == 0 and (days_since_pub is None or days_since_pub > _ZERO_CITATION_RECENCY_DAYS):
         credibility_tier = "medium"
-        age_note = f"{days_since_pub}d since publication" if days_since_pub else "publication date unknown"
         credibility_reason = (
             f"DOI, title, and topic matched; evidence summary uses {summary_basis}. "
-            f"0 citations after {age_note} — treat findings conservatively; "
+            f"0 citations {_zero_citation_age_clause(days_since_pub)} — treat findings conservatively; "
             "independent corroboration recommended."
         )
     else:
@@ -1522,15 +1521,14 @@ def _academic_source_from_openalex(
         credibility_tier = "high"
         credibility_reason = (
             "OpenAlex record: DOI resolves; journal record (peer-review status not independently verified). "
-            f"Newly published ({days_since_pub}d ago); 0 citations is expected, "
+            f"Newly published ({_newly_published_age(days_since_pub)}); 0 citations is expected, "
             "not a quality signal."
         )
     elif cited == 0 and (days_since_pub is None or days_since_pub > _ZERO_CITATION_RECENCY_DAYS):
         credibility_tier = "medium"
-        age_note = f"{days_since_pub}d since publication" if days_since_pub else "publication date unknown"
         credibility_reason = (
-            f"OpenAlex record: DOI resolves; journal record (peer-review status not independently verified). "
-            f"0 citations after {age_note} — treat findings conservatively; "
+            "OpenAlex record: DOI resolves; journal record (peer-review status not independently verified). "
+            f"0 citations {_zero_citation_age_clause(days_since_pub)} — treat findings conservatively; "
             "independent corroboration recommended."
         )
     else:
@@ -1899,6 +1897,22 @@ _COUNTRY_SECOND_LEVEL_LABELS = frozenset({"gov", "go", "co", "com", "ac", "edu",
 
 def _format_citations(count: int) -> str:
     return "1 citation" if count == 1 else f"{count:,} citations"
+
+
+def _zero_citation_age_clause(days_since_pub: int | None) -> str:
+    if days_since_pub is None:
+        return "after publication date unknown"
+    if days_since_pub >= 365:
+        years = days_since_pub // 365
+        unit = "year" if years == 1 else "years"
+        return f"{years} {unit} after publication"
+    unit = "day" if days_since_pub == 1 else "days"
+    return f"{days_since_pub} {unit} after publication"
+
+
+def _newly_published_age(days_since_pub: int) -> str:
+    unit = "day" if days_since_pub == 1 else "days"
+    return f"{days_since_pub} {unit} ago"
 
 
 def _site_label(host: str) -> tuple[str, bool]:

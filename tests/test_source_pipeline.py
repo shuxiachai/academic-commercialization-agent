@@ -2096,7 +2096,7 @@ class PublisherAndCitationFormattingTests(TestCase):
             make_oa_work(0, long_abstract), "S4", date(2026, 12, 11), "battery", title_gate=always_match
         )[0]
         self.assertIsNotNone(oa_zero)
-        self.assertIn("0 citations after", oa_zero.credibility_reason)
+        self.assertIn("0 citations 2 years after publication", oa_zero.credibility_reason)
 
         s2_one = _academic_source_from_s2(
             {
@@ -2305,3 +2305,81 @@ class BackfilledCitationNoteTests(TestCase):
             "已被 PubMed 收录（Nature Energy）。收录范围除研究论文外还包括社论、读者来信和评论，"
             "因此收录本身不能证明该记录经过同行评审。OpenAlex 统计被引 3,065 次。",
         )
+
+
+class PaperAgeCredibilityNoteTests(TestCase):
+    """Paper age in credibility notes uses whole years or days, never '3471d'."""
+
+    def test_crossref_zero_citation_age_uses_years_days_or_unknown(self):
+        from datetime import timedelta
+
+        accessed = date(2026, 12, 13)
+        abstract = _LONG_ACADEMIC_ABSTRACT + " It studies solid-state battery electrolytes."
+
+        def build(days_ago: int | None):
+            item: dict[str, object] = {
+                "DOI": "10.1000/cr-age",
+                "title": ["Solid-state battery electrolyte analysis"],
+                "publisher": "Nature",
+                "abstract": abstract,
+                "is-referenced-by-count": 0,
+            }
+            if days_ago is not None:
+                pub = accessed - timedelta(days=days_ago)
+                item["published-print"] = {"date-parts": [[pub.year, pub.month, pub.day]]}
+
+            class StubCrossref:
+                def lookup_doi(self, doi: str):
+                    return item
+
+                def search_title(self, title: str, rows: int = 3):
+                    return [item]
+
+            source, reason = _academic_source(
+                {"link": "https://doi.org/10.1000/cr-age", "title": "Solid-state battery electrolyte analysis", "snippet": abstract},
+                "A1",
+                StubCrossref(),
+                accessed,
+                "solid-state battery electrolyte",
+            )
+            self.assertIsNotNone(source, reason)
+            return source.credibility_reason
+
+        self.assertIn("0 citations 9 years after publication — ", build(3471))
+        self.assertIn("0 citations 1 year after publication — ", build(365))
+        self.assertIn("0 citations 200 days after publication — ", build(200))
+        self.assertIn("0 citations after publication date unknown — ", build(None))
+
+    def test_openalex_zero_citation_and_newly_published_age_wording(self):
+        from datetime import timedelta
+
+        accessed = date(2026, 12, 13)
+        abstract = _LONG_ACADEMIC_ABSTRACT + " It studies solid-state battery electrolytes."
+        inverted: dict[str, list[int]] = {}
+        for idx, word in enumerate(abstract.split()):
+            inverted.setdefault(word, []).append(idx)
+
+        def build(days_ago: int | None):
+            pub_str = (accessed - timedelta(days=days_ago)).isoformat() if days_ago is not None else ""
+            work = {
+                "title": "Solid-state battery electrolyte analysis",
+                "doi": "https://doi.org/10.1000/oa-age",
+                "publication_date": pub_str,
+                "cited_by_count": 0,
+                "primary_location": {"source": {"display_name": "Journal of Power Sources"}},
+                "abstract_inverted_index": inverted,
+            }
+            from academic_agent.source_pipeline import _academic_source_from_openalex
+
+            source, reason = _academic_source_from_openalex(
+                work, "A1", accessed, "solid-state battery electrolyte", title_gate=lambda *_: True
+            )
+            self.assertIsNotNone(source, reason)
+            return source.credibility_reason
+
+        self.assertIn("0 citations 9 years after publication — ", build(3471))
+        self.assertIn("0 citations 1 year after publication — ", build(365))
+        self.assertIn("0 citations 200 days after publication — ", build(200))
+        self.assertIn("0 citations after publication date unknown — ", build(None))
+        self.assertIn("Newly published (45 days ago); 0 citations is expected, not a quality signal.", build(45))
+        self.assertIn("Newly published (1 day ago); 0 citations is expected, not a quality signal.", build(1))
