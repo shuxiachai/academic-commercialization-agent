@@ -12,7 +12,10 @@ list B and C and not A, and Cancel and Escape must each close it and give
 focus back to Compare. Picking B draws the comparison: its address, its
 heading, both topics, and an overall difference of B minus A. Swap must
 change the address and the columns, Back to run A must land on run A, and
-the browser's Back and Forward must land on the same views. The same address
+the browser's Back and Forward must land on the same views. B is picked, and
+Swap and Back to run A pressed, with Enter, in English and in Chinese: focus
+must go to the comparison's heading, stay on Swap, and go to the run's title
+once the run is read, unless the reader has moved it by then. The same address
 opened in a fresh page, as a shared link is, must draw the same comparison;
 and at 390 px, in English and in Chinese, neither the page, the comparison
 nor its table wrapper may scroll sideways.
@@ -135,6 +138,29 @@ def _pick_from(page: Page, *, first: bool = False) -> list[str]:
     return choices.evaluate_all("nodes => nodes.map(node => node.dataset.runId)")
 
 
+def _expect_run_title_focused(page: Page) -> None:
+    """Focus is on the run's title, and one Tab from there reaches a control beside it."""
+    expect(page.locator("#run-title")).to_be_focused()
+    page.keyboard.press("Tab")
+    assert page.evaluate("() => document.activeElement.tabIndex >= 0 && document.activeElement.closest('#run-head') !== null"), (
+        "Tab did not go on from the run's title.")
+
+
+def _compare_by_keyboard(page: Page, base_url: str, a: tuple[str, str, float], b: tuple[str, str, float],
+                         *, chinese: bool = False) -> None:
+    """From A's open picker, choose B, then Swap: where focus is after each Enter."""
+    page.locator(f'#compare-choices button.picker__choice[data-run-id="{b[0]}"]').press("Enter")
+    expect(page.locator("#compare-dialog")).to_be_hidden()
+    _expect_comparison(page, base_url, a, b, chinese=chinese)
+    expect(page.locator("#compare-title")).to_be_focused()
+    page.keyboard.press("Tab")
+    swap = page.locator("#compare-swap")
+    expect(swap).to_be_focused()
+    page.keyboard.press("Enter")
+    _expect_comparison(page, base_url, b, a, chinese=chinese)
+    expect(swap).to_be_focused()
+
+
 def _exercise_compare(browser, base_url: str, runs: list[tuple[str, str, float]]) -> dict[str, int]:
     refused: list[str] = []
     errors: list[str] = []
@@ -167,17 +193,13 @@ def _exercise_compare(browser, base_url: str, runs: list[tuple[str, str, float]]
         _expect_run(page, base_url, a[0], a[1])
 
         _pick_from(page)
-        page.locator(f'#compare-choices button.picker__choice[data-run-id="{b[0]}"]').click()
-        expect(page.locator("#compare-dialog")).to_be_hidden()
+        _compare_by_keyboard(page, base_url, a, b)
+        page.keyboard.press("Enter")
         _expect_comparison(page, base_url, a, b)
         drawn = page.locator("#compare-body").inner_text()
-
-        page.locator("#compare-swap").click()
-        _expect_comparison(page, base_url, b, a)
-        page.locator("#compare-swap").click()
-        _expect_comparison(page, base_url, a, b)
-        page.locator("#compare-back").click()
+        page.locator("#compare-back").press("Enter")
         _expect_run(page, base_url, a[0], a[1])
+        _expect_run_title_focused(page)
 
         # Run A, then A|B, B|A, A|B, run A: Back and Forward walk the same views.
         page.go_back()
@@ -225,6 +247,53 @@ def _exercise_compare(browser, base_url: str, runs: list[tuple[str, str, float]]
     return {"compare_history_steps": 8, "compare_refused_requests": len(refused)}
 
 
+def _exercise_focus_in_chinese(browser, base_url: str, a: tuple[str, str, float], b: tuple[str, str, float]) -> None:
+    """The same keys in Chinese, then Back to run A with the run's read held."""
+    refused: list[str] = []
+    errors: list[str] = []
+    held: list[Route] = []
+    context = _context(browser, refused, language="Simplified Chinese")
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    back = page.locator("#compare-back")
+    try:
+        response = page.goto(f"{base_url}/run/{a[0]}", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "Run A did not load in Chinese."
+        _expect_run(page, base_url, a[0], a[1])
+        _pick_from(page)
+        _compare_by_keyboard(page, base_url, a, b, chinese=True)
+        back.press("Enter")
+        _expect_run(page, base_url, b[0], b[1])
+        _expect_run_title_focused(page)
+
+        # The title is hidden until the run's first answer. A reader who has
+        # moved on by then keeps their place.
+        page.go_back()
+        _expect_comparison(page, base_url, b, a, chinese=True)
+        page.route(f"**/api/runs/{b[0]}/progress?*", lambda route: held.append(route))
+        back.press("Enter")
+        expect(page).to_have_url(f"{base_url}/run/{b[0]}")
+        expect(page.locator("#run-head")).to_be_hidden()
+        elsewhere = page.locator("#new-run-btn")
+        elsewhere.focus()
+        for _ in range(500):
+            if held:
+                break
+            page.wait_for_timeout(10)  # Pump intercepted browser events until the read is held.
+        assert len(held) == 1, f"{len(held)} reads of the run were held, not one."
+        held[0].fallback()
+        _expect_run(page, base_url, b[0], b[1])
+        expect(elsewhere).to_be_focused()
+
+        assert not refused, "The Chinese compare journey attempted a refused request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the Chinese compare journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"refused": refused, "page_errors": errors})
+        raise
+    finally:
+        context.close()
+
+
 def _exercise_narrow(browser, base_url: str, a: tuple[str, str, float], b: tuple[str, str, float]) -> list[str]:
     """The view at phone width, in English and in Chinese, with no sideways scroll."""
     checked = []
@@ -269,6 +338,7 @@ def main() -> None:
             browser = playwright.chromium.launch(headless=True)
             try:
                 audit = _exercise_compare(browser, base_url, runs)
+                _exercise_focus_in_chinese(browser, base_url, runs[0], runs[1])
                 narrow = _exercise_narrow(browser, base_url, runs[0], runs[1])
             finally:
                 browser.close()

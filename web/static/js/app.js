@@ -1568,7 +1568,7 @@ window.addEventListener("pagehide", rememberScroll);
 // openRun() for the same run drawn again in another language.
 let stageSeen = { runId: null, order: -1 };
 
-async function openRun(runId, { known, push = true, scroll, tab } = {}) {
+async function openRun(runId, { known, push = true, scroll, tab, focusTitle = false } = {}) {
   stopFollowing();
   // Another run, or this one drawn again in another language.
   dropLiveDraft();
@@ -1614,6 +1614,15 @@ async function openRun(runId, { known, push = true, scroll, tab } = {}) {
       returnTo(scroll);
     }
     pendingTab = null;
+  };
+  // For a caller whose own control went with the page it was on. The title is
+  // hidden until the run's first answer, and a hidden heading takes no focus,
+  // so this waits for the header, and leaves a reader who has moved on alone.
+  const giveTitleFocus = () => {
+    if (!focusTitle) return;
+    focusTitle = false;
+    const at = document.activeElement;
+    if (!at || at === document.body || at.closest("[hidden]")) $("#run-title").focus();
   };
   paintHeader({ topic: known?.topic ?? "…", state: known?.state ?? "unknown" });
   paintActions(known?.state ?? "unknown", known?.checkpointing, mayModify(known), known ?? null);
@@ -1668,6 +1677,7 @@ async function openRun(runId, { known, push = true, scroll, tab } = {}) {
       lastProgress = progress;
       $("#run-head").hidden = false;
       paintHeader(progress);
+      giveTitleFocus();
       // The stage the stage list below marks as current, said to whoever reads
       // it, a shared run's reader included. Only a stage past the furthest seen
       // is said, so a stale read neither says an earlier stage nor lets the
@@ -4802,6 +4812,8 @@ function renderComparisonChoices(page, focusFrom = null) {
     choose.addEventListener("click", () => {
       $("#compare-dialog").close();
       openCompare(page.runId, run.run_id, { push: true });
+      // Closing the picker gave focus back to Compare, which went with the run's page.
+      $("#compare-title").focus();
     });
     if (focusFrom && !focusFrom.has(run.run_id) && !firstNew) firstNew = choose;
     item.append(choose);
@@ -4969,7 +4981,7 @@ $("#compare-swap").addEventListener("click", () => {
   openCompare(b, a, { push: true });
 });
 $("#compare-back").addEventListener("click", () => {
-  if (comparePair) openRun(comparePair[0]);
+  if (comparePair) openRun(comparePair[0], { focusTitle: true });
 });
 
 /* ── Routing ───────────────────────────────────────────────────────── */
