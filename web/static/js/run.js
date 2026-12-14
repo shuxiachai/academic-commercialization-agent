@@ -620,7 +620,7 @@ const HEADER_STRINGS = {
     usage_detail_helpers_pdf: "; reading the uploaded paper's PDF was counted when it was read, not again here",
     usage_detail_helpers_not_recorded: "Helper calls for search planning, translation or reading a PDF left no usage record (which does not mean none)",
     usage_detail_helpers_unreadable: "The usage record of helper calls for search planning, translation or reading a PDF could not be read (which does not mean none)",
-    usage_detail_limits: "{helpers}; none of this includes the search services' charges, so it is not a full bill.",
+    usage_detail_limits: "{helpers}; the search services' charges are not counted here, so this is not a full bill.",
     usage_detail_search_plan: " The search terms (and any translation of the topic) came from the search preview "
       + "before the run started: one request on the same key, not counted here.",
     stage_timing: "Stage timing",
@@ -808,7 +808,7 @@ const HEADER_STRINGS = {
     usage_detail_helpers_pdf: "；上传论文的 PDF 在读取时已计过用量，这里不重复计算",
     usage_detail_helpers_not_recorded: "规划搜索、翻译或读取 PDF 的辅助调用没有留下用量记录（不代表为零）",
     usage_detail_helpers_unreadable: "规划搜索、翻译或读取 PDF 的辅助调用用量记录无法读取（不代表为零）",
-    usage_detail_limits: "{helpers}；以上都不含检索服务的费用，不是完整账单。",
+    usage_detail_limits: "{helpers}；检索服务的费用不在这里统计，所以这不是完整账单。",
     usage_detail_search_plan: "检索词（以及题目的翻译，如有）来自开始前的搜索预览：用同一个密钥发出的一次请求，未计入这里。",
     stage_timing: "阶段耗时",
     eta_left: "预计还需约 {range}",

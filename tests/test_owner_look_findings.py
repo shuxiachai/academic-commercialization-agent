@@ -91,10 +91,26 @@ def test_the_usage_fold_says_what_was_used_in_two_sentences_that_agree():
     assert "3.4 万 token" in chinese["label"] and chinese["text"].count("3.4 万 token") == 1, chinese
     assert "33.5k tokens" in english["label"] and english["text"].count("33.5k tokens") == 1, english
     assert chinese["text"] == ("本次评估各步骤共用了 3.4 万 token。"
-                               "本次没有规划搜索、翻译或读取 PDF 的辅助调用；以上都不含检索服务的费用，不是完整账单。")
+                               "本次没有规划搜索、翻译或读取 PDF 的辅助调用；检索服务的费用不在这里统计，所以这不是完整账单。")
     assert english["text"] == ("This assessment's steps used 33.5k tokens. "
                                "There were no helper calls for search planning, translation or reading a PDF; "
-                               "none of this includes the search services' charges, so it is not a full bill.")
+                               "the search services' charges are not counted here, so this is not a full bill.")
+
+
+@needs_node
+def test_the_usage_fold_of_a_run_with_nothing_counted_yet_points_at_no_missing_figures():
+    """Just after a run starts (production, 2026-12-14), the steps' sentence is
+    left out and the helper sentence says there were no helper calls so far.
+    The closing caveat then read "以上都不含…" / "none of this includes…",
+    pointing at figures that were not there; it now holds with nothing
+    counted."""
+    body = {**_FINISHED, "state": "running", "usage": None,
+            "auxiliary_usage": {**_HELPERS_NONE, "coverage": "pending"}}
+    chinese, english = contract("usage", [{"language": "Simplified Chinese", "body": body},
+                                          {"language": "English", "body": body}])
+    assert chinese["text"] == "至今尚无规划搜索、翻译或读取 PDF 的辅助调用；检索服务的费用不在这里统计，所以这不是完整账单。"
+    assert english["text"] == ("No helper calls for search planning, translation or reading a PDF so far; "
+                               "the search services' charges are not counted here, so this is not a full bill.")
 
 
 @needs_node
@@ -113,11 +129,11 @@ def test_the_usage_fold_still_tells_unknown_from_none_and_never_adds_the_two_led
     zh_priced, zh_missing, zh_unreadable, en_priced, en_missing, en_unreadable = contract("usage", cases)
     assert zh_priced["text"] == ("本次评估各步骤共用了 3.4 万 token，估算费用 $0.0123。"
                                  "另有 2 次规划搜索、翻译或读取 PDF 的辅助调用，用了 812 token，估算费用 $0.0004；"
-                                 "以上都不含检索服务的费用，不是完整账单。")
+                                 "检索服务的费用不在这里统计，所以这不是完整账单。")
     assert en_priced["text"] == ("This assessment's steps used 33.5k tokens, an estimated $0.0123. "
                                  "Helper calls for search planning, translation or reading a PDF made 2 more requests "
-                                 "using 812 tokens, an estimated $0.0004; none of this includes the search services' "
-                                 "charges, so it is not a full bill.")
+                                 "using 812 tokens, an estimated $0.0004; the search services' charges are not "
+                                 "counted here, so this is not a full bill.")
     for shown in (zh_missing, zh_unreadable):
         assert "不代表为零" in shown["text"] and "0 token" not in shown["text"], shown
     assert "没有留下用量记录" in zh_missing["text"] and "无法读取" in zh_unreadable["text"]
