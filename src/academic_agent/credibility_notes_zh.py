@@ -67,6 +67,11 @@ _PARTS: tuple[tuple[str, str], ...] = (
     (r"Preprint \((?P<name>.+?)\): not peer-reviewed; citations: (?P<count>[\d,]+)\. State findings as "
      r"provisional and corroborate with published work\.",
      "预印本（{name}）：未经同行评审；被引 {count} 次。请将结论表述为初步结论，并以已发表成果佐证。"),
+    (r"Preprint copy \((?P<name>.+?)\) of a paper listed at (?P<publisher>.+?): "
+     r"the linked copy is not the peer-reviewed version; citations: (?P<count>[\d,]+)\. "
+     r"Check the published version before relying on it\.",
+     "{name} 上的预印本，该论文另列于 {publisher}：所链接的版本不是经同行评审的版本；被引 {count} 次。"
+     "依赖其结论前请核对正式发表的版本。"),
     (r"High-impact preprint: (?P<count>[\d,]+) citations \(backfilled via S2\)",
      "高影响力预印本：被引 {count} 次（经 S2 补全）"),
     (r"Upgraded after backfill: (?P<count>[\d,]+) citations?", "补全后升级：被引 {count} 次"),
