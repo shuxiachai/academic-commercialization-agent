@@ -1266,6 +1266,54 @@ class MarketEstimateReleaseTests(TestCase):
                 self.assertEqual(source.source_type, "market_report")
                 self.assertIn("Market-estimate release", source.credibility_reason)
 
+    def test_market_research_and_trade_news_hosts_are_not_company_candidates(self):
+        """#987: a /reports/ or /news/ path made these hosts company disclosures.
+
+        Seen on the live site on 2026-12-13: a WiseGuyReports report page and
+        CompositesWorld news were typed company disclosure, with the note that
+        their company attribution is unverified.
+        """
+        market = "Commercial market estimate with potentially proprietary methodology."
+        trade = "Specialist trade publication; useful but not an independent primary record."
+        cases = (
+            ("https://www.wiseguyreports.com/reports/sodium-ion-battery", "market_report", market),
+            ("https://www.datamintelligence.com/news/sodium-ion-battery", "market_report", market),
+            ("https://www.marqstats.com/reports/sodium-ion-battery", "market_report", market),
+            ("https://www.mysteel.com/news/sodium-ion-battery", "reputable_news", trade),
+            ("https://www.mysteel.net/news/sodium-ion-battery", "reputable_news", trade),
+            ("https://m.mysteel.net/news/sodium-ion-battery", "reputable_news", trade),
+            ("https://www.compositesworld.com/news/sodium-ion-battery", "reputable_news", trade),
+            ("https://renewable-carbon.eu/news/sodium-ion-battery", "reputable_news", trade),
+        )
+        for link, expected_type, expected_note in cases:
+            with self.subTest(link=link):
+                source = self._classify("Sodium-ion battery plant opens in Jiangsu", link)
+                self.assertEqual((source.source_type, source.credibility_reason),
+                                 (expected_type, expected_note))
+
+    def test_a_url_shape_candidate_retyped_by_title_drops_the_company_note(self):
+        """#987: the retyped note said both "market estimate" and "company-style".
+
+        Seen on the live site on 2026-12-13 for a marqstats.com/reports/ page:
+        "...counted as a commercial market estimate, not as reporting or a
+        company disclosure" followed by the company-style candidate sentence.
+        """
+        source = self._classify("Sodium-ion Battery Market Size, Share & Forecast 2035",
+                                "https://www.sodium-battery-outlook.com/reports/sodium-ion-battery")
+        self.assertEqual(source.source_type, "market_report")
+        self.assertNotIn("Company-style content candidate", source.credibility_reason)
+        self.assertEqual(
+            source.credibility_reason,
+            "Market-estimate release carried by www.sodium-battery-outlook.com; counted as a "
+            "commercial market estimate, not as reporting or a company disclosure. "
+            "Commercial market estimate with potentially proprietary methodology.",
+        )
+        # A news host's own sentence still follows, as before.
+        news = self._classify("Direct Air Capture Market Poised for Explosive 43.3% CAGR Growth",
+                              "https://finance.yahoo.com/news/direct-air-capture-market")
+        self.assertIn("; counted as a commercial market estimate, not as reporting or a company "
+                      "disclosure. Financial news host finance.yahoo.com;", news.credibility_reason)
+
     def test_company_news_with_amounts_or_the_word_market_stays_news(self):
         """A deal size is a commercial event, not a market estimate."""
         cases = (
