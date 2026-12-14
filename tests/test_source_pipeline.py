@@ -1138,6 +1138,24 @@ class MarketQueryRecencyTests(TestCase):
 class ComponentQueryPlanningTests(TestCase):
     """Each building block gets a bounded query that cannot be crowded out."""
 
+    def test_short_patent_query_skips_stop_words(self):
+        from academic_agent.source_pipeline import _queries
+
+        patent = _queries(
+            "Domestic production of harmonic reducers for industrial robots"
+        )["patent"]
+        self.assertIn(
+            "Domestic production harmonic reducers site:patents.google.com/patent",
+            patent,
+        )
+        self.assertIn(
+            "Domestic production harmonic reducers site:patentscope.wipo.int",
+            patent,
+        )
+        unchanged = _queries("Hard carbon anode materials for sodium-ion batteries")["patent"]
+        self.assertIn("Hard carbon anode materials site:patents.google.com/patent", unchanged)
+        self.assertIn("Hard carbon anode materials site:patentscope.wipo.int", unchanged)
+
     def test_each_component_gets_an_independent_query_in_every_domain(self):
         from academic_agent.source_pipeline import _queries
 
