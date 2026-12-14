@@ -194,8 +194,11 @@ def _run_worker(
     crew: _FakeCrew,
     *,
     resume_from: str | None = None,
+    language: str | None = None,
 ) -> Path:
     argv = ["pipeline_worker.py", run_id, source_collection.topic]
+    if language is not None:
+        argv += ["--language", language]
     if resume_from is not None:
         argv += ["--resume-from", resume_from]
 

@@ -1172,7 +1172,7 @@ class ComponentQueryPlanningTests(TestCase):
             components=components,
         )
 
-        self.assertEqual(len(planned["patent"]), 6)
+        self.assertEqual(len(planned["patent"]), 5)
         self.assertFalse(any(" OR " in query for query in planned["patent"]))
         for component in components:
             with self.subTest(component=component):
@@ -1189,6 +1189,37 @@ class ComponentQueryPlanningTests(TestCase):
                 self.assertTrue(any(
                     query.startswith(component) for query in planned["academic"]
                 ))
+
+    def test_patent_queries_leave_out_espacenet_and_keep_two_full_topic_searches(self):
+        """Espacenet's pages reach the search engine titled "Espacenet – search
+        results" and the like, never with an invention's title, so in 96 saved
+        runs its query gave no patent row. Leaving it out must keep the other
+        searches in their order, and four components must not push out the
+        full-topic PATENTSCOPE search to keep the count at six."""
+        from academic_agent.source_pipeline import _queries
+
+        topic = "Domestic production of harmonic reducers for industrial robots"
+        full_topic = [
+            f"{topic} site:patents.google.com/patent",
+            f"{topic} site:patentscope.wipo.int",
+            f"{topic} site:patents.justia.com",
+            "Domestic production harmonic reducers site:patents.google.com/patent",
+            "Domestic production harmonic reducers site:patentscope.wipo.int",
+        ]
+        components = ("harmonic drives", "flexsplines", "cross roller bearings", "servo motors")
+        own = [f'"{component}" site:patents.google.com/patent' for component in components]
+        expected = {
+            0: full_topic,
+            1: full_topic[:4] + own[:1],
+            2: full_topic[:3] + own[:2],
+            3: full_topic[:2] + own[:3],
+            4: full_topic[:2] + own[:4],
+        }
+        for count, queries in expected.items():
+            with self.subTest(components=count):
+                self.assertEqual(
+                    _queries(topic, components=components[:count])["patent"], queries,
+                )
 
 
 class MarketSlotSharingTests(TestCase):
@@ -2109,7 +2140,7 @@ class PublisherAndCitationFormattingTests(TestCase):
             make_oa_work(0, long_abstract), "S4", date(2026, 12, 11), "battery", title_gate=always_match
         )[0]
         self.assertIsNotNone(oa_zero)
-        self.assertIn("0 citations after", oa_zero.credibility_reason)
+        self.assertIn("0 citations 2 years after publication", oa_zero.credibility_reason)
 
         s2_one = _academic_source_from_s2(
             {
@@ -2318,3 +2349,142 @@ class BackfilledCitationNoteTests(TestCase):
             "已被 PubMed 收录（Nature Energy）。收录范围除研究论文外还包括社论、读者来信和评论，"
             "因此收录本身不能证明该记录经过同行评审。OpenAlex 统计被引 3,065 次。",
         )
+
+
+class PaperAgeCredibilityNoteTests(TestCase):
+    """Paper age in credibility notes uses whole years or days, never '3471d'."""
+
+    def test_crossref_zero_citation_age_uses_years_days_or_unknown(self):
+        from datetime import timedelta
+
+        accessed = date(2026, 12, 13)
+        abstract = _LONG_ACADEMIC_ABSTRACT + " It studies solid-state battery electrolytes."
+
+        def build(days_ago: int | None):
+            item: dict[str, object] = {
+                "DOI": "10.1000/cr-age",
+                "title": ["Solid-state battery electrolyte analysis"],
+                "publisher": "Nature",
+                "abstract": abstract,
+                "is-referenced-by-count": 0,
+            }
+            if days_ago is not None:
+                pub = accessed - timedelta(days=days_ago)
+                item["published-print"] = {"date-parts": [[pub.year, pub.month, pub.day]]}
+
+            class StubCrossref:
+                def lookup_doi(self, doi: str):
+                    return item
+
+                def search_title(self, title: str, rows: int = 3):
+                    return [item]
+
+            source, reason = _academic_source(
+                {"link": "https://doi.org/10.1000/cr-age", "title": "Solid-state battery electrolyte analysis", "snippet": abstract},
+                "A1",
+                StubCrossref(),
+                accessed,
+                "solid-state battery electrolyte",
+            )
+            self.assertIsNotNone(source, reason)
+            return source.credibility_reason
+
+        self.assertIn("0 citations 9 years after publication — ", build(3471))
+        self.assertIn("0 citations 1 year after publication — ", build(365))
+        self.assertIn("0 citations 200 days after publication — ", build(200))
+        self.assertIn("0 citations after publication date unknown — ", build(None))
+
+    def test_openalex_zero_citation_and_newly_published_age_wording(self):
+        from datetime import timedelta
+
+        accessed = date(2026, 12, 13)
+        abstract = _LONG_ACADEMIC_ABSTRACT + " It studies solid-state battery electrolytes."
+        inverted: dict[str, list[int]] = {}
+        for idx, word in enumerate(abstract.split()):
+            inverted.setdefault(word, []).append(idx)
+
+        def build(days_ago: int | None):
+            pub_str = (accessed - timedelta(days=days_ago)).isoformat() if days_ago is not None else ""
+            work = {
+                "title": "Solid-state battery electrolyte analysis",
+                "doi": "https://doi.org/10.1000/oa-age",
+                "publication_date": pub_str,
+                "cited_by_count": 0,
+                "primary_location": {"source": {"display_name": "Journal of Power Sources"}},
+                "abstract_inverted_index": inverted,
+            }
+            from academic_agent.source_pipeline import _academic_source_from_openalex
+
+            source, reason = _academic_source_from_openalex(
+                work, "A1", accessed, "solid-state battery electrolyte", title_gate=lambda *_: True
+            )
+            self.assertIsNotNone(source, reason)
+            return source.credibility_reason
+
+        self.assertIn("0 citations 9 years after publication — ", build(3471))
+        self.assertIn("0 citations 1 year after publication — ", build(365))
+        self.assertIn("0 citations 200 days after publication — ", build(200))
+        self.assertIn("0 citations after publication date unknown — ", build(None))
+        self.assertIn("Newly published (45 days ago); 0 citations is expected, not a quality signal.", build(45))
+        self.assertIn("Newly published (1 day ago); 0 citations is expected, not a quality signal.", build(1))
+
+
+class PatentTitleGateWordsTests(TestCase):
+    """Plural topic words, the run's aliases and generic words at the web patent title gate (#1022)."""
+
+    TOPIC = "Domestic production of harmonic reducers for industrial robots"
+    ALIASES = ("harmonic drive", "strain wave gearing")
+
+    def _score(self, title, topic=TOPIC, aliases=ALIASES):
+        from academic_agent.source_pipeline import _patent_title_score
+
+        return _patent_title_score(title, topic, aliases=aliases)
+
+    def test_patents_about_the_topic_pass_the_gate(self):
+        for title in (
+            "CN102489960A - Method for manufacturing harmonic reducer of robot",
+            "US7453176B2 - Harmonic drive motor",
+            "Robot arm assembly with harmonic drive",
+            "US11198181B2 - Methods for fabricating strain wave gear flexsplines using metal additive manufacturing",
+        ):
+            with self.subTest(title=title):
+                self.assertGreaterEqual(self._score(title), 2)
+
+    def test_generic_words_alone_do_not_pass_the_gate(self):
+        self.assertLess(self._score("PRODUCTION PROCESS CAPABLE OF INDUSTRIALLY SYNTHESIZING DYDROGESTERONE"), 2)
+        self.assertLess(self._score("WHEAT-EAR POINT CLOUD SEGMENTATION METHOD BASED ON DEEP LEARNING",
+                                    topic="federated learning for medical image segmentation", aliases=()), 2)
+
+    def test_a_plural_topic_word_matches_its_singular_and_look_alike_plurals_stay(self):
+        from academic_agent.source_pipeline import _patent_title_score
+
+        self.assertEqual(_patent_title_score("Battery pack housing", "sodium batteries"), 1)
+        self.assertEqual(_patent_title_score("Robot gripper", "robots"), 1)
+        self.assertEqual(_patent_title_score("Gasket seal", "gas"), 1)
+        self.assertEqual(_patent_title_score("Analyser for blood", "blood analysis"), 1)
+
+    def test_a_topic_word_in_its_own_plural_still_scores(self):
+        from academic_agent.source_pipeline import _patent_title_score
+
+        # As on main: flow, batteries and the pair "flow batteries".
+        self.assertEqual(_patent_title_score("Redox flow batteries", "flow batteries for grid storage"), 4)
+        self.assertEqual(_patent_title_score("Time series forecasting", "time series"), 4)
+        self.assertEqual(_patent_title_score("Invasive species monitoring", "invasive species"), 4)
+
+    def test_the_aliases_reach_the_web_patent_gate(self):
+        from academic_agent.source_pipeline import _collect_domain
+
+        def search(_query):
+            return {"organic": [{
+                "title": "US7453176B2 - Harmonic drive motor - Google Patents",
+                "link": "https://patents.google.com/patent/US7453176B2/en",
+                "snippet": _LONG_PATENT_SNIPPET + " A harmonic drive motor for robot joints.",
+            }]}
+
+        kwargs = dict(minimum_sources=0, maximum_sources=3)
+        args = ("patent", ["harmonic reducer patent"], search, MatchingCrossref(), lambda url: (True, ""),
+                date(2026, 12, 14), self.TOPIC)
+        without, _ = _collect_domain(*args, **kwargs)
+        with_aliases, _ = _collect_domain(*args, research_aliases=self.ALIASES, **kwargs)
+        self.assertEqual(without, [])
+        self.assertEqual([s.title for s in with_aliases], ["US7453176B2 - Harmonic drive motor - Google Patents"])

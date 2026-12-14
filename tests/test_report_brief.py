@@ -374,3 +374,68 @@ def test_the_page_grades_the_same_scores_alike():
 
 def test_sentences_of_keeps_a_decimal_and_drops_citations():
     assert sentences_of("It rose to 33.9% [A1, A2]. Then it fell (M3).") == ["It rose to 33.9%.", "Then it fell."]
+
+
+# #1040: excerpts of two live reports (2026-12-14), a Chinese one concluding
+# DEFER and a Japanese one on a Chinese topic, shortened.
+_ZH_DEFER_REPORT = """# 学术成果商业化评估：血液外泌体检测
+## 执行摘要
+本评估针对血液外泌体检测用于胰腺癌早筛。现有证据支持继续尽调，但尚不足以支持投资。
+## 5. 商业化机遇与建议
+### 5.1 评估模式与决策责任
+评估模式：决策支持。
+### 5.2 唯一主要商业化路线
+**主要路线：以自研外泌体蛋白标志物试剂盒为核心，围绕中国高风险人群辅助早期检测开展产品化、前瞻性临床验证和 NMPA 注册，并以临床中心及具备质量体系的医学实验室作为主要验证与未来交付节点。**
+### 5.3 分阶段行动计划与决策门槛
+| 阶段 | 必要工作与所需证据 | 决策标准及性质 | 停止或终止条件 |
+|---|---|---|---|
+| 第一阶段：投资前技术与数据尽调 | 获取 300 例回顾性验证的完整方案、样本流转和原始结果。当前证据库没有这些信息。 | 分析师建议，需投资人确认。 | 若原始数据不可获得，则停止。 |
+## 证据局限性
+略。
+"""
+_JA_REPORT = """# 学术成果商业化评估：産業用ロボット向けハーモニック減速機の国産化
+## 执行摘要
+本報告は、産業用ロボット向けハーモニック減速機の国産化に関する検証済みエビデンスを統合したオリエンテーション評価である。学術エビデンスには本テーマを直接扱う資料がなく、特許エビデンスも無関係な1件のみであるため、国別の製造成熟度を確定的に評価することはできない[A1, A2][P1]。
+## 5. 商业化机遇与建议
+**評価モード：オリエンテーション。** 本節は、特定の投資家、大学、製造企業、政策機関に対する最終投資判断ではなく、証拠に連結した事業化論点の整理である。
+### 主たる事業化ルート
+主たるルートは、**国内ロボットOEMとの共同開発・共同検証を通じ、協働ロボットおよび輸出市場向け軸への設計採用を目指すこと**である。
+### 証拠ゲート付き行動計画
+| 段階 | 必要な証拠と行動 | 通過基準の性質 | 停止・見送り条件 |
+|---|---|---|---|
+| 1. 一次情報確認 | 688017の取引所開示を用いて、企業同一性、出荷台数、平均価格を照合する[M4][M7] | 数値の照合完了を通過条件とする | 主要数値を確認できない場合、停止する |
+## 证据局限性
+略。
+"""
+
+
+def test_chinese_and_japanese_gate_tables_routes_and_report_sentences_are_found():
+    """#1040: the gate table's evidence column was missed when its header did
+    not start with "所需证据" (or was Japanese), the route kept its "主要路线："
+    label, and the Japanese "本報告は…" and "評価モード：…" were taken as the
+    summary and the first step."""
+    scores = {"overall_score": 50.0}
+    route_zh = ("以自研外泌体蛋白标志物试剂盒为核心，围绕中国高风险人群辅助早期检测开展产品化、前瞻性临床验证和 "
+                "NMPA 注册，并以临床中心及具备质量体系的医学实验室作为主要验证与未来交付节点。")
+    summary_ja = ("学術エビデンスには本テーマを直接扱う資料がなく、特許エビデンスも無関係な1件のみであるため、"
+                  "国別の製造成熟度を確定的に評価することはできない。")
+    route_ja = "主たるルートは、国内ロボットOEMとの共同開発・共同検証を通じ、協働ロボットおよび輸出市場向け軸への設計採用を目指すことである。"
+    gate_ja = "1. 一次情報確認：688017の取引所開示を用いて、企業同一性、出荷台数、平均価格を照合する"
+    japanese_headings = _JA_REPORT.replace("## 执行摘要", "## エグゼクティブサマリー").replace(
+        "## 5. 商业化机遇与建议", "## 5. 商業化の機会と推奨事項")
+    expected = [
+        (_ZH_DEFER_REPORT, "defer", None,
+         "第一阶段：投资前技术与数据尽调：获取 300 例回顾性验证的完整方案、样本流转和原始结果。当前证据库没有这些信息。"),
+        (_ZH_DEFER_REPORT, None, None, route_zh),
+        (_JA_REPORT, None, summary_ja, route_ja),
+        (_JA_REPORT, "defer", summary_ja, gate_ja),
+        (japanese_headings, None, summary_ja, route_ja),
+        (japanese_headings, "defer", summary_ja, gate_ja),
+    ]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict} for markdown, verdict, _, _ in expected]
+    for case, page, (_, _, summary, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict=case["verdict"])
+        assert ours["next"] == step and page["next"] == step
+        if summary:
+            assert ours["summary"] == summary and page["summary"] == summary
+    _same(cases)

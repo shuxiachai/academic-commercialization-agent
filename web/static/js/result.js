@@ -2,7 +2,7 @@
 
 import * as api from "./api.js";
 import { contentsFor, watchHeadings } from "./contents.js";
-import { language, t } from "./i18n.js";
+import { language, phraseIn, t } from "./i18n.js";
 
 /* Failed artifact reads can carry private saved text or a run capability id.
  * Say only what the status establishes, in the interface language; an
@@ -766,6 +766,7 @@ export function marketEstimates(sources) {
     // 2026 to Y by 2035"); the first mention carries its own year, later ones
     // sit next to somebody else's. One row per figure per source.
     const seen = new Set();
+    const byNumber = new Map();
     for (const match of text.matchAll(ESTIMATE_RE)) {
       const value = Number(match[2].replace(/,/g, ""));
       if (!Number.isFinite(value) || value <= 0) continue;
@@ -776,11 +777,20 @@ export function marketEstimates(sources) {
       const mark = `${currency}|${billions}`;
       if (seen.has(mark)) continue;
       seen.add(mark);
-      rows.push({
+      const row = {
         id: source.source_id, firm, scope, billions, currency,
         year: estimateYear(text, match.index, match.index + match[0].length),
-        figure: match[0].replace(/\s+/g, " "),
-      });
+        figure: match[0].replace(/\s+/g, " "), unitUnclear: false,
+      };
+      rows.push(row);
+      // "USD 29.01 million" and "USD 29.01 billion" in one summary are one
+      // figure whose unit the source got wrong once, not two estimates
+      // (production, 2026-12-14: "differ by up to 1000×"). Which unit is right
+      // cannot be told, so both rows are listed and neither is compared.
+      const number = `${currency}|${value}`;
+      const twin = byNumber.get(number);
+      if (twin) twin.unitUnclear = row.unitUnclear = true;
+      else byNumber.set(number, row);
     }
   }
   const groups = new Map();
@@ -791,16 +801,21 @@ export function marketEstimates(sources) {
   }
   // Within one market, one year and one currency: the only comparison made.
   let ratio = null;
+  let unclearPair = false;  // two figures share all three, but not two whose unit is known
   for (const group of groups.values()) {
     if (!group.scope) continue;
     const bins = new Map();
     for (const row of group.rows) {
       if (!row.year) continue;
       const key = `${row.year}|${row.currency}`;
-      bins.set(key, [...(bins.get(key) ?? []), row.billions]);
+      bins.set(key, [...(bins.get(key) ?? []), row]);
     }
-    for (const values of bins.values()) {
-      if (values.length < 2) continue;
+    for (const binned of bins.values()) {
+      const values = binned.filter(row => !row.unitUnclear).map(row => row.billions);
+      if (values.length < 2) {
+        if (binned.length > 1) unclearPair = true;
+        continue;
+      }
       const spread = Math.max(...values) / Math.min(...values);
       ratio = ratio === null ? spread : Math.max(ratio, spread);
     }
@@ -812,6 +827,7 @@ export function marketEstimates(sources) {
   return {
     rows, groups: scoped, unscoped: groups.get("")?.rows ?? [],
     firms: new Set(rows.map(r => r.firm ?? r.id)).size, scopes: scoped.length, sameScopeYearRatio: ratio,
+    unclearPair,
   };
 }
 
@@ -834,7 +850,11 @@ function renderMarketEstimates(sources, level) {
   const ratio = found.sameScopeYearRatio;
   const n = found.rows.length;
   // With one figure there is no pair to compare, and nothing to say about one.
-  const spread = n === 1 ? "" : ratio === null ? t("market_estimates_no_pair")
+  // A pair left out for its unit is still a pair: "no two figures share a
+  // market, year and currency" would be wrong above it, and so would "for
+  // different years" below.
+  const leftOut = ratio === null && found.unclearPair;
+  const spread = n === 1 || leftOut ? "" : ratio === null ? t("market_estimates_no_pair")
     : fill("market_estimates_same", { ratio: ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1) });
   // "8 market-size figures from 3 sources cover 1 differently defined
   // markets" was the one sentence for every count (production, 2026-11-20).
@@ -843,7 +863,7 @@ function renderMarketEstimates(sources, level) {
   // years all differ (often one forecast's base year and target year), so
   // the headline says that instead of "all for one market" and then "no two
   // figures share a market" (production, 2026-12-08).
-  const yearsOnly = ratio === null && found.rows.every(row => row.year && row.currency)
+  const yearsOnly = ratio === null && !leftOut && found.rows.every(row => row.year && row.currency)
     && new Set(found.rows.map(row => row.currency)).size === 1;
   const headline = found.scopes >= 2 ? "market_estimates_headline"
     : n === 1 ? "market_estimates_headline_one_figure"
@@ -1132,17 +1152,38 @@ export function decisionAsked(progress) {
   return progress?.state === "completed" && gate?.mode === "decision_support" && gate?.go_no_go_allowed === true;
 }
 
+// The Decision Context quick picks, by the field each fills (index.html).
+// A field holding exactly one pick's label in English or Simplified Chinese
+// is shown in the other when that is the report's language (#1029):
+// decision_verdict.pick_in.
+const DECISION_PICKS = {
+  decision_owner: ["decision_owner_pick_investor", "decision_owner_pick_tto", "decision_owner_pick_rnd", "decision_owner_pick_founder"],
+  decision_type: ["decision_type_pick_invest", "decision_type_pick_license", "decision_type_pick_pilot", "decision_type_pick_spinout"],
+};
+const PICK_LANGUAGES = ["English", "Simplified Chinese"];
+
+/** Pure: a decision-context field's value in the report's language. */
+export function pickIn(field, value, reportLanguage) {
+  if (!PICK_LANGUAGES.includes(reportLanguage) || typeof value !== "string") return value;
+  const other = PICK_LANGUAGES.find(name => name !== reportLanguage);
+  const key = (DECISION_PICKS[field] ?? []).find(name => phraseIn(other, name) === value.trim());
+  return key ? phraseIn(reportLanguage, key) : value;
+}
+
 const verdictName = (code) => (Object.hasOwn(VERDICT_TONES, code) ? t(`verdict_${code}`) : null);
 
 /** Pure: the reply of the decision read as what the card and the comparison
- * say. `undefined` in: the read failed. Null out: this run has no card. */
-export function decisionVerdict(reply) {
+ * say. `undefined` in: the read failed. Null out: this run has no card.
+ * `reportLanguage` (the run's output_language) puts a quick pick's label in
+ * the report's language. */
+export function decisionVerdict(reply, reportLanguage = null) {
   if (reply === undefined) return { state: "unread", asked: [], tone: "muted" };
   if (!detailRecord(reply) || reply.asked !== true) return null;
   const question = detailRecord(reply.question) ? reply.question : {};
   const said = (value) => (typeof value === "string" && value.trim() ? value.trim() : null);
   const asked = [["decision_owner", "verdict_owner"], ["decision_type", "verdict_decision"]]
-    .map(([field, label]) => (said(question[field]) ? { label, value: said(question[field]) } : null)).filter(Boolean);
+    .map(([field, label]) => (said(question[field])
+      ? { label, value: said(pickIn(field, question[field], reportLanguage)) } : null)).filter(Boolean);
   const conclusion = detailRecord(reply.conclusion) ? reply.conclusion : {};
   const statements = (Array.isArray(conclusion.statements) ? conclusion.statements : [])
     .filter(item => detailRecord(item) && verdictName(item.verdict) && said(item.statement))
@@ -1356,8 +1397,8 @@ export function passageIn(blocks, needle, section) {
 // Half- or full-width: "（A2）" and "（P4，M1）" are common in Chinese scorecards (#872).
 const CITATION_RUN = /[[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]/g;
 const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
-const SUMMARY_HEADINGS = /executive summary|执行摘要/i;
-const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会/i;
+const SUMMARY_HEADINGS = /executive summary|执行摘要|エグゼクティブサマリー/i;
+const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会/i;
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
@@ -1406,7 +1447,7 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|it is written in (?:orientation|decision[- ]support)\\b"
   + "|assessment mode\\b|no actor-specific\\b|actor-specific go\\s*\\/\\s*no[_-]go\\b"
   + "|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\\b"
-  + "|本(?:报告|评估|分析|文)|需要(?:明确|说明|指出)的是|评估模式"
+  + "|本(?:报告|评估|分析|文)|本(?:報告|評価|分析)書?は|需要(?:明确|说明|指出)的是|评估模式|評価モード"
   + ")", "iu");
 // The mode can also be stated after a clause, where the anchored pattern above
 // does not see it: "该工艺属于直接再生技术家族中的“补锂—缺陷修复”路线，本报告在决策支持模式下
@@ -1552,7 +1593,7 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景))/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -1579,7 +1620,8 @@ const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|
 // ("**Recommendation:** Companies could…"). The step is what follows it.
 // Under a sub-heading that already says "Primary route", the line is labelled
 // "**Route: …**" and no more.
-const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)商业化(?:路线|路径)";
+const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
+  + "|主たる(?:事業化|商業化)?ルート";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
   + LABEL_REMARK + "\\s*[:：.。]\\s*", "iu");
@@ -1692,8 +1734,8 @@ function firstRecommendation(markdown) {
  * decision is to proceed. A GO, a conditional GO or no stated conclusion
  * leave the step as it was. report_brief._first_step is the same rule. */
 const NOT_YET = new Set(["defer", "no_go"]);
-const GATE_COLUMN = /^(?:gates?|stages?|门控|关口|阶段)$/i;
-const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|所需证据|证据需求)/i;
+const GATE_COLUMN = /^(?:gates?|stages?|门控|关口|阶段|段階)$/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|证据需求)|所需证据|必要な証拠/i;
 const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map(cell => cleaned(cell.replace(/<br\s*\/?>/gi, " ")));
 
 /** The first gate of the recommendations section's gated plan, or null. */
@@ -2612,7 +2654,7 @@ export async function render(container, runId, progress, { tab = null, onTab = n
     // card in place.
     const readVerdict = (slot, reading = api.getDecision(runId).catch(() => undefined)) => {
       reading.then((reply) => {
-        const view = decisionVerdict(reply);
+        const view = decisionVerdict(reply, progress.output_language);
         if (!view) { slot.remove(); return; }
         const retried = slot !== verdictSlot;
         const onRetry = reply === undefined ? () => readVerdict(node) : null;
@@ -2638,7 +2680,9 @@ export async function render(container, runId, progress, { tab = null, onTab = n
     Promise.all([scoresOnce(), reportOnce().catch(() => ""), hasSources ? sourcesOnce().catch(() => null) : null,
       decisionRead])
       .then(([scores, markdown, sources, decision]) => {
-        const data = decisionBrief({ scores, markdown, sources, progress, conclusion: decisionVerdict(decision) });
+        const data = decisionBrief({
+          scores, markdown, sources, progress, conclusion: decisionVerdict(decision, progress.output_language),
+        });
         if (!data) { briefSlot.remove(); return; }
         const node = renderDecisionBrief(data, { reportLang: reportLanguageTag(progress.output_language) });
         briefSlot.replaceWith(node);

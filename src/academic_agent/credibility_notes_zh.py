@@ -25,6 +25,12 @@ _PARTS: tuple[tuple[str, str], ...] = (
      "DOI、标题和主题均匹配；证据摘要取自 Crossref 摘要。"),
     (r"DOI, title, and topic matched; evidence summary uses DOI-consistent search snippet\.",
      "DOI、标题和主题均匹配；证据摘要取自与 DOI 一致的搜索摘要。"),
+    (r"0 citations (?P<years>\d+) years? after publication — treat findings conservatively; "
+     r"independent corroboration recommended\.",
+     "发表 {years} 年后" + _ZERO_CITATIONS_ZH),
+    (r"0 citations (?P<days>\d+) days? after publication — treat findings conservatively; "
+     r"independent corroboration recommended\.",
+     "发表 {days} 天后" + _ZERO_CITATIONS_ZH),
     (r"0 citations after (?P<days>\d+)d since publication — treat findings conservatively; "
      r"independent corroboration recommended\.",
      "发表 {days} 天后" + _ZERO_CITATIONS_ZH),
@@ -44,6 +50,8 @@ _PARTS: tuple[tuple[str, str], ...] = (
     (r", (?P<count>[\d,]+) citations?\.", "，被引 {count} 次。"),
     (r"(?P<count>[\d,]+) citations? \((?P<index>OpenAlex|Semantic Scholar)\)\.", "{index} 统计被引 {count} 次。"),
     (r"Brief evidence summary — detailed findings may be limited\.", "证据摘要简短——详细结论可能有限。"),
+    (r"Newly published \((?P<days>\d+) days? ago\); 0 citations is expected, not a quality signal\.",
+     "新近发表（{days} 天前）；被引 0 次属正常，并非质量信号。"),
     (r"Newly published \((?P<days>\d+)d ago\); 0 citations is expected, not a quality signal\.",
      "新近发表（{days} 天前）；被引 0 次属正常，并非质量信号。"),
     # arXiv

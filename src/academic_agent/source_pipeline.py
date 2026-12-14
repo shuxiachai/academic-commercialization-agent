@@ -1274,10 +1274,9 @@ def _academic_source(
     days_since_pub = (accessed_date - published).days if published else None
     if cited == 0 and (days_since_pub is None or days_since_pub > _ZERO_CITATION_RECENCY_DAYS):
         credibility_tier = "medium"
-        age_note = f"{days_since_pub}d since publication" if days_since_pub else "publication date unknown"
         credibility_reason = (
             f"DOI, title, and topic matched; evidence summary uses {summary_basis}. "
-            f"0 citations after {age_note} — treat findings conservatively; "
+            f"0 citations {_zero_citation_age_clause(days_since_pub)} — treat findings conservatively; "
             "independent corroboration recommended."
         )
     else:
@@ -1522,15 +1521,14 @@ def _academic_source_from_openalex(
         credibility_tier = "high"
         credibility_reason = (
             "OpenAlex record: DOI resolves; journal record (peer-review status not independently verified). "
-            f"Newly published ({days_since_pub}d ago); 0 citations is expected, "
+            f"Newly published ({_newly_published_age(days_since_pub)}); 0 citations is expected, "
             "not a quality signal."
         )
     elif cited == 0 and (days_since_pub is None or days_since_pub > _ZERO_CITATION_RECENCY_DAYS):
         credibility_tier = "medium"
-        age_note = f"{days_since_pub}d since publication" if days_since_pub else "publication date unknown"
         credibility_reason = (
-            f"OpenAlex record: DOI resolves; journal record (peer-review status not independently verified). "
-            f"0 citations after {age_note} — treat findings conservatively; "
+            "OpenAlex record: DOI resolves; journal record (peer-review status not independently verified). "
+            f"0 citations {_zero_citation_age_clause(days_since_pub)} — treat findings conservatively; "
             "independent corroboration recommended."
         )
     else:
@@ -1899,6 +1897,22 @@ _COUNTRY_SECOND_LEVEL_LABELS = frozenset({"gov", "go", "co", "com", "ac", "edu",
 
 def _format_citations(count: int) -> str:
     return "1 citation" if count == 1 else f"{count:,} citations"
+
+
+def _zero_citation_age_clause(days_since_pub: int | None) -> str:
+    if days_since_pub is None:
+        return "after publication date unknown"
+    if days_since_pub >= 365:
+        years = days_since_pub // 365
+        unit = "year" if years == 1 else "years"
+        return f"{years} {unit} after publication"
+    unit = "day" if days_since_pub == 1 else "days"
+    return f"{days_since_pub} {unit} after publication"
+
+
+def _newly_published_age(days_since_pub: int) -> str:
+    unit = "day" if days_since_pub == 1 else "days"
+    return f"{days_since_pub} {unit} ago"
 
 
 def _site_label(host: str) -> tuple[str, bool]:
@@ -2338,7 +2352,40 @@ def _starts_a_word(term: str, normalized: str) -> bool:
     return re.search(r"(?<![^\W_])" + re.escape(term), normalized) is not None
 
 
-def _patent_title_score(title: str, topic: str) -> int:
+# Words that say nothing about the technology, so they score nothing at the
+# web patent title gate: "production" and "industrially" were enough to keep
+# a drug synthesis patent for a harmonic-reducer topic (#1022). A pair of topic
+# words still scores unless both of its words are here.
+_PATENT_GATE_GENERIC_TERMS: frozenset[str] = (
+    _GENERIC_TECH_TERMS | _EXPERIMENTAL_NOISE_TERMS | frozenset({
+        "production", "produce", "producing", "industrial", "industry", "domestic",
+        "manufacturing", "manufacture", "fabrication", "process",
+    })
+)
+
+
+def _singular(word: str) -> str:
+    """A plural topic word's singular, so "reducers" also matches "reducer".
+
+    Words that only look plural ("process", "gas", "analysis", "status") are kept.
+    """
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is", "as", "os")):
+        return word[:-1]
+    return word
+
+
+def _patent_title_score(title: str, topic: str, *, aliases: Sequence[str] = ()) -> int:
+    """A web patent title's score against the topic or its best alias.
+
+    As _filter_by_relevance() does, the title is scored against the topic and
+    each of the run's aliases, and the highest score is kept.
+    """
+    return max(_patent_title_score_for(title, phrase) for phrase in (topic, *aliases) if phrase)
+
+
+def _patent_title_score_for(title: str, topic: str) -> int:
     """Keep a negated battery noun from supplying a patent relevance match."""
     keywords = _topic_keywords(topic)
     bigrams = _topic_bigrams(topic)
@@ -2357,9 +2404,19 @@ def _patent_title_score(title: str, topic: str) -> int:
     # still qualifies active/semi-active tags. Do not require an application-domain
     # word or extend the rule to all generic sensing terms.
     normalized = _normalise_text(title)
+    # A topic word counts once when it or its singular starts a word in the
+    # title: "reducers" also matches "reducer", and "batteries" still matches
+    # "batteries" although "battery" does not start it.
+    keyword_forms = {
+        (kw, _singular(kw)) for kw in keywords if kw not in _PATENT_GATE_GENERIC_TERMS
+    }
+    bigram_forms = {
+        (bg, " ".join(_singular(word) for word in bg.split())) for bg in bigrams
+        if not set(bg.split()) <= _PATENT_GATE_GENERIC_TERMS
+    }
     return (
-        sum(1 for kw in keywords if _starts_a_word(kw, normalized))
-        + sum(2 for bg in bigrams if _starts_a_word(bg, normalized))
+        sum(1 for forms in keyword_forms if any(_starts_a_word(f, normalized) for f in forms))
+        + sum(2 for forms in bigram_forms if any(_starts_a_word(f, normalized) for f in forms))
         + compound_score
     )
 
@@ -2862,10 +2919,15 @@ def _queries(
     # appear in no market report.
     _mkt_short = " ".join(_pat_clean.split()[:6])
     component_terms = _component_terms(components)
+    # Espacenet is not searched. Its pages reach the search engine with page
+    # titles ("Espacenet – search results", "Classification search -
+    # Espacenet"), not invention titles, so none of them can pass the patent
+    # title check: in 96 saved runs its query gave no patent row. Its host
+    # stays in _PATENT_HOSTS and _OFFICIAL_PATENT_HOSTS for the other paths
+    # that read those lists.
     patent: list[str] = [
         f"{topic} site:patents.google.com/patent",
         f"{topic} site:patentscope.wipo.int",
-        f"{topic} site:worldwide.espacenet.com",
         f"{topic} site:patents.justia.com",
         f"{_pat_short} site:patents.google.com/patent",
         f"{_pat_short} site:patentscope.wipo.int",
@@ -2874,9 +2936,10 @@ def _queries(
         # Reserve one independent Google Patents query per component. An OR
         # query was considered, but its first high-volume component can still
         # consume every result slot and recreate the exact coverage failure
-        # this branch is meant to prevent. Full-topic queries fill the remaining
-        # slots, so the total patent-query budget remains six.
-        full_topic_slots = len(patent) - len(component_terms)
+        # this branch is meant to prevent. Components take their slots from
+        # the end of the full-topic queries, but the first two (Google Patents
+        # and PATENTSCOPE) always stay, so four components make six queries.
+        full_topic_slots = max(2, len(patent) - len(component_terms))
         patent = patent[:full_topic_slots] + [
             f'"{component}" site:patents.google.com/patent'
             for component in component_terms
@@ -3228,7 +3291,7 @@ def _collect_domain(
                 continue
             if domain == "patent" and _pat_kws:
                 _title_norm = _normalise_text(source.title)
-                _tscore = _patent_title_score(source.title, research_topic)
+                _tscore = _patent_title_score(source.title, research_topic, aliases=research_aliases)
                 if _tscore < 2:
                     audit.rejected_reasons.append(
                         f"patent title not relevant to topic"
@@ -4375,6 +4438,7 @@ def collect_source_collection(
                 minimum_sources=0,
                 maximum_sources=_gp_slots,
                 blocked_titles={p.title for p in patents},
+                research_aliases=topic_synonyms,
             )
         except SourceCollectionError as exc:
             # minimum_sources=0 means this cannot raise for finding too little;

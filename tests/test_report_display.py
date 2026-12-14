@@ -362,6 +362,15 @@ def _notes_source_pipeline_writes():
             return render(node.args[0])
         if isinstance(node, ast.Call) and ast.unparse(node.func) == "_format_citations":
             return ["1 citation", "1,234 citations"]
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "_zero_citation_age_clause":
+            return [
+                "1 year after publication",
+                "9 years after publication",
+                "200 days after publication",
+                "after publication date unknown",
+            ]
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "_newly_published_age":
+            return ["1 day ago", "45 days ago"]
         if isinstance(node, ast.Name) and node.id in texts:
             return [text for value in texts[node.id] for text in render(value)]
         return ["7"]
@@ -390,6 +399,42 @@ def test_every_note_source_pipeline_writes_has_a_chinese_entry():
     notes = _notes_source_pipeline_writes()
     assert len(set(notes)) > 40, "the walk no longer finds the notes"
     assert [note for note in notes if note_in_chinese(note) is None] == []
+
+
+def test_paper_age_notes_translate_new_and_legacy_forms_in_chinese():
+    cases = (
+        (
+            "DOI, title, and topic matched; evidence summary uses Crossref abstract. "
+            "0 citations 9 years after publication — treat findings conservatively; "
+            "independent corroboration recommended.",
+            "发表 9 年后被引 0 次——请审慎对待其结论，建议独立佐证。",
+        ),
+        (
+            "DOI, title, and topic matched; evidence summary uses Crossref abstract. "
+            "0 citations 200 days after publication — treat findings conservatively; "
+            "independent corroboration recommended.",
+            "发表 200 天后被引 0 次——请审慎对待其结论，建议独立佐证。",
+        ),
+        (
+            "DOI, title, and topic matched; evidence summary uses Crossref abstract. "
+            "0 citations after 3471d since publication — treat findings conservatively; "
+            "independent corroboration recommended.",
+            "发表 3471 天后被引 0 次——请审慎对待其结论，建议独立佐证。",
+        ),
+        (
+            "OpenAlex record: DOI resolves; journal record (peer-review status not independently verified). "
+            "Newly published (45 days ago); 0 citations is expected, not a quality signal.",
+            "新近发表（45 天前）；被引 0 次属正常，并非质量信号。",
+        ),
+        (
+            "OpenAlex record: DOI resolves; journal record (peer-review status not independently verified). "
+            "Newly published (45d ago); 0 citations is expected, not a quality signal.",
+            "新近发表（45 天前）；被引 0 次属正常，并非质量信号。",
+        ),
+    )
+    for note, expected_part in cases:
+        shown = _shown_note(note, ZH_LEGEND)
+        assert expected_part in shown, shown
 
 
 def _reference_entry(source_id, title, publisher):

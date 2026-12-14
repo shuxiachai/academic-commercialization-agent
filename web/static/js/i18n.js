@@ -2049,6 +2049,12 @@ export function t(key) {
   return STRINGS[current]?.[key] ?? STRINGS.English[key] ?? key;
 }
 
+/** A key's entry in one language, or null where it has none: for text in the
+ * report's language rather than the interface's. */
+export function phraseIn(lang, key) {
+  return STRINGS[lang]?.[key] ?? null;
+}
+
 export function language() {
   return current;
 }

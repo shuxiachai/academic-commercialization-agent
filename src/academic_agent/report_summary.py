@@ -28,7 +28,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 from urllib.parse import quote
 
-from academic_agent.decision_verdict import _CARD_COPY
+from academic_agent.decision_verdict import _CARD_COPY, question_in
 from academic_agent.report_brief import PROCEED, band, brief_lines
 
 #: The five dimensions, as result.js DIMENSIONS has them, in its order.
@@ -285,6 +285,8 @@ def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[
     chinese = language == "Simplified Chinese"
     card = _CARD_COPY["Simplified Chinese" if chinese else "English"]
     asked = []
+    # A quick pick's label in the report's language (#1029).
+    question = question_in(question, language)
     for key, field in (("owner", "decision_owner"), ("decision", "decision_type")):
         value = (question or {}).get(field)
         if isinstance(value, str) and value.strip():

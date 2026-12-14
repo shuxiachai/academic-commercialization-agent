@@ -2137,6 +2137,7 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
     """
     refused: list[str] = []
     errors: list[str] = []
+    http_failures: list[tuple[str, str, int]] = []
     held: list[Route] = []
     hold = {"on": False}
     context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1280, "height": 720})
@@ -2158,6 +2159,12 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
     context.route("**/*", guard)
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on(
+        "response",
+        lambda response: http_failures.append(
+            (response.request.method, urlsplit(response.url).path, response.status)
+        ) if response.status >= 400 else None,
+    )
     pane = page.locator("#run-body")
 
     def drawn(opened: str) -> int:
@@ -2284,7 +2291,7 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
         assert not refused, "The reading-position journey attempted an external or mutating request: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the reading-position journey: " + "; ".join(errors)
     except Exception:  # noqa: BLE001 - preserve the browser's visible failure
-        capture_failure(page, {"refused": refused, "page_errors": errors})
+        capture_failure(page, {"refused": refused, "page_errors": errors, "http_failures": http_failures})
         raise
     finally:
         context.close()
@@ -4209,6 +4216,22 @@ def _exercise_resume_before_scoring(browser, base_url: str, parent_id: str, owne
     return {"time_limit_resumes": len(launched)}
 
 
+def _refill_request_budget() -> None:
+    """Let the next journey start with a full rate-limit bucket.
+
+    Every journey signs in with the same access code, so all of them spend one
+    bucket of API_RATE_LIMIT_PER_MINUTE requests. In ten CI runs measured on
+    2026-12-14 the reading-position journey found 85 to 117 of the 300 left
+    and made 129 requests in some seven seconds. Four of the ten failed, each
+    on reads answered 429 (#1012). The limit itself stays the default, so a
+    journey that spends more than a full bucket on its own still fails.
+    """
+    from api import main as api_main  # loaded by _configure_isolated_app()
+
+    with api_main._rate_lock:
+        api_main._rate_buckets.clear()
+
+
 def main() -> None:
     with TemporaryDirectory(prefix=".browser-smoke-", dir=PROJECT_ROOT) as temp_dir:
         output_root = Path(temp_dir) / "outputs"
@@ -4463,14 +4486,16 @@ def main() -> None:
             )
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
+
+                def late(journey, *args) -> None:
+                    _refill_request_budget()
+                    audit.update(journey(browser, base_url, *args))
+
                 try:
-                    audit.update(_exercise_run_contents(
-                        browser, base_url, contents_run_id, other_contents_run_id))
-                    audit.update(_exercise_run_history(browser, base_url, history_saved))
-                    audit.update(_exercise_run_reading_position(
-                        browser, base_url, contents_run_id, reading_run_id))
-                    audit.update(_exercise_resume_before_scoring(
-                        browser, base_url, time_limit_id, access.owner_id(ACCESS_CODE)))
+                    late(_exercise_run_contents, contents_run_id, other_contents_run_id)
+                    late(_exercise_run_history, history_saved)
+                    late(_exercise_run_reading_position, contents_run_id, reading_run_id)
+                    late(_exercise_resume_before_scoring, time_limit_id, access.owner_id(ACCESS_CODE))
                 finally:
                     browser.close()
 

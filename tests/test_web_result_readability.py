@@ -193,7 +193,7 @@ if (input.verdict) {
   // The decision-conclusion card, from the reply of GET /api/runs/{id}/decision.
   // "unread" stands for a read that failed (undefined does not survive JSON).
   const reply = input.verdict.reply === "unread" ? undefined : input.verdict.reply;
-  const view = mod.decisionVerdict(reply);
+  const view = mod.decisionVerdict(reply, input.verdict.report_language ?? null);
   out.verdict = { view, asked_for: mod.decisionAsked(input.verdict.progress ?? null), line: mod.verdictLine(view) };
   if (view) {
     const opened = [];
@@ -1129,6 +1129,62 @@ class MarketEstimatesTests(unittest.TestCase):
         alone = self._run(estimates=_market(("Perovskite Solar Cell Market", "USD 2 billion in 2025", "A"),
                                             ("Perovskite Solar Cell Market", "USD 9 billion in 2030", "B")))["estimates"]
         self.assertIsNone(alone["ratio"])
+
+    def test_one_source_giving_a_figure_in_two_units_is_not_a_spread(self):
+        """Production, 2026-12-14: one summary said "USD 29.01 million in 2025" and
+        "USD 29.01 billion in 2025", and the headline reported a 1000x difference."""
+        title = "Federated Learning in Healthcare Market"
+        both = (title, "USD 29.01 million in 2025, USD 29.01 billion in 2025, "
+                       "USD 125.1 million by 2035 and USD 125.1 billion by 2035", "Spherical Insights")
+        figures = ["USD 29.01 million", "USD 29.01 billion", "USD 125.1 million", "USD 125.1 billion"]
+        alone = self._run(estimates=_market(both))["estimates"]
+        self.assertEqual([r["figure"] for r in alone["rows"]], figures)
+        self.assertIsNone(alone["ratio"])
+        # One figure with a known unit has nothing to be compared with, whichever source comes first.
+        other = (title, "USD 31 million in 2025", "B")
+        for rows in ((both, other), (other, both)):
+            with self.subTest(first=rows[0][2]):
+                found = self._run(estimates=_market(*rows))["estimates"]
+                self.assertEqual(len(found["rows"]), 5)
+                self.assertIsNone(found["ratio"])
+        # Two of them are compared with each other only.
+        third = (title, "USD 62 million in 2025", "C")
+        self.assertEqual(self._run(estimates=_market(both, other, third))["estimates"]["ratio"], 2.0)
+
+    def test_the_unit_is_unclear_only_within_one_source_and_one_currency(self):
+        title = "Federated Learning in Healthcare Market"
+        cases = (
+            # Two sources 1000x apart disagree; that is what the spread is for.
+            ([(title, "USD 29 million in 2025", "A"), (title, "USD 29 billion in 2025", "B")], 1000.0),
+            # One source, two numbers.
+            ([(title, "USD 29 million in 2025 and USD 58 million in 2025", "A")], 2.0),
+            # The same number in another currency says nothing about the dollar figure's unit.
+            ([(title, "USD 29 million in 2025, or EUR 29 billion in 2025", "A"),
+              (title, "USD 58 million in 2025", "B")], 2.0),
+            # A repeated figure is one figure in one unit.
+            ([(title, "USD 29 million in 2025. It was USD 29 million in 2025", "A"),
+              (title, "USD 58 million in 2025", "B")], 2.0),
+        )
+        for rows, ratio in cases:
+            with self.subTest(rows=rows):
+                self.assertAlmostEqual(self._run(estimates=_market(*rows))["estimates"]["ratio"], ratio)
+
+    def test_the_headline_does_not_deny_a_pair_left_out_for_its_unit(self):
+        """Nothing is compared, but two figures are for 2025: neither "for different
+        years" nor "no two figures share a market, year and currency" is true."""
+        scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
+        lede = lambda *rows, language=None: self._run(  # noqa: E731
+            scores=scores, sources_for_scorecard=_market(*rows), **({"language": language} if language else {}))["market_block"]["lede"]
+        title = "Federated Learning in Healthcare Market"
+        both = (title, "USD 29.01 million in 2025 and USD 29.01 billion in 2025", "Spherical Insights")
+        self.assertEqual(lede(both), "2 market-size figures from 1 source, all for one market.")
+        self.assertEqual(lede(both, language="Simplified Chinese"), "2 个市场规模数字来自 1 个来源，都属于同一个市场。")
+        self.assertEqual(lede(both, ("Battery Market", "USD 2 billion in 2025", "B")),
+                         "3 market-size figures from 2 sources cover 2 differently defined markets.")
+        # In two years they are no pair, and the years are again the reason.
+        self.assertEqual(lede((title, "USD 29.01 million in 2025 and USD 29.01 billion in 2026", "A")),
+                         "2 market-size figures from 1 source, all in one market, but for different years, "
+                         "so no two could be compared directly.")
 
     def test_canadian_dollars_are_compared_only_with_canadian_dollars(self):
         """"C$ 2 billion" was read from its "$" on, as USD, and compared with "US$ 4 billion" as a 2x spread."""
@@ -3064,8 +3120,8 @@ class DecisionConclusionTests(unittest.TestCase):
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
-    def _card(self, reply, language=None, progress=_ASKED):
-        payload = {"verdict": {"reply": reply, "progress": progress}}
+    def _card(self, reply, language=None, progress=_ASKED, report_language=None):
+        payload = {"verdict": {"reply": reply, "progress": progress, "report_language": report_language}}
         if language:
             payload["language"] = language
         return ResultReadabilityTests._run(self, **payload)["verdict"]
@@ -3084,6 +3140,25 @@ class DecisionConclusionTests(unittest.TestCase):
         self.assertEqual(card["where"], "Stated in the report's section “Executive Summary”. Show it in the report")
         self.assertEqual(card["note"], "Read from the report's own text. The scores are not changed by it.")
         self.assertIsNone(card["more"])
+
+    def test_a_quick_pick_is_shown_in_the_report_s_language(self):
+        """#1029: a reader of the Chinese page pressed the quick picks and
+        asked for an English report; the card quoted the Chinese labels."""
+        picks = {**_reply(), "question": {"decision_owner": "技术转移办公室", "decision_type": "是否许可这项技术"}}
+        shown = self._card(picks, report_language="English")
+        self.assertEqual([item["value"] for item in shown["view"]["asked"]],
+                         ["Technology transfer office", "License the technology"])
+        self.assertEqual(shown["card"]["asked"],
+                         "Decision owner: Technology transfer office · Decision to make: License the technology")
+        typed = {**_reply(), "question": {"decision_owner": "技术转移办公室（专利组）", "decision_type": "是否投资"}}
+        kept = self._card(typed, report_language="English")["view"]["asked"]
+        self.assertEqual([item["value"] for item in kept], ["技术转移办公室（专利组）", "Invest or pass"])
+        investor = {**_reply(), "question": {"decision_owner": "Investor", "decision_type": "Start a pilot"}}
+        chinese = self._card(investor, report_language="Simplified Chinese")["view"]["asked"]
+        self.assertEqual([item["value"] for item in chinese], ["投资人", "是否启动试点"])
+        # With no report language, the reader's words.
+        self.assertEqual([item["value"] for item in self._card(picks)["view"]["asked"]],
+                         ["技术转移办公室", "是否许可这项技术"])
 
     def test_the_link_opens_the_passage_in_the_report_and_is_absent_without_a_report_tab(self):
         card = self._card(_reply())["card"]

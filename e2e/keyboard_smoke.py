@@ -882,8 +882,11 @@ def _comparison_journey(browser, scratch: Page, base: str, scheme: str, log: dic
         expect(page).to_have_url(f"{base}/compare/{RUN_A}/{RUN_B}")
         expect(side_a).to_have_attribute("href", f"/run/{RUN_A}")
 
-        # The button that opened the picker went with the run page, so focus
-        # is on the page itself until the next Tab.
+        # The button that opened the picker went with the run page, so the
+        # comparison's heading has focus and Tab goes on from there. The
+        # heading is no Tab stop: inspect() could not leave it and come back.
+        expect(page.locator("#compare-title")).to_be_focused()
+        keys.press("Tab")
         audit.tab_to("#compare-swap", audited=True)
         compare_stops = audit.cycle(inside="body")
         keys.press("Enter")
@@ -896,6 +899,7 @@ def _comparison_journey(browser, scratch: Page, base: str, scheme: str, log: dic
         expect(page).to_have_url(f"{base}/run/{RUN_B}")
         expect(page.locator("#pane-run")).to_be_visible()
         expect(page.locator("#run-title")).to_have_text(FINISHED_TOPIC)
+        expect(page.locator("#run-title")).to_be_focused()
         return {"picker_stops": len(picker_stops), "compare_stops": len(compare_stops),
                 "rings": audit.rings, "presses": dict(keys.presses)}
     except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
