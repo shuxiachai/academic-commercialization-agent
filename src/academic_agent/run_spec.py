@@ -25,6 +25,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from academic_agent.decision_verdict import question_in
+
 
 RUN_SPEC_FILENAME = ".run-spec.json"
 RESUME_SNAPSHOT_DIRECTORY = ".resume-source"
@@ -151,10 +153,14 @@ class DecisionContext(BaseModel):
             },
         }
 
-    def crew_inputs(self) -> dict[str, str]:
-        """Build the exact untrusted input block interpolated into two tasks."""
+    def crew_inputs(self, language: str | None = None) -> dict[str, str]:
+        """Build the exact untrusted input block interpolated into two tasks.
 
-        supplied = self.model_dump(mode="json", exclude_none=True)
+        `language` is the report's: a quick pick's label in the other of
+        English and Simplified Chinese is given in it (#1029).
+        """
+
+        supplied = question_in(self.model_dump(mode="json", exclude_none=True), language)
         mode = self.assessment_mode
         if mode == "orientation":
             guidance = (
@@ -315,8 +321,8 @@ class RunSpec(BaseModel):
     def decision_gate(self) -> dict[str, object]:
         return (self.decision_context or DecisionContext()).gate_snapshot()
 
-    def decision_crew_inputs(self) -> dict[str, str]:
-        return (self.decision_context or DecisionContext()).crew_inputs()
+    def decision_crew_inputs(self, language: str | None = None) -> dict[str, str]:
+        return (self.decision_context or DecisionContext()).crew_inputs(language)
 
     def save(self, run_directory: Path | str) -> Path:
         """Atomically publish the spec before a worker can observe the run.

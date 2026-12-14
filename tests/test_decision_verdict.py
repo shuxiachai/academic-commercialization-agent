@@ -954,3 +954,45 @@ def test_the_scores_and_the_applicability_rule_are_not_touched_by_reading_the_co
     imports = re.findall(r"^(?:from|import) (\S+)", source, re.MULTILINE)
     assert sorted(imports) == ["__future__", "academic_agent.report_applicability", "re", "typing"]
     assert "os.environ" not in source and "open(" not in source
+
+
+def test_the_quick_pick_table_is_i18n_js_s_labels():
+    """#1029: the server's copy of the eight quick-pick labels. A label changed
+    in i18n.js and not here (or a pick added there) fails here."""
+    PICK_LABELS = decision_verdict.PICK_LABELS
+
+    keys = set(re.findall(r"^    (decision_(?:owner|type)_pick_[a-z]+): ", _STRINGS, re.MULTILINE))
+    table = {key: labels for picks in PICK_LABELS.values() for key, labels in picks.items()}
+    assert keys == set(table) and len(keys) == 8
+    for key, (english, chinese) in table.items():
+        said = re.findall(rf'^    {key}: (".*"),$', _STRINGS, re.MULTILINE)
+        assert [json.loads(text) for text in said] == [english, chinese], key
+        assert key.startswith("decision_owner_pick_") == (key in PICK_LABELS["decision_owner"]), key
+    # The page's list of the picks names the same keys.
+    result = (_ROOT / "web" / "static" / "js" / "result.js").read_text(encoding="utf-8")
+    assert set(re.findall(r'"(decision_(?:owner|type)_pick_[a-z]+)"', result)) == keys
+
+
+def test_the_card_gives_a_quick_pick_in_the_report_s_language():
+    """#1029: an English report asked by a reader of the Chinese page quoted
+    "技术转移办公室" as the decision owner. A pick's label is given in the
+    report's language; text the reader typed stays as typed."""
+    conclusion = {"status": "not_stated"}
+    chinese_picks = {"decision_owner": "技术转移办公室", "decision_type": " 是否许可这项技术 "}
+    assert card_text(chinese_picks, conclusion, "English")["asked"] == [
+        "Decision owner: Technology transfer office", "Decision to make: License the technology"]
+    assert card_text({"decision_owner": "Investor"}, conclusion, "Simplified Chinese")["asked"] == ["决策负责人：投资人"]
+    typed = {"decision_owner": "技术转移办公室（专利组）", "decision_type": "License the technology"}
+    assert card_text(typed, conclusion, "English")["asked"] == [
+        "Decision owner: 技术转移办公室（专利组）", "Decision to make: License the technology"]
+    # A decision pick in the owner field is not a pick of that field, and a
+    # report in a third language keeps the words.
+    assert card_text({"decision_owner": "是否投资"}, conclusion, "English")["asked"] == ["Decision owner: 是否投资"]
+    assert card_text(chinese_picks, conclusion, "Japanese")["asked"][0].endswith("技术转移办公室")
+    # The PDF's context line says the same.
+    from academic_agent import report_summary
+
+    block = report_summary.summary(state="completed", scores={"overall_score": 61.0}, sources=None,
+                                   mode="decision_support", question=chinese_picks, markdown="", language="English")
+    assert block["context"][2] == ["Decision owner: Technology transfer office",
+                                   "Decision to make: License the technology"]

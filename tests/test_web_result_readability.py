@@ -193,7 +193,7 @@ if (input.verdict) {
   // The decision-conclusion card, from the reply of GET /api/runs/{id}/decision.
   // "unread" stands for a read that failed (undefined does not survive JSON).
   const reply = input.verdict.reply === "unread" ? undefined : input.verdict.reply;
-  const view = mod.decisionVerdict(reply);
+  const view = mod.decisionVerdict(reply, input.verdict.report_language ?? null);
   out.verdict = { view, asked_for: mod.decisionAsked(input.verdict.progress ?? null), line: mod.verdictLine(view) };
   if (view) {
     const opened = [];
@@ -3064,8 +3064,8 @@ class DecisionConclusionTests(unittest.TestCase):
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
-    def _card(self, reply, language=None, progress=_ASKED):
-        payload = {"verdict": {"reply": reply, "progress": progress}}
+    def _card(self, reply, language=None, progress=_ASKED, report_language=None):
+        payload = {"verdict": {"reply": reply, "progress": progress, "report_language": report_language}}
         if language:
             payload["language"] = language
         return ResultReadabilityTests._run(self, **payload)["verdict"]
@@ -3084,6 +3084,25 @@ class DecisionConclusionTests(unittest.TestCase):
         self.assertEqual(card["where"], "Stated in the report's section “Executive Summary”. Show it in the report")
         self.assertEqual(card["note"], "Read from the report's own text. The scores are not changed by it.")
         self.assertIsNone(card["more"])
+
+    def test_a_quick_pick_is_shown_in_the_report_s_language(self):
+        """#1029: a reader of the Chinese page pressed the quick picks and
+        asked for an English report; the card quoted the Chinese labels."""
+        picks = {**_reply(), "question": {"decision_owner": "技术转移办公室", "decision_type": "是否许可这项技术"}}
+        shown = self._card(picks, report_language="English")
+        self.assertEqual([item["value"] for item in shown["view"]["asked"]],
+                         ["Technology transfer office", "License the technology"])
+        self.assertEqual(shown["card"]["asked"],
+                         "Decision owner: Technology transfer office · Decision to make: License the technology")
+        typed = {**_reply(), "question": {"decision_owner": "技术转移办公室（专利组）", "decision_type": "是否投资"}}
+        kept = self._card(typed, report_language="English")["view"]["asked"]
+        self.assertEqual([item["value"] for item in kept], ["技术转移办公室（专利组）", "Invest or pass"])
+        investor = {**_reply(), "question": {"decision_owner": "Investor", "decision_type": "Start a pilot"}}
+        chinese = self._card(investor, report_language="Simplified Chinese")["view"]["asked"]
+        self.assertEqual([item["value"] for item in chinese], ["投资人", "是否启动试点"])
+        # With no report language, the reader's words.
+        self.assertEqual([item["value"] for item in self._card(picks)["view"]["asked"]],
+                         ["技术转移办公室", "是否许可这项技术"])
 
     def test_the_link_opens_the_passage_in_the_report_and_is_absent_without_a_report_tab(self):
         card = self._card(_reply())["card"]

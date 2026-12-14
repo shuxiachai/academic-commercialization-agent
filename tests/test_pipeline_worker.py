@@ -793,6 +793,31 @@ class MainEndToEndTests(unittest.TestCase):
             list(context.provided_fields),
         )
 
+    def test_a_quick_pick_reaches_the_writer_in_the_report_s_language(self):
+        """#1029: the Chinese quick picks of an English run reach the writer
+        as their English labels; the saved spec keeps the reader's words."""
+        crew = MagicMock()
+        crew.agents = []
+        crew.kickoff.return_value = self._crew_result()
+        self._source_collection.output_language = "English"
+        context = DecisionContext(
+            asset_description="A benchtop nitrate-removal prototype",
+            target_application="Small municipal water treatment plants",
+            decision_owner="技术转移办公室",
+            decision_type="是否许可这项技术",
+        )
+        spec = RunSpec(topic="a topic", decision_context=context)
+
+        with patch("academic_agent.crew.AcademicAgent") as agent_cls:
+            agent_cls.return_value.crew.return_value = crew
+            run_dir = self._run(spec=spec)
+
+        prompt_context = json.loads(crew.kickoff.call_args.kwargs["inputs"]["decision_context_json"])
+        self.assertEqual(prompt_context["decision_owner"], "Technology transfer office")
+        self.assertEqual(prompt_context["decision_type"], "License the technology")
+        saved = RunSpec.load(run_dir)
+        self.assertEqual(saved.decision_context.decision_owner, "技术转移办公室")
+
     def test_enabled_shadow_records_eligibility_without_search_calls(self):
         crew = MagicMock()
         crew.agents = []

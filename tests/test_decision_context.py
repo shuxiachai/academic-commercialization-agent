@@ -160,3 +160,29 @@ def test_every_browser_field_reaches_the_json_request_contract() -> None:
         assert f'data-context-field="{field}"' in index
     assert "decision_context: readDecisionContext()" in app
     assert "decision_context: decision_context || null" in api
+
+
+def test_a_quick_pick_reaches_the_writer_in_the_report_s_language() -> None:
+    """#1029: a reader of the Chinese page pressed the quick picks and asked
+    for an English report; the writer was given the Chinese labels."""
+    spec = RunSpec.model_validate(
+        {"topic": "electrochemical nitrate removal",
+         "decision_context": {**CORE_CONTEXT, "decision_owner": "技术转移办公室", "decision_type": "是否许可这项技术"}}
+    )
+    english = json.loads(spec.decision_crew_inputs("English")["decision_context_json"])
+    assert english["decision_owner"] == "Technology transfer office"
+    assert english["decision_type"] == "License the technology"
+    assert english["asset_description"] == CORE_CONTEXT["asset_description"]
+    # The saved spec keeps the reader's words.
+    assert spec.decision_context.decision_owner == "技术转移办公室"
+    assert json.loads(spec.decision_crew_inputs()["decision_context_json"])["decision_owner"] == "技术转移办公室"
+
+    investor = RunSpec.model_validate(
+        {"topic": "t", "decision_context": {**CORE_CONTEXT, "decision_owner": "Investor"}})
+    chinese = json.loads(investor.decision_crew_inputs("Simplified Chinese")["decision_context_json"])
+    assert chinese["decision_owner"] == "投资人"
+
+    typed = RunSpec.model_validate(
+        {"topic": "t", "decision_context": {**CORE_CONTEXT, "decision_owner": "技术转移办公室（专利组）"}})
+    kept = json.loads(typed.decision_crew_inputs("English")["decision_context_json"])
+    assert kept["decision_owner"] == "技术转移办公室（专利组）"
