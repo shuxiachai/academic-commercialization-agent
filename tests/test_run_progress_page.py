@@ -169,16 +169,13 @@ def test_countdown_uses_this_runs_observed_budget_and_saved_checkpoints(page):
     assert "1:05" in cap_only["line"] and "暂未取得" in cap_only["line"]
 
 
-def test_the_limit_line_warns_when_the_slowest_estimate_runs_past_it(page):
-    """2026-11-27: writing and review alone took 20 to 25 minutes of a 30-minute limit, and the
-    page never said so. When the high end of the estimate needs more time than is left before
-    the limit, the limit's own line says it, from the first reading. The range is no longer any
-    one model's, so neither is the warning, even beside a reply from before that change."""
+def test_the_limit_line_warns_only_when_the_middle_runs_past_it(page):
+    """Stacked slow stages must not warn when the middle fits within the observed budget."""
     budget = {"state": "active", "hard_timeout_seconds": 1800, "remaining_seconds": 1788}
-    near = {"runtime_budget": budget, "eta": eta(1204, 2079)}
-    old = {"runtime_budget": budget, "eta": {**eta(1204, 2079), "model": "m", "same_model": True,
+    near = {"runtime_budget": budget, "eta": eta(1600, 2079)}
+    old = {"runtime_budget": budget, "eta": {**eta(1600, 2079), "model": "m", "same_model": True,
                                              "other_model_stages": []}}
-    inside = {"runtime_budget": budget, "eta": eta(600, 1700)}
+    inside = {"runtime_budget": budget, "eta": eta(1204, 2079)}
     (near_zh, near_en, old_zh, inside_zh, none_zh, stale_zh) = page(
         [ZH, "deadlineView", [near, 0]], [EN, "deadlineView", [near, 0]], [ZH, "deadlineView", [old, 0]],
         [ZH, "deadlineView", [inside, 0]], [ZH, "deadlineView", [{"runtime_budget": budget}, 0]],
@@ -193,6 +190,40 @@ def test_the_limit_line_warns_when_the_slowest_estimate_runs_past_it(page):
     # The comparison is made at the reading, so the warning does not come and go between polls.
     later = page([ZH, "deadlineView", [near, 600]])[0]
     assert later["line"].endswith("按以往的运行估计，可能接近 30 分钟时限")
+
+
+def test_recorded_near_limit_readings_reach_the_real_warning_renderer(page):
+    """The readable 2026-11-27 history still warns, without claiming stand-ins were production data."""
+    from tests.test_eta_replay import FIXTURE, replay
+
+    recorded = [entry for entry in FIXTURE["history"] if not entry.get("stand_in")]
+    points = replay(recorded)
+    limit = FIXTURE["run"]["hard_timeout_seconds"]
+    calls = [[EN, "deadlineView", [{"eta": point["estimate"], "runtime_budget": {
+        "state": "active", "hard_timeout_seconds": limit, "remaining_seconds": limit - point["elapsed"],
+    }}]] for point in points]
+    warned = [point["shown"] for point, view in zip(points, page(*calls), strict=True)
+              if "may come close" in view["line"]]
+    assert warned == ["14:48", "16:08", "25:18"]
+
+
+@pytest.mark.parametrize("language", [EN, ZH])
+def test_preview_and_run_use_the_same_validated_midpoint(language, page):
+    """Both seams compare the unrounded midpoint, including equality and missing/invalid ranges."""
+    budget = {"state": "active", "hard_timeout_seconds": 1800, "remaining_seconds": 1800}
+    estimates = [eta(600, 2400), eta(1600, 2000), eta(1600, 2003),
+                 {"low_seconds": 1800, "high_seconds": 1802}, None,
+                 {"low_seconds": -1, "high_seconds": 4000},
+                 {"low_seconds": 3000, "high_seconds": 2000}, {"high_seconds": 4000}]
+    calls = []
+    for estimate in estimates:
+        calls.extend([[language, "deadlineView", [{"runtime_budget": budget, "eta": estimate}]],
+                      [language, "planStartNote", [{"eta": estimate, "limitSeconds": 1800}]]])
+    views = page(*calls)
+    phrase = "may come close" if language == EN else "可能接近"
+    for index, expected in enumerate([False, False, True, True, False, False, False, False]):
+        assert (phrase in views[2 * index]["line"]) is expected
+        assert (phrase in views[2 * index + 1]["time"]) is expected
 
 
 def test_no_estimate_is_no_text(page):
@@ -211,6 +242,10 @@ def test_the_tooltip_says_how_the_range_is_drawn_whatever_the_model(page):
     # Why a model change can still move the real time, said where the method is.
     assert "用的模型不同，实际用时可能相差很多" in zh
     assert en.startswith("Going by recent runs here, whatever model they ran on")
+    assert "upper end capped at the longest whole elapsed time among those runs" in en
+    assert "middle of the range exceeds the time left" in en
+    assert "区间上限不超过这些运行中最长的整次用时" in zh
+    assert "区间中点超过剩余可运行时间" in zh
     assert "fewer than three times" in few and "widened" in few
     assert old.startswith("按本站最近的运行估计，不分模型") and "brand-new-model" not in old and "还没有完成过" not in old
     assert page([EN, "etaTitle", [None]])[0] == ""

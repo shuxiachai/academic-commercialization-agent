@@ -594,20 +594,21 @@ def _plan_wait_journey(browser, base: str) -> int:
         _json(previews[1], {
             "planned": True, "resolved": True, "search_topic": "hyperloop freight transport",
             "aliases": ["vacuum tube cargo transport"], "components": [],
-            "run_eta": {"remaining_seconds": 1090, "low_seconds": 190, "high_seconds": 1990, "basis_runs": 19,
+            # The midpoint (1,845 s), not only the upper end, exceeds the limit.
+            "run_eta": {"remaining_seconds": 1845, "low_seconds": 1700, "high_seconds": 1990, "basis_runs": 19,
                         "basis": "stages", "overdue": False, "few_sample_stages": ["review"]},
             "time_limit_seconds": 1800})
         expect(page.locator("#plan-topic")).to_have_value("hyperloop freight transport")
         expect(wait).to_have_count(0)
         expect(page.locator("#plan-start-time")).to_have_text(
-            "Takes about 3–34 min (few runs here have finished these steps yet, so the range is widened)"
+            "Takes about 28–34 min (few runs here have finished these steps yet, so the range is widened)"
             " · Going by past runs, this run may come close to the 30-minute limit")
         expect(page.locator("#plan-start-quota")).to_have_text("Uses 1 of today's runs (2 left now)")
         assert len(quota_reads) >= 3, f"each preview reads the day's count again: {quota_reads}"
         # The same words in Chinese, from the same reply.
         page.locator("#ui-lang").select_option("Simplified Chinese")
         expect(page.locator("#plan-start-time")).to_have_text(
-            "预计用时约 3–34 分钟（本站完成过这些步骤的运行还少，区间已放宽） · 按以往的运行估计，可能接近 30 分钟时限")
+            "预计用时约 28–34 分钟（本站完成过这些步骤的运行还少，区间已放宽） · 按以往的运行估计，可能接近 30 分钟时限")
         expect(page.locator("#plan-start-quota")).to_have_text("使用 1 次今日额度（当前剩 2 次）")
         # A phone: the note goes under the buttons, and nothing is wider than the screen.
         page.set_viewport_size({"width": 375, "height": 812})

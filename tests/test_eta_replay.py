@@ -28,6 +28,7 @@ know.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import math
 import shutil
@@ -81,30 +82,41 @@ def _clock(shown: str) -> int:
     return int(minutes) * 60 + int(seconds)
 
 
-def replay() -> list[dict]:
-    """The estimate at each moment the page was read, with where the run was then."""
+@contextmanager
+def _recorded_runs(history):
+    """Read real terminal/status files through the estimator, with an isolated cache."""
     root = Path(tempfile.mkdtemp())
     try:
-        for serial, entry in enumerate(FIXTURE["history"], 1):
+        for serial, entry in enumerate(history, 1):
             _write(root, serial, entry)
+        with patch.object(runs, "DEFAULT_OUTPUT_ROOT", root), patch.object(eta, "_cache", {}):
+            yield
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def replay(history: list[dict] | None = None) -> list[dict]:
+    """The original readings, optionally against a different explicit history.
+
+    The recorded-only replay excludes the synthetic stand-ins; it does not
+    reconstruct production's unreadable other-model history or filter by model.
+    """
+    with _recorded_runs(FIXTURE["history"] if history is None else history):
         run = FIXTURE["run"]
         start = datetime.fromisoformat(run["started_at"])
         began = [(timing["stage"], (datetime.fromisoformat(timing["started_at"]) - start).total_seconds())
                  for timing in run["stage_timings"]]
         points = []
-        with patch.object(runs, "DEFAULT_OUTPUT_ROOT", root), patch.object(eta, "_cache", {}):
-            for shown, page in FIXTURE["observed"]:
-                elapsed = _clock(shown)
-                stage, since = [entry for entry in began if entry[1] <= elapsed][-1]
-                in_stage = int(elapsed - since)
-                timings = [{"stage": stage, "started_at": "", "duration_seconds": in_stage, "active": True}]
-                points.append({
-                    "shown": shown, "page": page, "elapsed": elapsed, "stage": eta.stage_key(stage),
-                    "estimate": eta.estimate(stage, timings),
-                })
+        for shown, page in FIXTURE["observed"]:
+            elapsed = _clock(shown)
+            stage, since = [entry for entry in began if entry[1] <= elapsed][-1]
+            in_stage = int(elapsed - since)
+            timings = [{"stage": stage, "started_at": "", "duration_seconds": in_stage, "active": True}]
+            points.append({
+                "shown": shown, "page": page, "elapsed": elapsed, "stage": eta.stage_key(stage),
+                "estimate": eta.estimate(stage, timings),
+            })
         return points
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
 
 
 def said(estimate: dict) -> str:
@@ -145,22 +157,58 @@ class ReplayOfTheRunOf20261127(unittest.TestCase):
             low, high = (int(part) for part in said(point["estimate"]).split("–"))
             self.assertGreaterEqual(high - low, 2, (point["shown"], said(point["estimate"])))
 
-    def test_what_the_run_had_left_is_inside_every_range(self):
-        """At 16:08 the page said 5-6 minutes; the review then took nine and the scorer, when the
-        resume ran it, 3 min 38 s. Had the scorer run here, that is what was left."""
-        run = FIXTURE["run"]
-        for point in self.points:
-            left = run["review_ended_seconds"] + run["resume_scoring_seconds"] - point["elapsed"]
-            estimate = point["estimate"]
-            self.assertTrue(estimate["low_seconds"] <= left <= estimate["high_seconds"],
-                            (point["shown"], left, estimate["low_seconds"], estimate["high_seconds"]))
+    def test_a_new_run_never_stacks_different_runs_slowest_stages(self):
+        """The old 1,859-second stage sum exceeded every record (the slowest was 1,531).
 
-    def test_the_upper_end_passed_the_time_left_before_the_limit_until_the_review(self):
-        """What the run page compares to warn that this run may come close to the limit: until the
-        review began, every reading's slowest case needed more than the 30 minutes had left."""
+        This empirical ceiling replaces the old test that required coverage
+        of a future run longer than the entire history: it is not a guarantee.
+        """
+        with _recorded_runs(FIXTURE["history"]):
+            estimate = eta.for_new_run()
+            slowest = max(record["total"] for record in eta._records())
+        self.assertEqual(slowest, 1531)
+        self.assertEqual(estimate["high_seconds"], slowest)
+        self.assertEqual(estimate["remaining_seconds"],
+                         (estimate["low_seconds"] + estimate["high_seconds"]) // 2)
+
+    def test_a_middle_inside_the_limit_does_not_warn_even_if_the_upper_end_passes_it(self):
+        """The synthetic stand-ins lower the middle; the high end alone is no warning."""
         limit = FIXTURE["run"]["hard_timeout_seconds"]
-        warned = [point["estimate"]["high_seconds"] > limit - point["elapsed"] for point in self.points]
-        self.assertEqual(warned, [point["stage"] != "review" for point in self.points])
+        self.assertTrue(any(point["estimate"]["high_seconds"] > limit - point["elapsed"]
+                            for point in self.points))
+        self.assertFalse(any(point["estimate"]["remaining_seconds"] > limit - point["elapsed"]
+                             for point in self.points))
+
+    def test_the_near_limit_run_still_warns_against_the_recorded_history(self):
+        """The actual readable records still warn during writing and late review.
+
+        The stand-ins only reproduce an older estimator's readings; they are
+        not production history. Keep both replays and the original fixture.
+        """
+        recorded = [entry for entry in FIXTURE["history"] if not entry.get("stand_in")]
+        points = replay(recorded)
+        limit = FIXTURE["run"]["hard_timeout_seconds"]
+        warned = [point["shown"] for point in points
+                  if point["estimate"]["remaining_seconds"] > limit - point["elapsed"]]
+        self.assertEqual(warned, ["14:48", "16:08", "25:18"])
+
+    def test_an_unasked_old_run_cannot_raise_the_ceiling(self):
+        """The ceiling belongs to the stage samples, not every ended run in the scan."""
+        records = [{"run": str(i), "stages": {key: (100 if j == i else 10)
+                    for j, (_marker, key) in enumerate(eta.STAGES)}, "total": 140}
+                   for i in range(5)]
+        records.append({"run": "unasked", "stages": {}, "total": 10000})
+        with patch.object(eta, "_records", return_value=records):
+            estimate = eta.for_new_run()
+        self.assertEqual((estimate["low_seconds"], estimate["high_seconds"], estimate["basis_runs"]),
+                         (50, 140, 5))
+
+    def test_disjoint_resume_stages_cannot_invert_the_capped_range(self):
+        """Different children can supply stages whose summed low ends exceed every child's total."""
+        records = [{"run": key, "stages": {key: 100}, "total": 100} for _marker, key in eta.STAGES]
+        with patch.object(eta, "_records", return_value=records):
+            estimate = eta.for_new_run()
+        self.assertEqual((estimate["low_seconds"], estimate["high_seconds"]), (100, 100))
 
     def test_the_replayed_readings(self):
         """The sequence the change gives on these inputs, beside the one production showed."""
@@ -169,7 +217,7 @@ class ReplayOfTheRunOf20261127(unittest.TestCase):
         # By this model's own runs (#512) it read 18-38, 17-36, 15-32, 15-32, 10-27, 10-27, 8-23,
         # 8-22, 8-16, 2-8: narrower and higher, as long as the model stays the same.
         self.assertEqual([said(point["estimate"]) for point in self.points],
-                         ["4–31", "3–29", "3–26", "2–25", "1–21", "1–21", "1–17", "1–15", "1–13", "1–4"])
+                         ["4–26", "3–26", "3–26", "2–25", "1–21", "1–21", "1–17", "1–15", "1–13", "1–4"])
 
 
 if __name__ == "__main__":
