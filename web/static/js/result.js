@@ -766,6 +766,7 @@ export function marketEstimates(sources) {
     // 2026 to Y by 2035"); the first mention carries its own year, later ones
     // sit next to somebody else's. One row per figure per source.
     const seen = new Set();
+    const byNumber = new Map();
     for (const match of text.matchAll(ESTIMATE_RE)) {
       const value = Number(match[2].replace(/,/g, ""));
       if (!Number.isFinite(value) || value <= 0) continue;
@@ -776,11 +777,20 @@ export function marketEstimates(sources) {
       const mark = `${currency}|${billions}`;
       if (seen.has(mark)) continue;
       seen.add(mark);
-      rows.push({
+      const row = {
         id: source.source_id, firm, scope, billions, currency,
         year: estimateYear(text, match.index, match.index + match[0].length),
-        figure: match[0].replace(/\s+/g, " "),
-      });
+        figure: match[0].replace(/\s+/g, " "), unitUnclear: false,
+      };
+      rows.push(row);
+      // "USD 29.01 million" and "USD 29.01 billion" in one summary are one
+      // figure whose unit the source got wrong once, not two estimates
+      // (production, 2026-12-14: "differ by up to 1000×"). Which unit is right
+      // cannot be told, so both rows are listed and neither is compared.
+      const number = `${currency}|${value}`;
+      const twin = byNumber.get(number);
+      if (twin) twin.unitUnclear = row.unitUnclear = true;
+      else byNumber.set(number, row);
     }
   }
   const groups = new Map();
@@ -791,16 +801,21 @@ export function marketEstimates(sources) {
   }
   // Within one market, one year and one currency: the only comparison made.
   let ratio = null;
+  let unclearPair = false;  // two figures share all three, but not two whose unit is known
   for (const group of groups.values()) {
     if (!group.scope) continue;
     const bins = new Map();
     for (const row of group.rows) {
       if (!row.year) continue;
       const key = `${row.year}|${row.currency}`;
-      bins.set(key, [...(bins.get(key) ?? []), row.billions]);
+      bins.set(key, [...(bins.get(key) ?? []), row]);
     }
-    for (const values of bins.values()) {
-      if (values.length < 2) continue;
+    for (const binned of bins.values()) {
+      const values = binned.filter(row => !row.unitUnclear).map(row => row.billions);
+      if (values.length < 2) {
+        if (binned.length > 1) unclearPair = true;
+        continue;
+      }
       const spread = Math.max(...values) / Math.min(...values);
       ratio = ratio === null ? spread : Math.max(ratio, spread);
     }
@@ -812,6 +827,7 @@ export function marketEstimates(sources) {
   return {
     rows, groups: scoped, unscoped: groups.get("")?.rows ?? [],
     firms: new Set(rows.map(r => r.firm ?? r.id)).size, scopes: scoped.length, sameScopeYearRatio: ratio,
+    unclearPair,
   };
 }
 
@@ -834,7 +850,11 @@ function renderMarketEstimates(sources, level) {
   const ratio = found.sameScopeYearRatio;
   const n = found.rows.length;
   // With one figure there is no pair to compare, and nothing to say about one.
-  const spread = n === 1 ? "" : ratio === null ? t("market_estimates_no_pair")
+  // A pair left out for its unit is still a pair: "no two figures share a
+  // market, year and currency" would be wrong above it, and so would "for
+  // different years" below.
+  const leftOut = ratio === null && found.unclearPair;
+  const spread = n === 1 || leftOut ? "" : ratio === null ? t("market_estimates_no_pair")
     : fill("market_estimates_same", { ratio: ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1) });
   // "8 market-size figures from 3 sources cover 1 differently defined
   // markets" was the one sentence for every count (production, 2026-11-20).
@@ -843,7 +863,7 @@ function renderMarketEstimates(sources, level) {
   // years all differ (often one forecast's base year and target year), so
   // the headline says that instead of "all for one market" and then "no two
   // figures share a market" (production, 2026-12-08).
-  const yearsOnly = ratio === null && found.rows.every(row => row.year && row.currency)
+  const yearsOnly = ratio === null && !leftOut && found.rows.every(row => row.year && row.currency)
     && new Set(found.rows.map(row => row.currency)).size === 1;
   const headline = found.scopes >= 2 ? "market_estimates_headline"
     : n === 1 ? "market_estimates_headline_one_figure"
