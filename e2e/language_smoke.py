@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from functools import partial
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -284,6 +285,11 @@ def _choices_kept(browser, base: str, log: dict) -> dict:
     return seen
 
 
+def _note_run_request(seen: list[str], request) -> None:
+    if urlsplit(request.url).path == "/api/runs":
+        seen.append(request.url)
+
+
 def _switches(browser, base: str, log: dict) -> dict:
     seen = {}
     for locale, start, steps in (("en-US", "en", ("zh", "en")), ("zh-CN", "zh", ("en", "zh"))):
@@ -293,6 +299,9 @@ def _switches(browser, base: str, log: dict) -> dict:
             _assert_landing_in(page, start, f"{locale} before switching")
             page.evaluate("window.__sameDocument = true")
             before = page.locator("#landing-preview .scorecard").text_content()
+            # The run list is behind sign-in: a change of language on the landing must not ask for it.
+            run_requests: list[str] = []
+            page.on("request", partial(_note_run_request, run_requests))
             for language in steps:
                 page.locator("#landing-lang").select_option("Simplified Chinese" if language == "zh" else "English")
                 expect(page.locator("html")).to_have_attribute("lang", "zh-CN" if language == "zh" else "en")
@@ -304,6 +313,7 @@ def _switches(browser, base: str, log: dict) -> dict:
                 assert after != before, f"{label}: the scorecard did not change"
                 before = after
                 assert _stored(page) == ("Simplified Chinese" if language == "zh" else "English")
+                assert not run_requests, f"{label}: asked for the run list on the landing: {run_requests}"
         except Exception:
             capture_failure(page, {"journey": f"switch {locale}"})
             raise

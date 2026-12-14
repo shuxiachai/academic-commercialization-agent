@@ -3340,6 +3340,10 @@ function leaveViewer() {
   refreshSidebar();
 }
 
+function workbenchShowing() {
+  return !$("#workbench").hidden;
+}
+
 function landingWanted() {
   return Boolean(authConfig?.enabled) && location.pathname === "/";
 }
@@ -5030,8 +5034,10 @@ langSelect.addEventListener("change", () => {
   renderCompare();
   topic.placeholder = t("topic_placeholder");
   // Re-render whatever is on screen so switching mid-run does not leave a
-  // half-translated pane behind.
-  refreshSidebar();
+  // half-translated pane behind. Only while the workbench is showing: on the
+  // landing and the sign-in card there is no history to redraw, and asking
+  // would earn a 401 (#954), as finishBoot() already avoids.
+  if (workbenchShowing()) refreshSidebar();
   // The same run in the new language, on the tab it was on: the one its entry
   // keeps (rememberTab), as Back and Forward reopen it. Without it every
   // switch moved a reader off Sources to the first tab (#589). A tab the run
