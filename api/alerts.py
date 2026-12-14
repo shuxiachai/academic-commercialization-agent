@@ -10,6 +10,8 @@ What is reported, and nothing else:
     more when it is back;
   • the maintenance loop itself ending, which takes the timeout watchdog
     with it;
+  • a run of helper calls on the deployment's own key failing, again while
+    it lasts, and once when a call succeeds again;
   • a run paid for by the deployment that failed for a reason only the
     operator can remove: its key refused, its free quota used up, its account
     unbillable, its model unavailable or refusing the request.
@@ -17,9 +19,9 @@ What is reported, and nothing else:
 The message goes to one group robot: Feishu (飞书, or Lark) or WeCom
 (企业微信), whichever the operator reads. It names stages and failure
 codes, counts and the revision. It never carries a run ID, a topic, an email
-address, a path or a provider's own words: a run ID opens the run, and the
-group and its vendor are not parties to any assessment. The run IDs are in
-the service log, which only the operator reads.
+address, a path, a key or a provider's own words: a run ID opens the run,
+and the group and its vendor are not parties to any assessment. The run IDs
+are in the service log, which only the operator reads.
 
 The robot's address is a secret: whoever holds it can post to the group. It
 is read from ALERT_FEISHU_WEBHOOK or ALERT_WECOM_WEBHOOK and is never
@@ -127,6 +129,7 @@ _FAILURES = {
     "provider_output_limit": "所设置的模型没写完回答就到了输出上限",
 }
 LOOP_STOPPED = "maintenance:loop"
+HELPER_CALLS = "helper_calls"
 
 
 class AlertError(RuntimeError):
@@ -342,8 +345,14 @@ def status() -> dict[str, object]:
 def _named(problem: str) -> str:
     if problem == LOOP_STOPPED:
         return "维护循环已停止：超时看门狗、清理和自动备份都不再运行，/health/ready 会报未就绪，需要重启服务"
+    if problem == HELPER_CALLS:
+        return "部署方密钥上的辅助模型调用连续失败（搜索预览、规划、翻译等）"
     stage = problem.removeprefix("maintenance:")
     return f"维护任务 {stage} 失败" + (f"（{_STAGES[stage]}）" if stage in _STAGES else "")
+
+
+def _recovered(problem: str) -> str:
+    return "辅助模型调用" if problem == HELPER_CALLS else problem.removeprefix("maintenance:")
 
 
 def _short(revision: str) -> str:
@@ -361,7 +370,7 @@ def _compose(new: list[str], still: list[str], back: list[str], failures: dict[s
             lines.extend(f"· {_named(problem)}" for problem in problems)
     if back:
         lines.append("已恢复：")
-        lines.extend(f"· {problem.removeprefix('maintenance:')}" for problem in back)
+        lines.extend(f"· {_recovered(problem)}" for problem in back)
     if failures:
         lines.append("由部署方付费的评估失败，需要运营者处理：")
         lines.extend(f"· {code} ×{count}：{_FAILURES.get(code, '见运行状态里的 error_code')}"

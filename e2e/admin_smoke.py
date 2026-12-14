@@ -39,6 +39,8 @@ COPY = {
         "disabled": "disabled",
         "you": "you",
         "answered": "answered",
+        "helper_calls": "Helper calls (site key)",
+        "helper_calls_failed": "2 of the last 3 failed",
         "funnel_loading": "Loading…",
         "wrong_password": "That is not your password.",
         "reset_stale_done": (
@@ -62,6 +64,8 @@ COPY = {
         "disabled": "已停用",
         "you": "本人",
         "answered": "已应答",
+        "helper_calls": "辅助调用（站点密钥）",
+        "helper_calls_failed": "最近 3 次中失败 2 次",
         "funnel_loading": "正在加载……",
         "wrong_password": "这不是你的密码。",
         "reset_stale_done": (
@@ -110,6 +114,16 @@ HEALTH = {
     "mail": {"state": "off", "channel": None, "last_sent_at": None, "last_failed_at": None},
     "maintenance": {"state": "running", "checks": {"timeouts": "ok"}, "observed_at": None,
                     "timings": {}, "cleanup": {}},
+}
+
+HELPER_CALLS = {
+    "recent_limit": 20,
+    "recent_calls": 3,
+    "failed_calls": 2,
+    "consecutive_failures": 2,
+    "alert_after": 5,
+    "last_failure_at": "2026-12-05T08:00:00+00:00",
+    "last_failure_status": 401,
 }
 
 PROBE = {
@@ -220,6 +234,9 @@ def _routes(context, base: str, audit: dict, state: dict, *, identity: str = "ad
         elif request.method == "GET" and path == "/api/admin/accounts":
             audit["accounts"].append(_account_rows(state))
             _json(route, audit["accounts"][-1])
+        elif request.method == "GET" and path == "/api/admin/helper-calls":
+            audit["helper_calls"].append(1)
+            _json(route, HELPER_CALLS)
         elif request.method == "GET" and path == "/api/admin/backups":
             audit["backups"].append(1)
             _json(route, BACKUPS)
@@ -279,7 +296,8 @@ def _routes(context, base: str, audit: dict, state: dict, *, identity: str = "ad
 
 def _audit() -> dict[str, list]:
     return {name: [] for name in (
-        "accounts", "backups", "health", "funnel", "probe", "reset", "disabled", "unexpected", "page_errors"
+        "accounts", "backups", "health", "helper_calls", "funnel", "probe", "reset", "disabled",
+        "unexpected", "page_errors"
     )}
 
 
@@ -343,6 +361,9 @@ def _admin_journey(browser, base: str, locale: str) -> dict:
         expect(service).to_be_visible()
         expect(service).to_contain_text("fixture-admin-revision")
         expect(service).to_contain_text("1 / 5")
+        expect(service).to_contain_text(copy["helper_calls"])
+        expect(service).to_contain_text(copy["helper_calls_failed"])
+        expect(service).to_contain_text("401")
 
         admin_row = _row(page, ADMIN_EMAIL)
         expect(admin_row).to_be_visible()
@@ -563,7 +584,7 @@ def _denial_journey(browser, base: str, locale: str, identity: str) -> None:
         expect(denial).to_be_visible()
         expect(denial).to_have_text(COPY[locale]["non_admin" if identity == "non_admin" else "signed_out"])
         expect(page.locator("#console-body")).to_be_hidden()
-        for name in ("accounts", "backups", "health", "funnel", "probe", "reset", "disabled"):
+        for name in ("accounts", "backups", "health", "helper_calls", "funnel", "probe", "reset", "disabled"):
             assert not audit[name], (name, audit[name])
         assert not audit["unexpected"], audit["unexpected"]
         assert not audit["page_errors"], audit["page_errors"]

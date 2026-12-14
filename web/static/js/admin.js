@@ -43,9 +43,15 @@ const TEXT = {
     backups_off: "The service is not taking backups by itself here (ACCOUNTS_BACKUP_HOURS is 0, or accounts are off).",
     verify_failed: "did not verify",
     f_revision: "Revision", f_maintenance: "Maintenance", f_alerts: "Alerts", f_runs: "Running now", f_model: "Model",
+    f_helper_calls: "Helper calls (site key)",
     m_running: "running, every check passed", m_degraded: (names) => `degraded: ${names} failed`, m_other: (state) => state,
     a_off: "off (no robot set)", a_ready: (channel) => `on, ${channel}`, a_failing: (channel) => `${channel}, the last message was not delivered`,
     a_misconfigured: "misconfigured: the robot setting is not usable",
+    h_no_calls: "none yet in this process",
+    h_failed: (failed, recent) => `${failed} of the last ${recent} failed`,
+    h_none: "no failure yet",
+    h_last_status: (status, when) => `last failure HTTP ${status} at ${when}`,
+    h_last_no_status: (when) => `last failure got no answer at ${when}`,
     health_unavailable: "could not be read",
     funnel: "Funnel", funnel_note: "Accounts created in the window, administrators apart. Each step is a subset of the one before. Counts come from what is kept: a run that was deleted, by its owner or by retention, is in no number here.",
     col_step: "Step", col_count: "Accounts", col_share: "Of the step before",
@@ -96,9 +102,15 @@ const TEXT = {
     backups_off: "服务当前没有自动备份（ACCOUNTS_BACKUP_HOURS 为 0，或账号功能未开启）。",
     verify_failed: "校验失败",
     f_revision: "版本", f_maintenance: "维护循环", f_alerts: "告警", f_runs: "正在运行", f_model: "模型",
+    f_helper_calls: "辅助调用（站点密钥）",
     m_running: "运行中，各项检查正常", m_degraded: (names) => `降级：${names} 失败`, m_other: (state) => state,
     a_off: "关闭（未设置机器人）", a_ready: (channel) => `开启，${channel}`, a_failing: (channel) => `${channel}，上一条消息未送达`,
     a_misconfigured: "配置有误：机器人设置不可用",
+    h_no_calls: "本进程还没有调用",
+    h_failed: (failed, recent) => `最近 ${recent} 次中失败 ${failed} 次`,
+    h_none: "还没有失败",
+    h_last_status: (status, when) => `最近一次失败：HTTP ${status}，${when}`,
+    h_last_no_status: (when) => `最近一次失败没有收到回答，${when}`,
     health_unavailable: "无法读取",
     funnel: "转化漏斗", funnel_note: "统计窗口内注册的账号，不含管理员。每一步都是上一步的子集。数字来自仍保留的数据：被用户删除或被保留策略清理的运行不计入任何一项。",
     col_step: "步骤", col_count: "账号数", col_share: "占上一步",
@@ -134,6 +146,7 @@ const t = (key, ...args) => {
 let me = null;
 let accountList = [];
 let health = null;
+let helperCalls = null;
 let backupData = null;
 
 function toast(message, variant = "") {
@@ -183,6 +196,7 @@ function paintService() {
   };
   if (!health) {
     add("f_maintenance", t("health_unavailable"));
+    paintHelperCalls(add);
     return;
   }
   const maintenance = health.maintenance ?? {};
@@ -196,6 +210,21 @@ function paintService() {
     : alerts.state === "misconfigured" ? t("a_misconfigured") : t("a_off"));
   add("f_runs", `${health.active_runs ?? 0} / ${health.max_concurrent ?? "—"}`);
   if (health.llm_model) add("f_model", `${health.llm_provider ?? ""} ${health.llm_model}`.trim());
+  paintHelperCalls(add);
+}
+
+function paintHelperCalls(add) {
+  if (!helperCalls) {
+    add("f_helper_calls", t("health_unavailable"));
+    return;
+  }
+  const failed = helperCalls.recent_calls === 0
+    ? t("h_no_calls") : t("h_failed", helperCalls.failed_calls, helperCalls.recent_calls);
+  const last = !helperCalls.last_failure_at ? t("h_none")
+    : helperCalls.last_failure_status == null
+      ? t("h_last_no_status", when(Date.parse(helperCalls.last_failure_at) / 1000))
+      : t("h_last_status", String(helperCalls.last_failure_status), when(Date.parse(helperCalls.last_failure_at) / 1000));
+  add("f_helper_calls", `${failed} · ${last}`);
 }
 
 function paintAccounts() {
@@ -400,12 +429,13 @@ function paint() {
 let denial = "denied_signin";
 
 async function load() {
-  const [accountsAnswer, backupsAnswer, healthAnswer] = await Promise.allSettled([
-    api.adminAccounts(), api.adminBackups(), api.health(),
+  const [accountsAnswer, backupsAnswer, healthAnswer, helperAnswer] = await Promise.allSettled([
+    api.adminAccounts(), api.adminBackups(), api.health(), api.adminHelperCalls(),
   ]);
   accountList = accountsAnswer.status === "fulfilled" ? accountsAnswer.value.accounts : [];
   backupData = backupsAnswer.status === "fulfilled" ? backupsAnswer.value : null;
   health = healthAnswer.status === "fulfilled" ? healthAnswer.value : null;
+  helperCalls = helperAnswer.status === "fulfilled" ? helperAnswer.value : null;
   if (accountsAnswer.status === "rejected") toast(t("failed"), "error");
   paint();
   loadFunnel();

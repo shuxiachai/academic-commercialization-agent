@@ -241,7 +241,7 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
     response/parse errors can contain credentials or unpublished input.
     """
     from academic_agent import llm_parameter_fallback as parameter_fallback
-    from academic_agent.auxiliary_usage import current, parse_usage
+    from academic_agent.auxiliary_usage import current, parse_usage, record_helper_call
 
     collector = current()
     adapted = 0
@@ -250,6 +250,7 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
         sequence = None
         usage = None
         outcome = "call_failed"
+        status = None
         identity, sent, change, cause = None, {}, None, ""
         try:
             req, provider, identity, sent = _provider_request(prompt, system, max_tokens, credentials)
@@ -276,13 +277,17 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
             outcome = "returned"
             return result
         except Exception as exc:  # noqa: BLE001 - optional provider/parse failures degrade visibly
+            # The number of an HTTP answer, never its message: the body can
+            # echo the prompt, and the reason can carry the endpoint or key.
+            status = exc.code if isinstance(exc, HTTPError) and type(exc.code) is int else None
             change = parameter_fallback.adjustment(_refusal_message(exc), sent) if identity else None
             if adapted == len(parameter_fallback.PARAMETERS):
                 change = None  # each parameter has had its one change; stop, do not loop
             if change is None and not (_never_sent(exc) and unsent + 1 < _UNSENT_ATTEMPTS):
                 import warnings
+                shown = f"{type(exc).__name__}{f' {status}' if status is not None else ''}"
                 warnings.warn(
-                    f"language._llm_call failed ({type(exc).__name__}); falling back to original text",
+                    f"language._llm_call failed ({shown}); falling back to original text",
                     stacklevel=2,
                 )
                 return ""
@@ -290,7 +295,9 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
             cause = type(getattr(exc, "reason", exc)).__name__
         finally:
             if collector is not None:
-                collector.settle(sequence, usage, outcome)
+                collector.settle(sequence, usage, outcome, http_status=status)
+            if credentials is None:
+                record_helper_call(outcome, status)
         if change is not None:
             adapted += 1
             parameter_fallback.learn(*identity, *change)

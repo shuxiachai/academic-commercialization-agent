@@ -5,12 +5,19 @@ have spent. SDK counters are a lower bound: project and SDK retries are hidden.
 Only fixed categories, plain model names from known vendors and validated
 numbers cross this boundary. No prompt, response, endpoint, credential or
 exception is saved.
+
+Beside the ledger, a process-local watch keeps the newest outcomes of helper
+calls made on the deployment's own key, for the operator's console and the
+alert channel. It is memory only and is never written anywhere.
 """
 from __future__ import annotations
 
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 import copy
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 import json
 import logging
 import math
@@ -27,6 +34,12 @@ from academic_agent.token_usage import price_for
 FILE_NAME = "auxiliary_usage.json"
 MAX_BYTES = 256_000
 MAX_CALLS = 256
+# The operator's view of helper calls made on the deployment's own key. Kept
+# in memory only, like api.alerts: a restart forgets it, and so a problem that
+# outlives a restart is reported once more. A call made with an account's own
+# credentials is not counted; its failure belongs to that account's page.
+HELPER_RECENT_CALLS = 20
+HELPER_FAILURE_STREAK = 5
 Stage = Literal["search_planning", "translation", "heading_translation", "synonyms", "language_helper", "pdf_extraction"]
 MODELS = {
     "deepseek-chat": "deepseek", "deepseek-reasoner": "deepseek",
@@ -77,6 +90,9 @@ class Call(_Strict):
     model: str | None = None
     state: Literal["pending", "settled"] = "pending"
     outcome: Literal["returned", "call_failed", "response_invalid"] | None = None
+    # The provider's answer code when there was an answer, and only the
+    # number: its message can echo input and is never kept.
+    http_status: int | None = Field(default=None, ge=100, le=599)
     tokens: Tokens | None = None
 
     @model_validator(mode="after")
@@ -85,6 +101,8 @@ class Call(_Strict):
             raise ValueError("Unknown model identity")
         if (self.state == "pending") != (self.outcome is None):
             raise ValueError("Invalid settlement")
+        if self.http_status is not None and self.state != "settled":
+            raise ValueError("Invalid HTTP status")
         if (self.stage == "pdf_extraction") != (self.unit == "llm_invocation"):
             raise ValueError("Invalid invocation unit")
         if self.state == "pending" and self.tokens is not None:
@@ -318,6 +336,77 @@ def decode_handoff(value: str | None) -> dict | None:
         return Ledger(storage_failed=True).model_dump()
 
 
+@dataclass
+class _HelperCallWatch:
+    failures: deque = field(default_factory=lambda: deque(maxlen=HELPER_RECENT_CALLS))
+    streak: int = 0
+    alerting: bool = False
+    last_failure_at: datetime | None = None
+    last_failure_status: int | None = None
+
+
+_helper_watch = _HelperCallWatch()
+_helper_watch_lock = threading.Lock()
+
+
+def _valid_status(value) -> int | None:
+    return value if type(value) is int and 100 <= value <= 599 else None
+
+
+def record_helper_call(outcome: str, http_status=None) -> None:
+    """Remember one helper call made on the deployment's own key.
+
+    `outcome` is the ledger's word; `returned` succeeded and anything else did
+    not. `http_status` is the provider's answer code when there was one; only
+    the number is kept. No prompt, model, key or provider message is stored.
+    """
+    failed = outcome != "returned"
+    status = _valid_status(http_status)
+    with _helper_watch_lock:
+        _helper_watch.failures.append(failed)
+        if failed:
+            _helper_watch.streak += 1
+            _helper_watch.last_failure_at = datetime.now(UTC)
+            _helper_watch.last_failure_status = status
+            if _helper_watch.streak >= HELPER_FAILURE_STREAK:
+                _helper_watch.alerting = True
+        else:
+            _helper_watch.streak = 0
+            _helper_watch.alerting = False
+
+
+def helper_call_status() -> dict:
+    """The recent window and the last failure, for the admin console.
+
+    Process-local by design: a run's helper calls happen in its worker
+    process, so this process only counts the calls it made itself.
+    """
+    with _helper_watch_lock:
+        failures = list(_helper_watch.failures)
+        return {
+            "recent_limit": HELPER_RECENT_CALLS,
+            "recent_calls": len(failures),
+            "failed_calls": sum(failures),
+            "consecutive_failures": _helper_watch.streak,
+            "alert_after": HELPER_FAILURE_STREAK,
+            "last_failure_at": _helper_watch.last_failure_at,
+            "last_failure_status": _helper_watch.last_failure_status,
+        }
+
+
+def helper_calls_failing() -> bool:
+    """Whether a run of failures reached the alert threshold and has not recovered."""
+    with _helper_watch_lock:
+        return _helper_watch.alerting
+
+
+def reset_helper_calls() -> None:
+    """Forget the in-memory window. For a new process lifetime, and for tests."""
+    global _helper_watch
+    with _helper_watch_lock:
+        _helper_watch = _HelperCallWatch()
+
+
 class Collector:
     """One operation owner; each logical call replaces its own final state."""
 
@@ -362,7 +451,7 @@ class Collector:
             self._save()  # Before HTTP/SDK dispatch, not after a returned body.
             return sequence
 
-    def settle(self, sequence, tokens, outcome):
+    def settle(self, sequence, tokens, outcome, http_status=None):
         if sequence is None:
             return
         with self.lock:
@@ -372,6 +461,7 @@ class Collector:
             self.ledger.calls[sequence] = Call(
                 sequence=sequence, stage=old.stage, unit=old.unit, model=old.model,
                 state="settled", tokens=tokens, outcome=outcome,
+                http_status=_valid_status(http_status),
             )
             self._save()
 

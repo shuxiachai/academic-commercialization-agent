@@ -483,6 +483,7 @@ export const adminAccounts = () => boundedRead("/api/admin/accounts");
 export const adminBackups = () => boundedRead("/api/admin/backups");
 export const adminFunnel = (days) => boundedRead(`/api/admin/funnel?days=${encodeURIComponent(days)}`);
 export const adminLinkProbe = () => request("/api/admin/link-probe", { method: "POST" });
+export const adminHelperCalls = () => boundedRead("/api/admin/helper-calls");
 export const adminResetPassword = (userId, password) =>
   request(`/api/admin/accounts/${encodeURIComponent(userId)}/password-reset`, {
     ...json({ password }), signal: AbortSignal.timeout(20000),

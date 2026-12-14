@@ -127,7 +127,9 @@ globalThis.fetch = async (url) => {
   if (url === "/api/auth/me") return ME[scenario]();
   if (url === "/api/admin/accounts") return (ACCOUNTS_REPLY[scenario] ?? (() => reply(ACCOUNTS)))();
   if (url.startsWith("/api/admin/funnel")) return reply({ detail: "Gone." }, 500);
-  if (url === "/api/admin/backups" || url === "/health") return reply({ detail: "Gone." }, 500);
+  if (url === "/api/admin/backups" || url === "/health" || url === "/api/admin/helper-calls") {
+    return reply({ detail: "Gone." }, 500);
+  }
   if (url === "/api/admin/accounts/alice-id/password-reset") {
     return reply({ email: ALICE.email, sessions_ended: 1, temporary_password: TEMPORARY });
   }

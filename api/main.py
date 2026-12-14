@@ -59,6 +59,10 @@ from academic_agent.llm_config import (  # noqa: E402
     resolve_provider_config,
     validate_llm_configuration,
 )
+from academic_agent.auxiliary_usage import (  # noqa: E402
+    helper_call_status,
+    helper_calls_failing,
+)
 from academic_agent.pdf_extractor import (  # noqa: E402
     PaperContribution,
     extract_paper_contribution,
@@ -98,6 +102,7 @@ from api.models import (  # noqa: E402
     CleanupSummary,
     DailyQuota,
     HealthStatus,
+    HelperCallStatus,
     KeyCheckRequest,
     KeyCheckResult,
     MaintenanceStatus,
@@ -359,7 +364,10 @@ def _failed_stages() -> list[str]:
 
 
 def _send_alerts() -> None:
-    alerts.review(_failed_stages(), runs.drain_operator_failures(), revision=_PIPELINE_REVISION)
+    problems = _failed_stages()
+    if helper_calls_failing():
+        problems.append(alerts.HELPER_CALLS)
+    alerts.review(problems, runs.drain_operator_failures(), revision=_PIPELINE_REVISION)
 
 
 async def _review_alerts() -> None:
@@ -1841,6 +1849,20 @@ def admin_link_probe(http_request: Request) -> AdminLinkProbe:
         raise HTTPException(status_code=503, detail=str(exc)) from None
     except link_probe.Busy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@app.get("/api/admin/helper-calls", response_model=HelperCallStatus, tags=["admin"],
+         responses={404: {"description": "Not an admin account"}})
+def admin_helper_calls(http_request: Request) -> HelperCallStatus:
+    """The newest helper calls on the deployment's own key, from this process.
+
+    In-memory and process-local: a restart starts the window over, and a
+    run's helper calls happen in its worker process. Counts and the last
+    failure's time and HTTP status only; never a prompt, key or provider
+    message. The public /health does not carry this.
+    """
+    _admin_account(http_request)
+    return HelperCallStatus(**helper_call_status())
 
 
 # A key check has this server put a question to a provider on an account's

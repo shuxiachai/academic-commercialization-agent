@@ -1480,6 +1480,15 @@ account backups, each opened and verified as `verify` would. It offers two
 actions: reset an account's password, and disable or enable an account. A
 link to it appears in the account menu of the app for admin accounts.
 
+It also shows the newest helper calls made on the deployment's own key
+(`GET /api/admin/helper-calls`): how many of the last 20 failed, the
+consecutive failures, and the time and HTTP status of the last failure. This
+is memory in the API process only. A restart starts it over, calls made with
+an account's own key are not in it, and a run's helper calls happen in its
+worker process, so the row is not a complete history. It is a number in a
+warning and a record, never the provider's message. The public `/health`
+does not carry it.
+
 It shows a funnel (`GET /api/admin/funnel?days=30`, 1 to 365): of the
 accounts created in the window, how many proved their address, how many
 started an assessment and how many finished one, each step a subset of the
@@ -2079,12 +2088,13 @@ each:
 
 If the test message is refused, the command says which of these it was.
 
-It reports three things and nothing else:
+It reports four things and nothing else:
 
 | What | When |
 |---|---|
 | A maintenance stage failed (`maintenance.checks.<name>: failed`) | When it first fails, again every `ALERT_REPEAT_HOURS` (default 6) while it stays failed, and once when it is back |
 | The maintenance loop ended | Once. The timeout watchdog is gone with it and `/health/ready` reports not ready; the service needs a restart |
+| Helper calls on the deployment's key kept failing | After five failures in a row, again every `ALERT_REPEAT_HOURS` while it lasts, and once when a call succeeds again |
 | A run on the deployment's keys failed for an operator's reason | Per failure code, at most once every `ALERT_REPEAT_HOURS`, with the number of runs since the last message |
 
 The operator's reasons are the codes `provider_auth`, `provider_free_quota`,
