@@ -1194,7 +1194,8 @@ def main() -> None:
         # Decision context does not alter retrieval or scoring. It enters only
         # the Writer/Reviewer placeholders, while remaining part of the exact
         # checkpoint input hash so recovery cannot cross decision owners.
-        crew_inputs.update(spec.decision_crew_inputs())
+        # A quick pick's label reaches the writer in the report's language.
+        crew_inputs.update(spec.decision_crew_inputs(source_collection.output_language))
         checkpoint_runtime = CheckpointRuntime(
             crew=crew_obj,
             source_collection=source_collection,

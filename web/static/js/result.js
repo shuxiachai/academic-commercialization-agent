@@ -2,7 +2,7 @@
 
 import * as api from "./api.js";
 import { contentsFor, watchHeadings } from "./contents.js";
-import { language, t } from "./i18n.js";
+import { language, phraseIn, t } from "./i18n.js";
 
 /* Failed artifact reads can carry private saved text or a run capability id.
  * Say only what the status establishes, in the interface language; an
@@ -1132,17 +1132,38 @@ export function decisionAsked(progress) {
   return progress?.state === "completed" && gate?.mode === "decision_support" && gate?.go_no_go_allowed === true;
 }
 
+// The Decision Context quick picks, by the field each fills (index.html).
+// A field holding exactly one pick's label in English or Simplified Chinese
+// is shown in the other when that is the report's language (#1029):
+// decision_verdict.pick_in.
+const DECISION_PICKS = {
+  decision_owner: ["decision_owner_pick_investor", "decision_owner_pick_tto", "decision_owner_pick_rnd", "decision_owner_pick_founder"],
+  decision_type: ["decision_type_pick_invest", "decision_type_pick_license", "decision_type_pick_pilot", "decision_type_pick_spinout"],
+};
+const PICK_LANGUAGES = ["English", "Simplified Chinese"];
+
+/** Pure: a decision-context field's value in the report's language. */
+export function pickIn(field, value, reportLanguage) {
+  if (!PICK_LANGUAGES.includes(reportLanguage) || typeof value !== "string") return value;
+  const other = PICK_LANGUAGES.find(name => name !== reportLanguage);
+  const key = (DECISION_PICKS[field] ?? []).find(name => phraseIn(other, name) === value.trim());
+  return key ? phraseIn(reportLanguage, key) : value;
+}
+
 const verdictName = (code) => (Object.hasOwn(VERDICT_TONES, code) ? t(`verdict_${code}`) : null);
 
 /** Pure: the reply of the decision read as what the card and the comparison
- * say. `undefined` in: the read failed. Null out: this run has no card. */
-export function decisionVerdict(reply) {
+ * say. `undefined` in: the read failed. Null out: this run has no card.
+ * `reportLanguage` (the run's output_language) puts a quick pick's label in
+ * the report's language. */
+export function decisionVerdict(reply, reportLanguage = null) {
   if (reply === undefined) return { state: "unread", asked: [], tone: "muted" };
   if (!detailRecord(reply) || reply.asked !== true) return null;
   const question = detailRecord(reply.question) ? reply.question : {};
   const said = (value) => (typeof value === "string" && value.trim() ? value.trim() : null);
   const asked = [["decision_owner", "verdict_owner"], ["decision_type", "verdict_decision"]]
-    .map(([field, label]) => (said(question[field]) ? { label, value: said(question[field]) } : null)).filter(Boolean);
+    .map(([field, label]) => (said(question[field])
+      ? { label, value: said(pickIn(field, question[field], reportLanguage)) } : null)).filter(Boolean);
   const conclusion = detailRecord(reply.conclusion) ? reply.conclusion : {};
   const statements = (Array.isArray(conclusion.statements) ? conclusion.statements : [])
     .filter(item => detailRecord(item) && verdictName(item.verdict) && said(item.statement))
@@ -2613,7 +2634,7 @@ export async function render(container, runId, progress, { tab = null, onTab = n
     // card in place.
     const readVerdict = (slot, reading = api.getDecision(runId).catch(() => undefined)) => {
       reading.then((reply) => {
-        const view = decisionVerdict(reply);
+        const view = decisionVerdict(reply, progress.output_language);
         if (!view) { slot.remove(); return; }
         const retried = slot !== verdictSlot;
         const onRetry = reply === undefined ? () => readVerdict(node) : null;
@@ -2639,7 +2660,9 @@ export async function render(container, runId, progress, { tab = null, onTab = n
     Promise.all([scoresOnce(), reportOnce().catch(() => ""), hasSources ? sourcesOnce().catch(() => null) : null,
       decisionRead])
       .then(([scores, markdown, sources, decision]) => {
-        const data = decisionBrief({ scores, markdown, sources, progress, conclusion: decisionVerdict(decision) });
+        const data = decisionBrief({
+          scores, markdown, sources, progress, conclusion: decisionVerdict(decision, progress.output_language),
+        });
         if (!data) { briefSlot.remove(); return; }
         const node = renderDecisionBrief(data, { reportLang: reportLanguageTag(progress.output_language) });
         briefSlot.replaceWith(node);

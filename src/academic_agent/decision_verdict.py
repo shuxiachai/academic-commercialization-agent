@@ -615,6 +615,53 @@ def joined(sentences: list[str]) -> str:
     return passage
 
 
+# The Decision Context quick picks (#1029). A pick fills its field with its
+# label in the page's language, so a reader of the Chinese page who asked for
+# an English report sent "技术转移办公室" as the decision owner, and the
+# writer, the card and the PDF quoted the Chinese words. Where a field holds
+# exactly one pick's label in one language and the report is in the other,
+# the pick's label in the report's language is used. Text the reader typed or
+# edited stays as typed; the saved run spec keeps the reader's words. The
+# labels are i18n.js's decision_owner_pick_* and decision_type_pick_*
+# entries, held to them by a test.
+#: i18n.js key: (English label, Simplified Chinese label), by the field the pick fills.
+PICK_LABELS: dict[str, dict[str, tuple[str, str]]] = {
+    "decision_owner": {
+        "decision_owner_pick_investor": ("Investor", "投资人"),
+        "decision_owner_pick_tto": ("Technology transfer office", "技术转移办公室"),
+        "decision_owner_pick_rnd": ("Corporate R&D lead", "企业研发负责人"),
+        "decision_owner_pick_founder": ("Startup founder", "创业者"),
+    },
+    "decision_type": {
+        "decision_type_pick_invest": ("Invest or pass", "是否投资"),
+        "decision_type_pick_license": ("License the technology", "是否许可这项技术"),
+        "decision_type_pick_pilot": ("Start a pilot", "是否启动试点"),
+        "decision_type_pick_spinout": ("Form a spin-out", "是否成立衍生公司"),
+    },
+}
+_LANGUAGES = ("English", "Simplified Chinese")
+
+
+def pick_in(field: str, value: Any, language: str | None) -> Any:
+    """A field's value in the report's language when it is exactly one pick's
+    label in the other of English and Simplified Chinese; else the value."""
+    if language not in _LANGUAGES or not isinstance(value, str):
+        return value
+    mine = _LANGUAGES.index(language)
+    trimmed = value.strip()
+    for labels in PICK_LABELS.get(field, {}).values():
+        if trimmed == labels[1 - mine]:
+            return labels[mine]
+    return value
+
+
+def question_in(question: dict[str, Any] | None, language: str | None) -> dict[str, Any] | None:
+    """The decision context with its owner and decision picks in the report's language."""
+    if not question:
+        return question
+    return {key: pick_in(key, value, language) for key, value in question.items()}
+
+
 def card_text(question: dict[str, Any] | None, conclusion: dict[str, Any], language: str) -> dict[str, Any]:
     """The card as lines of text, in the report's language (English otherwise).
 
@@ -624,6 +671,8 @@ def card_text(question: dict[str, Any] | None, conclusion: dict[str, Any], langu
     list is not quoted (longer than four, nested, or not a list at all).
     """
     copy = _CARD_COPY.get(language, _CARD_COPY["English"])
+    # A quick pick's label in the report's language (#1029).
+    question = question_in(question, language)
     asked = []
     for key in ("owner", "decision"):
         value = (question or {}).get("decision_owner" if key == "owner" else "decision_type")

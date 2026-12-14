@@ -108,8 +108,8 @@ class MarkdownEscapingTests(unittest.TestCase):
         # outside a browser. Stubbing them keeps the renderer itself untouched.
         source = _RENDERER.read_text(encoding="utf-8")
         source = source.replace('import * as api from "./api.js";', "const api = {};")
-        source = source.replace('import { language, t } from "./i18n.js";',
-                                    'const t = (k) => k; const language = () => "English";')
+        source = source.replace('import { language, phraseIn, t } from "./i18n.js";',
+                                    'const t = (k) => k; const language = () => "English"; const phraseIn = () => null;')
         (work / "renderer.mjs").write_text(source, encoding="utf-8")
         shutil.copy2(_REPO / "web/static/js/contents.js", work / "contents.js")
 
