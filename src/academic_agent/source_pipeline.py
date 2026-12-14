@@ -2827,7 +2827,7 @@ def _queries(
     # Short-form topic for patent/market search: strip parenthetical qualifiers
     # and take the first N words so queries are search-engine-friendly.
     _pat_clean = re.sub(r"\s*\([^)]*\)", "", topic).strip()
-    _pat_short = " ".join(_pat_clean.split()[:4])
+    _pat_short = _patent_keywords(_pat_clean, 4)
     # Market short: 6 content words — specific enough to find sector reports
     # without including metric clauses (e.g. "improving X by 12.1%") that
     # appear in no market report.
