@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from academic_agent import patent_applicants, source_pipeline
+from academic_agent.credibility_notes_zh import note_in_chinese
 from academic_agent.evidence import EvidenceSource
 from academic_agent.patent_applicants import (
     applicants, assignees_from_html, google_patents_url, patent_dates, patent_page_facts,
@@ -238,6 +239,45 @@ def test_the_page_date_fills_an_undated_row_and_replaces_a_number_derived_one():
     assert dates.accepted_source_ids == ["P1", "P2", "P3"]
     assert dates.rejected_reasons == ["P2: 2017-01-01 replaced by 2012-05-15 from the page",
                                       "P4: page states no publication date"]
+
+
+def test_the_page_date_sets_the_publication_year_in_the_note():
+    """A report listed CN111525099A as published 2020-08-11 with "publication
+    year: 2010" in its note: the year came from the search snippet, the date
+    from the page, and the report counted the contradiction against itself.
+    The page's year now stands in the note, and is added where the row had none."""
+    def built(source_id, number, snippet):
+        source, reason = source_pipeline._web_source(
+            {"title": f"{number} - Thermal storage module", "snippet": snippet,
+             "link": f"https://patents.google.com/patent/{number}/en"},
+            source_id, "patent", date(2026, 12, 13), lambda url: (True, ""))
+        assert source is not None, reason
+        return source
+
+    filler = " A thermal storage module with a phase-change core and a sealed shell for buildings."
+    with_year = built("P1", "CN111525099A", "Priority to an application filed in 2010." + filler)
+    without_year = built("P2", "CN106000000B", "No year is stated in this excerpt." + filler)
+    undated = built("P3", "CN107000000A", "Priority to an application filed in 2010." + filler)
+    other = patent("P4", "https://patents.google.com/patent/US4/en")
+    assert "; publication year: 2010; " in with_year.credibility_reason
+    assert "publication year" not in without_year.credibility_reason
+    kept = {"P3": undated.credibility_reason, "P4": other.credibility_reason}
+
+    def lookup(url):
+        if "CN107000000A" in url:
+            return ["Acme"], "named", {"priority": date(2010, 3, 1)}
+        return ["Acme"], "named", {"publication": date(2020, 8, 11)}
+
+    _name_patent_applicants([with_year, without_year, undated, other], lookup)
+    for source in (with_year, without_year):
+        assert source.published_date == date(2020, 8, 11)
+        assert source.credibility_reason.startswith(
+            "Secondary patent aggregator record; verify bibliographic and legal status against the "
+            "issuing office; publication year: 2020; legal scope still requires claim review. Applicant:")
+        assert "2010" not in source.credibility_reason
+        assert "；公开年份：2020；" in note_in_chinese(source.credibility_reason)
+    assert undated.credibility_reason == kept["P3"] + source_pipeline._APPLICANT_NOTE
+    assert other.credibility_reason == kept["P4"] + source_pipeline._APPLICANT_NOTE
 
 
 def test_an_unreadable_page_dates_nothing_and_says_so_once():

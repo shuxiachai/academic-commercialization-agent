@@ -3698,6 +3698,22 @@ _APPLICANT_WORKERS = 8
 _APPLICANT_DEADLINE_SECONDS = 20.0
 _APPLICANT_NOTE = (" Applicant: as listed by Google Patents, which notes its list may be "
                    "inaccurate; not a legal title search.")
+# _web_source() writes a patent's note with the year from its number or, for
+# most numbers, the first year its search snippet mentions, which can be a
+# priority or a cited date. Once the page dates the row, the note gives that
+# date's year, so a report does not list one year as the date and another in
+# the note. Notes of any other shape are left as they are.
+_NOTE_YEAR = re.compile(r"; publication year: \d{4}; ")
+_NOTE_CLAIM_CLAUSE = "; legal scope still requires claim review."
+
+
+def _note_with_page_year(note: str, year: int) -> str:
+    """Put the page date's year in a web-search patent note, or add it where the note has none."""
+    if _NOTE_YEAR.search(note):
+        return _NOTE_YEAR.sub(f"; publication year: {year}; ", note, count=1)
+    if note.endswith(_NOTE_CLAIM_CLAUSE):
+        return f"{note[:-len(_NOTE_CLAIM_CLAUSE)]}; publication year: {year}{_NOTE_CLAIM_CLAUSE}"
+    return note
 
 
 def _name_patent_applicants(
@@ -3710,7 +3726,8 @@ def _name_patent_applicants(
     row for the applicants and, when the lookup reports dates, one for them.
     The page's publication date replaces the row's date whatever it was: the
     row had at best the year out of the publication number as 1 January, and
-    on the saved registries a third of those years were wrong.
+    on the saved registries a third of those years were wrong. The note's
+    publication year follows it (_note_with_page_year).
     """
     from concurrent.futures import ThreadPoolExecutor, wait
 
@@ -3745,6 +3762,7 @@ def _name_patent_applicants(
                     date_notes.append(f"{source.source_id}: {source.published_date.isoformat()} replaced by "
                                       f"{published.isoformat()} from the page")
                 source.published_date = published
+                source.credibility_reason = _note_with_page_year(source.credibility_reason, published.year)
                 dated.append(source.source_id)
             elif status not in {"unreadable", "no_number"}:
                 date_notes.append(f"{source.source_id}: page states no publication date")
