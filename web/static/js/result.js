@@ -1076,7 +1076,9 @@ function renderDecisionApplicability(gate) {
   if (THRESHOLD_PROVENANCE.includes(summary.provenance)) {
     sentences.push(t(`decision_criteria_${summary.provenance}`));
   }
-  wrap.append(el("p", "decision-applicability__detail", sentences.join(" ")));
+  wrap.append(el("p", "decision-applicability__detail",
+    // Chinese puts no space between sentences, as in run.js.
+    sentences.join(language() === "Simplified Chinese" ? "" : " ")));
   return wrap;
 }
 
