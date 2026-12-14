@@ -836,10 +836,17 @@ function renderMarketEstimates(sources, level) {
   // "8 market-size figures from 3 sources cover 1 differently defined
   // markets" was the one sentence for every count (production, 2026-11-20).
   // One market is "all for one market" only when every figure's title names it.
+  // One market, one currency, a year on every figure and still no pair: the
+  // years all differ (often one forecast's base year and target year), so
+  // the headline says that instead of "all for one market" and then "no two
+  // figures share a market" (production, 2026-12-08).
+  const yearsOnly = ratio === null && found.rows.every(row => row.year && row.currency)
+    && new Set(found.rows.map(row => row.currency)).size === 1;
   const headline = found.scopes >= 2 ? "market_estimates_headline"
     : n === 1 ? "market_estimates_headline_one_figure"
     : found.scopes === 0 ? "market_estimates_headline_unnamed"
-    : found.unscoped.length ? "market_estimates_headline_one_named" : "market_estimates_headline_one_market";
+    : found.unscoped.length ? "market_estimates_headline_one_named"
+    : yearsOnly ? "market_estimates_headline_one_market_years" : "market_estimates_headline_one_market";
   const values = {
     figures: fill(n === 1 ? "market_estimates_figures_one" : "market_estimates_figures", { n }),
     sources: fill(found.firms === 1 ? "market_estimates_sources_one" : "market_estimates_sources", { firms: found.firms }),
@@ -1007,11 +1014,20 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
   // reader sees what the untyped spread was made of instead of one ratio.
   if (hasSources || sources !== null) caveat.append(renderMarketEstimates(sources, level));
   if (cap) {
-    const receipt = el("p", "scorecard__cap-receipt",
-      t("market_cap_record") + ": " + cap.pre_cap_score + " → " + cap.post_cap_score + " / 5. " +
-      t("market_cap_deduction") + ": " + cap.deduction + ". " +
-      t(cap.applied ? "market_cap_applied" : "market_cap_unchanged") + " " +
-      t(cap.triggered ? "market_cap_reason_spread" : "market_cap_reason_none"));
+    // One template per language, so each keeps its own punctuation; a cap
+    // that changed nothing is one sentence and its reason, not a receipt.
+    const reason = t(!cap.triggered ? "market_cap_reason_none"
+      : cap.applied ? "market_cap_reason_spread" : "market_cap_reason_spread_unchanged")
+      .replace("{cap}", () => String(cap.cap));
+    const receipt = el("p", "scorecard__cap-receipt", cap.applied
+      ? t("market_cap_receipt_applied")
+        .replace("{from}", () => String(cap.pre_cap_score))
+        .replace("{to}", () => String(cap.post_cap_score))
+        .replace("{deduction}", () => String(cap.deduction))
+        .replace("{reason}", () => reason)
+      : t("market_cap_receipt_unchanged")
+        .replace("{score}", () => String(cap.post_cap_score))
+        .replace("{reason}", () => reason));
     receipt.dataset.applied = String(cap.applied);
     caveat.append(receipt);
   } else {

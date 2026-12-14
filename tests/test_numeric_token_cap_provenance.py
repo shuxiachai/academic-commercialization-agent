@@ -111,7 +111,9 @@ def test_real_guardrail_cap_receipt_preserves_all_legacy_fields_and_reaches_clie
     assert readable_cap(current) == receipt
     text, rows = display(current, "scores", tmp_path, monkeypatch, language, persist_scores=True)
     assert any(row["cls"] == "scorecard__cap-receipt" for row in rows)
-    assert f"{before:g} → {after:g} / 5" in text
+    # A cap that changed nothing says the one score, not "x → x / 5" (#879).
+    bracket = "(" if language == "English" else "（"
+    assert (f"{before:g} → {after:g} / 5" if after < before else f"{bracket}{after:g} / 5") in text
     assert ("not assessed" if language == "English" else "未核实") in text
     saved = json.loads(next(tmp_path.glob("*/commercialization_scores.json")).read_text(encoding="utf-8"))
     assert saved["market_cap_audit"] == receipt
