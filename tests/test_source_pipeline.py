@@ -2414,3 +2414,64 @@ class PaperAgeCredibilityNoteTests(TestCase):
         self.assertIn("0 citations after publication date unknown — ", build(None))
         self.assertIn("Newly published (45 days ago); 0 citations is expected, not a quality signal.", build(45))
         self.assertIn("Newly published (1 day ago); 0 citations is expected, not a quality signal.", build(1))
+
+
+class PatentTitleGateWordsTests(TestCase):
+    """Plural topic words, the run's aliases and generic words at the web patent title gate (#1022)."""
+
+    TOPIC = "Domestic production of harmonic reducers for industrial robots"
+    ALIASES = ("harmonic drive", "strain wave gearing")
+
+    def _score(self, title, topic=TOPIC, aliases=ALIASES):
+        from academic_agent.source_pipeline import _patent_title_score
+
+        return _patent_title_score(title, topic, aliases=aliases)
+
+    def test_patents_about_the_topic_pass_the_gate(self):
+        for title in (
+            "CN102489960A - Method for manufacturing harmonic reducer of robot",
+            "US7453176B2 - Harmonic drive motor",
+            "Robot arm assembly with harmonic drive",
+            "US11198181B2 - Methods for fabricating strain wave gear flexsplines using metal additive manufacturing",
+        ):
+            with self.subTest(title=title):
+                self.assertGreaterEqual(self._score(title), 2)
+
+    def test_generic_words_alone_do_not_pass_the_gate(self):
+        self.assertLess(self._score("PRODUCTION PROCESS CAPABLE OF INDUSTRIALLY SYNTHESIZING DYDROGESTERONE"), 2)
+        self.assertLess(self._score("WHEAT-EAR POINT CLOUD SEGMENTATION METHOD BASED ON DEEP LEARNING",
+                                    topic="federated learning for medical image segmentation", aliases=()), 2)
+
+    def test_a_plural_topic_word_matches_its_singular_and_look_alike_plurals_stay(self):
+        from academic_agent.source_pipeline import _patent_title_score
+
+        self.assertEqual(_patent_title_score("Battery pack housing", "sodium batteries"), 1)
+        self.assertEqual(_patent_title_score("Robot gripper", "robots"), 1)
+        self.assertEqual(_patent_title_score("Gasket seal", "gas"), 1)
+        self.assertEqual(_patent_title_score("Analyser for blood", "blood analysis"), 1)
+
+    def test_a_topic_word_in_its_own_plural_still_scores(self):
+        from academic_agent.source_pipeline import _patent_title_score
+
+        # As on main: flow, batteries and the pair "flow batteries".
+        self.assertEqual(_patent_title_score("Redox flow batteries", "flow batteries for grid storage"), 4)
+        self.assertEqual(_patent_title_score("Time series forecasting", "time series"), 4)
+        self.assertEqual(_patent_title_score("Invasive species monitoring", "invasive species"), 4)
+
+    def test_the_aliases_reach_the_web_patent_gate(self):
+        from academic_agent.source_pipeline import _collect_domain
+
+        def search(_query):
+            return {"organic": [{
+                "title": "US7453176B2 - Harmonic drive motor - Google Patents",
+                "link": "https://patents.google.com/patent/US7453176B2/en",
+                "snippet": _LONG_PATENT_SNIPPET + " A harmonic drive motor for robot joints.",
+            }]}
+
+        kwargs = dict(minimum_sources=0, maximum_sources=3)
+        args = ("patent", ["harmonic reducer patent"], search, MatchingCrossref(), lambda url: (True, ""),
+                date(2026, 12, 14), self.TOPIC)
+        without, _ = _collect_domain(*args, **kwargs)
+        with_aliases, _ = _collect_domain(*args, research_aliases=self.ALIASES, **kwargs)
+        self.assertEqual(without, [])
+        self.assertEqual([s.title for s in with_aliases], ["US7453176B2 - Harmonic drive motor - Google Patents"])

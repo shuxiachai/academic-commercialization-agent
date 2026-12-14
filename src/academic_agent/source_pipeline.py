@@ -2352,7 +2352,40 @@ def _starts_a_word(term: str, normalized: str) -> bool:
     return re.search(r"(?<![^\W_])" + re.escape(term), normalized) is not None
 
 
-def _patent_title_score(title: str, topic: str) -> int:
+# Words that say nothing about the technology, so they score nothing at the
+# web patent title gate: "production" and "industrially" were enough to keep
+# a drug synthesis patent for a harmonic-reducer topic (#1022). A pair of topic
+# words still scores unless both of its words are here.
+_PATENT_GATE_GENERIC_TERMS: frozenset[str] = (
+    _GENERIC_TECH_TERMS | _EXPERIMENTAL_NOISE_TERMS | frozenset({
+        "production", "produce", "producing", "industrial", "industry", "domestic",
+        "manufacturing", "manufacture", "fabrication", "process",
+    })
+)
+
+
+def _singular(word: str) -> str:
+    """A plural topic word's singular, so "reducers" also matches "reducer".
+
+    Words that only look plural ("process", "gas", "analysis", "status") are kept.
+    """
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is", "as", "os")):
+        return word[:-1]
+    return word
+
+
+def _patent_title_score(title: str, topic: str, *, aliases: Sequence[str] = ()) -> int:
+    """A web patent title's score against the topic or its best alias.
+
+    As _filter_by_relevance() does, the title is scored against the topic and
+    each of the run's aliases, and the highest score is kept.
+    """
+    return max(_patent_title_score_for(title, phrase) for phrase in (topic, *aliases) if phrase)
+
+
+def _patent_title_score_for(title: str, topic: str) -> int:
     """Keep a negated battery noun from supplying a patent relevance match."""
     keywords = _topic_keywords(topic)
     bigrams = _topic_bigrams(topic)
@@ -2371,9 +2404,19 @@ def _patent_title_score(title: str, topic: str) -> int:
     # still qualifies active/semi-active tags. Do not require an application-domain
     # word or extend the rule to all generic sensing terms.
     normalized = _normalise_text(title)
+    # A topic word counts once when it or its singular starts a word in the
+    # title: "reducers" also matches "reducer", and "batteries" still matches
+    # "batteries" although "battery" does not start it.
+    keyword_forms = {
+        (kw, _singular(kw)) for kw in keywords if kw not in _PATENT_GATE_GENERIC_TERMS
+    }
+    bigram_forms = {
+        (bg, " ".join(_singular(word) for word in bg.split())) for bg in bigrams
+        if not set(bg.split()) <= _PATENT_GATE_GENERIC_TERMS
+    }
     return (
-        sum(1 for kw in keywords if _starts_a_word(kw, normalized))
-        + sum(2 for bg in bigrams if _starts_a_word(bg, normalized))
+        sum(1 for forms in keyword_forms if any(_starts_a_word(f, normalized) for f in forms))
+        + sum(2 for forms in bigram_forms if any(_starts_a_word(f, normalized) for f in forms))
         + compound_score
     )
 
@@ -3248,7 +3291,7 @@ def _collect_domain(
                 continue
             if domain == "patent" and _pat_kws:
                 _title_norm = _normalise_text(source.title)
-                _tscore = _patent_title_score(source.title, research_topic)
+                _tscore = _patent_title_score(source.title, research_topic, aliases=research_aliases)
                 if _tscore < 2:
                     audit.rejected_reasons.append(
                         f"patent title not relevant to topic"
@@ -4395,6 +4438,7 @@ def collect_source_collection(
                 minimum_sources=0,
                 maximum_sources=_gp_slots,
                 blocked_titles={p.title for p in patents},
+                research_aliases=topic_synonyms,
             )
         except SourceCollectionError as exc:
             # minimum_sources=0 means this cannot raise for finding too little;
