@@ -1799,25 +1799,35 @@ const BRIEF_CHANGERS_LIMIT = 4;
  * domain ("**Academic sources.**", "### Patent Source Limitations"), some as
  * paragraphs. The first sentence of the first entry of each group is quoted,
  * then the second of each, up to three, as written (citations aside). A
- * paragraph is not an entry, a label is not one, and a list anywhere else in
- * the report is not the section's: a section with no entry of its own gives
- * none, and the brief keeps the lines it had. */
+ * label is not an entry, and a list anywhere else in the report is not the
+ * section's. A section with no list entry of its own is read by its
+ * paragraphs instead: 103 of those 377 runs still gave the market line
+ * first, the runs whose section is paragraphs or missing. A bold label
+ * opening a paragraph ("**Academic Source Limitations:** …") is dropped, a
+ * paragraph ending with a colon introduces the ones after it and is passed
+ * over, and the first sentence of each of the rest is quoted, up to three.
+ * A section with list entries is read by them alone. */
 const LIMITS_HEADING = /^##\s+(?:\d+(?:\.\d+)*[.)]?\s+)?(?:evidence limitations|证据局限)/iu;
 const LIMITS_ENTRY = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/;
 const LABEL_ALONE = /^\*\*[^*]+\*\*\s*[:：.。]?$/;
+const PARAGRAPH_LABEL = /^\*\*[^*]+\*\*\s*[:：.。]?\s*/u;
 const REPORT_GAPS_LIMIT = 3;
 
 function reportGaps(markdown) {
   const groups = [];
+  const paragraphs = [];
   let group = null;
   let inside = false;
+  let paragraph = null;
   const open = () => { group = []; groups.push(group); };
+  const close = () => { if (paragraph) paragraphs.push(paragraph.join(" ")); paragraph = null; };
   for (const line of markdown.split(/\r?\n/)) {  // saved reports carry either line ending
-    if (/^#{1,2}\s/.test(line)) { inside = LIMITS_HEADING.test(line); group = null; continue; }
+    if (/^#{1,2}\s/.test(line)) { close(); inside = LIMITS_HEADING.test(line); group = null; continue; }
     const text = line.trim();
-    if (!inside || !text) continue;
-    if (/^#{3,}\s/.test(text)) { open(); continue; }
+    if (!inside || !text) { close(); continue; }
+    if (/^#{3,}\s/.test(text)) { close(); open(); continue; }
     const entry = line.match(LIMITS_ENTRY);
+    if (!entry) (paragraph ??= []).push(text); else close();
     const body = (entry ? entry[1] : text).trim();
     const plain = body.replace(/\*+/g, "").trim();
     // A label heads the entries under it: a bold phrase alone, or a short line ending with a colon.
@@ -1827,6 +1837,16 @@ function reportGaps(markdown) {
     if (!first) continue;
     if (!group) open();
     group.push(quoted(first));
+  }
+  close();
+  if (!groups.some(entries => entries.length)) {
+    return paragraphs
+      .map(text => text.replace(PARAGRAPH_LABEL, "").trim())
+      .filter(text => text && !/[:：]$/.test(text.replace(/\*+/g, "").trim()))
+      .map(text => sentencesOf(text)[0])
+      .filter(Boolean)
+      .slice(0, REPORT_GAPS_LIMIT)
+      .map(quoted);
   }
   const out = [];
   for (let round = 0; out.length < REPORT_GAPS_LIMIT; round++) {

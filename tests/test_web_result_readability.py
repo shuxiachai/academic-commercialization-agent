@@ -1404,6 +1404,10 @@ The incumbent is commercially available today.
 
 Sources are sparse.
 """
+# The same report with no "Evidence Limitations" section of its own, for the
+# brief's lines that come from the checks: _REPORT's one-paragraph section is
+# itself quoted under "What would change this verdict".
+_REPORT_WITHOUT_LIMITS = _REPORT.replace("## Evidence Limitations", "## Notes")
 _SOURCES = {"academic_sources": [], "market_sources": [],
             "patent_sources": [{"source_id": "P1", "title": "Older cell patent", "credibility_tier": "medium", "published_date": "2019-01-01"},
                                {"source_id": "P2", "title": "All-solid-state battery system", "credibility_tier": "high", "published_date": "2023-05-04"}]}
@@ -2108,14 +2112,14 @@ class DecisionBriefTests(unittest.TestCase):
         self.assertEqual(shown["cites"], ["P2", "M2 M3", "P4"])
 
     def test_what_would_change_the_verdict_is_read_from_the_checks(self):
-        data = self._brief()["brief"]
+        data = self._brief(markdown=_REPORT_WITHOUT_LIMITS)["brief"]
         self.assertEqual(data["changers"], [
             {"key": "brief_change_evidence", "value": 2.0},
             {"key": "brief_change_market"},
             {"key": "brief_change_grounding", "n": 2},
             {"key": "brief_change_context"},
         ])
-        shown = self._brief()["brief_view"]["changers"]
+        shown = self._brief(markdown=_REPORT_WITHOUT_LIMITS)["brief_view"]["changers"]
         self.assertEqual([reason for reason, _ in shown], ["evidence", "market", "grounding", "context"])
         self.assertEqual(shown[0][1], "More high-credibility sources: evidence confidence is 2 / 5.")
 
@@ -2166,8 +2170,8 @@ class DecisionBriefTests(unittest.TestCase):
         self.assertEqual([c.get("text") for c in headed["brief"]["changers"][:3]], ["A first.", "M first.", "A second."])
 
     def test_without_entries_of_its_own_the_brief_keeps_the_lines_the_checks_give(self):
-        # The section is a paragraph (as _REPORT's), missing, or under another heading.
-        for report in (_REPORT, _REPORT.replace("## Evidence Limitations", "## Notes")):
+        # The section is missing, or under another heading.
+        for report in (_REPORT.replace("\n## Evidence Limitations\n\nSources are sparse.\n", "\n"), _REPORT_WITHOUT_LIMITS):
             with self.subTest(report=report[-60:]):
                 data = self._brief(markdown=report)
                 self.assertEqual([c["key"] for c in data["brief"]["changers"]],
@@ -2175,9 +2179,39 @@ class DecisionBriefTests(unittest.TestCase):
                                   "brief_change_context"])
                 self.assertIsNone(data["brief_view"]["changers_from"])
         # A list elsewhere in the report is not the section's.
-        elsewhere = self._brief(markdown=_REPORT.replace("## 1. Technology Overview & Maturity\n",
+        elsewhere = self._brief(markdown=_REPORT_WITHOUT_LIMITS.replace("## 1. Technology Overview & Maturity\n",
                                                          "## 1. Technology Overview & Maturity\n\n- A list item.\n"))
         self.assertNotIn("brief_change_report", [c["key"] for c in elsewhere["brief"]["changers"]])
+
+    def test_a_section_written_as_paragraphs_is_quoted_by_its_paragraphs(self):
+        """103 of 377 saved runs still gave the generic market line first: the
+        runs whose section is paragraphs. The public sample's section opens
+        with a paragraph that ends with a colon, then one paragraph per
+        domain under a bold label; the first sentence of each is quoted."""
+        sample = (_REPO / "examples" / "solid-state-batteries-ev.md").read_text(encoding="utf-8")
+        data = self._brief(markdown=sample)
+        self.assertEqual([c.get("text") for c in data["brief"]["changers"][:3]], [
+            "The academic registry is limited to four sources published between 2024 and 2025.",
+            "The patent analysis is based on a small, code-validated sample of eight patents.",
+            "Market size estimates vary by more than five-fold across sources ($119 million to $1.6 billion "
+            "for 2025), indicating high uncertainty and lack of consensus.",
+        ])
+        self.assertNotIn("brief_change_market", [c["key"] for c in data["brief"]["changers"]])
+        # _REPORT's one-paragraph section is quoted the same way.
+        one = self._brief(markdown=_REPORT)
+        self.assertEqual(one["brief"]["changers"][0], {"key": "brief_change_report", "text": "Sources are sparse."})
+        # A section with list entries is read by them alone; its paragraphs stay out.
+        mixed = self._brief(markdown=_REPORT + "\nA second paragraph.\n\n- The only entry [A1].\n")
+        self.assertEqual([c.get("text") for c in mixed["brief"]["changers"] if c["key"] == "brief_change_report"],
+                         ["The only entry."])
+
+    def test_a_chinese_section_of_paragraphs_is_quoted_the_same_way(self):
+        chinese = ("# 评估\n\n## 执行摘要\n\n该技术处于试点阶段 [A1]。\n\n## 证据局限性\n\n"
+                   "**学术证据局限性：** 仅含六篇论文 [A1]。更广泛的文献可能提供不同的视角。\n\n"
+                   "**专利证据局限性：** 专利权利要求未经审核 [P1]。法律状态未确认。\n")
+        data = self._brief(markdown=chinese)
+        self.assertEqual([c.get("text") for c in data["brief"]["changers"] if c["key"] == "brief_change_report"],
+                         ["仅含六篇论文。", "专利权利要求未经审核。"])
 
     def test_the_chinese_section_is_read_too_and_the_heading_fits_the_brief(self):
         chinese = ("# 评估\n\n## 执行摘要\n\n该技术处于试点阶段 [A1]。\n\n## 证据局限性\n\n"
@@ -2198,18 +2232,19 @@ class DecisionBriefTests(unittest.TestCase):
         scores = {**_SCORES, "evidence_confidence": 4.0, "market_accessibility": 4.0}
         progress = {**_PROGRESS, "claim_grounding": {"checked": 5, "ungrounded": 0, "unverifiable": 0},
                     "decision_gate": {"mode": "decision_support"}}
-        data = self._brief(scores=scores, progress=progress)["brief"]
+        data = self._brief(scores=scores, progress=progress, markdown=_REPORT_WITHOUT_LIMITS)["brief"]
         self.assertEqual(data["changers"], [])
-        shown = self._brief(scores=scores, progress=progress)["brief_view"]["changers"]
+        shown = self._brief(scores=scores, progress=progress, markdown=_REPORT_WITHOUT_LIMITS)["brief_view"]["changers"]
         self.assertEqual(shown, [["none", "Nothing in the checks qualifies the score; new evidence in any domain would still move it."]])
 
     def test_ungrounded_claims_and_thin_domains_are_named_before_the_context_line(self):
         progress = {**_PROGRESS, "claim_grounding": {"checked": 3, "ungrounded": 1, "unverifiable": 0},
                     "consistency": {"blockers": 1}, "source_counts": {"academic": 2, "patent": 8, "market": 8}}
-        data = self._brief(progress=progress)["brief"]
+        data = self._brief(progress=progress, markdown=_REPORT_WITHOUT_LIMITS)["brief"]
         self.assertEqual([c["key"] for c in data["changers"]],
                          ["brief_change_evidence", "brief_change_market", "brief_change_ungrounded", "brief_change_consistency"])
-        shown = self._brief(progress=progress, scores={**_SCORES, "evidence_confidence": 4.0, "market_accessibility": 4.0})
+        shown = self._brief(progress=progress, scores={**_SCORES, "evidence_confidence": 4.0, "market_accessibility": 4.0},
+                            markdown=_REPORT_WITHOUT_LIMITS)
         self.assertEqual([r for r, _ in shown["brief_view"]["changers"]], ["ungrounded", "consistency", "sources", "context"])
         self.assertEqual(shown["brief_view"]["changers"][2][1], "More Academic sources: only 2 were found.")
 
@@ -2219,7 +2254,8 @@ class DecisionBriefTests(unittest.TestCase):
 
     def test_the_chinese_brief_uses_chinese_labels_around_the_reports_own_words(self):
         shown = self._run(language="Simplified Chinese",
-                          brief={"scores": _SCORES, "markdown": _REPORT, "sources": _SOURCES, "progress": _PROGRESS})["brief_view"]
+                          brief={"scores": _SCORES, "markdown": _REPORT_WITHOUT_LIMITS, "sources": _SOURCES,
+                                 "progress": _PROGRESS})["brief_view"]
         self.assertEqual(shown["title"], "决策简报")
         self.assertEqual(shown["verdict"], "早期 · 50.0 / 100")
         self.assertTrue(shown["lines"][0].startswith("最强维度：专利地位 3 / 5；最弱维度：制造就绪度 3.5 / 10。"))
@@ -2228,7 +2264,7 @@ class DecisionBriefTests(unittest.TestCase):
         self.assertEqual(shown["lines"][1], "报告自己的摘要：The technology shows promise for higher energy density, "
                                             "yet barriers remain unresolved.")
         self.assertEqual(shown["note"], "取自本次评估自己的评分卡、报告和检查结果，不产生额外费用；每一行都能在下方打开。")
-        english = self._run(brief={"scores": _SCORES, "markdown": _REPORT, "sources": _SOURCES,
+        english = self._run(brief={"scores": _SCORES, "markdown": _REPORT_WITHOUT_LIMITS, "sources": _SOURCES,
                                    "progress": _PROGRESS})["brief_view"]
         self.assertEqual(english["note"], "Drawn from this assessment's own scorecard, report and checks, "
                                           "at no extra cost. Every line can be opened below.")
