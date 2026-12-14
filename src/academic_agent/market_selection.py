@@ -94,6 +94,8 @@ _SLUG_MIN_CHARS = 20
 # slugs: a short "-2" is what a site appends to a second, different article.
 _SLUG_ID = re.compile(r"[-_]\d{6,}$")
 _SLUG_EXTENSION = re.compile(r"\.[a-z0-9]{2,5}$")
+# A leading language segment of a lower-cased path: "/de/", "/en-us/", "/zh_cn/".
+_LANGUAGE_SEGMENT = re.compile(r"^/[a-z]{2}(?:[-_][a-z]{2})?/")
 # Aggregators build an article's address from the release's headline
 # ("/news/ORA/slb-and-ormat-partner-to-accelerate-integrated-geothermal-asset-...")
 # even when they print a rewritten one. This many leading characters of
@@ -191,7 +193,9 @@ def prefer(candidate: MarketItem, kept: MarketItem) -> bool:
 
 
 def _path(url: str) -> str:
-    return urlsplit(url).path.rstrip("/").lower()
+    # One leading language segment ("/de/", "/en-us/", "/zh_cn/") marks a
+    # translated copy of the same page, not another page.
+    return _LANGUAGE_SEGMENT.sub("/", urlsplit(url).path.rstrip("/").lower(), count=1)
 
 
 def _slug(url: str) -> str:
