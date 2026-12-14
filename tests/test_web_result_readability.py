@@ -1374,6 +1374,21 @@ class MarketEstimatesTests(unittest.TestCase):
             "For the same market, year and currency, the figures differ by up to 2.5×.",
         )
 
+    def test_a_long_market_name_is_labelled_in_full(self):
+        found = self._run(estimates=_market(
+            ("Extracellular Vesicles Based Liquid Biopsy Market – Global Forecast to 2030",
+             "USD 1 billion in 2025", "A"),
+        ))["estimates"]
+        self.assertEqual([g["label"] for g in found["groups"]], ["Extracellular Vesicles Based Liquid Biopsy"])
+
+    def test_a_long_regional_market_name_keeps_its_region_and_every_word(self):
+        found = self._run(estimates=_market(
+            ("North America Hard Carbon Anode Materials for Sodium-ion Batteries Market",
+             "USD 1 billion in 2025", "A"),
+        ))["estimates"]
+        self.assertEqual([g["label"] for g in found["groups"]],
+                         ["North America Hard Carbon Anode Materials for Sodium-ion Batteries"])
+
 
 _SCORES = {
     "overall_score": 50.0, "trl_score": 4.0, "trl_label": "TRL 4 (component validated in laboratory)",

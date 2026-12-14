@@ -703,14 +703,17 @@ function titleScope(title) {
   // "CAR-T Cell Therapies" and "Solid-State Battery" / "Solid State Battery"
   // are each one market, as the saved runs spell them. An explicit leading
   // geographic prefix stays separate so distinct regions are not compared.
+  // The label shows every word of the name, so a long name is not cut to its
+  // last four words ("Vesicles Based Liquid Biopsy").
   const tail = words.slice(-4);
+  const name = words.join(" ");
   let key = tail.join("").toLowerCase().replace(/[^a-z0-9]/g, "");
   if (key.endsWith("ies")) key = key.slice(0, -3) + "y";
   else if (key.endsWith("s") && !key.endsWith("ss")) key = key.slice(0, -1);
   if (!key) return null;
-  if (!geo) return { key, label: tail.join(" ") };
+  if (!geo) return { key, label: name };
   const geoKey = geo.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const label = `${geo} ${tail.join(" ")}`;
+  const label = `${geo} ${name}`;
   if (geoKey === "global" || geoKey === "worldwide") return { key, label };
   return { key: `${geoKey}|${key}`, label };
 }
