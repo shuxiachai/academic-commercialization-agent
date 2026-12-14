@@ -2032,3 +2032,34 @@ class WordStartRelevanceTests(TestCase):
             ),
             1,
         )
+
+
+class CanonicalUrlSessionTests(TestCase):
+    """Session tokens in a link say nothing about which document it is (#1031)."""
+
+    def test_patentscope_link_drops_jsessionid_and_cid(self):
+        from academic_agent.source_pipeline import _canonical_url
+
+        self.assertEqual(
+            _canonical_url(
+                "https://patentscope.wipo.int/search/en/detail.jsf;jsessionid=6E12ABCD"
+                "?docId=US464101788&_cid=P20-XYZ"
+            ),
+            "https://patentscope.wipo.int/search/en/detail.jsf?docId=US464101788",
+        )
+
+    def test_jsessionid_is_dropped_on_any_host_in_any_case(self):
+        from academic_agent.source_pipeline import _canonical_url
+
+        self.assertEqual(
+            _canonical_url("https://example.com/app;JSESSIONID=1A2B/page?id=3"),
+            "https://example.com/app/page?id=3",
+        )
+
+    def test_cid_is_kept_off_patentscope(self):
+        from academic_agent.source_pipeline import _canonical_url
+
+        self.assertEqual(
+            _canonical_url("https://example.com/page?_cid=7"),
+            "https://example.com/page?_cid=7",
+        )
