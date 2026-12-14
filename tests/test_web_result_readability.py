@@ -778,11 +778,43 @@ class ResultReadabilityTests(unittest.TestCase):
         why = ("Why: the market figures collected differ by more than 5×. They may not measure the same thing "
                "(metric, currency, year or scope), so this is not a verified disagreement between sources.")
         self.assertTrue(caveat["receipt_text"].endswith("The cap reduced the score. " + why), caveat["receipt_text"])
-        self.assertTrue(zh["receipt_text"].endswith(
-            "本次封顶降低了分数。 原因：收集到的市场相关数字相差 5 倍以上。它们的口径可能不同（指标、币种、年份或范围），所以这不是已核实的分歧。"),
-            zh["receipt_text"])
+        self.assertEqual(caveat["receipt_text"],
+                         "Recorded market score before / after cap: 4 → 3.5 / 5. "
+                         "Actual deduction (market-scale points): 0.5. The cap reduced the score. " + why)
+        self.assertEqual(zh["receipt_text"],
+                         "记录的市场分数（封顶前 / 后）：4 → 3.5 / 5。实际扣分（市场维度分值）：0.5。本次封顶降低了分数。"
+                         "原因：收集到的市场相关数字相差 5 倍以上。它们的口径可能不同（指标、币种、年份或范围），所以这不是已核实的分歧。")
         for text in (caveat["receipt_text"], zh["receipt_text"]):
             self.assertNotRegex(text, r"USD|legacy|untyped|旧版|未分类")
+
+    def test_a_cap_that_changed_nothing_is_one_sentence_and_its_reason(self):
+        """Production, 2026-12-08: a 2.5 / 5 market score under a triggered
+        cap read "2.5 → 2.5 / 5. Actual deduction: 0. The cap did not reduce
+        the score." and joined the Chinese labels with ASCII ": " and ". "."""
+        audit = {"version": "legacy-market-cap-audit-v1", "pre_cap_score": 2.5, "post_cap_score": 2.5,
+                 "cap": 3.5, "triggered": True, "applied": False, "deduction": 0,
+                 "reason": "legacy_untyped_spread_gt_5"}
+        triggered = {"overall_score": 50.0, "market_accessibility": 2.5,
+                     "market_uncertainty": "high (10× spread: 0.0068–0.0696 bn USD)", "market_cap_audit": audit}
+        quiet = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None,
+                 "market_cap_audit": {**audit, "triggered": False, "reason": "legacy_cap_not_triggered"}}
+        en = self._run(scores=triggered)["caveat"]["receipt_text"]
+        self.assertEqual(en, "The cap did not change the market score (2.5 / 5). The market figures collected differ "
+                             "by more than 5×, which limits the score to 3.5 / 5, and it was already within that. "
+                             "The figures may be different years of one forecast, or measure different things, "
+                             "rather than sources that disagree.")
+        zh = self._run(scores=triggered, language="Simplified Chinese")["caveat"]["receipt_text"]
+        self.assertEqual(zh, "封顶没有改变市场分数（2.5 / 5）。收集到的市场相关数字相差 5 倍以上，这会把分数限制在 3.5 / 5 以内，"
+                             "而原分数本来就在这一范围内。这些数字可能是同一份预测中不同年份的数值，或口径不同，并不一定是来源之间的分歧。")
+        self.assertEqual(self._run(scores=quiet)["caveat"]["receipt_text"],
+                         "The cap did not change the market score (2.5 / 5). "
+                         "The figures collected did not trigger the cap. This does not mean the sources agree.")
+        zh_quiet = self._run(scores=quiet, language="Simplified Chinese")["caveat"]["receipt_text"]
+        self.assertEqual(zh_quiet, "封顶没有改变市场分数（2.5 / 5）。收集到的数字没有触发封顶。这不代表来源一致。")
+        for text in (en, zh, zh_quiet):
+            self.assertNotRegex(text, r"→|deduction|扣分|USD|legacy|旧版")
+        for text in (zh, zh_quiet):
+            self.assertNotRegex(text, r"[:.] ")
 
     def test_the_scope_line_is_a_sentence_with_the_codes_kept_aside(self):
         gate = {"mode": "orientation", "go_no_go_allowed": False,
@@ -1044,8 +1076,8 @@ class MarketEstimatesTests(unittest.TestCase):
         self.assertIsNone(out["estimates"]["ratio"])
         self.assertEqual(out["market_block"]["years"], ["2024", "2030"])
         self.assertEqual(out["market_block"]["lede"],
-                         "2 market-size figures from 1 source, all for one market. "
-                         "No two figures share a market, year and currency, so none are compared.")
+                         "2 market-size figures from 1 source, all in one market, but for different years, "
+                         "so no two could be compared directly.")
 
     def test_a_year_after_the_amount_in_its_own_sentence_still_wins_and_compares(self):
         scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
@@ -1252,7 +1284,17 @@ class MarketEstimatesTests(unittest.TestCase):
         self.assertEqual(lede(*one_market, language="Simplified Chinese"),
                          "3 个市场规模数字来自 3 个来源，都属于同一个市场。同一市场、同一年份和同一币种的数字最大相差 1.5 倍。")
         # One source, two figures; and one figure, where "no two figures" has nothing to say.
-        self.assertEqual(lede(("Sodium-ion Battery Market", "USD 2 billion in 2025 and USD 44 billion by 2035", "Yahoo")),
+        # One forecast's two years (production, 2026-12-08): the headline says
+        # why nothing is compared instead of "all for one market. No two
+        # figures share a market, …", which read as a contradiction.
+        forecast = ("Sodium-ion Battery Market", "US$ 6.85 million in 2025 and US$ 69.60 million in 2032", "Yahoo")
+        self.assertEqual(lede(forecast),
+                         "2 market-size figures from 1 source, all in one market, but for different years, "
+                         "so no two could be compared directly.")
+        self.assertEqual(lede(forecast, language="Simplified Chinese"),
+                         "2 个市场规模数字来自 1 个来源，都属于同一个市场，但年份不同，因此无法直接比较。")
+        # A figure without a year, or in another currency: not "different years".
+        self.assertEqual(lede(("Sodium-ion Battery Market", "USD 2 billion in 2025 and EUR 3 billion in 2026", "Yahoo")),
                          "2 market-size figures from 1 source, all for one market. "
                          "No two figures share a market, year and currency, so none are compared.")
         self.assertEqual(lede(("Sodium-ion Battery Market", "USD 2 billion in 2025", "Sns")),
