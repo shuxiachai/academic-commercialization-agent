@@ -57,20 +57,24 @@ class UsageSummaryTests(unittest.TestCase):
             globalThis.localStorage = { getItem: () => null, setItem: () => {} };
             globalThis.document = { querySelectorAll: () => [], documentElement: {} };
             const {
-                terminalSummary, terminalTitle, usageSummary, usageTitle, runtimeMetadataSummary,
-                identitySummary, outcomeSummary,
+                terminalSummary, terminalTitle, usageSummary, usageTitle, auxiliarySentence,
+                runtimeMetadataSummary, identitySummary, outcomeSummary,
             } = await import("./run.mjs");
             const i18n = await import("./i18n.js");
             const payload = JSON.parse(process.argv[2]);
             if (payload?.language) i18n.setLanguage(payload.language);
             const usage = payload?.usage ?? null;
             const accounting = payload?.accounting ?? null;
+            const auxiliary = payload?.auxiliary ?? null;
+            const searchPlan = payload?.searchPlan ?? null;
             const terminal = payload?.terminal ?? null;
             const state = payload?.state ?? "";
+            const run = payload?.progress ?? state;
             const errorCode = payload?.errorCode ?? "";
             console.log(JSON.stringify({
-                summary: usageSummary(usage, accounting),
-                title: usageTitle(usage, accounting, state),
+                summary: usageSummary(usage, accounting, run),
+                title: usageTitle(usage, accounting, run),
+                auxiliary: auxiliary ? auxiliarySentence(auxiliary, searchPlan, state) : "",
                 terminalSummary: terminalSummary(terminal, state, errorCode),
                 terminalTitle: terminalTitle(terminal, state, errorCode),
                 runtimeSummary: runtimeMetadataSummary(payload?.runtimeFields ?? []),
@@ -98,18 +102,24 @@ class UsageSummaryTests(unittest.TestCase):
         usage,
         accounting=None,
         *,
+        auxiliary=None,
+        search_plan=None,
         terminal=None,
         state: str = "",
         error_code: str = "",
         language=None,
         runtime_fields=None,
         pipeline_revision=None,
+        progress=None,
     ) -> dict:
         payload = {
             "usage": usage,
             "accounting": accounting,
+            "auxiliary": auxiliary,
+            "searchPlan": search_plan,
             "terminal": terminal,
             "state": state,
+            "progress": progress,
             "errorCode": error_code,
             "language": language,
             "runtimeFields": runtime_fields,
@@ -375,6 +385,148 @@ class UsageSummaryTests(unittest.TestCase):
         self.assertNotIn("$", out["summary"] + out["title"])
         self.assertIn("does not mean zero", out["title"])
 
+    @staticmethod
+    def _aux(**overrides) -> dict:
+        base = {
+            "schema_version": 1,
+            "accounting_scope": "auxiliary_llm",
+            "end_to_end_cost_complete": False,
+            "record_state": "recorded",
+            "coverage": "complete",
+            "call_count": 0,
+            "provider_attempt_count": 0,
+            "total_tokens": None,
+            "observed_tokens": None,
+            "observed_cost_usd": None,
+            "cost_complete": False,
+            "calls": [],
+        }
+        base.update(overrides)
+        return base
+
+    def test_ended_run_with_incomplete_helper_record_never_says_so_far(self):
+        pending_empty = self._aux(coverage="pending")
+        for state in ("completed", "failed", "cancelled", "timeout"):
+            for language, forbidden, expected in (
+                (None, "so far", "There were no helper calls"),
+                ("Simplified Chinese", "至今尚无", "本次没有规划搜索"),
+            ):
+                with self.subTest(state=state, language=language):
+                    out = self._render(None, auxiliary=pending_empty, state=state, language=language)
+                    self.assertNotIn(forbidden, out["auxiliary"])
+                    self.assertIn(expected, out["auxiliary"])
+        for language, expected in (
+            (None, "so far"),
+            ("Simplified Chinese", "至今尚无"),
+        ):
+            with self.subTest(state="running", language=language):
+                out = self._render(None, auxiliary=pending_empty, state="running", language=language)
+                self.assertIn(expected, out["auxiliary"])
+
+    def test_ended_before_any_step_with_failed_helper_calls(self):
+        accounting = {
+            "state": "unavailable", "run_complete": False,
+            "in_flight_request_may_have_spent": False,
+        }
+        progress = {
+            "state": "failed",
+            "stage": "Source Collection",
+            "steps": [],
+            "steps_next_cursor": 0,
+            "steps_read_state": "ok",
+            "stage_timings": [{"stage": "Source Collection", "duration_seconds": 1}],
+            "artifacts": [],
+        }
+        two_failed = self._aux(
+            coverage="partial",
+            call_count=2,
+            provider_attempt_count=2,
+            calls=[
+                {"stage": "search_planning", "state": "settled", "outcome": "call_failed", "total_tokens": None},
+                {"stage": "translation", "state": "settled", "outcome": "call_failed", "total_tokens": None},
+            ],
+        )
+        for language, step_line, helper_line, forbidden_steps, forbidden_helpers in (
+            (None, "No step of this assessment ran.",
+             "2 helper calls for search planning, translation or reading a PDF failed",
+             "could not be read", "no token count on record"),
+            ("Simplified Chinese", "这次运行没有进入任何步骤。",
+             "规划搜索、翻译或读取 PDF 的辅助调用失败了 2 次",
+             "无法读取", "token 数没有记录"),
+        ):
+            with self.subTest(language=language):
+                out = self._render(
+                    None, accounting, auxiliary=two_failed,
+                    state="failed", progress=progress, language=language,
+                )
+                self.assertEqual(out["summary"], step_line)
+                self.assertNotIn(forbidden_steps, out["summary"])
+                self.assertIn(helper_line, out["auxiliary"])
+                self.assertNotIn(forbidden_helpers, out["auxiliary"])
+                self.assertNotIn("lower bound", out["auxiliary"])
+                self.assertNotIn("下限", out["auxiliary"])
+
+    def test_ended_run_whose_steps_ran_keeps_could_not_be_read(self):
+        """A completed or mid-pipeline run with unreadable usage must not claim no step ran."""
+        accounting = {
+            "state": "unavailable", "run_complete": False,
+            "in_flight_request_may_have_spent": False,
+        }
+        cases = (
+            ("completed_with_report", {
+                "state": "completed", "stage": "Done",
+                "steps": [], "artifacts": ["sources", "report"],
+                "runtime_metadata_unreadable": ["usage"],
+            }),
+            ("failed_in_phase_1", {
+                "state": "failed", "stage": "Phase 1 — Academic · Patent · Market",
+                "steps": [], "stage_timings": [{"stage": "Phase 1", "duration_seconds": 12}],
+            }),
+            ("failed_with_recorded_steps", {
+                "state": "failed", "stage": "Source Collection",
+                "steps": [{"label": "Agent 1"}], "steps_next_cursor": 1,
+            }),
+            ("failed_with_unreadable_usage_metadata", {
+                "state": "failed", "stage": "Source Collection",
+                "steps": [], "runtime_metadata_unreadable": ["usage"],
+            }),
+        )
+        for name, progress in cases:
+            for language, expected, forbidden in (
+                (None, "The usage of this assessment's steps could not be read (which does not mean none).",
+                 "No step of this assessment ran."),
+                ("Simplified Chinese", "本次评估各步骤的用量记录无法读取（不代表为零）。",
+                 "这次运行没有进入任何步骤。"),
+            ):
+                with self.subTest(case=name, language=language):
+                    out = self._render(None, accounting, state=progress["state"], progress=progress, language=language)
+                    self.assertEqual(out["summary"], expected)
+                    self.assertNotIn(forbidden, out["summary"])
+                    self.assertNotIn(forbidden, out["title"])
+
+    def test_mixed_returned_and_failed_helper_calls_say_both_counts(self):
+        mixed = self._aux(
+            coverage="partial",
+            call_count=3,
+            provider_attempt_count=3,
+            observed_tokens=500,
+            observed_cost_usd=0.001,
+            calls=[
+                {"stage": "search_planning", "state": "settled", "outcome": "returned",
+                 "total_tokens": 500, "observed_cost_usd": 0.001},
+                {"stage": "translation", "state": "settled", "outcome": "call_failed",
+                 "total_tokens": None, "observed_cost_usd": None},
+                {"stage": "synonyms", "state": "settled", "outcome": "call_failed",
+                 "total_tokens": None, "observed_cost_usd": None},
+            ],
+        )
+        en = self._render(None, auxiliary=mixed, state="completed")["auxiliary"]
+        self.assertIn("made 1 more request using 500 tokens", en)
+        self.assertIn(", and 2 failed", en)
+        zh = self._render(None, auxiliary=mixed, state="completed", language="Simplified Chinese")["auxiliary"]
+        self.assertIn("另有 1 次规划搜索、翻译或读取 PDF 的辅助调用，用了 500 token", zh)
+        self.assertIn("，另有 2 次失败", zh)
+
     def test_runtime_read_faults_are_explicit_and_code_owned(self):
         out = self._render(None, runtime_fields=[
             "usage", "usage_accounting", "checkpointing", "recovery", "private-invalid-value",
@@ -550,7 +702,7 @@ class UsageSummaryTests(unittest.TestCase):
     def test_the_same_line_in_chinese(self):
         text = self._outcome_line(language="Simplified Chinese", state="failed", error=self._OPERATOR_SIDE,
                              daily_charge="charged", checkpointing=self._RESUMABLE)
-        self.assertEqual(text, self._OPERATOR_SIDE + " 本次运行已计入今日额度。")
+        self.assertEqual(text, self._OPERATOR_SIDE + "本次运行已计入今日额度。")
 
     _OWN_KEY = ("A provider rejected one of your keys. Check the model key and the search key "
                 "under API keys, then start again.")
@@ -562,12 +714,12 @@ class UsageSummaryTests(unittest.TestCase):
         own = self._outcome_line(language="Simplified Chinese", state="failed", error=self._OWN_KEY,
                                  error_code="provider_auth", funded_by="own_keys", daily_charge="not_charged")
         self.assertEqual(own, "有一个服务商拒绝了你的密钥。请在“API Key”里检查模型密钥和检索密钥，然后重新开始。"
-                              " 本次运行不占用每日额度。")
+                              "本次运行不占用每日额度。")
         coded = self._outcome_line(language="Simplified Chinese", state="failed", error=self._OPERATOR_SIDE,
                                    error_code="provider_request_rejected", funded_by="deployment",
                                    daily_charge="charged")
         self.assertEqual(coded, "本站设置的模型拒绝了请求。这不是你的请求造成的；运营者可以凭运行 ID 查到原因。"
-                                " 本次运行已计入今日额度。")
+                                "本次运行已计入今日额度。")
         # A cause with one wording for every reader, and a run nobody owns.
         for funded_by in ("own_keys", "deployment", None):
             with self.subTest(funded_by=funded_by):
@@ -586,7 +738,7 @@ class UsageSummaryTests(unittest.TestCase):
         shortfall = dict(stage="academic_relevance_filter", accepted_sources=2, required_sources=3)
         self.assertEqual(
             self._outcome_line(language="Simplified Chinese", **failure, retrieval_shortfall=shortfall),
-            "最终筛选后保留了 2 条学术来源，至少需要 3 条。评估在写报告前停止。 本次运行已计入今日额度。")
+            "最终筛选后保留了 2 条学术来源，至少需要 3 条。评估在写报告前停止。本次运行已计入今日额度。")
         early = dict(shortfall, stage="academic_validation", accepted_sources=0, required_sources=5)
         self.assertEqual(
             self._outcome_line(**{**failure, "daily_charge": None}, retrieval_shortfall=early),
@@ -635,7 +787,7 @@ class UsageSummaryTests(unittest.TestCase):
         self.assertEqual(
             self._outcome_line(language="Simplified Chinese", state="failed", error=unreachable,
                                daily_charge="refunded", daily_charge_reason="provider_unreachable"),
-            unreachable + " 本次运行未计入今日额度：模型服务暂时无法连接，与你的请求无关。")
+            unreachable + "本次运行未计入今日额度：模型服务暂时无法连接，与你的请求无关。")
         for reason in ("launch_failed", None):
             with self.subTest(reason=reason):
                 self.assertTrue(self._outcome_line(state="failed", error="The analysis failed.", daily_charge="refunded",

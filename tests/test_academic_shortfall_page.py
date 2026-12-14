@@ -172,7 +172,7 @@ class AcademicShortfallPageTests(unittest.TestCase):
         self.assertEqual(
             self._run(language="Simplified Chinese", outcome={**_FAILED, "daily_charge": "charged"})["outcome"],
             "最终筛选后保留了 2 条学术来源，至少需要 3 条。被筛掉的 6 篇论文没有提到题目里的使用场景。"
-            "评估在写报告前停止。 本次运行已计入今日额度。")
+            "评估在写报告前停止。本次运行已计入今日额度。")
 
     def test_low_scores_and_mixed_removals_are_said_as_they_are(self):
         low = {**_SHORTFALL, "filter_removed": 1, "filter_removed_off_setting": 0}

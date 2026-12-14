@@ -321,9 +321,43 @@ function detailMoney(value) {
  * name for its steps, which, followed by the helper ledger's "excludes
  * Crew", read as the page contradicting itself (tests/test_owner_look_findings.py).
  */
-export function usageSummary(usage, accounting = null) {
+function endedBeforeAnyStep(usage, accounting, run) {
+  if (!run || typeof run !== "object") return false;
+  if (accounting?.state !== "unavailable"
+    || accounting.in_flight_request_may_have_spent !== false
+    || usage?.collection_error
+    || usage?.total_tokens) {
+    return false;
+  }
+  if (!TERMINAL.has(run.state) || run.state === "completed") return false;
+  if (Array.isArray(run.runtime_metadata_unreadable) && run.runtime_metadata_unreadable.includes("usage")) {
+    return false;
+  }
+  if (run.status_record_state === "unreadable" || run.status_record_state === "missing") return false;
+  if (run.steps_read_state === "partial" || run.steps_read_state === "unavailable") return false;
+  const hasProgress = Array.isArray(run.steps)
+    || Number.isSafeInteger(run.steps_next_cursor)
+    || typeof run.stage === "string"
+    || Array.isArray(run.stage_timings);
+  if (!hasProgress) return false;
+  if (Array.isArray(run.steps) && run.steps.length > 0) return false;
+  if (Number.isSafeInteger(run.steps_next_cursor) && run.steps_next_cursor > 0) return false;
+  if (run.stage === "Done" || stageIndex(run.stage) > 0) return false;
+  if (Array.isArray(run.stage_timings) && run.stage_timings.some((item) => stageIndex(item?.stage) > 0)) {
+    return false;
+  }
+  if (Array.isArray(run.artifacts) && run.artifacts.some((name) => name !== "sources")) return false;
+  if (Array.isArray(run.checkpointing?.committed_nodes)
+    && run.checkpointing.committed_nodes.some((node) => node !== "retrieval")) {
+    return false;
+  }
+  return true;
+}
+
+export function usageSummary(usage, accounting = null, run = "") {
   // An unavailable collector can still leave numeric defaults in its payload.
   // Honor the accounting fact before looking at either tokens or prices.
+  if (endedBeforeAnyStep(usage, accounting, run)) return say("usage_detail_steps_none");
   if (accounting?.state === "unavailable") return say("usage_detail_steps_unread");
   const floor = accounting?.state === "lower_bound";
   if (!usage || !usage.total_tokens) {
@@ -349,38 +383,52 @@ export function usageSummary(usage, accounting = null) {
  * it: the preview was a request made before the run existed, which neither
  * ledger counts. Only `true` says it; false and unknown read as before.
  */
-export function auxiliarySentence(value, searchPlan = null) {
+export function auxiliarySentence(value, searchPlan = null, state = "") {
   const fromPreview = searchPlan === true;
+  const ended = TERMINAL.has(state);
   const limits = (helpers) => say("usage_detail_limits", { helpers })
     + (fromPreview ? say("usage_detail_search_plan") : "");
-  const state = auxiliaryState(value);
-  if (state !== "recorded") return limits(say(`usage_detail_helpers_${state}`));
+  const recordState = auxiliaryState(value);
+  if (recordState !== "recorded") return limits(say(`usage_detail_helpers_${recordState}`));
+  const writeFailed = value.record_state === "write_failed" ? say("usage_detail_helpers_write_failed") : "";
+  const pdf = value.pdf_reference?.relation === "reference_only" ? say("usage_detail_helpers_pdf") : "";
   if (value.call_count === 0) {
-    const pdf = value.pdf_reference?.relation === "reference_only" ? say("usage_detail_helpers_pdf") : "";
-    if (value.coverage === "complete") {
-      return limits(say(fromPreview ? "usage_detail_helpers_none_run" : "usage_detail_helpers_none") + pdf);
+    if (value.coverage === "complete" || ended) {
+      return limits(say(fromPreview ? "usage_detail_helpers_none_run" : "usage_detail_helpers_none") + writeFailed + pdf);
     }
     return limits(say(fromPreview ? "usage_detail_helpers_none_run_so_far" : "usage_detail_helpers_none_so_far")
-      + (value.record_state === "write_failed" ? say("usage_detail_helpers_write_failed") : "")
-      + pdf);
+      + writeFailed + pdf);
   }
+  const recordedCalls = Array.isArray(value.calls) ? value.calls : [];
+  const failedCount = recordedCalls.filter((call) => call?.outcome === "call_failed").length;
+  if (typeof value.call_count === "number" && failedCount > 0 && failedCount === value.call_count && value.observed_tokens === null) {
+    const failed = say(failedCount === 1 ? "usage_detail_helpers_failed_one" : "usage_detail_helpers_failed_many", {
+      calls: failedCount,
+    });
+    return limits(failed + writeFailed + pdf);
+  }
+  const otherCount = typeof value.call_count === "number" ? value.call_count - failedCount : null;
   const tokens = value.observed_tokens === null
     ? say("usage_detail_helper_tokens_unknown")
     : say("usage_detail_helper_tokens", { tokens: tokenAmount(value.observed_tokens) });
-  const partial = value.coverage !== "complete" || !value.cost_complete;
+  let partial = value.coverage !== "complete" || !value.cost_complete;
+  if (failedCount > 0 && otherCount > 0 && recordedCalls.length === value.call_count
+      && value.coverage !== "pending" && value.record_state !== "write_failed") {
+    const nonFailed = recordedCalls.filter((call) => call?.outcome !== "call_failed");
+    const allAccounted = nonFailed.every((call) => call?.state === "settled" && call?.total_tokens != null);
+    const allPriced = allAccounted && nonFailed.every((call) => Number.isFinite(call?.observed_cost_usd));
+    partial = !(allAccounted && allPriced);
+  }
   const cost = value.observed_cost_usd > 0
     ? say(partial ? "usage_detail_cost_floor" : "usage_detail_cost", { cost: detailMoney(value.observed_cost_usd) }) : "";
   const calls = value.call_count === null
     ? say("usage_detail_helpers_uncounted", { usage: tokens + cost })
     : say("usage_detail_helpers", {
-      calls: value.call_count,
-      requests: say(value.call_count === 1 ? "usage_detail_request_one" : "usage_detail_request_many"),
+      calls: otherCount,
+      requests: say(otherCount === 1 ? "usage_detail_request_one" : "usage_detail_request_many"),
       usage: tokens + cost,
-    });
-  return limits(calls
-    + (partial ? say("usage_detail_helpers_partial") : "")
-    + (value.record_state === "write_failed" ? say("usage_detail_helpers_write_failed") : "")
-    + (value.pdf_reference?.relation === "reference_only" ? say("usage_detail_helpers_pdf") : ""));
+    }) + (failedCount > 0 ? say("usage_detail_helpers_and_failed", { failed: failedCount }) : "");
+  return limits(calls + (partial ? say("usage_detail_helpers_partial") : "") + writeFailed + pdf);
 }
 
 /**
@@ -468,10 +516,13 @@ function stepName(role) {
  * line needs a model with a price beside one without; where none had one,
  * the fold's heading already says so.
  */
-export function usageTitle(usage, accounting = null, state = "") {
+export function usageTitle(usage, accounting = null, run = "") {
+  const state = typeof run === "string" ? run : (run?.state ?? "");
   const lines = [];
   if (accounting?.state === "lower_bound") {
     lines.push(t(TERMINAL.has(state) ? "usage_partial_detail_finished" : "usage_partial_detail"));
+  } else if (endedBeforeAnyStep(usage, accounting, run)) {
+    lines.push(say("usage_detail_steps_none"));
   } else if (accounting?.state === "unavailable") {
     lines.push(t("usage_unavailable_detail"));
   }
@@ -544,6 +595,7 @@ const HEADER_STRINGS = {
     usage_detail_steps: "This assessment's steps used {tokens} tokens{cost}.",
     usage_detail_steps_floor: "This assessment's steps used at least {tokens} tokens{cost}, as some requests returned no usage.",
     usage_detail_steps_unread: "The usage of this assessment's steps could not be read (which does not mean none).",
+    usage_detail_steps_none: "No step of this assessment ran.",
     usage_detail_steps_partial: "The usage of this assessment's steps is only partly on record; the real figure may be higher.",
     usage_detail_cost: ", an estimated {cost}",
     usage_detail_cost_floor: ", an estimated {cost} or more",
@@ -555,6 +607,9 @@ const HEADER_STRINGS = {
     usage_detail_helpers_none_so_far: "No helper calls for search planning, translation or reading a PDF so far",
     usage_detail_helpers_none_run_so_far: "No helper calls during the run for search planning, translation or reading a PDF so far",
     usage_detail_helpers: "Helper calls for search planning, translation or reading a PDF made {calls} more {requests}{usage}",
+    usage_detail_helpers_failed_one: "1 helper call for search planning, translation or reading a PDF failed",
+    usage_detail_helpers_failed_many: "{calls} helper calls for search planning, translation or reading a PDF failed",
+    usage_detail_helpers_and_failed: ", and {failed} failed",
     usage_detail_helpers_uncounted: "Helper calls for search planning, translation or reading a PDF were made, how many is not on record{usage}",
     usage_detail_request_one: "request",
     usage_detail_request_many: "requests",
@@ -724,6 +779,7 @@ const HEADER_STRINGS = {
     usage_detail_steps: "本次评估各步骤共用了 {tokens} token{cost}。",
     usage_detail_steps_floor: "本次评估各步骤至少用了 {tokens} token{cost}，有的请求没有返回用量。",
     usage_detail_steps_unread: "本次评估各步骤的用量记录无法读取（不代表为零）。",
+    usage_detail_steps_none: "这次运行没有进入任何步骤。",
     usage_detail_steps_partial: "本次评估各步骤的用量只记下了一部分，实际可能更多。",
     usage_detail_cost: "，估算费用 {cost}",
     usage_detail_cost_floor: "，估算费用至少 {cost}",
@@ -734,6 +790,9 @@ const HEADER_STRINGS = {
     usage_detail_helpers_none_so_far: "至今尚无规划搜索、翻译或读取 PDF 的辅助调用",
     usage_detail_helpers_none_run_so_far: "本次运行期间至今尚无规划搜索、翻译或读取 PDF 的辅助调用",
     usage_detail_helpers: "另有 {calls} 次规划搜索、翻译或读取 PDF 的辅助调用{usage}",
+    usage_detail_helpers_failed_one: "规划搜索、翻译或读取 PDF 的辅助调用失败了 1 次",
+    usage_detail_helpers_failed_many: "规划搜索、翻译或读取 PDF 的辅助调用失败了 {calls} 次",
+    usage_detail_helpers_and_failed: "，另有 {failed} 次失败",
     usage_detail_helpers_uncounted: "另有规划搜索、翻译或读取 PDF 的辅助调用，次数没有记录{usage}",
     usage_detail_request_one: "",
     usage_detail_request_many: "",
@@ -1957,7 +2016,7 @@ export function outcomeSummary(progress = {}) {
   } else if (daily_charge === "not_charged") {
     parts.push(headerLabel("outcome_not_charged"));
   }
-  return parts.join(" ");
+  return parts.join(uiLanguage() === "Simplified Chinese" ? "" : " ");
 }
 
 export function terminalSummary(terminal, state = "", errorCode = "") {
