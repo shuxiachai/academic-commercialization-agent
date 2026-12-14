@@ -2005,6 +2005,21 @@ _URL_SHAPE_CANDIDATE_NOTE = (
     "and first-party attribution are unverified. Corroborate claims at "
     "the original source."
 )
+_ORG_URL_SHAPE_NOTE = (
+    "Organisation site (.org) admitted by its URL shape: not a company, and "
+    "on none of the approved lists. Corroborate claims at the original source."
+)
+_NEWS_URL_SHAPE_NOTE = (
+    "News-style page inferred from URL shape; the site is on none of the "
+    "approved news lists, and its publisher and ownership are unverified. "
+    "Corroborate claims at the original source."
+)
+# Notes of rows typed by URL shape alone. A market-estimate title retypes such
+# a row, and the shape's own sentence would then contradict the one in front
+# of it, so the row takes the market-research note instead.
+_URL_SHAPE_NOTES = frozenset({_URL_SHAPE_CANDIDATE_NOTE, _NEWS_URL_SHAPE_NOTE})
+_ORG_HOST = re.compile(r"\.org(?:\.[a-z]{2})?$")
+_MARKET_WORD = re.compile(r"\bmarket\b", re.IGNORECASE)
 
 
 def _market_source_profile(
@@ -2122,6 +2137,12 @@ def _market_source_profile(
         # Preserve the legacy candidate category and admission budget, but a
         # content-shaped URL proves neither company ownership nor authorship.
         # Known secondary news hosts are classified above by DNS boundary.
+        # A .org site is not a company, and a /news/ page reads as reporting;
+        # both keep the candidate's admission budget (#1025).
+        if _ORG_HOST.search(host):
+            return ("other", "medium", _ORG_URL_SHAPE_NOTE)
+        if "/news/" in path:
+            return ("reputable_news", "medium", _NEWS_URL_SHAPE_NOTE)
         return ("company_disclosure", "medium", _URL_SHAPE_CANDIDATE_NOTE)
     return None
 
@@ -2545,16 +2566,24 @@ def _web_source(
         if profile is None:
             return None, f"market host is blocked or not approved: {host}"
         source_type, credibility_tier, credibility_reason = profile
+        # A company-style candidate's /reports/ page titled with the word
+        # "market" is a research firm's report, not a company page (#1025).
+        reports_page_with_market_title = (
+            credibility_reason == _URL_SHAPE_CANDIDATE_NOTE
+            and "/reports/" in urlsplit(canonical).path.lower()
+            and _MARKET_WORD.search(title) is not None
+        )
         if (
             source_type in ("reputable_news", "company_disclosure")
-            and _MARKET_ESTIMATE_TITLE.search(title)
+            and (_MARKET_ESTIMATE_TITLE.search(title) or reports_page_with_market_title)
         ):
             source_type = "market_report"
             # A candidate admitted only by its URL shape is no longer counted
-            # as a company page, so the company-style sentence would contradict
-            # the one put in front of it (#987). It takes the note a listed
-            # market-research host gets; a news or wire host's note stays.
-            if credibility_reason == _URL_SHAPE_CANDIDATE_NOTE:
+            # as a company or news page, so the shape's sentence would
+            # contradict the one put in front of it (#987, #1025). It takes the
+            # note a listed market-research host gets; a listed news or wire
+            # host's note stays.
+            if credibility_reason in _URL_SHAPE_NOTES:
                 credibility_reason = _MARKET_RESEARCH_NOTE
             credibility_reason = (
                 f"Market-estimate release carried by {host}; counted as a "

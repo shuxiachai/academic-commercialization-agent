@@ -129,6 +129,12 @@ _PARTS: tuple[tuple[str, str], ...] = (
     (r"Company-style content candidate inferred from URL shape; ownership and first-party attribution are "
      r"unverified\. Corroborate claims at the original source\.",
      "根据网址形态推断的公司类内容候选；所有权和第一方归属均未核实。请在原始来源处佐证相关说法。"),
+    (r"Organisation site \(\.org\) admitted by its URL shape: not a company, and on none of the approved "
+     r"lists\. Corroborate claims at the original source\.",
+     "根据网址形态收录的机构网站（.org）：不是公司，也不在任何已核准名单上。请在原始来源处佐证相关说法。"),
+    (r"News-style page inferred from URL shape; the site is on none of the approved news lists, and its "
+     r"publisher and ownership are unverified\. Corroborate claims at the original source\.",
+     "根据网址形态推断的新闻类页面；该网站不在已核准的新闻名单上，发布方和所有权均未核实。请在原始来源处佐证相关说法。"),
     # The full stop closing a part that ends without one, such as "(... verified)."
     (r"\.", "。"),
 )

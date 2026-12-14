@@ -4,6 +4,7 @@ from datetime import date
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
+from academic_agent.credibility_notes_zh import note_in_chinese
 from academic_agent.language import TopicSearchPlan
 
 from academic_agent.source_pipeline import (
@@ -504,8 +505,10 @@ class SourcePipelineTests(TestCase):
                 "high",
             ),
             (
+                # An unlisted host's /news/ page reads as news, not as a
+                # company page (#1025).
                 "https://batteryco.com/news/commercial-deployment",
-                "company_disclosure",
+                "reputable_news",
                 "medium",
             ),
         )
@@ -1365,6 +1368,78 @@ class MarketEstimateReleaseTests(TestCase):
                               "https://finance.yahoo.com/news/direct-air-capture-market")
         self.assertIn("; counted as a commercial market estimate, not as reporting or a company "
                       "disclosure. Financial news host finance.yahoo.com;", news.credibility_reason)
+
+    def test_unlisted_news_and_org_pages_are_not_company_candidates(self):
+        """#1025: a /news/ page or a .org site was typed company disclosure.
+
+        Seen on the live site on 2026-12-14 for Medical Xpress, The ASCO Post,
+        a SpecForge industry-news page and a pancreatic-cancer charity.
+        """
+        news = (
+            "News-style page inferred from URL shape; the site is on none of the "
+            "approved news lists, and its publisher and ownership are unverified. "
+            "Corroborate claims at the original source."
+        )
+        org = (
+            "Organisation site (.org) admitted by its URL shape: not a company, and "
+            "on none of the approved lists. Corroborate claims at the original source."
+        )
+        company = (
+            "Company-style content candidate inferred from URL shape; ownership "
+            "and first-party attribution are unverified. Corroborate claims at "
+            "the original source."
+        )
+        cases = (
+            ("https://medicalxpress.com/news/2024-05-sodium-ion.html", "reputable_news", news),
+            ("https://ascopost.com/news/april-2024/sodium-ion/", "reputable_news", news),
+            ("https://sourcebyspec.com/news/sodium-ion", "reputable_news", news),
+            ("https://letswinpc.org/research/sodium-ion/", "other", org),
+            ("https://www.example.org.uk/news/sodium-ion", "other", org),
+            ("https://www.example-battery.com/press/2025/plant", "company_disclosure", company),
+            ("https://www.example-battery.com/", "company_disclosure", company),
+        )
+        for link, expected_type, expected_note in cases:
+            with self.subTest(link=link):
+                source = self._classify("Sodium-ion battery plant opens in Jiangsu", link)
+                self.assertEqual((source.source_type, source.credibility_reason),
+                                 (expected_type, expected_note))
+
+    def test_the_url_shape_notes_are_shown_in_chinese(self):
+        """#1025: a Chinese report shows both new notes in Chinese."""
+        org = self._classify("Sodium-ion battery plant opens in Jiangsu",
+                             "https://letswinpc.org/research/sodium-ion/")
+        news = self._classify("Sodium-ion battery plant opens in Jiangsu",
+                              "https://medicalxpress.com/news/2024-05-sodium-ion.html")
+        self.assertEqual(
+            note_in_chinese(org.credibility_reason),
+            "根据网址形态收录的机构网站（.org）：不是公司，也不在任何已核准名单上。请在原始来源处佐证相关说法。",
+        )
+        self.assertEqual(
+            note_in_chinese(news.credibility_reason),
+            "根据网址形态推断的新闻类页面；该网站不在已核准的新闻名单上，发布方和所有权均未核实。"
+            "请在原始来源处佐证相关说法。",
+        )
+
+    def test_a_reports_page_titled_with_market_is_a_market_report(self):
+        """#1025: a research firm's /reports/ page was typed company disclosure."""
+        source = self._classify("Global Harmonic Reducer Market — Tianxia Gongchang Research",
+                                "https://faxiangongchang.com/en/reports/harmonic-reducer")
+        self.assertEqual(source.source_type, "market_report")
+        self.assertEqual(
+            source.credibility_reason,
+            "Market-estimate release carried by faxiangongchang.com; counted as a "
+            "commercial market estimate, not as reporting or a company disclosure. "
+            "Commercial market estimate with potentially proprietary methodology.",
+        )
+
+    def test_a_news_style_page_retyped_by_title_drops_the_news_note(self):
+        """#1025: "not as reporting" must not be followed by "News-style page"."""
+        source = self._classify("Sodium-ion Battery Market Size to Reach $5 Billion",
+                                "https://medicalxpress.com/news/2024-05-sodium-ion.html")
+        self.assertEqual(source.source_type, "market_report")
+        self.assertNotIn("News-style page", source.credibility_reason)
+        self.assertTrue(source.credibility_reason.endswith(
+            "Commercial market estimate with potentially proprietary methodology."))
 
     def test_company_news_with_amounts_or_the_word_market_stays_news(self):
         """A deal size is a commercial event, not a market estimate."""
