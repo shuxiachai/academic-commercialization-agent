@@ -2694,6 +2694,94 @@ def _exercise_draft_retry(browser, base_url: str, run_id: str) -> dict[str, int]
     return {"draft_retry_gets": len(draft_reads), "draft_retry_injected_503s": len(failed)}
 
 
+def _exercise_score_retry(browser, base_url: str, run_id: str) -> dict[str, int]:
+    """A failed scores read can be asked again from the Scorecard tab."""
+    refused: list[str] = []
+    errors: list[str] = []
+    failed_responses: list[tuple[str, str, int]] = []
+    held_scores: list[Route] = []
+    score_reads: list[str] = []
+    context = browser.new_context(locale=SMOKE_LOCALE)
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if (parsed.hostname not in {"127.0.0.1", "localhost"}
+                or request.method not in {"GET", "HEAD", "OPTIONS"}):
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        if request.method == "GET" and parsed.path == f"/api/runs/{run_id}/scores":
+            score_reads.append(request.url)
+            if len(score_reads) == 1:
+                route.fulfill(
+                    status=503, content_type="application/json",
+                    body='{"detail":"Fixture scores temporarily unavailable"}',
+                )
+                return
+            if len(score_reads) == 2:
+                held_scores.append(route)
+                return
+        route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on(
+        "response",
+        lambda response: failed_responses.append(
+            (response.request.method, urlsplit(response.url).path, response.status)
+        ) if response.status >= 400 else None,
+    )
+    try:
+        response = page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The score-retry fixture page did not load."
+        score_panel = page.locator('.panel[data-view="score"]')
+        retry = score_panel.locator("button.score__retry")
+        expect(score_panel.locator(".empty-note")).to_have_text("This part could not be read just now. Try again.")
+        expect(retry).to_have_text("Try again")
+        expect(retry).to_have_attribute("type", "button")
+
+        # The report shares the failed read and stays readable without it.
+        page.locator('button.tab[data-view="report"]').click()
+        report_panel = page.locator('.panel[data-view="report"]')
+        expect(report_panel.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
+        expect(report_panel.locator(".report-score")).to_have_count(0)
+        page.locator('button.tab[data-view="score"]').click()
+        expect(retry).to_be_visible()
+        assert len(score_reads) == 1, "Showing the cached failure must not make an implicit GET."
+
+        retry.focus()
+        retry.press("Enter")
+        wait_for_count(page, score_reads, 2, "retried score reads")
+        assert len(held_scores) == 1, "The retry did not produce exactly one held scores GET."
+        expect(score_panel.locator(".skeleton")).to_be_visible()
+        expect(score_panel).to_be_focused()
+        page.locator('button.tab[data-view="report"]').click()
+        page.locator('button.tab[data-view="score"]').click()
+        expect(score_panel.locator(".skeleton")).to_be_visible()
+        expect(retry).to_have_count(0)
+        assert len(score_reads) == 2, "Reopening Scorecard bypassed the in-flight GET guard."
+
+        held_scores.pop().continue_()
+        expect(score_panel.locator(".scorecard__value")).to_have_text("65.0")
+        expect(score_panel.locator(".empty-note")).to_have_count(0)
+        assert len(score_reads) == 2, "Rendering the recovered scorecard sent another GET."
+        failed = [item for item in failed_responses if item[1] != "/api/access/check"]
+        assert failed == [("GET", f"/api/runs/{run_id}/scores", 503)], failed_responses
+        assert not refused, "Requests outside the score retry journey: " + "; ".join(refused)
+        assert not errors, "Uncaught page errors in the score retry journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - keep the reader's visible failure
+        capture_failure(page, {
+            "refused": refused, "page_errors": errors, "failed_responses": failed_responses,
+            "score_reads": score_reads,
+        })
+        raise
+    finally:
+        context.close()
+    return {"score_retry_gets": len(score_reads), "score_retry_injected_503s": len(failed)}
+
+
 def _exercise_browser(
     base_url: str, run_id: str, print_run_id: str, fault_ids: tuple[str, str, str],
     runtime_ids: tuple[str, str, str], cap_run_id: str, foreign_run_id: str,
@@ -3831,6 +3919,7 @@ def _exercise_browser(
             pdf_audit = _exercise_pdf_downloads(browser, base_url, run_id, cap_run_id)
             retry_audit = _exercise_report_retry(browser, base_url, retry_run_id)
             retry_audit.update(_exercise_draft_retry(browser, base_url, draft_retry_run_id))
+            retry_audit.update(_exercise_score_retry(browser, base_url, retry_run_id))
             retry_audit.update(_exercise_run_read_error_words(browser, base_url, retry_run_id, draft_retry_run_id))
             retry_audit.update(_exercise_decision_retry(browser, base_url, decision_run_id))
 

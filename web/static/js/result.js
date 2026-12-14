@@ -2822,6 +2822,18 @@ export async function render(container, runId, progress, { tab = null, onTab = n
           select("draft");
         });
         panel.append(retry);
+      } else if (id === "score") {
+        // The rejection stays shared with the other views that read the
+        // scores until the reader asks for them again (#602).
+        panel.append(el("p", "empty-note", failureText(err)));
+        const retry = el("button", "btn btn--secondary report__retry score__retry", t("runs_retry"));
+        retry.type = "button";
+        retry.addEventListener("click", () => {
+          scoresRequest = null;
+          panel.focus({ preventScroll: true });
+          select("score");
+        });
+        panel.append(retry);
       } else {
         panel.append(el("p", "empty-note", failureText(err)));
       }
