@@ -1977,6 +1977,43 @@ class GooglePatentsTitleNumberTests(TestCase):
                     title,
                 )
 
+    def test_patentscope_wo_number_is_put_in_front(self):
+        title = "Methods for isolating exosomes from plasma"
+        for link, expected in (
+            (
+                "https://patentscope.wipo.int/search/en/detail.jsf?docId=WO2024170800",
+                f"WO2024170800 - {title}",
+            ),
+            (
+                "https://patentscope.wipo.int/search/en/WO2016060382",
+                f"WO2016060382 - {title}",
+            ),
+        ):
+            with self.subTest(link=link):
+                self.assertEqual(self._title(title, link), expected)
+
+    def test_patentscope_internal_id_and_existing_wo_number_are_unchanged(self):
+        plain = "Methods for isolating exosomes from plasma"
+        self.assertEqual(
+            self._title(
+                plain,
+                "https://patentscope.wipo.int/search/en/detail.jsf?docId=CN370180949",
+            ),
+            plain,
+        )
+        for existing in (
+            "WO2024170800 - Methods for isolating exosomes from plasma",
+            "wo2024170800 - Methods for isolating exosomes from plasma",
+        ):
+            with self.subTest(title=existing):
+                self.assertEqual(
+                    self._title(
+                        existing,
+                        "https://patentscope.wipo.int/search/en/detail.jsf?docId=WO2024170800",
+                    ),
+                    existing,
+                )
+
     def test_other_patent_host_is_unchanged(self):
         title = "Biodegradable magnesium bone screw and method of making it"
         self.assertEqual(
