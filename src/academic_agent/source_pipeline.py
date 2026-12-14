@@ -2225,6 +2225,17 @@ def _normalise_text(text: str) -> str:
     return re.sub(r"[-_]", " ", text.lower())
 
 
+def _starts_a_word(term: str, normalized: str) -> bool:
+    """Whether a topic word or two-word phrase begins a word in normalised text.
+
+    No letter or digit may come right before it; anything may follow, so
+    "carbon" matches "carbonised" and "cell" matches "cells". A plain
+    substring test let "carbon" match inside "polycarbonate", which with
+    "body" from "molded body" passed the patent title gate (#993).
+    """
+    return re.search(r"(?<![^\W_])" + re.escape(term), normalized) is not None
+
+
 def _patent_title_score(title: str, topic: str) -> int:
     """Keep a negated battery noun from supplying a patent relevance match."""
     keywords = _topic_keywords(topic)
@@ -2245,8 +2256,8 @@ def _patent_title_score(title: str, topic: str) -> int:
     # word or extend the rule to all generic sensing terms.
     normalized = _normalise_text(title)
     return (
-        sum(1 for kw in keywords if kw in normalized)
-        + sum(2 for bg in bigrams if bg in normalized)
+        sum(1 for kw in keywords if _starts_a_word(kw, normalized))
+        + sum(2 for bg in bigrams if _starts_a_word(bg, normalized))
         + compound_score
     )
 
@@ -2285,11 +2296,11 @@ def _relevance_score(
         return -1
 
     score = (
-        sum(1 for kw in keywords if kw in body_text)
-        + sum(2 for bg in bigrams if bg in body_text)
+        sum(1 for kw in keywords if _starts_a_word(kw, body_text))
+        + sum(2 for bg in bigrams if _starts_a_word(bg, body_text))
     )
-    title_kw = sum(1 for kw in keywords if kw in title_text)
-    title_bg = sum(1 for bg in bigrams if bg in title_text)
+    title_kw = sum(1 for kw in keywords if _starts_a_word(kw, title_text))
+    title_bg = sum(1 for bg in bigrams if _starts_a_word(bg, title_text))
     if title_kw == 0 and title_bg == 0 and any(m in title_text for m in _COMPARISON_TITLE_MARKERS):
         score = max(0, score - 2)
     return score
