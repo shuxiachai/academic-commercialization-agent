@@ -155,6 +155,20 @@ class DetectionTests(TestCase):
         )
         self.assertEqual(check_report(report).ungrounded_count, 1)
 
+    def test_a_word_multiplier_is_grounded_by_the_hyphenated_form(self):
+        result = check_report(self._report(
+            "Uptake rose 3.73 times.",
+            "Uptake rose 3.73-fold compared with the control."))
+        self.assertEqual(result.ungrounded_count, 0)
+        self.assertEqual(result.checks[0].status, "grounded")
+
+    def test_a_hyphenated_multiplier_is_grounded_by_the_word_form(self):
+        result = check_report(self._report(
+            "Uptake rose 3.73-fold.",
+            "Uptake rose 3.73 times compared with the control."))
+        self.assertEqual(result.ungrounded_count, 0)
+        self.assertEqual(result.checks[0].status, "grounded")
+
 
 class UnitTests(TestCase):
     """Same digits, different quantity.
@@ -591,6 +605,19 @@ class FigureNotationBoundaryTests(TestCase):
                 figures = checkable_figures(text)
                 self.assertEqual(len(figures), 1)
                 self.assertTrue(figures[0][1].startswith("?unknown:"), figures)
+
+    def test_a_multiplier_spelled_as_a_word_is_a_plain_number(self):
+        """'3.73 times' is the same quantity as '3.73-fold'.
+
+        Read as an unknown unit, a word multiplier made the only figure in an
+        academic finding uncomparable, so the citation check set the finding
+        aside instead of comparing it (live site, AF5).
+        """
+        for text in ("3.73 times", "3.73 fold", "3.73-fold", "3.73×"):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [("3.73", "")])
+        # A bare small count stays untaken even with the word after it.
+        self.assertEqual(checkable_figures("taken 3 times a day"), [])
 
     def test_fullwidth_digits_and_percent_are_not_read(self):
         """Pinned, not endorsed: a Chinese report writing ５０％ states a figure

@@ -173,7 +173,13 @@ _FIGURE_RE = re.compile(
 _UNIT_TAIL = re.compile(r"(?:[^\W\d_]|[°℃%])[\w°℃%/^²³·*_-]*")
 _PROSE_AFTER_NUMBER = {"under", "in", "at", "for", "and", "or", "of", "to", "as",
                        "is", "was", "were", "with", "by", "from", "than",
-                       "citation", "citations"}
+                       "citation", "citations",
+                       # Multipliers spelled as words. "3.73 times" and
+                       # "3.73 fold" state the same quantity as "3.73-fold";
+                       # read as unknown units, they were the one form of a
+                       # figure the screen could never compare, so a claim
+                       # quoting a source's 3.73-fold was never checked.
+                       "times", "fold"}
 _UNKNOWN_UNIT = "?unknown:"
 
 
