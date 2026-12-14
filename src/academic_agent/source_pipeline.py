@@ -1232,9 +1232,11 @@ def _academic_source(
     if len(crossref_abstract) >= _ABSTRACT_MIN_CHARS:
         evidence_summary = _bounded_abstract(crossref_abstract)
         summary_basis = "Crossref abstract"
+        summary_source = "abstract"
     else:
         evidence_summary = _safe_summary(snippet, title)
         summary_basis = "DOI-consistent search snippet"
+        summary_source = "search_snippet"
     published = _published_date(item)
     if published and published > accessed_date:
         return None, "Crossref publication date is in the future"
@@ -1283,6 +1285,7 @@ def _academic_source(
             credibility_tier=credibility_tier,
             credibility_reason=credibility_reason,
             evidence_summary=evidence_summary,
+            summary_source=summary_source,
             citation_count=cited if cited > 0 else None,
         ),
         "",
