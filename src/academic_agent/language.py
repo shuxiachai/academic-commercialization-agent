@@ -8,6 +8,7 @@ Used by collect_source_collection() to support multilingual input:
   - provide Serper gl/hl params for native-language market search
 """
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 import json
 import re
@@ -56,6 +57,15 @@ class TopicSearchPlan:
     # reading. A non-English input passed through untranslated is not
     # searched at all (source_pipeline._require_english_search_phrase).
     planned: bool = True
+    # With planned=False, whether the planning request itself failed (no
+    # answer from the provider), rather than coming back without a usable
+    # SEARCH_TOPIC line. A preview says which (#974).
+    call_failed: bool = False
+
+
+# Whether this context's last _llm_call failed rather than returned: the call
+# returns "" for both, and a caller that must tell them apart reads this.
+_LAST_CALL_FAILED: ContextVar[bool] = ContextVar("language_last_call_failed", default=False)
 
 
 _TOPIC_PLAN_LINE = re.compile(
@@ -246,6 +256,7 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
     collector = current()
     adapted = 0
     unsent = 0
+    _LAST_CALL_FAILED.set(False)
     while True:
         sequence = None
         usage = None
@@ -290,6 +301,7 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
                     f"language._llm_call failed ({shown}); falling back to original text",
                     stacklevel=2,
                 )
+                _LAST_CALL_FAILED.set(True)
                 return ""
             # The class of the socket/TLS failure only; its text is not logged.
             cause = type(getattr(exc, "reason", exc)).__name__
@@ -408,6 +420,7 @@ def plan_topic_search(topic: str, n: int = 2, *, credentials: dict | None = None
     if not raw:
         return TopicSearchPlan(search_topic="", resolved=False)
 
+    _LAST_CALL_FAILED.set(False)
     result = _llm_call(
         "Convert the user input below into a faithful academic literature-search plan.\n"
         "Remove conversational/request framing (for example, 'we are building', "
@@ -444,6 +457,7 @@ def plan_topic_search(topic: str, n: int = 2, *, credentials: dict | None = None
         ),
         max_tokens=260, stage="search_planning", credentials=credentials,
     )
+    call_failed = _LAST_CALL_FAILED.get()
 
     search_topic = ""
     aliases: list[str] = []
@@ -541,6 +555,7 @@ def plan_topic_search(topic: str, n: int = 2, *, credentials: dict | None = None
         aliases=tuple(unique_aliases),
         components=tuple(unique_components),
         planned=planned,
+        call_failed=call_failed and not planned,
     )
 
 

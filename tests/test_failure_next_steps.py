@@ -569,3 +569,77 @@ def test_resume_preview_reaches_the_shipped_app_note_and_accepted_toast():
     done = subprocess.run([node, str(ROOT / "tests/js/composer_contract.mjs"), "resume_preview"],
                           capture_output=True, text=True, timeout=30, check=False)
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+def _helper_record(*outcomes):
+    """A run's helper-call record as the status carries it (auxiliary_usage.project)."""
+    from academic_agent import auxiliary_usage as aux
+
+    calls = [aux.Call(sequence=index, stage=stage, unit="http_attempt", state="settled", outcome=outcome)
+             for index, (stage, outcome) in enumerate(zip(("search_planning", "translation"), outcomes, strict=True))]
+    return aux.project(aux.Ledger(calls=calls, operation_complete=True))
+
+
+def test_a_topic_left_untranslated_because_the_model_never_answered_says_so(page):
+    """#974: during about ten minutes on 2026-12-13 every call to the site's model
+    failed. A Chinese topic stopped with topic_not_translated, its two helper
+    calls (planning and translation) both call_failed, and the page said the
+    topic was not turned into English and offered Run again first: while the
+    model keeps failing, that run fails the same way."""
+    failed, answered = _helper_record("call_failed", "call_failed"), _helper_record("call_failed", "returned")
+    for funded_by in (None, "deployment", "own_keys"):
+        code, sentence = runs._public_failure(
+            "Topic planning produced no English search phrase: the topic was not translated", funded_by=funded_by)
+        facts = {"state": "failed", "error": sentence, "error_code": code, "funded_by": funded_by,
+                 "artifacts": ["retrieval"], "auxiliary_usage": failed}
+        english, chinese = page([EN, "failureText", [facts]], [ZH, "failureText", [facts]])
+        assert english.startswith(("The model did not answer the request to translate the topic",
+                                   "Your model did not answer the request to translate the topic"))
+        assert "write the topic in english" in english.lower() and "try again later" in english
+        assert "译成英文的请求" in chinese and "用英文填写题目" in chinese and "稍后再试" in chinese
+        assert ("API Key" in chinese) == ("API keys" in english) == (funded_by == "own_keys")
+        # Not Run again first; on the reader's own keys the key form stays first.
+        assert guide(page, error_code=code, funded_by=funded_by, auxiliary_usage=failed)["primary"] == (
+            "keys" if funded_by == "own_keys" else None)
+        # A record with a call that was answered, or none at all, reads as before.
+        for record in (answered, None):
+            before = {**facts, "auxiliary_usage": record}
+            english, chinese = page([EN, "failureText", [before]], [ZH, "failureText", [before]])
+            assert english == sentence
+            assert chinese.startswith("题目没有被转成英文检索词，所以没有进行任何检索。")
+            assert guide(page, error_code=code, funded_by=funded_by, auxiliary_usage=record)["primary"] == (
+                "keys" if funded_by == "own_keys" else "again")
+    # Another cause with the same record is not touched.
+    assert guide(page, error_code="insufficient_evidence", funded_by="deployment",
+                 auxiliary_usage=failed)["primary"] == "again"
+
+
+def test_a_preview_whose_request_failed_says_so_and_warns_for_a_topic_it_cannot_search(page):
+    """#974: the preview said "The model did not answer" for a request that
+    failed within a second, and told a Chinese topic's reader the run would
+    choose its own search terms: it has to translate the topic with the same
+    model first, and stops before any search when that fails, as one of the
+    day's runs."""
+    failed = {"planned": False, "no_plan_reason": "call_failed"}
+    unread = {"planned": False, "no_plan_reason": "no_search_phrase"}
+    cases = [
+        (failed, "帮我评估 hyperloop 的商业潜力", False, "call_failed_unsearched"),
+        (failed, "hyperloop for freight", False, "call_failed"),
+        (failed, "帮我评估 hyperloop 的商业潜力", True, "call_failed_own_unsearched"),
+        (failed, "hyperloop for freight", True, "call_failed_own"),
+        (unread, "帮我评估 hyperloop 的商业潜力", False, "no_answer"),
+        ({"planned": False}, "hyperloop for freight", True, "no_answer_own"),
+    ]
+    keys = page(*([EN, "planFailure", [plan, topic, own]] for plan, topic, own, _ in cases))
+    assert keys == [key for *_, key in cases]
+    for language, failed_words, count, english_words in (
+        (EN, "request to the model failed", "one of today's runs", "write the topic in English"),
+        (ZH, "调用模型的请求失败", "今日额度", "用英文填写题目"),
+    ):
+        unsearched, searched = page([language, "planLabel", ["call_failed_unsearched"]],
+                                    [language, "planLabel", ["call_failed"]])
+        assert failed_words in unsearched and count in unsearched and english_words in unsearched
+        assert failed_words in searched and count not in searched
+        for text in (unsearched, searched):
+            assert "did not answer" not in text and "没有应答" not in text
+        assert "choose its own search terms" not in unsearched and "自动确定检索词" not in unsearched

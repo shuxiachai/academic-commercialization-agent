@@ -743,6 +743,11 @@ const HEADER_STRINGS = {
     resume_note_model_changed: "It will run on {model}, not on {ranOn}, which this run used.",
     resume_note_output_limit: "This run stopped at its model's output limit, and a resume is likely to stop there again: change the model under API keys first.",
     output_limit_writer_tokens: "This run's writer had written {tokens} tokens when it stopped.",
+    // topic_not_translated with every helper call failed (helperCallsFailed), #974.
+    untranslated_call_failed: "The model did not answer the request to translate the topic, so nothing was searched. "
+      + "Write the topic in English, or try again later.",
+    untranslated_call_failed_own: "Your model did not answer the request to translate the topic, so nothing was searched. "
+      + "Check its key and name under API keys, write the topic in English, or try again later.",
     resume_step_evidence: "the evidence analysis",
     resume_step_writing: "writing the report",
     resume_step_review: "the review",
@@ -911,6 +916,9 @@ const HEADER_STRINGS = {
     resume_note_model_changed: "它会在 {model} 上运行，而不是这次运行所用的 {ranOn}。",
     resume_note_output_limit: "这次运行是撞上模型的输出上限停下的，续跑很可能再次停在这里：请先在“API Key”里换一个模型。",
     output_limit_writer_tokens: "这次运行的报告撰写步骤在停下时已写出 {tokens} 个 token。",
+    untranslated_call_failed: "模型没有应答把题目译成英文的请求，所以没有进行任何检索。请用英文填写题目，或稍后再试。",
+    untranslated_call_failed_own: "你的模型没有应答把题目译成英文的请求，所以没有进行任何检索。"
+      + "请在“API Key”里检查模型密钥和名称，用英文填写题目，或稍后再试。",
     resume_step_evidence: "证据分析",
     resume_step_writing: "撰写报告",
     resume_step_review: "核查",
@@ -1458,6 +1466,18 @@ const PLAN_STRINGS = {
       + "You can start anyway; the run will choose its own search terms.",
     no_answer_own: "Your model did not answer, so the search could not be previewed. "
       + "If your key or model name is wrong the run will fail too: check them under API keys. You can also start anyway.",
+    // The request itself failed (POST /api/plan no_plan_reason "call_failed"), #974.
+    call_failed: "The request to the model failed, so the search could not be previewed. "
+      + "You can start anyway; the run will choose its own search terms.",
+    call_failed_unsearched: "The request to the model failed, so the search could not be previewed. "
+      + "A run started now would most likely stop before searching, since the topic has to be translated "
+      + "by the same model first, and it would still count as one of today's runs. "
+      + "Try again later, or write the topic in English.",
+    call_failed_own: "The request to your model failed, so the search could not be previewed. "
+      + "If your key or model name is wrong the run will fail too: check them under API keys. You can also start anyway.",
+    call_failed_own_unsearched: "The request to your model failed, so the search could not be previewed. "
+      + "A run started now would most likely stop before searching and still count as one of today's runs: "
+      + "check your key and model name under API keys, try again later, or write the topic in English.",
     too_short: "The search phrase needs at least 3 characters.",
     not_english: "Write the search phrase in English: a phrase in another script is not searched.",
   },
@@ -1493,6 +1513,12 @@ const PLAN_STRINGS = {
     limit: "今天的检索预览次数已用完。可以直接开始，由系统自动确定检索词。",
     no_answer: "模型没有应答，无法预览检索方向。可以直接开始，由系统自动确定检索词。",
     no_answer_own: "你的模型没有应答，无法预览检索方向。如果密钥或模型名称有误，运行同样会失败：请在“API Key”里检查。也可以直接开始。",
+    call_failed: "调用模型的请求失败，无法预览检索方向。可以直接开始，由系统自动确定检索词。",
+    call_failed_unsearched: "调用模型的请求失败，无法预览检索方向。现在开始的运行很可能在检索前就停止（题目要先由同一个模型译成英文），"
+      + "并且仍会占用一次今日额度。请稍后再试，或用英文填写题目。",
+    call_failed_own: "调用你的模型的请求失败，无法预览检索方向。如果密钥或模型名称有误，运行同样会失败：请在“API Key”里检查。也可以直接开始。",
+    call_failed_own_unsearched: "调用你的模型的请求失败，无法预览检索方向。现在开始的运行很可能在检索前就停止，并且仍会占用一次今日额度："
+      + "请在“API Key”里检查密钥和模型名称，稍后再试，或用英文填写题目。",
     too_short: "检索词至少需要 3 个字符。",
     not_english: "检索词请用英文填写：含中文等其他文字的检索词不会被检索。",
   },
@@ -1587,6 +1613,17 @@ export function planStartNote({ eta, limitSeconds, quota = null, quotaApplies = 
 // of them (topic_not_translated), and the stop still counts as the day's run;
 // said here, before the run is started, it costs nothing.
 const NON_ENGLISH_SCRIPT_RE = /[\u0400-\u052F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u1100-\u11FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/u;
+
+/** The planLabel key for a preview with no reading (POST /api/plan planned false).
+ * A failed request is said as one, not as a model that did not answer; and for
+ * a topic in a script the run does not search, a run started now would have to
+ * translate it with the same model, so it is not said to choose its own terms
+ * (#974). `own`: the preview was made on the account's own keys. */
+export function planFailure(plan, topic, own = false) {
+  if (plan?.no_plan_reason !== "call_failed") return own ? "no_answer_own" : "no_answer";
+  const unsearched = NON_ENGLISH_SCRIPT_RE.test(String(topic ?? "")) ? "_unsearched" : "";
+  return `call_failed${own ? "_own" : ""}${unsearched}`;
+}
 
 /** Why a confirmed search phrase cannot start a run: a planLabel key, or null. */
 export function searchPhraseProblem(phrase) {
@@ -1726,7 +1763,14 @@ const FAILURE_STRINGS = {
 };
 
 /** The sentence to show for why a run stopped; "" when there is nothing to say. */
-export function failureText({ state, error, error_code, funded_by, retrieval_shortfall, artifacts, usage } = {}) {
+export function failureText({
+  state, error, error_code, funded_by, retrieval_shortfall, artifacts, usage, auxiliary_usage,
+} = {}) {
+  // A topic left untranslated because the model never answered: said as that,
+  // not as a topic that could not be turned into English (#974).
+  if (state === "failed" && error_code === "topic_not_translated" && helperCallsFailed(auxiliary_usage)) {
+    return headerLabel(funded_by === "own_keys" ? "untranslated_call_failed_own" : "untranslated_call_failed");
+  }
   const table = FAILURE_STRINGS[uiLanguage()];
   const localized = table?.[`${error_code}:${funded_by}`] ?? table?.[error_code];
   const reason = typeof localized === "string" ? localized : typeof error === "string" ? error : "";
@@ -1779,6 +1823,15 @@ function shortageCause({ stage, filter_removed: removed, filter_removed_off_sett
   if (!count(thin) || thin === 0) return "";
   return thin === 1 ? headerLabel("shortage_abstracts_one")
     : headerLabel("shortage_abstracts").replace("{n}", thin).replace("{papers}", papers(thin));
+}
+
+/** Whether a run's helper-call record (auxiliary_usage) holds calls and
+ * every one of them failed: the model never answered them. false where the
+ * record is missing or cannot be read. */
+export function helperCallsFailed(auxiliary) {
+  if (auxiliaryState(auxiliary) !== "recorded") return false;
+  const calls = Array.isArray(auxiliary.calls) ? auxiliary.calls : [];
+  return calls.length > 0 && calls.every((call) => call?.outcome === "call_failed");
 }
 
 /* What to do next, cause by cause: the page's one table for it.
@@ -1872,6 +1925,7 @@ export function shortEvidenceAnswers(usage) {
  */
 export function failureGuide({
   state, error_code, funded_by, usage, model, otherKind = false, resumable = false, canModify = true,
+  auxiliary_usage = null,
 } = {}) {
   if (!["failed", "timeout", "cancelled"].includes(state)) return null;
   const nothing = { primary: null, keys: null, suspect: null, advice: "" };
@@ -1885,6 +1939,10 @@ export function failureGuide({
     suspect = otherKind ? "kind" : shortEvidenceAnswers(usage) === true ? "short" : null;
     if (suspect) primary = "keys";
   }
+  // The model did not answer the translation request: the same topic again
+  // fails the same way while it keeps failing, so Run again is not the main
+  // action (#974). On the reader's own keys the key form stays first.
+  if (code === "topic_not_translated" && primary === "again" && helperCallsFailed(auxiliary_usage)) primary = null;
   if (primary === "resume" && !resumable) primary = "again";
   const advice = suspect
     ? headerLabel(suspect === "kind" ? "advice_model_kind" : "advice_model_short")

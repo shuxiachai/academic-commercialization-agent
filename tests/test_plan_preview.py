@@ -8,15 +8,18 @@ confirmed plan is what retrieval actually searches.
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -148,7 +151,7 @@ class EndpointTests(unittest.TestCase):
         r = self._preview()
         self.assertEqual(r.status_code, 200, r.text)
         # No ended run on record here, so no estimate; the limit is the default one.
-        self.assertEqual(r.json(), {"planned": True, "resolved": True, **_PLAN,
+        self.assertEqual(r.json(), {"planned": True, "no_plan_reason": None, "resolved": True, **_PLAN,
                                     "run_eta": None, "time_limit_seconds": runs.TIMEOUT_SECONDS})
 
     def _ended_runs(self):
@@ -215,6 +218,30 @@ class EndpointTests(unittest.TestCase):
                           return_value=TopicSearchPlan(search_topic="hyperloop", planned=False)):
             body = self._preview().json()
         self.assertEqual((body["planned"], body["search_topic"]), (False, "hyperloop"))
+
+    @pytest.mark.allow_llm
+    def test_a_preview_says_whether_the_call_failed_or_the_answer_had_no_phrase(self):
+        """#974: a preview answered within a second with planned false and no
+        reason, and the page said the model "did not answer" when the call to
+        it had failed. The answer now says which; no provider text is in it."""
+        from academic_agent import language
+
+        def refused(*_args, **_kwargs):
+            raise RuntimeError("provider said: sk-SECRET quota exceeded")
+
+        with patch.object(plan_preview, "plan_topic_search", language.plan_topic_search), \
+                patch.object(language, "_provider_request", refused), \
+                warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            failed = self._preview(topic="hyperloop for freight").json()
+        self.assertEqual((failed["planned"], failed["no_plan_reason"]), (False, "call_failed"))
+        self.assertNotIn("sk-SECRET", json.dumps(failed))
+
+        with patch.object(plan_preview, "plan_topic_search", language.plan_topic_search), \
+                patch.object(language, "_llm_call", return_value="Hyperloop is a promising idea."):
+            unread = self._preview(topic="hyperloop for freight").json()
+        self.assertEqual((unread["planned"], unread["no_plan_reason"]), (False, "no_search_phrase"))
+        self.assertEqual(unread["search_topic"], "hyperloop for freight")
 
     def test_whoever_sends_a_key_set_previews_on_it_and_nobody_else_does(self):
         used = []
