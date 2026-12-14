@@ -30,13 +30,18 @@ So the range is now built stage by stage:
   batches of one model each, whole-run times: the next run lay between the
   fastest and slowest of one earlier run 0% of the time and of two 33%; half
   either way for one and a quarter for two brought that to 69% and 73%.
-  Those are whole runs on a local machine, not production stages; the stage
-  sum below is wider than any one run's, which is a margin of its own.
+  Those are whole runs on a local machine, not production stages; widening
+  still respects the whole-run ceiling below.
 - The range is the rest of the current stage plus the later ones: the
-  fastest times added up to the slowest added up. Within a stage neither end
-  can rise; both fall with the clock, the low end stopping at the later
-  stages' fastest. A run slower at its stage than the slowest (widened) time
-  is `overdue`, and the range is what the later stages alone took.
+  fastest times added up to the slowest added up, capped at the longest
+  whole elapsed time among the runs supplying those stage times. The slowest
+  stages can belong to different runs; adding them without that ceiling
+  made a new run's upper end longer than any run on record (#869). Failed
+  runs and resumes supply their own elapsed time, not a parent's. Within a
+  stage neither end can rise or fall faster than the clock; the high end
+  can stay at the ceiling until the stage sum falls below it. A run slower
+  at its stage than the slowest (widened) time is `overdue`, and the range
+  is what the later stages alone took, subject to the same ceiling.
 
 Not this run's model's times alone. #512 drew each stage from the run's own
 model first and from other models only where it had none, which is the
@@ -51,12 +56,14 @@ command-line runs, docs/results-2026-11-19-run-progress-and-resume.md: 2 to
 17 minutes), so the range is wider, and a model slower than the recent ones
 can run past its slow end. It is not the figure of 2026-11-18 again: that
 was a middle over thirty whole runs, where a slower model's runs were
-outvoted; this runs to the slowest of each stage's newest ten, so they
-widen it as soon as they have finished a stage.
+outvoted; this uses the slowest of each stage's newest ten, bounded by
+the longest whole elapsed time among their contributing runs.
 
 It is what earlier runs did, not a promise. The link between the host and the
 model provider stalls for minutes at a time (api/link_probe.py), which is
-why the range runs to the slowest time and is not narrowed to a middle half.
+why stage samples still run to the slowest time rather than a middle half.
+The ceiling avoids stacking different runs' extremes; a future run can
+still take longer than anything on record.
 """
 
 from __future__ import annotations
@@ -235,8 +242,10 @@ def _times(key: str, records: list[dict]) -> list[tuple[str, int]]:
 
 
 def estimate(stage: str, timings: list[dict]) -> dict | None:
-    """The rest of the current stage and every later one, fastest to slowest; None with no time on record
-    for one of them."""
+    """The remaining stage range, capped at its contributors' longest whole elapsed time.
+
+    None with no time on record for one of the remaining stages.
+    """
     if stage in _END_STAGES:
         # The worker has written its end and the run is not yet read as ended: nothing is ahead.
         # Taken for "no stage yet", this was the whole run's range, shown on 2026-11-28 for the
@@ -271,7 +280,14 @@ def estimate(stage: str, timings: list[dict]) -> dict | None:
         low, high = later_low, later_high
     else:
         low, high = max(0.0, now_low - in_stage) + later_low, now_high - in_stage + later_high
-    low_seconds, high_seconds = math.floor(low), math.ceil(high)
+    # Use exactly the runs supplying the remaining stages, including failures
+    # and resumes. An older slow run outside those samples must not lift the
+    # ceiling. Do not subtract this run's whole elapsed time: earlier stages
+    # can already have exceeded history while later stages still need time.
+    high = min(high, max(record["total"] for record in records if record["run"] in runs_asked))
+    # Disjoint resumes can supply different stages whose low ends alone add
+    # to more than any child's whole time. Keep the capped range ordered.
+    low_seconds, high_seconds = math.floor(min(low, high)), math.ceil(high)
     return {
         # The middle of the range, for a client that shows one figure.
         "remaining_seconds": (low_seconds + high_seconds) // 2,

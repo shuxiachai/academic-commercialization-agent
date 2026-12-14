@@ -175,6 +175,7 @@ class EndpointTests(unittest.TestCase):
         body = self._preview().json()
         self.assertEqual(body["run_eta"], expected)
         self.assertEqual(set(body["run_eta"]), set(expected))
+        self.assertLessEqual(body["run_eta"]["high_seconds"], max(r["total"] for r in eta._records()))
         self.assertEqual(body["time_limit_seconds"], runs.TIMEOUT_SECONDS)
 
     def test_a_history_that_cannot_be_read_is_no_estimate_not_a_failed_preview(self):

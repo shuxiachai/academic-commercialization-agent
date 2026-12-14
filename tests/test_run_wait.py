@@ -98,7 +98,8 @@ class EtaTests(_Root):
     a run was told 1-16 minutes, then 11-16 twenty seconds later, then 7-8 and
     5-6 with fourteen minutes still to go (tests/test_eta_replay.py). Each
     stage is now the fastest to the slowest of its recent times, from any run
-    that finished the stage, and the range adds them up. Since 2026-11-28 the
+    that finished the stage, and the range adds them up subject to the
+    contributing runs' longest whole elapsed time. Since 2026-11-28 the
     times are every model's: the deployment's model is changed often, and the
     user asked that the estimate not depend on it.
     """
@@ -183,7 +184,9 @@ class EtaTests(_Root):
         self.assertEqual((scoring["low_seconds"], scoring["high_seconds"], scoring["basis_runs"]), (30, 213, 4))
         whole = self._estimate(STAGES[0], in_stage=0)
         # Sources and evidence are the three whole runs' alone: 60 to 80 and 300 to 320.
-        self.assertEqual((whole["low_seconds"], whole["high_seconds"]), (600, 680 + 213 - 40))
+        # The resume supplies scoring's maximum, but stacking it on the whole
+        # runs' other maxima is capped at the slowest contributing run (680 s).
+        self.assertEqual((whole["low_seconds"], whole["high_seconds"]), (600, 680))
 
     def test_a_stage_seen_once_or_twice_is_widened(self):
         """Measured on 106 benchmark runs in 13 batches of one model each: the next run's time lay

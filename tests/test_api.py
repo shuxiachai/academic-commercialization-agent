@@ -1707,7 +1707,7 @@ class ResumePreviewTests(_ApiTestCase):
 
     def test_cold_resume_has_whole_run_eta_in_its_first_http_answer(self):
         from api import eta
-        records = [{"run": "history", "stages": {key: 30 for _, key in eta.STAGES}}]
+        records = [{"run": "history", "total": 150, "stages": {key: 30 for _, key in eta.STAGES}}]
         for facts in ({"revision": "old-deployment"}, {"earlier_day": True}, {}):
             with self.subTest(facts=facts):
                 rid, _ = self._parent(**facts)
