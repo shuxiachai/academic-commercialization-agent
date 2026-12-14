@@ -600,7 +600,7 @@ class FigureNotationBoundaryTests(TestCase):
         self.assertEqual(checkable_figures("1e-3%"), [("0.001", "%")])
 
     def test_ranges_powers_and_unknown_units_abstain_rather_than_guess(self):
-        for text in ("10–20%", "5 ×10^3 K", "328 mAh/g", "1.5 mM"):
+        for text in ("10–20%", "5 ×10^3 K", "328 μM", "1.5 mM"):
             with self.subTest(text=text):
                 figures = checkable_figures(text)
                 self.assertEqual(len(figures), 1)
@@ -683,12 +683,13 @@ class ScreenEdgeTests(TestCase):
         self.assertTrue(_supported("1000", "", [], "1e kg then 1000 of them"))
 
     def test_an_unrecognised_unit_in_the_claim_is_reported_as_notation_not_as_a_result(self):
-        """The production walkthrough's own case: 328 mAh/g is a real figure
-        this screen cannot compare, and the source saying the same thing must
-        not turn it into a pass, nor its silence into an accusation."""
+        """The production walkthrough's own case was 328 mAh/g, which the screen now
+        reads; 328 μM is still a real figure this screen cannot compare, and the
+        source saying the same thing must not turn it into a pass, nor its
+        silence into an accusation."""
         report = _Report(
-            findings=[_Finding("F1", "Capacity reached 328 mAh/g.", ["A1"])],
-            sources=[_Source("A1", _abstract("A reversible capacity of 328 mAh/g was measured."))],
+            findings=[_Finding("F1", "Concentration reached 328 μM.", ["A1"])],
+            sources=[_Source("A1", _abstract("A concentration of 328 μM was measured."))],
         )
         audit = check_report(report).as_dict()
         self.assertEqual((audit["checked"], audit["ungrounded"], audit["unverifiable"]), (0, 0, 1))
@@ -754,8 +755,8 @@ class ScreenEdgeTests(TestCase):
 
     def test_readable_figures_are_checked_even_when_another_figure_is_unreadable(self):
         missing_readable = check_report(_Report(
-            findings=[_Finding("F1", "Delivered 328 mAh/g and 73.67% inhibition.", ["A1"])],
-            sources=[_Source("A1", _abstract("Delivered 328 mAh/g and 50.0% inhibition."))],
+            findings=[_Finding("F1", "Reached 328 μM and 73.67% inhibition.", ["A1"])],
+            sources=[_Source("A1", _abstract("Reached 328 μM and 50.0% inhibition."))],
         ))
         self.assertEqual((missing_readable.checked_count, missing_readable.ungrounded_count,
                           missing_readable.unverifiable_count), (1, 1, 0))
@@ -763,13 +764,13 @@ class ScreenEdgeTests(TestCase):
         self.assertEqual(missing_readable.checks[0].ungrounded, ("73.67%",))
 
         all_readable_found = check_report(_Report(
-            findings=[_Finding("F1", "Delivered 328 mAh/g and 73.67% inhibition.", ["A1"])],
-            sources=[_Source("A1", _abstract("Delivered 328 mAh/g and 73.67% inhibition."))],
+            findings=[_Finding("F1", "Reached 328 μM and 73.67% inhibition.", ["A1"])],
+            sources=[_Source("A1", _abstract("Reached 328 μM and 73.67% inhibition."))],
         ))
         self.assertEqual((all_readable_found.checked_count, all_readable_found.ungrounded_count,
                           all_readable_found.unverifiable_count), (0, 0, 1))
         self.assertEqual(all_readable_found.checks[0].status, "unverifiable")
-        self.assertIn("328 mAh/g", all_readable_found.checks[0].unverifiable_reason)
+        self.assertIn("328 µM", all_readable_found.checks[0].unverifiable_reason)
 
     def test_greek_mu_and_micro_sign_match_for_si_units(self):
         self.assertEqual(checkable_figures("5 μm"), [("5", "µm")])
@@ -783,4 +784,56 @@ class ScreenEdgeTests(TestCase):
         )
         result = check_report(report)
         self.assertEqual((result.checked_count, result.ungrounded_count, result.unverifiable_count), (1, 0, 0))
+        self.assertEqual(result.checks[0].status, "grounded")
+
+
+class PerGramAndAreaUnitTests(TestCase):
+    """Specific capacity, specific current and specific surface area are read in their usual spellings (#1014)."""
+
+    _SPELLINGS = {
+        "mAh per gram": ("mAh g−1", "mAh g-1", "mAh g⁻¹", "mAh·g⁻¹", "mAh/g"),
+        "mA per gram": ("mA g−1", "mA g-1", "mA/g"),
+        "m² per gram": ("m2 g−1", "m² g⁻¹", "m²/g", "m2/g", "m^2 g^-1"),
+        "m²": ("m2", "m²"),
+    }
+
+    def test_every_spelling_gives_one_unit_and_the_units_differ(self):
+        units = {}
+        for name, spellings in self._SPELLINGS.items():
+            found = {spelling: checkable_figures(f"It was 12.5 {spelling} here.") for spelling in spellings}
+            for spelling, figures in found.items():
+                with self.subTest(spelling=spelling):
+                    self.assertEqual(len(figures), 1, figures)
+                    self.assertEqual(figures[0][0], "12.5")
+                    self.assertFalse(figures[0][1].startswith("?unknown:"), figures)
+            self.assertEqual(len({figures[0][1] for figures in found.values()}), 1, found)
+            units[name] = next(iter(found.values()))[0][1]
+        self.assertEqual(len(set(units.values())), 4, units)
+        self.assertNotIn(units["mAh per gram"], {"mah", checkable_figures("12.5 mAh")[0][1]})
+
+    def test_a_second_part_with_a_signed_or_superscript_exponent_is_never_dropped(self):
+        for text in ("2.5 kg m-2", "2.5 kg m⁻²", "2.5 kg m−2"):
+            with self.subTest(text=text):
+                self.assertTrue(checkable_figures(text)[0][1].startswith("?unknown:"), checkable_figures(text))
+
+    def test_specific_current_is_read(self):
+        self.assertEqual(checkable_figures("cycled at 30 mA g−1"), checkable_figures("cycled at 30 mA/g"))
+        self.assertEqual(len(checkable_figures("cycled at 30 mA g−1")), 1)
+
+    def test_a_per_gram_capacity_is_found_only_where_the_source_states_it_per_gram(self):
+        claim = "The capacity reached 277.9 mAh g−1."
+        for source_text, expected in (("The anode delivered 277.9 mAh/g after cycling.", "grounded"),
+                                      ("The pouch cell delivered 277.9 mAh after cycling.", "ungrounded")):
+            with self.subTest(source_text=source_text):
+                report = _Report(findings=[_Finding("F1", claim, ["A1"])],
+                                 sources=[_Source("A1", _abstract(source_text))])
+                self.assertEqual(check_report(report).checks[0].status, expected)
+
+    def test_the_af4_line_is_checked_and_grounded(self):
+        claim = ("The surface area fell from 897.94 to 15.54 m2 g−1 and the capacity was 277.9 mAh g−1.")
+        source = ("The specific surface area fell from 897.94 m²/g to 15.54 m²/g, "
+                  "and the reversible capacity was 277.9 mAh/g.")
+        result = check_report(_Report(findings=[_Finding("F1", claim, ["A1"])],
+                                      sources=[_Source("A1", _abstract(source))]))
+        self.assertEqual((result.checked_count, result.unverifiable_count), (1, 0))
         self.assertEqual(result.checks[0].status, "grounded")
