@@ -2063,3 +2063,82 @@ class CanonicalUrlSessionTests(TestCase):
             _canonical_url("https://example.com/page?_cid=7"),
             "https://example.com/page?_cid=7",
         )
+
+
+class BackfilledCitationNoteTests(TestCase):
+    """A count the backfill finds is stated in the note, with where it came from (#1035)."""
+
+    _TOPIC = "solid-state battery electrolyte"
+
+    def _collect(self):
+        abstract = _LONG_ACADEMIC_ABSTRACT + " It studies the solid-state battery electrolyte."
+        counts = {"10.1000/pm-1": 3065, "10.1000/pm-2": 1, "10.1000/pm-3": None}
+
+        class PubMed(_NullPubMed):
+            def search(self, *args, **kwargs) -> list:  # type: ignore[override]
+                return [
+                    {"title": f"Solid-state battery electrolyte {subject}", "abstract": abstract,
+                     "doi": f"10.1000/pm-{index}", "pmid": str(index), "journal": "Nature Energy",
+                     "pub_date": "2024-01-15"}
+                    for index, subject in ((1, "interfaces"), (2, "dendrite growth"), (3, "ionic conductivity"))
+                ]
+
+        class OpenAlex(_NullOpenAlex):
+            def search(self, *args, **kwargs) -> list:  # type: ignore[override]
+                inverted: dict[str, list[int]] = {}
+                for position, word in enumerate(abstract.split()):
+                    inverted.setdefault(word, []).append(position)
+                return [{
+                    "title": "Solid-state battery electrolyte review", "doi": "https://doi.org/10.1000/oa-1",
+                    "publication_date": "2024-01-15", "cited_by_count": 12, "topics": [],
+                    "primary_location": {"source": {"display_name": "Journal of Power Sources"}},
+                    "abstract_inverted_index": inverted,
+                }]
+
+            def fetch_citation_by_doi(self, doi: str) -> int | None:  # type: ignore[override]
+                return counts.get(doi)
+
+            def fetch_referenced_works(self, *args, **kwargs) -> list:
+                return []
+
+        collection = collect_source_collection(
+            self._TOPIC,
+            searcher=lambda _query: {"organic": []},
+            crossref=MatchingCrossref(),
+            openalex=OpenAlex(),
+            s2=_NullS2(),
+            pubmed=PubMed(),
+            arxiv=_NullArXiv(),
+            lens=_NullLens(),
+            url_checker=lambda url: (True, ""),
+            minimum_sources=3,
+            maximum_sources=8,
+            accessed_date=date(2026, 12, 14),
+        )
+        return {str(source.doi): source for source in collection.academic_sources}
+
+    def test_a_pubmed_note_states_the_count_the_backfill_found(self):
+        sources = self._collect()
+        self.assertEqual(sources["10.1000/pm-1"].citation_count, 3065)
+        self.assertTrue(sources["10.1000/pm-1"].credibility_reason.endswith(
+            "was peer reviewed. 3,065 citations (OpenAlex)."), sources["10.1000/pm-1"].credibility_reason)
+        self.assertTrue(sources["10.1000/pm-2"].credibility_reason.endswith(
+            "was peer reviewed. 1 citation (OpenAlex)."), sources["10.1000/pm-2"].credibility_reason)
+
+    def test_a_note_with_its_citations_or_without_a_count_is_unchanged(self):
+        sources = self._collect()
+        self.assertTrue(sources["10.1000/oa-1"].credibility_reason.endswith(", 12 citations."),
+                        sources["10.1000/oa-1"].credibility_reason)
+        self.assertIsNone(sources["10.1000/pm-3"].citation_count)
+        self.assertTrue(sources["10.1000/pm-3"].credibility_reason.endswith("was peer reviewed."),
+                        sources["10.1000/pm-3"].credibility_reason)
+
+    def test_the_backfilled_count_reads_in_chinese(self):
+        from academic_agent.credibility_notes_zh import note_in_chinese
+
+        note = self._collect()["10.1000/pm-1"].credibility_reason
+        self.assertEqual(
+            note_in_chinese(note),
+            "已被 PubMed 收录（Nature Energy）。收录范围除研究论文外还包括社论、读者来信和评论，"
+            "因此收录本身不能证明该记录经过同行评审。OpenAlex 统计被引 3,065 次。",
+        )
