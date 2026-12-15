@@ -1345,12 +1345,25 @@ class MarketEstimateReleaseTests(TestCase):
              "https://finance.yahoo.com/news/small-modular-reactor-research"),
             ("Floating Offshore Wind Market Research, Latest Company Developments",
              "https://www.globenewswire.com/news-release/2026/10/01/floating-wind"),
+            ("Sodium-ion Battery Market – Size, Share",
+             "https://finance.yahoo.com/news/sodium-ion-battery-market"),
+            ("Battery Market - Forecast 2030",
+             "https://finance.yahoo.com/news/battery-market-forecast"),
         )
         for title, link in cases:
             with self.subTest(title=title[:40]):
                 source = self._classify(title, link)
                 self.assertEqual(source.source_type, "market_report")
                 self.assertIn("Market-estimate release", source.credibility_reason)
+
+    def test_spherical_insights_title_is_classified_as_market_report(self):
+        source = self._classify(
+            "Global Federated Learning in Healthcare Market: Trends, Growth",
+            "https://www.sphericalinsights.com/reports/global-federated-learning-in-healthcare-market",
+        )
+
+        self.assertEqual(source.source_type, "market_report")
+        self.assertNotIn("Company-style content candidate", source.credibility_reason)
 
     def test_market_research_and_trade_news_hosts_are_not_company_candidates(self):
         """#987: a /reports/ or /news/ path made these hosts company disclosures.

@@ -2000,7 +2000,7 @@ def _host_matches(host: str, domains: set[str]) -> bool:
 # news and company titles of those runs, the 34 matches were all estimates and
 # the 49 non-matches were company or news items.
 _MARKET_ESTIMATE_TITLE = re.compile(
-    r"\bmarket\s+(?:size|share|report|research|forecast|analysis|outlook|trends"
+    r"\bmarket(?:\s*[:\-–—]\s*|\s+)(?:size|share|report|research|forecast|analysis|outlook|trends"
     r"|opportunit(?:y|ies))\b"
     r"|\b(?:industry|research)\s+(?:report|research|analysis)\b"
     r"|\bCAGR\b"
