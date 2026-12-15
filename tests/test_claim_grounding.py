@@ -909,3 +909,62 @@ class PerGramAndAreaUnitTests(TestCase):
                                       sources=[_Source("A1", _abstract(source))]))
         self.assertEqual((result.checked_count, result.unverifiable_count), (1, 0))
         self.assertEqual(result.checks[0].status, "grounded")
+
+
+class VoltageHardnessMicroAmpAndFormulaTests(TestCase):
+    """V, mV, HV/Hv, uA/microA, spaced cm 2 exponents, and chemical formulas after units (#1075)."""
+
+    def test_three_production_claims_are_grounded_with_every_figure(self):
+        cases = (
+            (
+                "Achieved a flow-cell voltage of 0.18 V at 100 mA cm-2.",
+                "The catalyst reduced the cell voltage to only 0.18 V at 100 mA cm-2.",
+            ),
+            (
+                "Demonstrated 94.26% CO2 capture efficiency under flue gas conditions.",
+                "The sorbent raised CO2 capture efficiency to 94.26% after 50 cycles.",
+            ),
+            (
+                "Vickers microhardness of 56.2 HV and corrosion current dropped from 7.21 microA/cm2 to 0.34 microA/cm2.",
+                "The coating showed 56.2 ± 2.8 HV and shifted current density from 7.21 μA/cm 2 to 0.34 μA/cm 2.",
+            ),
+        )
+        for claim, source in cases:
+            with self.subTest(claim=claim):
+                result = check_report(_Report(
+                    findings=[_Finding("F1", claim, ["A1"])],
+                    sources=[_Source("A1", _abstract(source))],
+                ))
+                self.assertEqual((result.checked_count, result.ungrounded_count, result.unverifiable_count), (1, 0, 0))
+                self.assertEqual(result.checks[0].status, "grounded")
+
+    def test_checkable_figures_reads_voltage_hv_microamp_cm2_and_formulas(self):
+        self.assertEqual(checkable_figures("0.18 V"), [("0.18", "v")])
+        self.assertEqual(checkable_figures("56.2 HV"), [("56.2", "hv")])
+        self.assertEqual(checkable_figures("56.2 Hv"), [("56.2", "hv")])
+        self.assertEqual(checkable_figures("7.21 microA/cm2"), [("7.21", "µa/cm^2")])
+        self.assertEqual(checkable_figures("7.21 uA/cm2"), [("7.21", "µa/cm^2")])
+        self.assertEqual(checkable_figures("7.21 μA/cm 2 for"), [("7.21", "µa/cm^2")])
+        self.assertEqual(checkable_figures("94.26% CO2 capture"), [("94.26", "%")])
+        self.assertEqual(checkable_figures("5 kg H2"), [("5", "kg")])
+        # Plain 20 after /cm is not an exponent; kg m2 and % m-2 stay unknown.
+        self.assertNotEqual(checkable_figures("7.21 mA/cm 20 cells"), [("7.21", "ma/cm^2")])
+        self.assertTrue(checkable_figures("2.5 kg m2")[0][1].startswith("?unknown:"))
+        self.assertTrue(checkable_figures("20 % m-2")[0][1].startswith("?unknown:"))
+
+    def test_v2g_kv_and_mismatched_voltages_stay_guarded(self):
+        self.assertEqual(checkable_figures("10 V2G chargers"), [])
+        self.assertEqual(checkable_figures("800 kV line"), [])
+        self.assertEqual(checkable_figures("120 kV/360 MW"), [("360", "mw")])
+
+        for claim, source in (
+            ("The cell voltage was 0.25 V.", "The cell voltage was 0.18 V."),
+            ("The overpotential was 5 mV.", "The overpotential was 5 V."),
+        ):
+            with self.subTest(claim=claim):
+                result = check_report(_Report(
+                    findings=[_Finding("F1", claim, ["A1"])],
+                    sources=[_Source("A1", _abstract(source))],
+                ))
+                self.assertEqual((result.checked_count, result.ungrounded_count, result.unverifiable_count), (1, 1, 0))
+                self.assertEqual(result.checks[0].status, "ungrounded")

@@ -53,6 +53,7 @@ _LARGE_ENOUGH = 1000
 _UNIT_PATTERN = (
     r"(?:(?:wt|at|vol)[ \t]*\.?[ \t]*%|weight[ \t]+percent|"
     r"%|percent|wh\s*/\s*kg|wh\s*/\s*l|[mµun]mol\s*/\s*l|mah|kwh|mwh|gwh|kw|mw|gw|mpa|gpa|kpa|"
+    r"mv|hv|v(?![0-9])|"
     r"°c|℃|k|nm|µm|um|mm|cm|km|kg|mg|µg|ug|ml|mol|hz|khz|mhz|ghz|"
     r"usd|eur|billion|million|trillion|bn|yr|years?|months?|cycles?|x)"
     r"(?![A-Za-z])"
@@ -86,6 +87,7 @@ _SI_UNITS = {
     "Wh/kg": "wh/kg", "Wh/L": "wh/l", "Wh/l": "wh/l", "mAh": "mah",
     "kWh": "kwh", "MWh": "mwh", "GWh": "gwh",
     "kW": "kw", "MW": "mw", "GW": "gw",
+    "V": "v", "mV": "mv", "HV": "hv", "Hv": "hv",
     "MPa": "mpa", "GPa": "gpa", "kPa": "kpa", "°C": "°c", "℃": "°c", "K": "k",
     "nm": "nm", "µm": "µm", "um": "µm", "mm": "mm", "cm": "cm", "km": "km",
     "kg": "kg", "mg": "mg", "µg": "µg", "ug": "µg", "ml": "ml", "mL": "ml",
@@ -96,7 +98,7 @@ _SI_UNITS = {
 }
 
 _COMPOUND_NUMS = {
-    "A": "a", "mA": "ma", "µA": "µa",
+    "A": "a", "mA": "ma", "µA": "µa", "uA": "µa", "microA": "µa",
     "g": "g", "kg": "kg", "mg": "mg", "µg": "µg",
     "V": "v", "mV": "mv", "W": "w", "mW": "mw", "kW": "kw",
     "J": "j", "kJ": "kj", "mol": "mol", "C": "c",
@@ -131,8 +133,11 @@ def _specific_unit(unit: str) -> str | None:
             return canonical
     return None
 _COMPOUND_UNIT_RE = re.compile(
-    r"(?P<p1>[A-Za-zµμ]+)(?P<sep>\s*[·/]\s*|\s+)(?P<p2>[A-Za-zµμ]+)"
-    r"(?P<exp>\^[+\-−]?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|[+\-−]\d+)(?![\w°℃%/^²³·*])"
+    r"(?P<p1>[A-Za-zµμ]+)(?:"
+    r"(?P<sep>\s*[·/]\s*|\s+)(?P<p2>[A-Za-zµμ]+)"
+    r"(?P<exp>\^[+\-−]?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|[+\-−]\d+)"
+    r"|(?P<slash>\s*/\s*)(?P<area>cm|mm) ?(?P<plain>[23])"
+    r")(?![\w°℃%/^²³·*])"
 )
 
 
@@ -141,17 +146,17 @@ def _parse_compound_unit(unit: str) -> str | None:
     if not match:
         return None
     p1 = _COMPOUND_NUMS.get(match.group("p1"))
-    p2 = _COMPOUND_DENOMS.get(match.group("p2"))
+    p2 = _COMPOUND_DENOMS.get(match.group("p2") or match.group("area"))
     if not p1 or not p2:
         return _UNKNOWN_UNIT + unit
-    exp_raw = match.group("exp").lstrip("^").replace("−", "-").translate(_SUPERSCRIPT_EXPONENTS)
+    exp_raw = (match.group("exp") or match.group("plain")).lstrip("^").replace("−", "-").translate(_SUPERSCRIPT_EXPONENTS)
     try:
         exp = int(exp_raw)
     except ValueError:
         return _UNKNOWN_UNIT + unit
     if exp == 0:
         return _UNKNOWN_UNIT + unit
-    sep = match.group("sep").strip()
+    sep = (match.group("sep") or match.group("slash")).strip()
     eff_exp = -exp if sep == "/" else exp
     if eff_exp < 0:
         power = "" if eff_exp == -1 else f"^{abs(eff_exp)}"
@@ -186,9 +191,10 @@ def _normalize_unit(unit: str) -> str:
 
 _COMPOUND_PATTERN = (
     r"(?:(?:" + "|".join(re.escape(k) for k in _COMPOUND_NUMS) + r")"
-    r"(?:\s*[·/]\s*|\s+)"
+    r"(?:(?:\s*[·/]\s*|\s+)"
     r"(?:" + "|".join(re.escape(k) for k in _COMPOUND_DENOMS) + r")"
     r"(?:\^[+\-−]?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|[+\-−]\d+)"
+    r"|\s*/\s*(?:cm|mm) ?[23])"
     r"(?![\w°℃%/^²³·*]))"
 )
 
@@ -222,6 +228,9 @@ _PROSE_AFTER_NUMBER = {"under", "in", "at", "for", "and", "or", "of", "to", "as"
 _UNKNOWN_UNIT = "?unknown:"
 
 
+_CHEMICAL_FORMULAS = ("CO2", "H2", "H2O", "O2", "N2", "CH4", "NH3")
+
+
 def _figure_unit(match: re.Match, text: str) -> str:
     raw = (match.group("unit") or "").strip()
     tail = text[match.end():]
@@ -231,6 +240,8 @@ def _figure_unit(match: re.Match, text: str) -> str:
     # The exponent may also be signed without a caret (m-2, g−1) or written
     # in superscript (m⁻², g⁻¹).
     compound = re.match(r"\s+[A-Za-zµμΩ]+(?:\^[-+−]?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|[-+−]\d+|[²³]|\d+)(?!\w)", tail)
+    if compound and compound.group().strip() in _CHEMICAL_FORMULAS:
+        compound = None
     if raw and (tail.lstrip().startswith(("/", "^", "²", "³", "·", "*")) or compound or extra or tail[:1].isalnum()):
         return _UNKNOWN_UNIT + raw + tail.split()[0]
     if not raw and extra and extra.group().lower() not in _PROSE_AFTER_NUMBER:
