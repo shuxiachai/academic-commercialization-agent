@@ -222,9 +222,12 @@ complete, have no card. Where a report says its conclusion more than once,
 the card quotes the report's own conclusion line if it has one ("Conclusion:
 DEFER."), else the first place. Where the quoted passage ends with a colon
 ("…based on four evidence conditions:"), the list right under it in the report
-follows it on the card, numbered as the report numbers it, if it has at most
-four entries and none nested; otherwise the card says how many the report
-lists there and points to it, and it never shows part of a list. The rule was written against 1,797 saved
+follows it on the card, numbered as the report numbers it: every top-level
+entry, the first four at once and the rest behind one press, with how many are
+shown of how many until then. Entries nested under them are not quoted; the
+card says the report has more under them. The PDF card lists every entry, and
+the comparison row quotes them after the passage. The card never shows part of
+a list as if it were the whole. The rule was written against 1,797 saved
 reports of the other modes, where it finds no conclusion, and then checked on
 the one decision-support report that exists, read from production; it has not
 been measured on a set of them.

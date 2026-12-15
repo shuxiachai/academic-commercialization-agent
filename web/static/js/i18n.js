@@ -320,6 +320,10 @@ const STRINGS = {
     // After a quoted passage that ends with a colon, where the list it introduces is not quoted.
     verdict_listed: "(The report lists {n} points here: see them in the report.)",
     verdict_continues: "(The report goes on from here: see it in the report.)",
+    // Under a list the card quotes in part until a press (#871), and under one with more nested in it.
+    verdict_items_shown: "(Showing {shown} of the {n} points the report lists here.)",
+    verdict_show_all: "Show all {n}",
+    verdict_nested: "(The report has more under these {n} points: see them in the report.)",
     market_estimates_headline: "{figures} from {sources} cover {scopes} differently defined markets. {spread}",
     market_estimates_headline_one_market: "{figures} from {sources}, all for one market. {spread}",
     market_estimates_headline_one_market_years: "{figures} from {sources}, all in one market, but for different years, so no two could be compared directly.",
@@ -1335,6 +1339,9 @@ const STRINGS = {
     verdict_note: "摘自报告原文，不改变评分。",
     verdict_listed: "（报告在这里列出了 {n} 项，在报告中查看）",
     verdict_continues: "（报告在这里接着写了下去，在报告中查看）",
+    verdict_items_shown: "（这里显示了报告所列 {n} 项中的 {shown} 项）",
+    verdict_show_all: "显示全部 {n} 项",
+    verdict_nested: "（报告在这 {n} 项下还写了更多内容，在报告中查看）",
     market_estimates_headline: "{figures}来自 {sources}，涉及 {scopes} 个定义不同的市场。{spread}",
     market_estimates_headline_one_market: "{figures}来自 {sources}，都属于同一个市场。{spread}",
     market_estimates_headline_one_market_years: "{figures}来自 {sources}，都属于同一个市场，但年份不同，因此无法直接比较。",

@@ -457,6 +457,22 @@ def test_bare_is_a_conclusion_line_that_says_the_verdict_and_nothing_else():
     assert find_verdict("")["bare"] is False
 
 
+def test_two_chinese_ways_of_stating_a_conclusion_are_found():
+    """Production, 2026-12-11 (#871, was #946): a Chinese report stated
+    DEFER as "决策：DEFER（暂缓）。" and as '本报告对"是否许可"给出 DEFER（暂缓）
+    建议：…', and the card said it stated no conclusion."""
+    labelled = find_verdict("## 5. 商业化机遇与建议\n\n决策：DEFER（暂缓）。\n\n理由是权属尚未核实。\n")
+    assert (labelled["status"], labelled["verdict"], labelled["bare"]) == ("stated", "defer", True)
+    # Bare, as "决策结论：DEFER（暂缓）。" is: the sentence after it follows (#918).
+    assert labelled["follows"] == ["理由是权属尚未核实。"]
+    for quote in ('"是否许可"', "“是否许可”", "「是否许可」"):
+        given = find_verdict(_report(f"基于现有证据，本报告对{quote}给出 DEFER（暂缓）建议：权属尚未核实 [P1]。"))
+        assert (given["status"], given["verdict"]) == ("stated", "defer"), quote
+    # What is refused now stays refused.
+    for refused in ("决策：是否许可该技术。", '本报告对"是否许可"不给出 GO 建议。', "本报告可给出 GO。"):
+        assert find_verdict(_report(refused))["status"] == "not_stated", refused
+
+
 def test_statements_that_disagree_are_reported_as_disagreeing_and_none_is_chosen():
     report = _report(_DEFER) + "\n## 5. Recommendations\n\n**Decision:** GO, subject to a durability test [A3].\n"
     found = find_verdict(report)
@@ -530,16 +546,26 @@ def test_a_passage_that_ends_with_a_colon_brings_the_list_right_under_it():
     assert sample["items"][0].startswith("The asset's certified performance, stability protocol, reproducibility")
 
 
-def test_a_list_that_cannot_be_shown_whole_is_counted_and_never_cut():
-    """Precision over recall: four entries at most, and only a flat list. A
-    longer list, or one with entries nested under its entries, is not shown in
-    part; the card says how many the report lists and points to it."""
+def test_every_entry_of_a_long_or_nested_list_is_quoted_and_nested_ones_are_said_to_be_there():
+    """Production, 2026-12-08 (#871): a Chinese DEFER ended its conclusion
+    with a colon over five conditions, and the card, which quoted at most
+    four entries, showed none of them. Every top-level entry is quoted now.
+    Entries nested under them are not, and `nested` says the report has
+    more, so a part of the list is never shown as if it were all of it."""
     five = _FOUR + "\n5. A fifth condition [A2]."
     found = find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, five))
-    assert (found["items"], found["listed"]) == ([], 5)
+    assert found["items"][4] == "A fifth condition [A2]."
+    assert (len(found["items"]), found["listed"], found["ordered"], found["nested"]) == (5, 5, True, False)
     nested = find_verdict(_recommendations(_ALONE + ".", _CONDITIONS,
                                            "- Academic evidence:\n  - Only abstracts were read [A1].\n- Patents [P1]."))
-    assert (nested["items"], nested["listed"]) == ([], 2)
+    assert (nested["items"], nested["listed"], nested["nested"]) == (["Academic evidence:", "Patents [P1]."], 2, True)
+    flat = find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, _FOUR))
+    assert flat["nested"] is False
+    assert find_verdict("")["nested"] is False
+    # The Chinese report of #871: a conclusion over five conditions.
+    chinese = find_verdict(_report("本报告给出 DEFER（暂缓）结论，其证据条件为：\n\n"
+                                   + "\n".join(f"{n}. 条件{n} [A{n}]。" for n in range(1, 6))))
+    assert chinese["items"] == [f"条件{n} [A{n}]。" for n in range(1, 6)] and chinese["listed"] == 5
 
 
 @pytest.mark.parametrize("after", [
@@ -596,13 +622,19 @@ def test_the_pdf_card_quotes_the_list_or_says_where_it_is():
     assert card["listed_note"] is None
     bullets = card_text(None, find_verdict(_report(f"{_CONDITIONS}\n\n- One.\n- Two.")), "English")
     assert [mark for mark, _ in bullets["items"]] == ["•", "•"]
+    # A PDF has no press: every entry is on it (#871).
     five = card_text(None, find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, _FOUR + "\n5. Five.")), "English")
-    assert five["items"] == [] and five["listed_note"] == "(The report lists 5 points here: see them in the report.)"
+    assert five["items"][4] == ("5.", "Five.") and len(five["items"]) == 5 and five["listed_note"] is None
     none = card_text(None, find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, "A paragraph.")), "Simplified Chinese")
     assert none["listed_note"] == "（报告在这里接着写了下去，在报告中查看）"
-    many = card_text(None, find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, _FOUR + "\n5. Five.")),
-                     "Simplified Chinese")
+    many = card_text(None, {**found, "items": [], "listed": 5}, "Simplified Chinese")
     assert many["listed_note"] == "（报告在这里列出了 5 项，在报告中查看）"
+    # Entries nested under the quoted ones: the top-level entries, and a sentence that more is there.
+    nested = find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, "- Academic:\n  - Abstracts only [A1].\n- Patents."))
+    for language, note in (("English", "(The report has more under these 2 points: see them in the report.)"),
+                           ("Simplified Chinese", "（报告在这 2 项下还写了更多内容，在报告中查看）")):
+        card = card_text(None, nested, language)
+        assert (card["items"], card["listed_note"]) == ([("•", "Academic:"), ("•", "Patents.")], note)
     assert card_text(None, find_verdict(_report(_DEFER)), "English")["listed_note"] is None
 
 
@@ -879,7 +911,7 @@ _SHARED = {  # the PDF's key -> the page's
     "not_stated": "verdict_not_stated", "not_stated_detail": "verdict_not_stated_detail",
     "conflicting": "verdict_conflicting", "conflicting_detail": "verdict_conflicting_detail",
     "in_section": "verdict_in_section", "note": "verdict_note",
-    "listed": "verdict_listed", "continues": "verdict_continues",
+    "listed": "verdict_listed", "continues": "verdict_continues", "nested": "verdict_nested",
 }
 
 
