@@ -2295,6 +2295,38 @@ class CanonicalUrlSessionTests(TestCase):
         )
 
 
+class GooglePatentsLinkTests(TestCase):
+    """A Google Patents link opens the English page, whatever language it had (#1073)."""
+
+    def test_patent_page_in_any_language_is_linked_in_english(self):
+        from academic_agent.source_pipeline import _canonical_url
+
+        for tail in ("ko", "en", "enAug"):
+            with self.subTest(tail=tail):
+                self.assertEqual(
+                    _canonical_url(f"https://patents.google.com/patent/EP3458710B1/{tail}"),
+                    "https://patents.google.com/patent/EP3458710B1/en",
+                )
+
+    def test_other_google_patents_addresses_are_unchanged(self):
+        from academic_agent.source_pipeline import _canonical_url
+
+        for url in (
+            "https://patents.google.com/patent/EP3458710B1",
+            "https://patents.google.com/?q=battery",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(_canonical_url(url), url)
+
+    def test_patent_year_is_read_from_an_address_ending_with_the_number(self):
+        from academic_agent.source_pipeline import _parse_patent_year
+
+        self.assertEqual(
+            _parse_patent_year("https://patents.google.com/patent/US20240089371A1"),
+            2024,
+        )
+
+
 class BackfilledCitationNoteTests(TestCase):
     """A count the backfill finds is stated in the note, with where it came from (#1035)."""
 
