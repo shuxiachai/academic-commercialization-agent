@@ -340,3 +340,80 @@ def test_conclusion_card_matches_localized_spanish_french_japanese_report(langua
     assert card["needle"] in plain
     assert "not established" not in card["statement"] and "decision support" not in card["statement"]
     assert "decision_support" not in card["statement"]
+
+
+@pytest.mark.parametrize(("language", "saved", "shown"), [
+    ("Korean", "**decision_support(의사결정 지원)** 보고서", "**의사결정 지원** 보고서"),
+    ("Korean", "평가 방식: decision_support.", "평가 방식: 의사결정 지원."),
+    ("Korean", "의사결정 지원（`decision_support`）", "의사결정 지원"),
+    ("Korean", "decision_context_incomplete(의사결정 맥락 불완전)", "의사결정 맥락 불완전"),
+    ("Korean", "방식: `orientation`(방향성 보고서)", "방식: 방향성 보고서"),
+    ("Korean", "달성 가능성은 **not established**이다 [M8].", "달성 가능성은 **미확정**이다 [M8]."),
+    ("Korean", "（근거 부족，not established）", "（근거 부족，미확정）"),
+    ("Korean", "미확정(not established)", "미확정"),
+    ("Korean", "**Not established**이다.", "**미확정**이다."),
+    ("German", "Not established. Weitere Prüfung nötig.", "Nicht festgestellt. Weitere Prüfung nötig."),
+    ("German", "| Status | **Not established** |", "| Status | **Nicht festgestellt** |"),
+    ("German", "decision_support(Entscheidungsunterstützung)", "Entscheidungsunterstützung"),
+    ("German", "Entscheidungsunterstützung (`decision_support`)", "Entscheidungsunterstützung"),
+    ("German", "Modus: decision_context_incomplete.", "Modus: Entscheidungskontext unvollständig."),
+    ("German", "Modus: `orientation`.", "Modus: Orientierung."),
+    ("German", "Entscheidungsträger: **not established**.", "Entscheidungsträger: **nicht festgestellt**."),
+    ("German", "(Lücke, not established) [M1]", "(Lücke, nicht festgestellt) [M1]"),
+])
+def test_korean_and_german_prose_uses_its_own_mode_and_contract_words(language, saved, shown):
+    """#1077: both languages kept the writer's mode codes and English contract term."""
+    assert text_for_display(saved, language) == shown
+
+
+@pytest.mark.parametrize("language", ["Korean", "German"])
+@pytest.mark.parametrize("saved", [
+    "my_decision_support decision_support_mode decision_supports",
+    "xnot established; not establishedx; anot establishedz",
+    "An orientation brief; orientation_mode.",
+    "FTO (freedom to operate); BIPV.",
+])
+def test_local_word_rewrites_keep_longer_names_and_other_glosses(language, saved):
+    """Word boundaries and the exact repeated-mode rule protect unrelated prose."""
+    assert text_for_display(saved, language) == saved
+
+
+@pytest.mark.parametrize(("language", "saved", "shown"), [
+    ("Korean", "decision_support(다른 뜻)", "의사결정 지원(다른 뜻)"),
+    ("German", "decision_support(Orientierung)", "Entscheidungsunterstützung(Orientierung)"),
+])
+def test_a_different_bracketed_mode_is_not_silently_dropped(language, saved, shown):
+    """Only a repeated translation is redundant; distinct content stays."""
+    assert text_for_display(saved, language) == shown
+
+
+@pytest.mark.parametrize("language", ["Korean", "German"])
+@pytest.mark.parametrize("delivered", [False, True])
+def test_local_report_and_every_card_quote_use_the_same_displayed_words(language, delivered):
+    """The card's find-in-report link must find all rewritten quotes, including follow-ons."""
+    mode = "의사결정 지원" if language == "Korean" else "Entscheidungsunterstützung"
+    missing = "미확정" if language == "Korean" else "nicht festgestellt"
+    statement = f"**decision_support({mode})**: **not established** [A1]."
+    follow = "decision_context_incomplete; **not established** [A1]."
+    saved = _report(_entry("A1", "On decision_support: not established", "A journal", "academic_paper"),
+                    legend=report_display._LEGENDS.get(language, "*Reference codes: **A** = Academic paper*"))
+    saved = saved.replace("The evidence is thin [A1].", statement + "\n\n" + follow)
+    if delivered:
+        saved = add_applicability_block(saved, decision_gate=DecisionContext().gate_snapshot(), output_language=language)
+    original = saved.encode()
+    conclusion = {"statement": statement, "needle": statement, "follows": [follow],
+                  "items": [follow], "section": "Executive Summary", "status": "available", "verdict": "defer"}
+    conclusion["statements"] = [dict(conclusion)]
+    card = conclusion_for_display(conclusion, saved, language)
+    shown = report_for_display(saved, language)
+    for quote in (card, *card["statements"]):
+        assert quote["statement"] == f"**{mode}**: **{missing}** [A1]."
+        assert quote["needle"] == f"{mode}: {missing}"
+        assert quote["needle"] in re.sub(r"\*\*|`", "", shown) and quote["follows"][0] in shown
+        assert quote["items"] == quote["follows"]
+        assert "not established" not in quote["follows"][0]
+        assert quote["section"] == report_display.HEADING_TRANSLATIONS[language][1].lstrip("# ")
+        assert quote["status"] == "available" and quote["verdict"] == "defer"
+    assert conclusion["statement"] == statement and conclusion["needle"] == statement
+    assert "[A1] On decision_support: not established. A journal." in shown
+    assert saved.encode() == original

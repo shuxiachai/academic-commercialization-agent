@@ -12,8 +12,9 @@ from pathlib import Path
 
 import pytest
 
+from academic_agent import report_display
 from academic_agent.credibility_notes_zh import note_in_chinese
-from academic_agent.report_applicability import _MARKER, add_applicability_block, applicability_for_display
+from academic_agent.report_applicability import _MARKER, add_applicability_block
 from academic_agent.report_display import HEADING_TRANSLATIONS, report_for_display
 from academic_agent.run_spec import DecisionContext
 
@@ -117,21 +118,6 @@ def test_a_permission_the_mode_does_not_carry_keeps_the_saved_words():
                                "the conclusion still depends on the cited evidence.")
     shown = report_for_display(forged)
     assert "Mode `orientation`" in shown and "Scope of this assessment" not in shown
-
-
-@pytest.mark.parametrize("language", ["German"])
-def test_other_languages_keep_the_saved_paragraph(language):
-    """Its words as saved, with the verdict vocabulary spelt as the page spells
-    it; the English heading under it is shown in the paragraph's language
-    (tests/test_report_headings.py)."""
-    delivered = _delivered(language)
-    shown = report_for_display(delivered)
-    saved_words = applicability_for_display(delivered).split("## References")[0]
-    assert "`GO/NO_GO`" in saved_words and "`not_established`" in saved_words
-    heading = HEADING_TRANSLATIONS[language][1]
-    ref_heading = HEADING_TRANSLATIONS[language][-1]
-    assert shown.split(ref_heading)[0] == (
-        saved_words.replace("`GO/NO_GO`", "GO / NO-GO").replace("## Executive Summary", heading))
 
 
 def test_a_paragraph_outside_the_preamble_is_left_alone():
@@ -574,3 +560,109 @@ def test_individual_inventor_is_chinese_in_a_chinese_report_and_as_saved_in_an_e
     assert "个人发明人. 发布：" in zh and "个人发明人：" not in zh, zh
     en = _shown_reference_line(alone, EN_LEGEND)
     assert "Individual inventor. Published:" in en, en
+
+
+# Korean delivery saves an English gate over a Korean reference legend; German
+# saves its own gate. Both must read as sentences without altering that record.
+_LOCAL_SCOPE = {
+    "Korean": {
+        "label": "평가 범위",
+        "orientation": "방향성 보고서: 의사결정 맥락이 제시되지 않아 특정 의사결정자에 대한 GO / NO-GO 판단은 제시하지 않습니다.",
+        "decision_context_incomplete": "의사결정 맥락이 불완전하여 특정 의사결정자에 대한 GO / NO-GO 판단은 제시하지 않습니다.",
+        "decision_support": "의사결정 지원: 제시된 맥락에 따라 이 의사결정자에 대한 GO / NO-GO 판단을 제시할 수 있으며, 결론은 인용된 근거에 따릅니다.",
+        "not_allowed": "특정 의사결정자에 대한 GO / NO-GO 판단은 제시하지 않습니다.",
+        "not_established": "성공 기준이 제시되지 않아 보고서의 판단 기준값은 모두 분석자의 제안입니다.",
+        "user_supplied_unapproved": "성공 기준이 제시되었지만 의사결정자의 확인을 받지 않았습니다.",
+        "owner_approved": "의사결정자가 성공 기준을 승인했습니다.",
+        "caveat": "승인된 기준이라고 명시되지 않은 추가 판단 기준값은 모두 분석자의 제안이며, 인용된 벤치마크는 의사결정자의 승인을 뜻하지 않습니다.",
+    },
+    "German": {
+        "label": "Geltungsbereich dieser Bewertung",
+        "orientation": "Orientierungsbericht: Es wurde kein Entscheidungskontext angegeben, daher gibt er kein GO / NO-GO für bestimmte Entscheidungsträger.",
+        "decision_context_incomplete": "Der Entscheidungskontext ist unvollständig, daher wird kein GO / NO-GO für bestimmte Entscheidungsträger gegeben.",
+        "decision_support": "Entscheidungsunterstützung: Der angegebene Kontext erlaubt ein GO / NO-GO für diese Entscheidungsträger; maßgeblich bleiben die zitierten Belege.",
+        "not_allowed": "Es wird kein GO / NO-GO für bestimmte Entscheidungsträger gegeben.",
+        "not_established": "Es wurden keine Erfolgskriterien angegeben, daher sind alle Schwellenwerte im Bericht Analystenvorschläge.",
+        "user_supplied_unapproved": "Erfolgskriterien wurden angegeben, aber nicht von den Entscheidungsträgern bestätigt.",
+        "owner_approved": "Die Entscheidungsträger haben die Erfolgskriterien genehmigt.",
+        "caveat": "Jeder zusätzliche Entscheidungsschwellenwert ist ein Analystenvorschlag, sofern er nicht ausdrücklich als genehmigt gekennzeichnet ist; ein zitierter Benchmark belegt keine Genehmigung.",
+    },
+}
+
+
+def _local_report(language, **context):
+    report = _delivered(language, **context)
+    if language == "Korean":
+        report = report.replace("*Reference codes: **A** = Academic paper*", report_display._LEGENDS[language])
+        assert "**Assessment applicability (code-derived):**" in report
+    return report
+
+
+@pytest.mark.parametrize("language", ["Korean", "German"])
+@pytest.mark.parametrize(("mode", "context", "provenance"), [
+    ("orientation", {}, "not_established"),
+    ("decision_context_incomplete", {"decision_owner": "An office"}, "not_established"),
+    ("decision_context_incomplete", {"decision_owner": "An office"}, "user_supplied_unapproved"),
+    ("decision_context_incomplete", {"decision_owner": "An office"}, "owner_approved"),
+    ("decision_support", SUPPORT, "not_established"),
+    ("decision_support", SUPPORT, "user_supplied_unapproved"),
+    ("decision_support", SUPPORT, "owner_approved"),
+])
+def test_local_scope_delivers_the_saved_gate_in_the_headings_language(language, mode, context, provenance):
+    """#1077: a Korean gate used English; German showed mode/provenance codes."""
+    criteria = {} if provenance == "not_established" else {
+        "success_criteria": "Nitrate below 10 mg/L",
+        "success_criteria_authority": "owner_approved" if provenance == "owner_approved" else None,
+    }
+    saved = _local_report(language, **context, **criteria)
+    before = saved.encode()
+    copy = _LOCAL_SCOPE[language]
+    sentences = [copy[mode], copy[provenance]]
+    if provenance != "not_established":
+        sentences.append(copy["caveat"])
+    expected = f"**{copy['label']}:** " + " ".join(sentences)
+    head, rest = report_display.display_parts(saved)
+    assert head == "# Report\n\n" + expected
+    assert head + rest == report_for_display(saved)
+    assert "Scope of this assessment" not in head and "Mode" not in head and "not_established" not in head
+    assert HEADING_TRANSLATIONS[language][1] in rest
+    assert saved.encode() == before and "`" + mode + "`" in saved
+
+
+@pytest.mark.parametrize("language", ["Korean", "German"])
+def test_local_scope_reads_permission_in_the_saved_paragraphs_language(language):
+    """A support code cannot upgrade a gate whose actual permission is absent."""
+    saved = _local_report(language, **SUPPORT)
+    own = "English" if language == "Korean" else language
+    from academic_agent.report_applicability import _COPY
+    allowed = _COPY[own]["allowed"]
+    assert allowed in saved
+    shown = report_for_display(saved.replace(allowed, _COPY[own]["not_allowed"]))
+    assert _LOCAL_SCOPE[language]["not_allowed"] in shown
+    assert _LOCAL_SCOPE[language]["decision_support"] not in shown
+
+
+@pytest.mark.parametrize("language", ["Korean", "German"])
+@pytest.mark.parametrize("fault", ["unknown_mode", "unknown_provenance", "inconsistent_permission"])
+def test_local_scope_preserves_unrecognised_or_inconsistent_saved_words(language, fault):
+    """Translation cannot manufacture a trustworthy permission from an odd gate."""
+    from academic_agent.report_applicability import _COPY
+    saved = _local_report(language)
+    own = "English" if language == "Korean" else language
+    if fault == "unknown_mode":
+        saved = saved.replace("`orientation`", "`future_mode`")
+    elif fault == "unknown_provenance":
+        saved = saved.replace("`not_established`", "`future_provenance`")
+    else:
+        saved = saved.replace(_COPY[own]["not_allowed"], _COPY[own]["allowed"])
+    head, _rest = report_display.display_parts(saved)
+    assert "Mode `" in head and _LOCAL_SCOPE[language]["label"] not in head
+
+
+def test_korean_scope_and_prose_can_use_the_recorded_output_language():
+    """Without a legend the recorded output language supplies the missing signal."""
+    saved = _delivered("Korean").replace("Evidence is thin [A1].", "**not established**이다 [A1].")
+    shown = report_for_display(saved, "Korean")
+    assert "**평가 범위:** 방향성 보고서:" in shown
+    assert "**미확정**이다 [A1]." in shown and "## 요약" in shown
+    assert "**Scope of this assessment:**" in report_for_display(saved)
