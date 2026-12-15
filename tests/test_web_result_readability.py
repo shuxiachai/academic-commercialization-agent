@@ -175,6 +175,20 @@ if (input.brief) {
       changers: nodes.filter(n => n.className === "brief__changer").map(n => [n.dataset.reason, text(n)]),
       changers_title: nodes.find(n => n.className === "brief__changers")?.children[0].textContent,
       changers_from: nodes.find(n => n.className === "brief__changers-from")?.textContent ?? null,
+      changers_groups: (() => {
+        const box = nodes.find(n => n.className === "brief__changers");
+        if (!box) return [];
+        const groups = [];
+        for (const child of box.children.slice(1)) {
+          if (child.className === "brief__changers-from") groups.push({ lead: child.textContent, items: [] });
+          else if (child.className === "brief__changer-list") {
+            const listItems = child.children.map(li => [li.dataset.reason, text(li)]);
+            if (!groups.length || groups.at(-1).items.length) groups.push({ lead: null, items: listItems });
+            else groups.at(-1).items = listItems;
+          }
+        }
+        return groups;
+      })(),
       changer_quotes: nodes.filter(n => n.className === "brief__changer").map(n => n.children.some(c => c.tagName === "Q")),
       note: nodes.find(n => n.className === "brief__note")?.textContent,
       next_expand: (() => {
@@ -2253,7 +2267,10 @@ class DecisionBriefTests(unittest.TestCase):
                 self.assertEqual([c["key"] for c in data["brief"]["changers"]],
                                  ["brief_change_evidence", "brief_change_market", "brief_change_grounding",
                                   "brief_change_context"])
-                self.assertIsNone(data["brief_view"]["changers_from"])
+                self.assertEqual(
+                    [g["lead"] for g in data["brief_view"]["changers_groups"]],
+                    ["From the automated checks:"],
+                )
         # A list elsewhere in the report is not the section's.
         elsewhere = self._brief(markdown=_REPORT_WITHOUT_LIMITS.replace("## 1. Technology Overview & Maturity\n",
                                                          "## 1. Technology Overview & Maturity\n\n- A list item.\n"))
@@ -2303,6 +2320,87 @@ class DecisionBriefTests(unittest.TestCase):
         self.assertEqual(self._brief()["brief_view"]["changers_title"], "What would change this assessment")
         asked = {**_PROGRESS, "decision_gate": {"mode": "decision_support"}}
         self.assertEqual(self._brief(progress=asked)["brief_view"]["changers_title"], "What would change this verdict")
+
+    def test_changers_split_report_gaps_and_automated_checks_under_separate_leads(self):
+        """Report gaps stay under the report lead and automated-check lines get
+        their own lead in both English and Chinese, with reworded grounding copy (#880)."""
+        en_report = (
+            "# Assessment\n\n## Executive Summary\n\nPilot stage [A1].\n\n"
+            "## Evidence Limitations\n\n"
+            "- Only abstracts were retrieved.\n"
+            "- No primary market filings.\n"
+        )
+        zh_report = (
+            "# 评估\n\n## 执行摘要\n\n试点阶段 [A1]。\n\n"
+            "## 证据局限性\n\n"
+            "- 仅检索到论文摘要。\n"
+            "- 缺乏一手市场财报。\n"
+        )
+        scores = {**_SCORES, "evidence_confidence": 4.0, "market_accessibility": 4.0, "market_uncertainty": False}
+        progress = {
+            "decision_gate": {"mode": "decision_support"},
+            "claim_grounding": {"checked": 0, "unverifiable": 4, "ungrounded": 0},
+        }
+
+        en = self._run(language="English", brief={"scores": scores, "markdown": en_report, "progress": progress})
+        self.assertEqual(en["brief_view"]["changers_groups"], [
+            {
+                "lead": "The report's own evidence limitations:",
+                "items": [
+                    ["report", "Only abstracts were retrieved."],
+                    ["report", "No primary market filings."],
+                ],
+            },
+            {
+                "lead": "From the automated checks:",
+                "items": [
+                    ["grounding", "4 numeric claims could not be checked against the saved text of their sources."],
+                ],
+            },
+        ])
+
+        zh = self._run(language="Simplified Chinese", brief={"scores": scores, "markdown": zh_report, "progress": progress})
+        self.assertEqual(zh["brief_view"]["changers_groups"], [
+            {
+                "lead": "报告自己写出的证据局限：",
+                "items": [
+                    ["report", "仅检索到论文摘要。"],
+                    ["report", "缺乏一手市场财报。"],
+                ],
+            },
+            {
+                "lead": "来自自动检查：",
+                "items": [
+                    ["grounding", "4 条数值声明无法对照已保存的来源正文核对。"],
+                ],
+            },
+        ])
+
+        # With only check lines, only the automated-checks lead is shown.
+        checks_only_en = self._run(
+            language="English",
+            brief={"scores": scores, "markdown": _REPORT_WITHOUT_LIMITS, "progress": progress},
+        )
+        self.assertEqual(checks_only_en["brief_view"]["changers_groups"], [
+            {
+                "lead": "From the automated checks:",
+                "items": [
+                    ["grounding", "4 numeric claims could not be checked against the saved text of their sources."],
+                ],
+            },
+        ])
+        checks_only_zh = self._run(
+            language="Simplified Chinese",
+            brief={"scores": scores, "markdown": _REPORT_WITHOUT_LIMITS, "progress": progress},
+        )
+        self.assertEqual(checks_only_zh["brief_view"]["changers_groups"], [
+            {
+                "lead": "来自自动检查：",
+                "items": [
+                    ["grounding", "4 条数值声明无法对照已保存的来源正文核对。"],
+                ],
+            },
+        ])
 
     def test_a_clean_run_with_a_decision_context_says_nothing_qualifies_the_score(self):
         scores = {**_SCORES, "evidence_confidence": 4.0, "market_accessibility": 4.0}
