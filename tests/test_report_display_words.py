@@ -138,6 +138,7 @@ def test_no_sample_shows_the_site_name_or_a_type_code(slug):
      "this is an orientation-mode assessment, not a decision support verdict."),
     # As the production run of 2026-11-18 wrote it.
     ("The report uses decision_support mode.", "The report uses decision support mode."),
+    ("决策支持（decision_support）", "决策支持（decision support）"),
     ("Mode `decision_support`.", "Mode decision support."),
     ("Mode `decision_context_incomplete` or decision_context_incomplete.",
      "Mode decision context incomplete or decision context incomplete."),
@@ -158,6 +159,14 @@ def test_english_prose_says_the_mode_in_words(saved, shown):
     ("模式：`decision_support`。", "模式：决策支持。"),
     ("评估模式为 `orientation`，", "评估模式为方向性简报，"),
     ("Mode decision_context_incomplete.", "Mode 决策背景不完整."),
+    # A Chinese mode followed by its own code should be shown just once (#948).
+    ("本节为决策支持（decision_support）模式。", "本节为决策支持模式。"),
+    ("本评估采用决策支持模式（decision_support）。", "本评估采用决策支持模式。"),
+    ("决策背景不完整(decision_context_incomplete)", "决策背景不完整"),
+    ("决策背景不完整模式 (`decision_context_incomplete`)", "决策背景不完整模式"),
+    # A different code or a longer explanation still adds information.
+    ("决策支持（decision_context_incomplete）", "决策支持（决策背景不完整）"),
+    ("决策支持（decision_support，见附录）", "决策支持（决策支持，见附录）"),
     # The model's own gloss after a Chinese term stays (15 of 15 bare uses).
     ("本报告为定位性（orientation）简报。", "本报告为定位性（orientation）简报。"),
 ])
@@ -189,9 +198,49 @@ def test_a_chinese_report_drops_the_contracts_english_glosses():
     "自由实施（FTO）分析；光伏建筑一体化（BIPV）。",       # an abbreviation a reader may need
     "owner（not established）",                           # not after a Chinese word
     "未确立（not established yet）",                       # not exactly the term
+    "结论为 not established yet。",
+    "原文：The owner is not established。",
+    "原文：“Owner: not established.”",
+    "决策责任主体为not established（未建立）。",
+    "负责人为 not established (未确立)。",
+    "原文：**Owner:** not established [M8]",
+    "原文：The owner is **not established**.",
+    "结论为 **not established** yet。",
+    "预算为 **not established**（未建立）。",
+    "状态为 not established_flag；另有 gated action plan 和 analyst proposal。",
 ])
 def test_a_chinese_report_keeps_every_other_gloss(saved):
     assert text_for_display(saved, "Simplified Chinese") == saved
+
+
+@pytest.mark.parametrize(("saved", "shown"), [
+    ("not established", "未确立"),
+    ("上述项目均为 not established", "上述项目均为未确立"),
+    ("相关细节为 not established（见附录）", "相关细节为未确立（见附录）"),
+    ("预算为 not established（尚未披露）[M8]", "预算为未确立（尚未披露）[M8]"),
+    ("预算为 not established (M8)。", "预算为未确立 (M8)。"),
+    ("负责人: not established [M8]", "负责人: 未确立 [M8]"),
+    ("(证据缺口, not established)", "(证据缺口, 未确立)"),
+    ("**负责人：** not established [M8]", "**负责人：** 未确立 [M8]"),
+    ("**负责人**: not established [M8]", "**负责人**: 未确立 [M8]"),
+    ("相关细节为 **not established** [M8]", "相关细节为**未确立** [M8]"),
+    ("结论为 *not established* 。", "结论为*未确立*。"),
+    ("条件为not established，时限为 not established 。", "条件为未确立，时限为未确立。"),
+    ("not established 的依据", "未确立的依据"),
+    ("未确立（not established）；证据为 not established [A2]", "未确立；证据为未确立 [A2]"),
+])
+def test_a_chinese_report_translates_standalone_not_established(saved, shown):
+    assert text_for_display(saved, "Simplified Chinese") == shown
+    assert text_for_display(saved, "English") == saved
+
+
+def test_chinese_report_shows_the_mode_and_missing_evidence_together():
+    """The report in #948 used the term both in prose and inside a longer parenthesis."""
+    saved = "本节为决策支持（decision_support）模式；相关细节为 not established [M8]；（证据缺口，not established）"
+    report = _report(_entry("M8", "A title", "A publisher", "market_report"),
+                     legend=report_display._LEGENDS["Simplified Chinese"])
+    shown = report_for_display(report.replace("The evidence is thin [A1].", saved))
+    assert "本节为决策支持模式；相关细节为未确立 [M8]；（证据缺口，未确立）" in shown
 
 
 def test_an_english_report_keeps_the_contracts_terms():

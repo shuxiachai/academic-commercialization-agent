@@ -37,6 +37,7 @@ Two code-written parts of it read badly as delivered:
 - The contract quotes some terms in English ("not established", "gated action
   plan", "analyst proposal"), and a report in another language can keep that
   English as a gloss after its translation. Shown, that gloss goes; others stay.
+  In Chinese prose, a standalone "not established" reads "未确立".
 - The writer is also told the gate's mode by its code, and a report can say
   "Assessment mode: decision_support." Shown, the code is a word: "decision
   support", "orientation" (决策支持, 方向性简报 in a Chinese report).
@@ -206,6 +207,13 @@ _MODE_CODE = re.compile(
     r"`(decision_support|decision_context_incomplete|orientation)`"
     r"|(?<![A-Za-z0-9_])(decision_support|decision_context_incomplete)(?![A-Za-z0-9_])"
 )
+# When the writer has already named the mode in Chinese, drop its code
+# before translation would repeat the name (#948). Keep other glosses.
+_ZH_MODE_GLOSSES = tuple(
+    re.compile(rf"({re.escape(label)}(?:模式)?)[ \t]*[（(][ \t]*(?:{code}|`{code}`)[ \t]*[）)]")
+    for code, label in _MODE_WORDS["Simplified Chinese"].items()
+    if code != "orientation"
+)
 # A Chinese character or full-width mark; a space between one and the word
 # that replaces a code was there to set the code off, and goes with it.
 _CJK = re.compile(r"[　-〿㐀-鿿＀-￯]")
@@ -216,6 +224,8 @@ def _mode_words(text: str, language: str | None) -> str:
     words = _MODE_WORDS["Simplified Chinese" if chinese else "English"]
     if not chinese:
         return _MODE_CODE.sub(lambda m: words[m.group(1) or m.group(2)], text)
+    for gloss in _ZH_MODE_GLOSSES:
+        text = gloss.sub(r"\1", text)
     out, last = [], 0
     for match in _MODE_CODE.finditer(text):
         start, end = match.start(), match.end()
@@ -377,6 +387,48 @@ def _without_contract_glosses(text: str, language: str | None) -> str:
     return _CONTRACT_GLOSS.sub(lambda m: "" if _after_own_word(text, m.start()) else m.group(0), text)
 
 
+# Keep the surrounding spaces in the match so an English word beyond them
+# ("is not established", "not established yet") still blocks translation.
+_NOT_ESTABLISHED = re.compile(
+    r"(?<![A-Za-z0-9_ \t])(?P<left>[ \t]*)"
+    r"(?<!\*)(?P<stars>\*{0,2})not established(?P=stars)(?!\*)"
+    r"(?P<right>[ \t]*)(?![A-Za-z0-9_ \t])"
+)
+_ZH_MISSING_GLOSS = re.compile(r"[(（][ \t]*(?:未建立|未确立)[ \t]*[)）]")
+
+
+def _localize_not_established(text: str, language: str | None) -> str:
+    """Translate the writer's missing-evidence term in Chinese prose (#948)."""
+    if language != "Simplified Chinese":
+        return text
+
+    def translate(match: re.Match[str]) -> str:
+        before = text[match.start() - 1:match.start()]
+        after = text[match.end():match.end() + 1]
+        # Keep an English gloss or a term with its own translation. A note
+        # like "（见附录）" supplies no translation and stays after the term.
+        if before in ("(", "（") and after in (")", "）"):
+            return match.group()
+        if _ZH_MISSING_GLOSS.match(text, match.end()):
+            return match.group()
+        # A standalone value can start a line. Inside prose, require Chinese
+        # context so an English quotation like "Owner: not established." stays intact.
+        left_cjk = _CJK.fullmatch(before)
+        right_cjk = _CJK.fullmatch(after)
+        if before not in ("", "\n", "\r") and not (left_cjk or right_cjk):
+            # Look past label formatting, e.g. "**负责人:** " or "证据缺口, ".
+            label = text[:match.start()].rstrip(" \t*,:;")
+            if not _CJK.fullmatch(label[-1:]):
+                return match.group()
+        # Drop spacing next to Chinese, but keep the gap before a citation.
+        left = "" if left_cjk else match["left"]
+        right = "" if right_cjk else match["right"]
+        stars = match["stars"]
+        return f"{left}{stars}未确立{stars}{right}"
+
+    return _NOT_ESTABLISHED.sub(translate, text)
+
+
 def _verdict_words(text: str, language: str | None) -> str:
     copy = _CARD_COPY.get(language or "", _CARD_COPY["English"])
     return _VERDICT_CODE.sub(lambda m: copy[_VERDICT_KEYS[m.group(1) or m.group(2)]], text)
@@ -388,7 +440,8 @@ def text_for_display(text: str, language: str | None = None) -> str:
     otherwise), and the contract's English terms not glossed again after
     their translation."""
     text = _verdict_words(_GO_NO_GO.sub(GO_NO_GO, text), language)
-    return _without_contract_glosses(_mode_words(text, language), language)
+    text = _without_contract_glosses(_mode_words(text, language), language)
+    return _localize_not_established(text, language)
 
 
 def _delivered_block(report: str) -> re.Match[str] | None:
