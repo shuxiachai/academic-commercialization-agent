@@ -126,7 +126,7 @@ _LABEL = re.compile(
     re.IGNORECASE,
 )
 _CHINESE_LABEL = re.compile(
-    r"^(?:[一-鿿]{0,8})?(?:结论|决策结论|决策建议|最终建议|建议结论|判定|裁定)(?:为|是)?"
+    r"^(?:[一-鿿]{0,8})?(?:结论|决策结论|决策建议|最终建议|建议结论|判定|裁定|决策)(?:为|是)?"
     rf"{_ASIDE}\s*[:：]\s*(?P<rest>.+)$"
 )
 _STATEMENT = re.compile(
@@ -141,11 +141,16 @@ _VERB = re.compile(r"\b(?:conclud(?:e|es|ed)|recommend(?:s|ed)?|advis(?:e|es|ed)
 _CHINESE_STATEMENT = re.compile(r"(?:结论|建议|判定|裁定|决策)(?:[一-鿿]{0,6})?(?:为|是(?!否))")
 # The report giving it: "本报告给出 DEFER（暂缓）结论", "我们最终作出 NO_GO 决定".
 # Only the report or its writers as the subject, with at most an adverb before
-# the verb: "本报告可给出 GO" says what it may give, not what it gives, and
+# the verb, or the decision it is given on, named in quotes: '本报告对"是否
+# 许可"给出 DEFER（暂缓）建议' (production, 2026-12-11, #871). "本报告可给出
+# GO" says what it may give, not what it gives, and
 # "不给出", "未给出" and "允许给出" are refused before any tie is tried
 # (_NOT_A_CONCLUSION).
 _CHINESE_GIVES = re.compile(
-    r"(?:本报告|本评估|本文|我们)(?:最终|明确|据此|因此|在此)?(?:给出|作出|做出|得出)"
+    r"(?:本报告|本评估|本文|我们)"
+    r'(?:对\s*(?:"[^"\n]{1,120}"|“[^“”\n]{1,120}”|「[^「」\n]{1,120}」|『[^『』\n]{1,120}』)'
+    r"(?:这[一项个]?决策|的决策)?\s*)?"
+    r"(?:最终|明确|据此|因此|在此)?(?:给出|作出|做出|得出)"
     r"(?:的)?(?:结论|建议|判定|决定)?(?:为|是(?!否))?"
 )
 # How far past the tie the word may stand: "is a clear, evidence-conditioned DEFER".
@@ -323,7 +328,8 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
                 return code, False
     for tie in (_VERB, _CHINESE_STATEMENT, _CHINESE_GIVES):
         for match in tie.finditer(plain):
-            if _UNSAID.search(match.group()) or _conditioned(plain[:match.start()]):
+            # The decision's quoted name is mentioned, not said (_QUOTED).
+            if _UNSAID.search(_unquoted(match.group())) or _conditioned(plain[:match.start()]):
                 continue
             code = _bound_verdict(plain[match.end():], labelled=False)
             if code:
@@ -500,8 +506,6 @@ def _next_paragraph(parts: list, at: int) -> list[str]:
 # citations and closing marks aside ("…four evidence conditions [A1][A3]:").
 _LEADS_IN = re.compile(r"[:：][\s)\]\"'”’」』）*_`]*$")
 _ORDERED_ITEM = re.compile(r"^\d+[.)]\s+")
-#: The most entries a card quotes. A longer list is counted, never cut.
-_ITEMS_LIMIT = 4
 
 
 def leads_in(passage: str) -> bool:
@@ -509,18 +513,19 @@ def leads_in(passage: str) -> bool:
     return bool(_LEADS_IN.search(_CITATION.sub("", passage or "").rstrip()))
 
 
-def _list_after(parts: list, at: int) -> tuple[list[str], bool, int]:
-    """(entries, numbered, how many) of the list right under `parts[at]`.
+def _list_after(parts: list, at: int) -> tuple[list[str], bool, int, bool]:
+    """(entries, numbered, how many, nested) of the list right under `parts[at]`.
 
     For a passage that ends with a colon. The public sample
     perovskite-silicon-tandem (2026-11-21) closed its conclusion with "…based
     on four evidence conditions [A1][A3][M6][P1–P8]:" and the card stopped
     there; the four conditions were the numbered list under that sentence.
     Only a list directly below, in the same section, with nothing between,
-    is read. Its entries are quoted whole where there are at most four and
-    none has entries nested under it; otherwise none is, and the count says
-    how many the report lists, so the card points to them rather than show
-    a part of the list as if it were all of it.
+    is read. Every top-level entry is quoted whole: a production DEFER
+    (2026-12-08) listed five conditions and the card, which then quoted at
+    most four, showed none of them (#871). Entries nested under them are
+    not quoted; `nested` says the report has more under them, so the card
+    never shows a part of the list as if it were all of it.
     """
     run: list[tuple[str, int]] = []
     for part in parts[at + 1:]:
@@ -528,13 +533,12 @@ def _list_after(parts: list, at: int) -> tuple[list[str], bool, int]:
             break
         run.append((part[2], part[3]))
     if not run:
-        return [], False, 0
+        return [], False, 0, False
     level = run[0][1]
     top = [text for text, indent in run if indent <= level]
     ordered = bool(_ORDERED_ITEM.match(run[0][0]))
-    if len(top) < len(run) or len(top) > _ITEMS_LIMIT:
-        return [], ordered, len(top)
-    return [_plain(_LIST_ITEM.sub("", text))[:_STATEMENT_LIMIT] for text in top], ordered, len(top)
+    entries = [_plain(_LIST_ITEM.sub("", text))[:_STATEMENT_LIMIT] for text in top]
+    return entries, ordered, len(top), len(top) < len(run)
 
 
 #: The card's words where no interface language applies: the PDF, which is in
@@ -562,6 +566,7 @@ _CARD_COPY: dict[str, dict[str, str]] = {
         "in_section": "{verdict}, in “{section}”:",
         "note": "Read from the report's own text. The scores are not changed by it.",
         "listed": "(The report lists {n} points here: see them in the report.)",
+        "nested": "(The report has more under these {n} points: see them in the report.)",
         "continues": "(The report goes on from here: see it in the report.)",
     },
     "Simplified Chinese": {
@@ -584,6 +589,7 @@ _CARD_COPY: dict[str, dict[str, str]] = {
         "in_section": "{verdict}，出自“{section}”：",
         "note": "摘自报告原文，不改变评分。",
         "listed": "（报告在这里列出了 {n} 项，在报告中查看）",
+        "nested": "（报告在这 {n} 项下还写了更多内容，在报告中查看）",
         "continues": "（报告在这里接着写了下去，在报告中查看）",
     },
 }
@@ -667,8 +673,9 @@ def card_text(question: dict[str, Any] | None, conclusion: dict[str, Any], langu
 
     `tone` is the verdict code, or the status when there is no single verdict.
     `items` is the list a quoted passage ending with a colon introduces, as
-    (marker, entry) pairs; `listed_note` says where to read on when that
-    list is not quoted (longer than four, nested, or not a list at all).
+    (marker, entry) pairs, every top-level entry (a PDF has no press to
+    show the rest); `listed_note` says where to read on when that list is
+    not quoted (not a list at all) or has more nested under its entries.
     """
     copy = _CARD_COPY.get(language, _CARD_COPY["English"])
     # A quick pick's label in the report's language (#1029).
@@ -693,6 +700,8 @@ def card_text(question: dict[str, Any] | None, conclusion: dict[str, Any], langu
         listed = conclusion.get("listed")
         if not items and isinstance(listed, int):
             card["listed_note"] = copy["listed"].format(n=listed) if listed else copy["continues"]
+        elif items and conclusion.get("nested") is True:
+            card["listed_note"] = copy["nested"].format(n=len(items))
         if conclusion.get("section"):
             card["where"] = copy["where"].format(section=conclusion["section"])
     elif status == CONFLICTING:
@@ -722,8 +731,9 @@ def find_verdict(report: str) -> dict[str, Any]:
     `needle`, text a page can find the paragraph by, and for a passage that
     ends with a colon what it introduces (see _list_after): `items`, the
     entries of the list right under it, quoted, `ordered`, whether that list
-    is numbered, and `listed`, how many entries it has (0: no list is right
-    under it; None: the passage does not end with a colon). `statements`
+    is numbered, `listed`, how many entries it has (0: no list is right
+    under it; None: the passage does not end with a colon), and `nested`,
+    whether entries are nested under them that are not quoted. `statements`
     lists every one found, so a disagreement can be shown rather than hidden.
     """
     text = _OWNED_BLOCK.sub("", report or "")
@@ -759,11 +769,13 @@ def find_verdict(report: str) -> dict[str, Any]:
             items: list[str] = []
             ordered = False
             listed: int | None = None
+            nested = False
             if leads_in(_plain(last)):
                 # What the passage introduces: the list right under a paragraph,
                 # or nothing (a list item, a quote, a sub-heading ending with a
                 # colon), and then the card says the report goes on.
-                items, ordered, listed = _list_after(parts, closes) if kind == PARAGRAPH else ([], False, 0)
+                items, ordered, listed, nested = (_list_after(parts, closes) if kind == PARAGRAPH
+                                                  else ([], False, 0, False))
             statements.append({
                 "verdict": code,
                 "statement": shown[:_STATEMENT_LIMIT],
@@ -774,10 +786,11 @@ def find_verdict(report: str) -> dict[str, Any]:
                 "items": items,
                 "ordered": ordered,
                 "listed": listed,
+                "nested": nested,
             })
     codes = sorted({item["verdict"] for item in statements}, key=VERDICTS.index)
     empty = {"verdict": None, "statement": None, "section": None, "follows": [], "needle": None,
-             "bare": False, "items": [], "ordered": False, "listed": None}
+             "bare": False, "items": [], "ordered": False, "listed": None, "nested": False}
     if not statements:
         return {"status": NOT_STATED, **empty, "statements": []}
     if len(codes) > 1:

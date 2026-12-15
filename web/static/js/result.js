@@ -1141,8 +1141,10 @@ function renderDecisionApplicability(gate) {
 const VERDICT_TONES = { go: "success", conditional_go: "warning", defer: "warning", no_go: "danger" };
 // The statement and what follows it are shown together while they stay a short read.
 const VERDICT_PASSAGE_LIMIT = 480;
-// The most entries of a list the card quotes (decision_verdict._ITEMS_LIMIT).
+// The most entries of a list the card shows before one press shows them all (#871).
 const VERDICT_ITEMS_LIMIT = 4;
+// How a passage ends when it leads into what comes after it (decision_verdict._LEADS_IN).
+const LEADS_IN = /[:：][\s)\]"'”’」』）*_`]*$/u;
 // How a sentence ends when it ends with a stop, citations aside (decision_verdict._SPOKEN_END).
 const SPOKEN_END = /[.!?。！？:：;；…][\s)\]"'”’」』）*]*$/u;
 
@@ -1208,17 +1210,16 @@ export function decisionVerdict(reply, reportLanguage = null) {
     // characters, and the card showed "Conclusion: DEFER" and a button.
     const lead = bare && follows.length ? passage([statement, follows[0]]) : statement;
     // Where the passage ends with a colon, the list right under it in the
-    // report (decision_verdict._list_after): its entries as written, or how
-    // many there are where the server quoted none, 0 for no list at all.
-    // Never a part of a list: more entries than the server ever sends are
-    // not shown, only counted, as a list the server did not quote is.
-    const given = (Array.isArray(conclusion.items) ? conclusion.items : []).map(said).filter(Boolean);
-    const items = given.length <= VERDICT_ITEMS_LIMIT ? given : [];
+    // report (decision_verdict._list_after): every top-level entry as
+    // written, or how many there are where the server quoted none, 0 for no
+    // list at all. `nested`: the report has more under those entries.
+    const items = (Array.isArray(conclusion.items) ? conclusion.items : []).map(said).filter(Boolean);
     const counted = Number.isInteger(conclusion.listed) && conclusion.listed >= 0 ? conclusion.listed : null;
-    const listed = items.length || given.length === 0 ? counted : Math.max(counted ?? 0, given.length);
+    const listed = items.length ? Math.max(counted ?? 0, items.length) : counted;
     return {
       state: "stated", asked, verdict: conclusion.verdict, tone: VERDICT_TONES[conclusion.verdict],
       statement, whole, follows, bare, items, ordered: conclusion.ordered === true, listed,
+      nested: items.length > 0 && conclusion.nested === true,
       // Short enough: all of it. Otherwise the statement (with its first reason
       // when it is a bare line), and one press for the rest.
       shown: whole.length <= VERDICT_PASSAGE_LIMIT ? whole : lead.length <= VERDICT_PASSAGE_LIMIT ? lead : statement,
@@ -1244,7 +1245,19 @@ export function verdictLine(view) {
   if (!view) return null;
   if (view.state === "stated") {
     const reason = view.bare ? view.follows?.[0] : view.statement;
-    return { text: reason ? `${verdictName(view.verdict)}${t("verdict_label_colon")}“${reason}”` : verdictName(view.verdict), tone: view.tone };
+    if (!reason) return { text: verdictName(view.verdict), tone: view.tone };
+    // A quoted sentence that ends with a colon is followed by what it
+    // introduces, as the card has it (#871): the entries as written, then the
+    // card's own sentence where the report has more than they are.
+    const last = [view.statement, ...(view.follows ?? [])].at(-1);
+    const leads = reason === last && LEADS_IN.test(reason.replace(CITATION_RUN, "").trimEnd());
+    const items = leads ? view.items ?? [] : [];
+    const quoted = items.reduce((text, item) => text + (/[：；。！？]$/u.test(text) ? "" : " ") + item, reason);
+    let note = null;
+    if (items.length && view.nested) note = fillText("verdict_nested", { n: items.length });
+    else if (leads && !items.length && view.listed > 0) note = fillText("verdict_listed", { n: view.listed });
+    const row = `${verdictName(view.verdict)}${t("verdict_label_colon")}“${quoted}”`;
+    return { text: note ? row + (note.startsWith("（") ? "" : " ") + note : row, tone: view.tone };
   }
   if (view.state === "conflicting") {
     const names = [...new Set(view.statements.map(item => verdictName(item.verdict)))].join(" / ");
@@ -1256,8 +1269,12 @@ export function verdictLine(view) {
 /** A label before a quote: a space after it, except after a full-width
  * colon, which carries its own spacing ("报告原文：…", not "报告原文： …"). */
 function labelBefore(key) {
-  const label = t(key);
-  return label.endsWith("：") ? label : label + " ";
+  return labelBeforeText(t(key));
+}
+
+/** The same for text already filled in: no space after a full-width mark. */
+function labelBeforeText(label) {
+  return /[：）]$/u.test(label) ? label : label + " ";
 }
 
 /** The card. `onOpen(needle, section)` shows the passage in the report tab;
@@ -1293,13 +1310,32 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null, rep
     const rest = el("div", "verdict-card__rest");
     const listed = () => {
       if (view.items?.length) {
+        // Every entry: the first four, and one press for the rest (#871). The
+        // card says how many it shows of how many, never a part as the whole.
         const list = el(view.ordered ? "ol" : "ul", "verdict-card__items");
-        for (const item of view.items) {
+        const fill = (items) => list.replaceChildren(...items.map(item => {
           const entry = el("li", "verdict-card__item");
           entry.append(citedText(item, "verdict-card__text", reportLang));
-          list.append(entry);
-        }
+          return entry;
+        }));
+        const many = view.items.length > VERDICT_ITEMS_LIMIT;
+        fill(many ? view.items.slice(0, VERDICT_ITEMS_LIMIT) : view.items);
         rest.append(list);
+        if (many) {
+          const shown = el("p", "verdict-card__shown",
+            labelBeforeText(fillText("verdict_items_shown", { shown: VERDICT_ITEMS_LIMIT, n: view.items.length })));
+          const all = el("button", "brief__expand verdict-card__all", fillText("verdict_show_all", { n: view.items.length }));
+          all.type = "button";
+          all.setAttribute("aria-expanded", "false");
+          all.onclick = () => {
+            fill(view.items);
+            all.setAttribute("aria-expanded", "true");
+            shown.hidden = true;
+          };
+          shown.append(all);
+          rest.append(shown);
+        }
+        if (view.nested) rest.append(el("p", "verdict-card__listed", fillText("verdict_nested", { n: view.items.length })));
       } else if (Number.isInteger(view.listed)) {
         rest.append(el("p", "verdict-card__listed",
           view.listed ? fillText("verdict_listed", { n: view.listed }) : t("verdict_continues")));

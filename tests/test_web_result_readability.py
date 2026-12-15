@@ -231,6 +231,17 @@ if (input.verdict) {
                         cites: flat(list).filter(n => n.className === "cite").map(n => n.dataset.cite) } : null;
       })(),
       listed: one("verdict-card__listed")?.textContent ?? null,
+      shown: one("verdict-card__shown") ? text(one("verdict-card__shown")) : null,
+      // The press that shows every entry of a long list (#871), and the list after it.
+      all: (() => {
+        const button = nodes.find(n => n.className === "brief__expand verdict-card__all");
+        if (!button) return null;
+        const before = { text: button.textContent, type: button.type, expanded: button.attributes["aria-expanded"] };
+        button.onclick();
+        const list = nodes.find(n => n.className === "verdict-card__items");
+        return { ...before, items: list.children.map(text), expanded_after: button.attributes["aria-expanded"],
+                 shown_hidden: one("verdict-card__shown").hidden === true };
+      })(),
     };
     if (more) {
       more.onclick(); card.more.after = text(one("verdict-card__quote")); card.more.gone = more.hidden === true;
@@ -3427,7 +3438,7 @@ class DecisionConclusionTests(unittest.TestCase):
         self.assertIsNone(card["listed"])
         bullets = self._card(_reply(follows=follows, items=items[:2], ordered=False, listed=2))["card"]
         self.assertEqual(bullets["list"]["tag"], "UL")
-        # A list the report has and the card does not quote is pointed to, never cut.
+        # A count the card has no entries for is pointed to.
         many = self._card(_reply(follows=follows, items=[], ordered=True, listed=6))["card"]
         self.assertIsNone(many["list"])
         self.assertEqual(many["listed"], "(The report lists 6 points here: see them in the report.)")
@@ -3442,16 +3453,94 @@ class DecisionConclusionTests(unittest.TestCase):
         odd = self._card(_reply(follows=follows, items=["One.", 7, None], listed="4"))["card"]
         self.assertEqual(odd["list"]["items"], ["One."])
         self.assertIsNone(odd["listed"])
-        six = self._card(_reply(follows=follows, items=[f"Entry {n}." for n in range(6)], listed=6))["card"]
-        self.assertIsNone(six["list"])
-        self.assertEqual(six["listed"], "(The report lists 6 points here: see them in the report.)")
+        # More entries than the server counts are still all of them (#871).
         uncounted = self._card(_reply(follows=follows, items=[f"Entry {n}." for n in range(5)], listed=None))["card"]
-        self.assertEqual(uncounted["listed"], "(The report lists 5 points here: see them in the report.)")
+        self.assertEqual(uncounted["all"]["items"], [f"Entry {n}." for n in range(5)])
+        self.assertIsNone(uncounted["listed"])
         # Where the passage is too long to show at once, the list waits for it.
         long = self._card(_reply(follows=["Licensing should wait for outdoor data [A3]. " * 12 + "Conditions:"],
                                  items=items, ordered=True, listed=4))["card"]
         self.assertIsNone(long["list"])
         self.assertEqual(long["more"]["list"], items)
+
+    def test_every_entry_of_a_long_list_is_on_the_card_four_before_one_press(self):
+        """Production, 2026-12-08 (#871): a Chinese DEFER ended its conclusion
+        with a colon over five conditions, and the card said only that the
+        report lists 5 points. All five are on it now: four at once, the
+        fifth behind "Show all 5", and the card says how many it shows."""
+        follows = ["This report recommends DEFER, on these conditions [A1]:"]
+        items = [f"Condition {n} [A{n}]." for n in range(1, 6)]
+        card = self._card(_reply(follows=follows, items=items, ordered=True, listed=5))["card"]
+        self.assertEqual(card["list"]["tag"], "OL")
+        self.assertEqual(card["list"]["items"], items[:4])
+        self.assertEqual(card["shown"], "(Showing 4 of the 5 points the report lists here.) Show all 5")
+        self.assertIsNone(card["listed"])
+        self.assertEqual((card["all"]["text"], card["all"]["type"], card["all"]["expanded"]),
+                         ("Show all 5", "button", "false"))
+        self.assertEqual(card["all"]["items"], items)
+        self.assertEqual((card["all"]["expanded_after"], card["all"]["shown_hidden"]), ("true", True))
+        chinese = self._card(_reply(follows=["本报告给出 DEFER（暂缓）结论，其证据条件为："], items=items, listed=5),
+                             "Simplified Chinese")["card"]
+        self.assertEqual(chinese["shown"], "（这里显示了报告所列 5 项中的 4 项）显示全部 5 项")
+        # Four or fewer: no press.
+        four = self._card(_reply(follows=follows, items=items[:4], listed=4))["card"]
+        self.assertEqual((four["list"]["items"], four["shown"], four["all"]), (items[:4], None, None))
+        # Where the passage itself waits for a press, the list comes with it, still four at first.
+        long = self._card(_reply(follows=["Licensing should wait for outdoor data [A3]. " * 12 + "Conditions:"],
+                                 items=items, listed=5))["card"]
+        self.assertEqual(long["more"]["list"], items[:4])
+
+    def test_a_nested_list_shows_its_top_level_entries_and_says_more_is_nested(self):
+        follows = ["This report recommends DEFER, on these conditions [A1]:"]
+        card = self._card(_reply(follows=follows, items=["Academic evidence:", "Patents [P1]."], listed=2,
+                                 nested=True))["card"]
+        self.assertEqual(card["list"]["items"], ["Academic evidence:", "Patents [P1]."])
+        self.assertEqual(card["listed"], "(The report has more under these 2 points: see them in the report.)")
+        chinese = self._card(_reply(follows=follows, items=["学术证据：", "专利 [P1]。"], listed=2, nested=True),
+                             "Simplified Chinese")["card"]
+        self.assertEqual(chinese["listed"], "（报告在这 2 项下还写了更多内容，在报告中查看）")
+        # `nested` with no entries is nothing to say.
+        self.assertIsNone(self._card(_reply(nested=True))["card"]["listed"])
+
+    def test_the_comparison_row_quotes_the_entries_a_passage_ending_with_a_colon_introduces(self):
+        """Compare, 2026-12-11 (#871, was #952): the row quoted a DEFER up to
+        its colon and none of the conditions under it."""
+        line = lambda language=None, **over: self._card(_reply(**over), language)["line"]  # noqa: E731
+        statement = "在决策背景所述\"是否投资\"的决策上，本报告给出 DEFER，其证据条件为："
+        chinese = line("Simplified Chinese", statement=statement, follows=[],
+                       items=["完成中试验证；", "取得客户意向书。"], listed=2)
+        self.assertEqual(chinese["text"], f"暂缓：“{statement}完成中试验证；取得客户意向书。”")
+        english = line(statement="The conclusion is DEFER, on these conditions:", follows=[],
+                       items=["Complete pilot validation.", "Secure a letter of intent."], listed=2)
+        self.assertEqual(english["text"], "DEFER: “The conclusion is DEFER, on these conditions: "
+                                          "Complete pilot validation. Secure a letter of intent.”")
+        # Five conditions: all five.
+        five = line(statement="The conclusion is DEFER, on these conditions:", follows=[],
+                    items=[f"C{n}." for n in range(1, 6)], listed=5)
+        self.assertEqual(five["text"], "DEFER: “The conclusion is DEFER, on these conditions: C1. C2. C3. C4. C5.”")
+        # A bare line whose reason ends with the colon: the reason, then the entries.
+        bare = line(statement="Conclusion: DEFER.", bare=True, follows=["It rests on these conditions [A1]:"],
+                    items=["One.", "Two."], listed=2)
+        self.assertEqual(bare["text"], "DEFER: “It rests on these conditions [A1]: One. Two.”")
+        # Nested: the entries, then the card's sentence for it.
+        nested = line(statement="The conclusion is DEFER, on these conditions:", follows=[],
+                      items=["Academic:", "Patents."], listed=2, nested=True)
+        self.assertEqual(nested["text"], "DEFER: “The conclusion is DEFER, on these conditions: Academic: Patents.” "
+                                         "(The report has more under these 2 points: see them in the report.)")
+        # A count and no entries: the card's sentence for it.
+        counted = line(statement="The conclusion is DEFER, on these conditions:", follows=[], items=[], listed=5)
+        self.assertEqual(counted["text"], "DEFER: “The conclusion is DEFER, on these conditions:” "
+                                          "(The report lists 5 points here: see them in the report.)")
+        zh_counted = line("Simplified Chinese", statement=statement, follows=[], items=[], listed=5)
+        self.assertEqual(zh_counted["text"], f"暂缓：“{statement}”（报告在这里列出了 5 项，在报告中查看）")
+        # A statement that does not end with a colon, and a bare one, read as before.
+        self.assertEqual(line(items=["One."], listed=1)["text"], f"DEFER: “{_STATEMENT}”")
+        self.assertEqual(line(statement="Conclusion: DEFER.", bare=True, follows=["Wait for data [A2]."])["text"],
+                         "DEFER: “Wait for data [A2].”")
+        # Entries under a later sentence are not the statement's: the row quotes the statement alone.
+        self.assertEqual(line(statement="Decision: DEFER until module data exist:", follows=["Conditions:"],
+                              items=["One."], listed=1)["text"],
+                         "DEFER: “Decision: DEFER until module data exist:”")
 
     def test_the_comparison_row_gives_the_conclusion_and_its_first_reason_not_the_conclusion_twice(self):
         """The comparison of 2026-11-20 showed `DEFER: "Conclusion: DEFER."` for a
