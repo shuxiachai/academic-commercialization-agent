@@ -2241,6 +2241,146 @@ class WordStartRelevanceTests(TestCase):
         )
 
 
+class GenericWordRelevanceTests(TestCase):
+    """A paper sharing only generic method words with the topic is not relevant (#1095).
+
+    Seen live: a report on detecting wildfires from satellite images listed
+    "Deep learning in neural networks: An overview", which names neither fire
+    nor satellites, on "deep", "learning", "neural" and their phrases.
+    """
+
+    TOPIC = "Early wildfire detection using satellite imagery and deep learning"
+    ALIASES = (
+        "Early forest fire detection with satellite remote sensing and deep neural networks",
+        "Deep learning-based active fire detection from Earth observation imagery",
+    )
+
+    @staticmethod
+    def _paper(source_id: str, title: str, summary: str):
+        from academic_agent.evidence import EvidenceSource
+
+        return EvidenceSource(
+            source_id=source_id,
+            title=title,
+            url=f"https://doi.org/10.1000/{source_id.lower()}",
+            publisher="Remote Sensing",
+            accessed_date=date.today(),
+            source_type="academic_paper",
+            credibility_tier="high",
+            credibility_reason="Peer-reviewed journal article.",
+            evidence_summary=summary,
+        )
+
+    def _overview(self):
+        return self._paper(
+            "A1", "Deep learning in neural networks: An overview",
+            "In recent years, deep artificial neural networks have won numerous contests in "
+            "pattern recognition and machine learning. This historical survey summarises "
+            "relevant work on deep learning in neural networks, supervised and unsupervised.",
+        )
+
+    def _wildfire_papers(self):
+        return [
+            self._paper(
+                "A2", "Early wildfire detection from satellite imagery with deep learning",
+                "We detect wildfire smoke in satellite imagery with a deep learning model.",
+            ),
+            self._paper(
+                "A3", "Active fire detection in Sentinel-2 satellite images using neural networks",
+                "Deep neural networks find active fire pixels in Earth observation imagery.",
+            ),
+            self._paper(
+                "A4", "Forest fire detection with satellite remote sensing",
+                "Remote sensing of forest fire from satellite data with deep learning.",
+            ),
+        ]
+
+    def test_the_overview_is_removed_with_score_zero_and_the_wildfire_papers_kept(self):
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        overview = self._overview()
+        kept, removed = _filter_by_relevance(
+            [overview, *self._wildfire_papers()], self.TOPIC,
+            min_score=3, min_keep=3, aliases=self.ALIASES,
+        )
+        self.assertEqual(sorted(s.source_id for s in kept), ["A2", "A3", "A4"])
+        self.assertEqual([(s.source_id, score) for s, score in removed], [("A1", 0)])
+
+    def test_the_fallback_still_keeps_the_overview_when_too_few_papers_pass(self):
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        kept, removed = _filter_by_relevance(
+            [self._overview(), self._wildfire_papers()[0]], self.TOPIC,
+            min_score=3, min_keep=3, aliases=self.ALIASES,
+        )
+        self.assertEqual(sorted(s.source_id for s in kept), ["A1", "A2"])
+        self.assertEqual(removed, [])
+
+    def test_a_topic_of_method_words_only_is_scored_as_before(self):
+        from academic_agent.source_pipeline import (
+            _relevance_score,
+            _topic_bigrams,
+            _topic_keywords,
+            _topic_specific_words,
+        )
+
+        topic = "large language models"
+        self.assertEqual(_topic_specific_words(topic), frozenset())
+        for source in (self._overview(), self._paper(
+            "A5", "Large language models in medicine", "Large language models answer clinical questions from physicians in a hospital study.",
+        )):
+            with self.subTest(title=source.title):
+                self.assertEqual(
+                    _relevance_score(source, _topic_keywords(topic), _topic_bigrams(topic),
+                                     specific_words=_topic_specific_words(topic)),
+                    _relevance_score(source, _topic_keywords(topic), _topic_bigrams(topic)),
+                )
+
+    def test_a_plural_generic_word_is_generic(self):
+        from academic_agent.source_pipeline import _topic_specific_words
+
+        self.assertEqual(
+            _topic_specific_words(self.ALIASES[0]),
+            frozenset({"early", "fire", "forest", "remote", "satellite", "sensing"}),
+        )
+
+    def test_a_paper_sharing_only_one_qualifier_word_scores_zero(self):
+        """"early" and "active" are not generic, but one of them alone does not
+        make a deep learning paper about wildfires (review of #1105)."""
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        off_topic = [
+            self._paper(
+                "A5", "Active learning for deep neural networks: a survey",
+                "We survey active learning methods that train deep neural networks with fewer labels.",
+            ),
+            self._paper(
+                "A6", "Deep learning in neural networks: An overview",
+                "Early work on deep learning is reviewed, from supervised to unsupervised neural networks.",
+            ),
+        ]
+        kept, removed = _filter_by_relevance(
+            [*off_topic, *self._wildfire_papers()], self.TOPIC,
+            min_score=3, min_keep=3, aliases=self.ALIASES,
+        )
+        self.assertEqual(sorted(s.source_id for s in kept), ["A2", "A3", "A4"])
+        self.assertEqual(sorted((s.source_id, score) for s, score in removed), [("A5", 0), ("A6", 0)])
+
+    def test_an_alias_with_too_few_specific_words_uses_the_topics(self):
+        """Best score across readings wins, so an alias without the rule would
+        let the overview back in through that alias (review of #1105)."""
+        from academic_agent.source_pipeline import _filter_by_relevance, _topic_specific_words
+
+        alias = "Wildfire detection with deep learning"
+        self.assertEqual(_topic_specific_words(alias), frozenset())
+        kept, removed = _filter_by_relevance(
+            [self._overview(), *self._wildfire_papers()], self.TOPIC,
+            min_score=3, min_keep=3, aliases=(*self.ALIASES, alias),
+        )
+        self.assertEqual(sorted(s.source_id for s in kept), ["A2", "A3", "A4"])
+        self.assertEqual([(s.source_id, score) for s, score in removed], [("A1", 0)])
+
+
 class CanonicalUrlSessionTests(TestCase):
     """Session tokens in a link say nothing about which document it is (#1031)."""
 

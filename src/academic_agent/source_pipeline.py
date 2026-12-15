@@ -2421,6 +2421,29 @@ def _patent_title_score_for(title: str, topic: str) -> int:
     )
 
 
+def _topic_specific_words(topic: str) -> frozenset[str]:
+    """The topic's words that say what it is about rather than how: those
+    of _topic_keywords() that are not generic technology terms.
+
+    A word whose singular is generic ("networks") is generic too. A report on
+    detecting wildfires from satellite images kept "Deep learning in neural
+    networks: An overview" (#1095): "deep", "learning", "neural" and the
+    phrases built on them gave the survey 4 or 5 points under each of the
+    run's three phrases, though it names neither fire nor satellites. These
+    words are what _relevance_score() asks a source to share.
+
+    With fewer than two such words the topic is mostly method words ("large
+    language models" has none), and asking for one would judge a source on a
+    single word or on nothing, so the set is empty and the topic is scored as
+    before.
+    """
+    words = frozenset(
+        word for word in _topic_keywords(topic)
+        if word not in _GENERIC_TECH_TERMS and _singular(word) not in _GENERIC_TECH_TERMS
+    )
+    return words if len(words) >= 2 else frozenset()
+
+
 _COMPARISON_TITLE_MARKERS: frozenset[str] = frozenset({
     "compared with", "comparison of", " versus ", " vs. ", " vs ",
     "in comparison", "as compared to", "relative to",
@@ -2432,6 +2455,7 @@ def _relevance_score(
     keywords: frozenset[str],
     bigrams: frozenset[str],
     domain_keywords: frozenset[str] = frozenset(),
+    specific_words: frozenset[str] = frozenset(),
 ) -> int:
     """Score relevance: 1 pt per keyword hit + 2 pts per bigram hit.
 
@@ -2443,6 +2467,20 @@ def _relevance_score(
     to prevent cross-domain papers from slipping through on generic tech terms
     alone (e.g. an SQL-injection paper scoring high on "large language models"
     when the topic is "large language models in clinical medicine").
+
+    When specific_words is provided (non-empty; see _topic_specific_words()),
+    a source whose title and summary share fewer than two of them (a word and
+    its singular count once), each at the start of a word, scores 0: it
+    matched the topic on generic method words, plus at most one word that may
+    be a qualifier, as a general deep learning survey did for a wildfire topic
+    (#1095). One word is not enough because some of a topic's non-generic
+    words are qualifiers ("early", "active"): "Active learning for deep neural
+    networks" shares "active" with an active-fire topic, and an overview whose
+    abstract starts "Early work on deep learning" shares "early".
+    It scores 0 rather than -1 so that, when too few sources clear the bar,
+    the min_keep fallback in _filter_by_relevance() still keeps it. The rule
+    applies only to a title with Latin words: the topic's words can't be
+    looked for in a title in another script.
     """
     if not keywords:
         return 1
@@ -2453,6 +2491,14 @@ def _relevance_score(
     # belong to a completely different application domain.
     if domain_keywords and not any(dk in body_text for dk in domain_keywords):
         return -1
+
+    # Generic-only match: the source shares fewer than two of the words that
+    # say what the topic is about.
+    if specific_words and _topic_keywords(source.title) and sum(
+        any(_starts_a_word(form, body_text) for form in {word, _singular(word)})
+        for word in specific_words
+    ) < 2:
+        return 0
 
     score = (
         sum(1 for kw in keywords if _starts_a_word(kw, body_text))
@@ -2488,9 +2534,15 @@ def _filter_by_relevance(
     skip_domain_filter: when True, the hard domain-keyword exclusion (score=-1) is
     bypassed.  Use for market sources, which commonly use industry shorthand such as
     "PV" instead of "photovoltaic" — terms that the domain filter would incorrectly
-    reject despite the source being clearly on-topic.
+    reject despite the source being clearly on-topic. The topic-specific word rule
+    (_topic_specific_words(), #1095) is bypassed with it, for the same reason, so
+    patent and market sources are scored as before; it applies to academic sources.
+    An alias with too few specific words of its own is judged on the topic's: the
+    best score across readings wins, so one alias without the rule would turn it
+    off for every source.
     """
     topic_variants = tuple(dict.fromkeys((topic, *aliases)))
+    topic_specific_words = frozenset() if skip_domain_filter else _topic_specific_words(topic)
     scoring_profiles = [
         (
             _topic_keywords(candidate),
@@ -2498,6 +2550,9 @@ def _filter_by_relevance(
             frozenset()
             if skip_domain_filter
             else _topic_domain_keywords(candidate),
+            frozenset()
+            if skip_domain_filter
+            else _topic_specific_words(candidate) or topic_specific_words,
         )
         for candidate in topic_variants
     ]
@@ -2510,8 +2565,8 @@ def _filter_by_relevance(
             (
                 source,
                 max(
-                    _relevance_score(source, keywords, bigrams, domain_keywords)
-                    for keywords, bigrams, domain_keywords in scoring_profiles
+                    _relevance_score(source, keywords, bigrams, domain_keywords, specific_words)
+                    for keywords, bigrams, domain_keywords, specific_words in scoring_profiles
                 ),
             )
             for source in sources
