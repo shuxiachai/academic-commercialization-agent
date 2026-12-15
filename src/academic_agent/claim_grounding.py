@@ -52,7 +52,7 @@ _LARGE_ENOUGH = 1000
 # one unit instead of leaving "wt.%" behind as an unknown suffix.
 _UNIT_PATTERN = (
     r"(?:(?:wt|at|vol)[ \t]*\.?[ \t]*%|weight[ \t]+percent|"
-    r"%|percent|wh\s*/\s*kg|wh\s*/\s*l|mah|kwh|mwh|gwh|kw|mw|gw|mpa|gpa|kpa|"
+    r"%|percent|wh\s*/\s*kg|wh\s*/\s*l|[mµun]mol\s*/\s*l|mah|kwh|mwh|gwh|kw|mw|gw|mpa|gpa|kpa|"
     r"°c|℃|k|nm|µm|um|mm|cm|km|kg|mg|µg|ug|ml|mol|hz|khz|mhz|ghz|"
     r"usd|eur|billion|million|trillion|bn|yr|years?|months?|cycles?|x)"
     r"(?![A-Za-z])"
@@ -73,6 +73,15 @@ _UNIT_SYNONYMS = {
 # Explicit SI spellings only; case folding is reserved for ordinary words.
 # mM is not mm and MK is not mK. Unsupported symbols must abstain instead of
 # silently acquiring the meaning of a differently cased recognised symbol.
+# Molar concentrations (mM, µM or uM, nM) have canonical units of their own,
+# per litre, and are never folded into the lengths they share letters with:
+# 5 mM against 5 mm is two different figures, not a match (#1084). The Greek
+# mu is turned into the micro sign before the lookup, so μM needs no entry.
+# The per-litre spellings (mmol/L, and mmol L-1 through _COMPOUND_NUMS) read
+# as the same units: papers write both for one quantity, and a readable "5 mM"
+# claim against an unreadable "5 mmol/L" source would turn a correct sentence
+# into an ungrounded one. Other concentration forms, such as mg/mL, stay
+# unreadable.
 _SI_UNITS = {
     "Wh/kg": "wh/kg", "Wh/L": "wh/l", "Wh/l": "wh/l", "mAh": "mah",
     "kWh": "kwh", "MWh": "mwh", "GWh": "gwh",
@@ -81,6 +90,9 @@ _SI_UNITS = {
     "nm": "nm", "µm": "µm", "um": "µm", "mm": "mm", "cm": "cm", "km": "km",
     "kg": "kg", "mg": "mg", "µg": "µg", "ug": "µg", "ml": "ml", "mL": "ml",
     "mol": "mol", "Hz": "hz", "kHz": "khz", "MHz": "mhz", "GHz": "ghz",
+    "mM": "mmol/l", "µM": "µmol/l", "uM": "µmol/l", "nM": "nmol/l",
+    "mmol/L": "mmol/l", "mmol/l": "mmol/l", "µmol/L": "µmol/l", "µmol/l": "µmol/l",
+    "umol/L": "µmol/l", "umol/l": "µmol/l", "nmol/L": "nmol/l", "nmol/l": "nmol/l",
 }
 
 _COMPOUND_NUMS = {
@@ -88,6 +100,7 @@ _COMPOUND_NUMS = {
     "g": "g", "kg": "kg", "mg": "mg", "µg": "µg",
     "V": "v", "mV": "mv", "W": "w", "mW": "mw", "kW": "kw",
     "J": "j", "kJ": "kj", "mol": "mol", "C": "c",
+    "mmol": "mmol", "µmol": "µmol", "umol": "µmol", "nmol": "nmol",
 }
 _COMPOUND_DENOMS = {
     "cm": "cm", "mm": "mm", "µm": "µm", "nm": "nm",

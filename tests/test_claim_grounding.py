@@ -600,7 +600,7 @@ class FigureNotationBoundaryTests(TestCase):
         self.assertEqual(checkable_figures("1e-3%"), [("0.001", "%")])
 
     def test_ranges_powers_and_unknown_units_abstain_rather_than_guess(self):
-        for text in ("10–20%", "5 ×10^3 K", "328 μM", "1.5 mM"):
+        for text in ("10–20%", "5 ×10^3 K", "328.5 ppm", "1.5 ppm"):
             with self.subTest(text=text):
                 figures = checkable_figures(text)
                 self.assertEqual(len(figures), 1)
@@ -684,12 +684,13 @@ class ScreenEdgeTests(TestCase):
 
     def test_an_unrecognised_unit_in_the_claim_is_reported_as_notation_not_as_a_result(self):
         """The production walkthrough's own case was 328 mAh/g, which the screen now
-        reads; 328 μM is still a real figure this screen cannot compare, and the
+        reads; 1.5 ppm is still a real figure this screen cannot compare, and the
         source saying the same thing must not turn it into a pass, nor its
-        silence into an accusation."""
+        silence into an accusation. (This used 328 μM until #1084 taught the
+        screen molar units.)"""
         report = _Report(
-            findings=[_Finding("F1", "Concentration reached 328 μM.", ["A1"])],
-            sources=[_Source("A1", _abstract("A concentration of 328 μM was measured."))],
+            findings=[_Finding("F1", "Concentration reached 1.5 ppm.", ["A1"])],
+            sources=[_Source("A1", _abstract("A concentration of 1.5 ppm was measured."))],
         )
         audit = check_report(report).as_dict()
         self.assertEqual((audit["checked"], audit["ungrounded"], audit["unverifiable"]), (0, 0, 1))
@@ -755,8 +756,8 @@ class ScreenEdgeTests(TestCase):
 
     def test_readable_figures_are_checked_even_when_another_figure_is_unreadable(self):
         missing_readable = check_report(_Report(
-            findings=[_Finding("F1", "Reached 328 μM and 73.67% inhibition.", ["A1"])],
-            sources=[_Source("A1", _abstract("Reached 328 μM and 50.0% inhibition."))],
+            findings=[_Finding("F1", "Reached 1.5 ppm and 73.67% inhibition.", ["A1"])],
+            sources=[_Source("A1", _abstract("Reached 1.5 ppm and 50.0% inhibition."))],
         ))
         self.assertEqual((missing_readable.checked_count, missing_readable.ungrounded_count,
                           missing_readable.unverifiable_count), (1, 1, 0))
@@ -764,19 +765,19 @@ class ScreenEdgeTests(TestCase):
         self.assertEqual(missing_readable.checks[0].ungrounded, ("73.67%",))
 
         all_readable_found = check_report(_Report(
-            findings=[_Finding("F1", "Reached 328 μM and 73.67% inhibition.", ["A1"])],
-            sources=[_Source("A1", _abstract("Reached 328 μM and 73.67% inhibition."))],
+            findings=[_Finding("F1", "Reached 1.5 ppm and 73.67% inhibition.", ["A1"])],
+            sources=[_Source("A1", _abstract("Reached 1.5 ppm and 73.67% inhibition."))],
         ))
         self.assertEqual((all_readable_found.checked_count, all_readable_found.ungrounded_count,
                           all_readable_found.unverifiable_count), (0, 0, 1))
         self.assertEqual(all_readable_found.checks[0].status, "unverifiable")
-        self.assertIn("328 µM", all_readable_found.checks[0].unverifiable_reason)
+        self.assertIn("1.5 ppm", all_readable_found.checks[0].unverifiable_reason)
 
     def test_greek_mu_and_micro_sign_match_for_si_units(self):
         self.assertEqual(checkable_figures("5 μm"), [("5", "µm")])
         self.assertEqual(checkable_figures("5 μm"), checkable_figures("5 µm"))
         self.assertEqual(checkable_figures("5 μg"), checkable_figures("5 µg"))
-        self.assertTrue(checkable_figures("5 μM")[0][1].startswith("?unknown:"))
+        self.assertEqual(checkable_figures("5 μM"), checkable_figures("5 µM"))
 
         report = _Report(
             findings=[_Finding("F1", "Coating thickness reached 5 μm.", ["A1"])],
@@ -785,6 +786,77 @@ class ScreenEdgeTests(TestCase):
         result = check_report(report)
         self.assertEqual((result.checked_count, result.ungrounded_count, result.unverifiable_count), (1, 0, 0))
         self.assertEqual(result.checks[0].status, "grounded")
+
+
+class MolarUnitTests(TestCase):
+    """Molar concentrations are read as units of their own (#1084).
+
+    Seen on the live site: a claim of "5 mM" Tris buffer was set aside as
+    unverifiable, "unrecognised numeric or unit notation", against an
+    abstract that says "using 5 mM Tris buffer". The letters fold to "mm",
+    and the rule that mM is not mm made the unit unknown.
+    """
+
+    def test_molar_spellings_read_as_molar_units_and_mm_stays_a_length(self):
+        for text, unit in (
+            ("5 mM", "mmol/l"),
+            ("5 µM", "µmol/l"),
+            ("5 μM", "µmol/l"),
+            ("5 uM", "µmol/l"),
+            ("5 nM", "nmol/l"),
+            ("5 mm", "mm"),
+            ("5 nm", "nm"),
+            ("5 um", "µm"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [("5", unit)])
+
+    def test_a_molar_claim_is_checked_against_the_source(self):
+        source = _abstract("Particles were freeze-dried using 5 mM Tris buffer at pH 8 with 10% sucrose.")
+        for claim, expected_status in (
+            ("Formulated in 5 mM Tris buffer with 10% sucrose.", "grounded"),
+            ("Formulated in 7 mM Tris buffer with 10% sucrose.", "ungrounded"),
+        ):
+            with self.subTest(claim=claim):
+                result = check_report(_Report(
+                    findings=[_Finding("F1", claim, ["A1"])],
+                    sources=[_Source("A1", source)],
+                ))
+                self.assertEqual(result.checks[0].status, expected_status)
+
+    def test_per_litre_spellings_read_as_the_same_molar_units(self):
+        for text, unit in (
+            ("5 mmol/L", "mmol/l"),
+            ("5 mmol/l", "mmol/l"),
+            ("5 mmol L-1", "mmol/l"),
+            ("5 mmol·L⁻¹", "mmol/l"),
+            ("5 µmol/L", "µmol/l"),
+            ("5 μmol L−1", "µmol/l"),
+            ("5 umol/L", "µmol/l"),
+            ("5 nmol/L", "nmol/l"),
+            ("5 nmol L^-1", "nmol/l"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [("5", unit)])
+
+    def test_a_molar_claim_is_grounded_by_a_per_litre_source(self):
+        """A source writing mmol/L states the claim's mM; it must not make the
+        claim ungrounded now that mM is readable (review of #1102)."""
+        for source in ("Buffer was 5 mmol/L Tris.", "Buffer was 5 mmol L-1 Tris.",
+                       "Buffer was 5 mmol·L⁻¹ Tris."):
+            with self.subTest(source=source):
+                result = check_report(_Report(
+                    findings=[_Finding("F1", "Buffer was 5 mM Tris.", ["A1"])],
+                    sources=[_Source("A1", _abstract(source))],
+                ))
+                self.assertEqual(result.checks[0].status, "grounded")
+
+    def test_a_molar_figure_does_not_match_the_same_number_in_millimetres(self):
+        result = check_report(_Report(
+            findings=[_Finding("F1", "The buffer was 5 mM.", ["A1"])],
+            sources=[_Source("A1", _abstract("The film was 5 mm thick."))],
+        ))
+        self.assertEqual(result.checks[0].status, "ungrounded")
 
 
 class PerGramAndAreaUnitTests(TestCase):
