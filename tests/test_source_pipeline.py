@@ -1151,7 +1151,7 @@ class ComponentQueryPlanningTests(TestCase):
             components=components,
         )
 
-        self.assertEqual(len(planned["patent"]), 6)
+        self.assertEqual(len(planned["patent"]), 5)
         self.assertFalse(any(" OR " in query for query in planned["patent"]))
         for component in components:
             with self.subTest(component=component):
@@ -1168,6 +1168,66 @@ class ComponentQueryPlanningTests(TestCase):
                 self.assertTrue(any(
                     query.startswith(component) for query in planned["academic"]
                 ))
+
+    def test_patent_queries_skip_espacenet_and_keep_their_order(self):
+        from academic_agent.source_pipeline import _queries
+
+        topic = "domestic production of harmonic reducers for industrial robots"
+        short = " ".join(topic.split()[:4])
+        patent = _queries(topic)["patent"]
+
+        self.assertEqual(patent, [
+            f"{topic} site:patents.google.com/patent",
+            f"{topic} site:patentscope.wipo.int",
+            f"{topic} site:patents.justia.com",
+            f"{short} site:patents.google.com/patent",
+            f"{short} site:patentscope.wipo.int",
+        ])
+        self.assertFalse(any("espacenet" in query.lower() for query in patent))
+
+    def test_three_components_keep_the_two_full_topic_searches(self):
+        from academic_agent.source_pipeline import _queries
+
+        topic = "mycelium packaging with sensor networks and edge AI"
+        components = (
+            "mycelium composite packaging",
+            "distributed environmental sensors",
+            "edge AI inference",
+        )
+        patent = _queries(topic, components=components)["patent"]
+
+        self.assertEqual(len(patent), 5)
+        self.assertEqual(patent[:2], [
+            f"{topic} site:patents.google.com/patent",
+            f"{topic} site:patentscope.wipo.int",
+        ])
+        self.assertEqual(patent[2:], [
+            f'"{component}" site:patents.google.com/patent'
+            for component in components
+        ])
+
+    def test_four_components_keep_the_two_full_topic_searches(self):
+        from academic_agent.source_pipeline import _queries
+
+        topic = "mycelium packaging with sensor networks and edge AI"
+        components = (
+            "mycelium composite packaging",
+            "distributed environmental sensors",
+            "edge AI inference",
+            "recycled paperboard trays",
+        )
+        patent = _queries(topic, components=components)["patent"]
+
+        self.assertEqual(len(patent), 6)
+        self.assertEqual(patent[:2], [
+            f"{topic} site:patents.google.com/patent",
+            f"{topic} site:patentscope.wipo.int",
+        ])
+        self.assertEqual(patent[2:], [
+            f'"{component}" site:patents.google.com/patent'
+            for component in components
+        ])
+        self.assertFalse(any("espacenet" in query.lower() for query in patent))
 
 
 class MarketSlotSharingTests(TestCase):

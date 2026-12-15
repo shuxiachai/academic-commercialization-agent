@@ -2807,7 +2807,6 @@ def _queries(
     patent: list[str] = [
         f"{topic} site:patents.google.com/patent",
         f"{topic} site:patentscope.wipo.int",
-        f"{topic} site:worldwide.espacenet.com",
         f"{topic} site:patents.justia.com",
         f"{_pat_short} site:patents.google.com/patent",
         f"{_pat_short} site:patentscope.wipo.int",
@@ -2816,9 +2815,13 @@ def _queries(
         # Reserve one independent Google Patents query per component. An OR
         # query was considered, but its first high-volume component can still
         # consume every result slot and recreate the exact coverage failure
-        # this branch is meant to prevent. Full-topic queries fill the remaining
-        # slots, so the total patent-query budget remains six.
-        full_topic_slots = len(patent) - len(component_terms)
+        # this branch is meant to prevent. The first two full-topic queries
+        # (Google Patents and PATENTSCOPE) are always kept, and components
+        # replace only the slots after them.
+        # Espacenet is not searched: its pages reach the search engine with
+        # page titles ("Espacenet - search results"), never invention titles,
+        # so the patent-title check can never accept them.
+        full_topic_slots = max(2, len(patent) - len(component_terms))
         patent = patent[:full_topic_slots] + [
             f'"{component}" site:patents.google.com/patent'
             for component in component_terms
