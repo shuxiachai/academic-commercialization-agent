@@ -85,7 +85,7 @@ def test_a_permission_the_mode_does_not_carry_keeps_the_saved_words():
     assert "Mode `orientation`" in shown and "Scope of this assessment" not in shown
 
 
-@pytest.mark.parametrize("language", ["Japanese", "German", "French", "Spanish"])
+@pytest.mark.parametrize("language", ["German", "French", "Spanish"])
 def test_other_languages_keep_the_saved_paragraph(language):
     """Its words as saved, with the verdict vocabulary spelt as the page spells
     it; the English heading under it is shown in the paragraph's language

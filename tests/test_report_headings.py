@@ -53,7 +53,7 @@ from academic_agent import auxiliary_usage as aux
 from academic_agent import language, llm_config, report_display
 from academic_agent import llm_parameter_fallback as fallback
 from academic_agent.decision_verdict import _SKIPPED_SECTIONS, card_text, find_verdict
-from academic_agent.report_applicability import _MARKER, add_applicability_block
+from academic_agent.report_applicability import _COPY, _MARKER, add_applicability_block
 from academic_agent.report_display import (
     GO_NO_GO,
     HEADING_TRANSLATIONS,
@@ -519,8 +519,11 @@ def test_the_scope_paragraph_says_it_the_same_way_in_every_form():
     for name, expected in (
         ("English", "so it gives no GO / NO-GO for a particular decision-maker."),
         ("Simplified Chinese", "因此不针对任何决策者给出 GO / NO-GO。"),
-        # No sentences of ours in Japanese: the saved words, without their code marks.
-        ("Japanese", "特定の担当者向け GO / NO-GO は評価していません。"),
+        ("Japanese", "**評価の範囲：**オリエンテーション評価：意思決定の文脈が示されていないため、"
+                     "特定の担当者向けの GO / NO-GO は示しません。"
+                     "成功基準が示されていないため、報告書内の判断閾値はすべて分析者の提案です。"),
+        # No sentences of ours in German: the saved words, GO / NO-GO spelt the page's way.
+        ("German", "Ein akteursbezogenes GO / NO-GO wurde nicht bewertet."),
     ):
         delivered = add_applicability_block("# 报告\n\n## 执行摘要\n\n正文。\n", decision_gate=gate, output_language=name)
         assert "`GO/NO_GO`" in delivered
@@ -528,8 +531,31 @@ def test_the_scope_paragraph_says_it_the_same_way_in_every_form():
         assert expected in shown and "GO/NO_GO" not in shown
         head, rest = display_parts(delivered)
         assert head + rest == shown and expected in head
+        if name == "Japanese":
+            assert not any(word in shown for word in ("Mode", "orientation", "not_established", ": "))
+        if name == "German":
+            assert "Mode `orientation`" in shown and "`not_established`" in shown
     for scope in report_display._SCOPE.values():
         assert all("GO/NO" not in sentence for sentence in scope.values())
+
+
+def test_a_japanese_paragraph_with_approved_criteria_ends_with_the_saved_caveat():
+    """Decision support with owner-approved success criteria: our two sentences
+    and then the gate's own caveat, all joined as Japanese is, without a space
+    (a space between Japanese sentences was one of the faults in #1027)."""
+    gate = DecisionContext(
+        asset_description="ナトリウムイオン電池の正極材料", target_application="系統用蓄電池",
+        decision_owner="技術移転オフィス", decision_type="ライセンス供与の可否",
+        success_criteria="サイクル寿命3000回以上", success_criteria_authority="owner_approved",
+    ).gate_snapshot()
+    delivered = add_applicability_block("# 报告\n\n## 执行摘要\n\n正文。\n", decision_gate=gate,
+                                        output_language="Japanese")
+    assert "`owner_approved`" in delivered
+    paragraph = report_for_display(delivered).split("\n\n")[1]
+    assert paragraph == (
+        "**評価の範囲：**意思決定支援：示された文脈により、この担当者向けの GO / NO-GO を示せます。"
+        "結論は引用された証拠に基づきます。成功基準は担当者が承認しています。" + _COPY["Japanese"]["caveat"]
+    )
 
 
 # ── The decision card reads the saved report and speaks the displayed one ──

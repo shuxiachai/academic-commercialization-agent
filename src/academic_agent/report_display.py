@@ -5,8 +5,8 @@ Two code-written parts of it read badly as delivered:
 
 - The applicability paragraph states the gate as codes ("Mode `orientation`
   ... `not_established`"). Shown, it becomes the same facts as sentences, in
-  English or Chinese; other languages keep the paragraph as saved, without its
-  marker (applicability_for_display).
+  English, Chinese or Japanese; other languages keep the paragraph as saved,
+  without its marker (applicability_for_display).
 - The reference list is written by the pinned evidence.py: a title or reason
   that already ends in a full stop gets a second one, and a Chinese report
   carries English labels and codes. Shown, the doubled stops go (a cut title's
@@ -106,6 +106,18 @@ _SCOPE: dict[str, dict[str, str]] = {
         "not_established": "未提供成功标准，报告中的决策门槛均为分析者建议。",
         "user_supplied_unapproved": "已提供成功标准，但未经决策者确认。",
         "owner_approved": "成功标准已获决策者批准。",
+    },
+    "Japanese": {
+        "label": "評価の範囲",
+        "orientation": "オリエンテーション評価：意思決定の文脈が示されていないため、"
+                       f"特定の担当者向けの {GO_NO_GO} は示しません。",
+        "decision_context_incomplete": f"意思決定の文脈が不完全なため、特定の担当者向けの {GO_NO_GO} は示しません。",
+        "decision_support": f"意思決定支援：示された文脈により、この担当者向けの {GO_NO_GO} を示せます。"
+                            "結論は引用された証拠に基づきます。",
+        "not_allowed": f"特定の担当者向けの {GO_NO_GO} は示しません。",
+        "not_established": "成功基準が示されていないため、報告書内の判断閾値はすべて分析者の提案です。",
+        "user_supplied_unapproved": "成功基準は示されていますが、担当者の確認を受けていません。",
+        "owner_approved": "成功基準は担当者が承認しています。",
     },
 }
 _MODES = ("orientation", "decision_context_incomplete", "decision_support")
@@ -410,7 +422,9 @@ def _scope_paragraph(block: str, language: str) -> str | None:
     sentences.append(scope[provenance])
     if provenance != "not_established":
         sentences.append(_COPY[language]["caveat"])
-    if language == "Simplified Chinese":
+    # Chinese and Japanese take a full-width colon after the label and set no
+    # space between sentences.
+    if language in ("Simplified Chinese", "Japanese"):
         return f"**{scope['label']}：**" + "".join(sentences)
     return f"**{scope['label']}:** " + " ".join(sentences)
 
