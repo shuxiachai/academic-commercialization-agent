@@ -1124,7 +1124,7 @@ class MarketEstimatesTests(unittest.TestCase):
         self.assertIsNone(out["estimates"]["ratio"])
         self.assertEqual(out["market_block"]["years"], ["2024", "2030"])
         self.assertEqual(out["market_block"]["lede"],
-                         "2 market-size figures from 1 source, all in one market, but for different years, "
+                         "2 market-size figures from 1 publisher, all in one market, but for different years, "
                          "so no two could be compared directly.")
 
     def test_a_year_after_the_amount_in_its_own_sentence_still_wins_and_compares(self):
@@ -1136,7 +1136,7 @@ class MarketEstimatesTests(unittest.TestCase):
         out = self._run(estimates=sources, scores=scores, sources_for_scorecard=sources)
         self.assertEqual(out["market_block"]["years"], ["2030", "2030"])
         self.assertEqual(out["market_block"]["lede"],
-                         "2 market-size figures from 2 sources, all for one market. "
+                         "2 market-size figures from 2 publishers, all for one market. "
                          "For the same market, year and currency, the figures differ by up to 2.0×.")
 
     def test_only_the_end_of_a_sentence_bounds_the_year_search(self):
@@ -1225,13 +1225,13 @@ class MarketEstimatesTests(unittest.TestCase):
             scores=scores, sources_for_scorecard=_market(*rows), **({"language": language} if language else {}))["market_block"]["lede"]
         title = "Federated Learning in Healthcare Market"
         both = (title, "USD 29.01 million in 2025 and USD 29.01 billion in 2025", "Spherical Insights")
-        self.assertEqual(lede(both), "2 market-size figures from 1 source, all for one market.")
-        self.assertEqual(lede(both, language="Simplified Chinese"), "2 个市场规模数字来自 1 个来源，都属于同一个市场。")
+        self.assertEqual(lede(both), "2 market-size figures from 1 publisher, all for one market.")
+        self.assertEqual(lede(both, language="Simplified Chinese"), "2 个市场规模数字来自 1 家发布方，都属于同一个市场。")
         self.assertEqual(lede(both, ("Battery Market", "USD 2 billion in 2025", "B")),
-                         "3 market-size figures from 2 sources cover 2 differently defined markets.")
+                         "3 market-size figures from 2 publishers cover 2 differently defined markets.")
         # In two years they are no pair, and the years are again the reason.
         self.assertEqual(lede((title, "USD 29.01 million in 2025 and USD 29.01 billion in 2026", "A")),
-                         "2 market-size figures from 1 source, all in one market, but for different years, "
+                         "2 market-size figures from 1 publisher, all in one market, but for different years, "
                          "so no two could be compared directly.")
 
     def test_canadian_dollars_are_compared_only_with_canadian_dollars(self):
@@ -1353,7 +1353,7 @@ class MarketEstimatesTests(unittest.TestCase):
         block = shown["market_block"]
         self.assertEqual((block["figures"], block["scopes"], block["rows"]), ("4", "2", 4))
         self.assertEqual(block["headings"], ["Sodium-ion Battery", "Hard Carbon Anode Materials"])
-        self.assertEqual(block["lede"], "4 market-size figures from 3 sources cover 2 differently defined markets. "
+        self.assertEqual(block["lede"], "4 market-size figures from 3 publishers cover 2 differently defined markets. "
                                         "For the same market, year and currency, the figures differ by up to 2.0×.")
         self.assertEqual(block["cites"], ["M2", "M3", "M2", "M1"])  # by year within a market, then by id
         self.assertIn("score above is unchanged", block["note"])
@@ -1371,7 +1371,7 @@ class MarketEstimatesTests(unittest.TestCase):
         zh = self._run(language="Simplified Chinese", scores=scores,
                        sources_for_scorecard=_market(("Sodium-ion Battery Market", "USD 2 billion in 2025", "Sns"),
                                                      ("Sodium-ion Battery Market", "USD 30 billion in 2025", "Yahoo")))
-        self.assertEqual(zh["market_block"]["lede"], "2 个市场规模数字来自 2 个来源，都属于同一个市场。同一市场、同一年份和同一币种的数字最大相差 15 倍。")
+        self.assertEqual(zh["market_block"]["lede"], "2 个市场规模数字来自 2 家发布方，都属于同一个市场。同一市场、同一年份和同一币种的数字最大相差 15 倍。")
         self.assertIn("上方评分不变", zh["market_block"]["note"])
 
     def test_the_headline_is_grammatical_for_one_market_one_figure_and_one_source(self):
@@ -1383,39 +1383,39 @@ class MarketEstimatesTests(unittest.TestCase):
         one_market = [("Sodium-ion Battery Market", "USD 2 billion in 2025", "Sns"),
                       ("Sodium-ion Battery Market", "USD 3 billion in 2025", "Yahoo"),
                       ("Sodium-ion Battery Market Size", "USD 4 billion in 2026", "Fortune")]
-        self.assertEqual(lede(*one_market), "3 market-size figures from 3 sources, all for one market. "
+        self.assertEqual(lede(*one_market), "3 market-size figures from 3 publishers, all for one market. "
                                             "For the same market, year and currency, the figures differ by up to 1.5×.")
         self.assertEqual(lede(*one_market, language="Simplified Chinese"),
-                         "3 个市场规模数字来自 3 个来源，都属于同一个市场。同一市场、同一年份和同一币种的数字最大相差 1.5 倍。")
+                         "3 个市场规模数字来自 3 家发布方，都属于同一个市场。同一市场、同一年份和同一币种的数字最大相差 1.5 倍。")
         # One source, two figures; and one figure, where "no two figures" has nothing to say.
         # One forecast's two years (production, 2026-12-08): the headline says
         # why nothing is compared instead of "all for one market. No two
         # figures share a market, …", which read as a contradiction.
         forecast = ("Sodium-ion Battery Market", "US$ 6.85 million in 2025 and US$ 69.60 million in 2032", "Yahoo")
         self.assertEqual(lede(forecast),
-                         "2 market-size figures from 1 source, all in one market, but for different years, "
+                         "2 market-size figures from 1 publisher, all in one market, but for different years, "
                          "so no two could be compared directly.")
         self.assertEqual(lede(forecast, language="Simplified Chinese"),
-                         "2 个市场规模数字来自 1 个来源，都属于同一个市场，但年份不同，因此无法直接比较。")
+                         "2 个市场规模数字来自 1 家发布方，都属于同一个市场，但年份不同，因此无法直接比较。")
         # A figure without a year, or in another currency: not "different years".
         self.assertEqual(lede(("Sodium-ion Battery Market", "USD 2 billion in 2025 and EUR 3 billion in 2026", "Yahoo")),
-                         "2 market-size figures from 1 source, all for one market. "
+                         "2 market-size figures from 1 publisher, all for one market. "
                          "No two figures share a market, year and currency, so none are compared.")
         self.assertEqual(lede(("Sodium-ion Battery Market", "USD 2 billion in 2025", "Sns")),
-                         "1 market-size figure from 1 source.")
+                         "1 market-size figure from 1 publisher.")
         self.assertEqual(lede(("Sodium-ion Battery Market", "USD 2 billion in 2025", "Sns"), language="Simplified Chinese"),
-                         "1 个市场规模数字，来自 1 个来源。")
+                         "1 个市场规模数字，来自 1 家发布方。")
         # One market named and figures whose titles name none: not "all for one market".
         named_and_not = [("Sodium-ion Battery Market", "USD 2 billion in 2025", "Sns"),
                          ("Grid storage outlook", "USD 9 billion in 2025", "Yahoo")]
-        self.assertEqual(lede(*named_and_not), "2 market-size figures from 2 sources; the source titles name one market. "
+        self.assertEqual(lede(*named_and_not), "2 market-size figures from 2 publishers; the source titles name one market. "
                                                "No two figures share a market, year and currency, so none are compared.")
         self.assertEqual(lede(("Grid storage outlook", "USD 9 billion in 2025", "Yahoo"),
                               ("Energy news", "USD 7 billion in 2026", "Sns")),
-                         "2 market-size figures from 2 sources; no source title names the market. "
+                         "2 market-size figures from 2 publishers; no source title names the market. "
                          "No two figures share a market, year and currency, so none are compared.")
         self.assertEqual(lede(*named_and_not, language="Simplified Chinese"),
-                         "2 个市场规模数字来自 2 个来源，来源标题只指明了一个市场。没有两个数字属于同一市场、同一年份和同一币种，因此未做比较。")
+                         "2 个市场规模数字来自 2 家发布方，来源标题只指明了一个市场。没有两个数字属于同一市场、同一年份和同一币种，因此未做比较。")
 
     def test_explicitly_different_regions_stay_separate_without_a_ratio(self):
         scores = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None}
@@ -1434,7 +1434,7 @@ class MarketEstimatesTests(unittest.TestCase):
         self.assertEqual(block["cites"], ["M1", "M2"])
         self.assertEqual(
             block["lede"],
-            "2 market-size figures from 2 sources cover 2 differently defined markets. "
+            "2 market-size figures from 2 publishers cover 2 differently defined markets. "
             "No two figures share a market, year and currency, so none are compared.",
         )
 
@@ -1455,7 +1455,7 @@ class MarketEstimatesTests(unittest.TestCase):
         self.assertEqual(block["headings"], ["North America Solar Inverter"])
         self.assertEqual(
             block["lede"],
-            "4 market-size figures from 4 sources, all for one market. "
+            "4 market-size figures from 4 publishers, all for one market. "
             "For the same market, year and currency, the figures differ by up to 3.0×.",
         )
 
@@ -1474,9 +1474,59 @@ class MarketEstimatesTests(unittest.TestCase):
         self.assertEqual(block["headings"], ["Global Electronic Skin"])
         self.assertEqual(
             block["lede"],
-            "2 market-size figures from 2 sources, all for one market. "
+            "2 market-size figures from 2 publishers, all for one market. "
             "For the same market, year and currency, the figures differ by up to 2.5×.",
         )
+
+    def test_summary_layout_assigns_each_figure_its_own_year_and_drops_incremental_opportunity(self):
+        """#985: year-first and amount-first summaries must not cross-assign years."""
+        m1 = self._run(estimates=_market((
+            "Lignin Carbon Fiber Market",
+            "Market Size, 2025 USD 1.53 Billion Forecast, 2035 USD 5 Billion CAGR, 2026–2035 12.6%",
+            "A",
+        )))["estimates"]
+        self.assertEqual(
+            [(r["figure"], r["year"]) for r in m1["rows"]],
+            [("USD 1.53 Billion", "2025"), ("USD 5 Billion", "2035")],
+        )
+
+        m7 = self._run(estimates=_market((
+            "Lignin Carbon Fiber Market",
+            "Industry Size (2026) USD 0.39 Billion Forecast (2036) USD 3.67 Billion "
+            "CAGR (2026 to 2036) 25.3%, creating an incremental opportunity of USD 3.29 billion",
+            "B",
+        )))["estimates"]
+        self.assertEqual(
+            [(r["figure"], r["year"]) for r in m7["rows"]],
+            [("USD 0.39 Billion", "2026"), ("USD 3.67 Billion", "2036")],
+        )
+        self.assertIsNone(m7["ratio"])
+
+        m5 = self._run(estimates=_market((
+            "Lignin Carbon Fiber Market",
+            "$98.0M Market Size, 2025 $115.4M Market Estimate, 2026 $363.4M [...]",
+            "C",
+        )))["estimates"]
+        self.assertEqual(
+            [(r["figure"], r["year"]) for r in m5["rows"]],
+            [("$98.0M", "2025"), ("$115.4M", "2026"), ("$363.4M", None)],
+        )
+        self.assertIsNone(m5["ratio"])
+
+    def test_grants_regional_shares_and_segment_shares_are_not_market_sizes(self):
+        """#985: grants, regional shares, and segment shares are excluded while full market sizes stay."""
+        cases = (
+            ("The team received a US$2 million National Science Foundation grant to scale lignin fibre spinning.", []),
+            ("North America dominated the market in 2025, generating USD 100.00 Million and securing a 32.05% share.", []),
+            ("The market reached USD 5 billion in 2025, with Asia Pacific holding a 40% share.", [("USD 5 billion", "2025")]),
+            ("Blood accounted for 63% of global market revenue, generating USD 143.39 million in 2025.", []),
+            ("Pancreatic Cancer accounted for 6% of the market, at USD 13.66 million in 2025.", []),
+            ("The market grew 12% to USD 5 billion in 2025.", [("USD 5 billion", "2025")]),
+        )
+        for summary, expected in cases:
+            with self.subTest(summary=summary):
+                rows = self._run(estimates=_market(("Lignin Carbon Fiber Market", summary, "A")))["estimates"]["rows"]
+                self.assertEqual([(r["figure"], r["year"]) for r in rows], expected)
 
     def test_a_long_market_name_is_labelled_in_full(self):
         found = self._run(estimates=_market(

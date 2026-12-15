@@ -720,10 +720,10 @@ function titleScope(title) {
 
 const CURRENCY_NAMES = { "$": "USD", "US$": "USD", "USD": "USD", "C$": "CAD", "€": "EUR", "EUR": "EUR", "£": "GBP", "GBP": "GBP" };
 
-// The text within 45 characters of the amount and inside its own sentence.
-function estimateWindow(text, start, end) {
-  let from = Math.max(0, start - 45);
-  let to = end + 45;
+// The text inside the amount's own sentence.
+function estimateSentence(text, start, end) {
+  let from = 0;
+  let to = text.length;
   for (const boundary of text.matchAll(ESTIMATE_SENTENCE_END_RE)) {
     if (boundary.index < start) from = Math.max(from, boundary.index + boundary[0].length);
     else { to = Math.min(to, boundary.index); break; }
@@ -731,23 +731,64 @@ function estimateWindow(text, start, end) {
   return [from, to];
 }
 
-// An amount its own clause ties to a funding round is one company's raise, not
-// the size of a market: "Closes $1.2 Million Seed Financing", "raised USD 20
-// million in a Series B round". Only the words right next to the amount count,
-// so "the market closes 2025 at USD 3 billion" and an order ("a USD 12 million
-// order") stay.
-const FUNDING_BEFORE_RE = /\b(?:raises|raised|closes)\s+(?:(?:a|an|another)\s+)?$/iu;
-const FUNDING_AFTER_RE = /^\s*(?:(?:in|of)\s+)?(?:(?:a|an|the|its|their)\s+)?(?:seed\b|series\s+[a-f]\b|financing\b|funding\s+round\b)/iu;
-
-function fundingAmount(text, start, end) {
-  const [from, to] = estimateWindow(text, start, end);
-  return FUNDING_BEFORE_RE.test(text.slice(from, start)) || FUNDING_AFTER_RE.test(text.slice(end, to));
+// The text within 45 characters of the amount and inside its own sentence.
+function estimateWindow(text, start, end) {
+  const [sentFrom, sentTo] = estimateSentence(text, start, end);
+  return [Math.max(sentFrom, start - 45), Math.min(sentTo, end + 45)];
 }
 
-// The year within 45 characters of the amount and inside its own sentence: the
-// first one after it, else the last one before it.
-function estimateYear(text, start, end) {
+// Amounts that are not market sizes: funding rounds ("Closes $1.2 Million Seed
+// Financing", "raised USD 20 million in a Series B round"), incremental
+// opportunities ("incremental opportunity of USD 3.29 billion"), grants
+// ("US$2 million National Science Foundation grant"), regional shares ("North
+// America ... generating USD 100.00 Million and securing a 32.05% share"), and
+// segment shares ("Blood accounted for 63% of global market revenue, generating
+// USD 143.39 million").
+const FUNDING_BEFORE_RE = /\b(?:raises|raised|closes)\s+(?:(?:a|an|another)\s+)?$/iu;
+const FUNDING_AFTER_RE = /^\s*(?:(?:in|of)\s+)?(?:(?:a|an|the|its|their)\s+)?(?:seed\b|series\s+[a-f]\b|financing\b|funding\s+round\b)/iu;
+const INCREMENTAL_BEFORE_RE = /\bincremental\s+opportunity\s+of\s+$/iu;
+const GRANT_AFTER_RE = /^\s*(?:[A-Za-z0-9'-]+\s+){0,4}grants?\b/iu;
+const REGION_RE = /\b(?:North America|Europe|Asia[- ]Pacific|Latin America|Middle East|Africa)\b/iu;
+const SHARE_AFTER_RE = /\b\d+(?:\.\d+)?%\s+(?:market\s+)?share\b/iu;
+const SEGMENT_SHARE_BEFORE_RE = /\b(?:accounted\s+for|held|captured)\b.*\b\d+(?:\.\d+)?%\s+of\b.*\b(?:market|revenue)\b/iu;
+
+function nonMarketAmount(text, start, end) {
   const [from, to] = estimateWindow(text, start, end);
+  const before = text.slice(from, start);
+  const after = text.slice(end, to);
+  if (FUNDING_BEFORE_RE.test(before) || FUNDING_AFTER_RE.test(after)) return true;
+  if (INCREMENTAL_BEFORE_RE.test(before) || GRANT_AFTER_RE.test(after)) return true;
+  const [sentFrom, sentTo] = estimateSentence(text, start, end);
+  const sentBefore = text.slice(sentFrom, start);
+  const sentAfter = text.slice(end, sentTo);
+  if (REGION_RE.test(sentBefore) && SHARE_AFTER_RE.test(sentAfter)) return true;
+  if (SEGMENT_SHARE_BEFORE_RE.test(sentBefore)) return true;
+  return false;
+}
+
+const YEAR_BEFORE_AMOUNT_RE = /\b(20\d{2})[\s),:]*$/u;
+const YEAR_AFTER_LABEL_RE = /^\s+(?!(?:in|by|for|to|of|at|from|during|through|until)\s+20\d{2}\b)(?:[A-Za-z][A-Za-z-]*\s+){0,2}[A-Za-z][A-Za-z-]*[\s,:(]+(20\d{2})\b/u;
+
+function estimateLayout(text, start, end) {
+  const [from, to] = estimateWindow(text, start, end);
+  if (YEAR_BEFORE_AMOUNT_RE.test(text.slice(from, start))) return "year-first";
+  if (YEAR_AFTER_LABEL_RE.test(text.slice(end, to))) return "amount-first";
+  return "neither";
+}
+
+// The year for an amount inside its own sentence, following the summary's
+// layout ("year-first", "amount-first", or "neither": first year after it,
+// else last one before it).
+function estimateYear(text, start, end, layout = "neither") {
+  const [from, to] = estimateWindow(text, start, end);
+  if (layout === "year-first") {
+    const match = text.slice(from, start).match(YEAR_BEFORE_AMOUNT_RE);
+    return match ? match[1] : null;
+  }
+  if (layout === "amount-first") {
+    const match = text.slice(end, to).match(YEAR_AFTER_LABEL_RE);
+    return match ? match[1] : null;
+  }
   const after = text.slice(end, to).match(ESTIMATE_YEAR_RE);
   if (after) return after[1];
   const before = [...text.slice(from, start).matchAll(ESTIMATE_YEARS_RE)];
@@ -767,19 +808,22 @@ export function marketEstimates(sources) {
     // sit next to somebody else's. One row per figure per source.
     const seen = new Set();
     const byNumber = new Map();
+    let layout = null;
     for (const match of text.matchAll(ESTIMATE_RE)) {
       const value = Number(match[2].replace(/,/g, ""));
       if (!Number.isFinite(value) || value <= 0) continue;
-      if (fundingAmount(text, match.index, match.index + match[0].length)) continue;
+      if (nonMarketAmount(text, match.index, match.index + match[0].length)) continue;
       const unit = (match[3] || match[4]).toLowerCase();
       const billions = value * (unit === "trillion" ? 1000 : unit === "million" || unit === "mn" || unit === "m" ? 0.001 : 1);
       const currency = CURRENCY_NAMES[match[1].toUpperCase()] ?? match[1].toUpperCase();
       const mark = `${currency}|${billions}`;
       if (seen.has(mark)) continue;
       seen.add(mark);
+      const end = match.index + match[0].length;
+      if (layout === null) layout = estimateLayout(text, match.index, end);
       const row = {
         id: source.source_id, firm, scope, billions, currency,
-        year: estimateYear(text, match.index, match.index + match[0].length),
+        year: estimateYear(text, match.index, end, layout),
         figure: match[0].replace(/\s+/g, " "), unitUnclear: false,
       };
       rows.push(row);
