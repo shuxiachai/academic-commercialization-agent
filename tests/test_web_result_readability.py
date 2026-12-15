@@ -727,6 +727,24 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual(self._run(sources=sources, language="English")["publishers"],
                          [["Individual inventor: A; B"], ["Individual inventor"]])
 
+    def test_the_sources_tab_hides_academic_database_placeholder_publishers(self):
+        def row(source_id, publisher, published="2024-05-01"):
+            return {"source_id": source_id, "title": f"Title {source_id}", "publisher": publisher,
+                    "published_date": published, "accessed_date": "2026-12-15", "url": f"https://e.test/{source_id}",
+                    "evidence_summary": "Saved text.", "summary_source": "abstract"}
+        sources = {
+            "academic_sources": [
+                row("A1", "Semantic Scholar", "2024-05-01"),
+                row("A2", "OpenAlex", "2023-03-10"),
+                row("A3", "Nature", "2024-01-01"),
+            ],
+            "patent_sources": [row("P1", "OpenAlex", "2022-02-02")],
+            "market_sources": [row("M1", "Semantic Scholar", "2025-06-01")],
+        }
+        expected = [["2024"], ["2023"], ["Nature · 2024"], ["OpenAlex · 2022"], ["Semantic Scholar · 2025"]]
+        self.assertEqual(self._run(sources=sources, language="English")["publishers"], expected)
+        self.assertEqual(self._run(sources=sources, language="Simplified Chinese")["publishers"], expected)
+
     def test_prose_citations_are_not_mistaken_for_references(self):
         index = self._run(markdown="Efficiency rose [A1].\n\n## References\n\n[A1] Title. Venue. Published: 2021-05-01. https://e.test/a")["index"]
         self.assertEqual(list(index), ["A1"])

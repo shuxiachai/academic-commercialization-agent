@@ -3535,13 +3535,24 @@ function addSavedSourceTitleControl(body, title, titleObserver, titleControls, u
   titleObserver?.observe(title);
 }
 
+// When OpenAlex or Semantic Scholar returns a paper with no venue,
+// source_pipeline.py saves the database name as its publisher because the
+// source model requires at least two characters. The database is where the
+// paper was found, not a journal or publisher, and the preprint note still
+// reads the saved value, so hide it on display only (the search box still
+// reads the saved publisher in admitSavedSources; the reference list itself
+// is report_display.py's).
+const ACADEMIC_DATABASE_PUBLISHERS = new Set(["OpenAlex", "Semantic Scholar"]);
+
 // source_pipeline.py writes "Individual inventor" (with the inventors' names
 // after a colon when it has any) for a patent whose page lists no company.
 // Shown in Chinese as "个人发明人", with a full-width colon only when names
 // follow. Display only: the saved publisher, and the search fields built
 // from it in admitSavedSources, stay in English.
-const shownPublisher = (text) => {
-  if (text == null || language() !== "Simplified Chinese") return text;
+const shownPublisher = (text, group = null) => {
+  if (text == null) return text;
+  if (group === "academic_sources" && ACADEMIC_DATABASE_PUBLISHERS.has(text)) return null;
+  if (language() !== "Simplified Chinese") return text;
   return text.replace(/^\s*Individual inventor(?![A-Za-z])(?::[ \t]*)?/, (matched, offset, string) => {
     const leading = matched.slice(0, matched.indexOf("Individual"));
     const rest = string.slice(offset + matched.length);
@@ -3565,7 +3576,7 @@ function renderSavedSource(source, titleObserver = null, titleControls = new Wea
     title.rel = "noopener noreferrer";
   }
   const meta = el("div", "source__meta");
-  const bits = [shownPublisher(source.publisher.text), source.published_date.text?.slice(0, 4)].filter(Boolean);
+  const bits = [shownPublisher(source.publisher.text, source.group), source.published_date.text?.slice(0, 4)].filter(Boolean);
   meta.append(el("span", null, bits.join(" · ")));
   if (source.credibility_tier.text) {
     // A rating the page knows is said in the interface's language, as the

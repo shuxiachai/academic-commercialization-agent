@@ -477,3 +477,28 @@ def test_individual_inventor_is_chinese_in_a_chinese_report_and_as_saved_in_an_e
     assert "个人发明人. 发布：" in zh and "个人发明人：" not in zh, zh
     en = _shown_reference_line(alone, EN_LEGEND)
     assert "Individual inventor. Published:" in en, en
+
+
+@pytest.mark.parametrize("database", ["OpenAlex", "Semantic Scholar"])
+def test_academic_database_placeholder_publisher_is_hidden_in_both_languages(database):
+    # Seen live 2026-12-15: an OpenAlex paper with no venue saved "OpenAlex"
+    # as its publisher and rendered "... Risk Assessment. OpenAlex. Published:".
+    title = "An Integrated Multi-Sensor UAV System for Early Wildfire Detection and Risk Assessment"
+    entry = _reference_entry("A5", title, database)
+    en = _shown_reference_line(entry, EN_LEGEND)
+    assert f"[A5] {title}. Published:" in en, en
+    assert database not in en, en
+    zh = _shown_reference_line(entry, ZH_LEGEND)
+    assert f"[A5] {title}. 发布：" in zh, zh
+    assert database not in zh, zh
+
+
+@pytest.mark.parametrize("legend", [ZH_LEGEND, EN_LEGEND])
+def test_journal_and_non_academic_publishers_are_kept(legend):
+    journal = _shown_reference_line(_reference_entry("A2", "Wildfire Detection", "Nature"), legend)
+    assert "[A2] Wildfire Detection. Nature." in journal, journal
+    patent = _shown_reference_line(_reference_entry("P3", "US1234567A - Sensor", "OpenAlex"), legend)
+    assert "[P3] US1234567A - Sensor. OpenAlex." in patent, patent
+    market = _shown_reference_line(_reference_entry("M4", "UAV Market Report", "Semantic Scholar"), legend)
+    assert "[M4] UAV Market Report. Semantic Scholar." in market, market
+

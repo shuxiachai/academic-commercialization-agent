@@ -143,6 +143,14 @@ _TIERS_ZH = {"high": "高", "medium": "中", "low": "低"}
 # the exact suffix only, before a full stop or at the end.
 PATENT_SITE_SUFFIX = re.compile(r"\s+-\s+Google Patents(?=\.\s|\.?$)")
 
+# When OpenAlex or Semantic Scholar returns a paper with no venue,
+# source_pipeline.py saves the database name as its publisher because the
+# source model requires at least two characters. The database is where the
+# paper was found, not a journal or publisher, and the preprint note still
+# reads the saved value, so hide it on display only (mirrors result.js
+# ACADEMIC_DATABASE_PUBLISHERS).
+_ACADEMIC_DATABASE_PUBLISHER = re.compile(r"\.\s+(?:OpenAlex|Semantic Scholar)$")
+
 
 def without_site_name(title: str) -> str:
     """A title without the patent site's name; the title itself when nothing else is left."""
@@ -518,6 +526,10 @@ def _references(report: str, language: str) -> str:
         head = without_site_name(
             re.sub(r"\.{2,}", ".", entry["head"].replace("...", "…")).rstrip(". ")
         )
+        if entry["id"].startswith("A"):
+            without_db = _ACADEMIC_DATABASE_PUBLISHER.sub("", head)
+            if without_db.strip():
+                head = without_db
         if language == "Simplified Chinese":
             head = _individual_inventor_zh(head)
         why = entry["why"].rstrip(". ")
