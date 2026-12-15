@@ -1589,6 +1589,24 @@ class SectorAndEncyclopediaSourceTests(TestCase):
         )
         self.assertEqual(source.publisher, "Wiseguyreports")
 
+    def test_title_ends_with_site_name_trademark_marks_are_stripped(self):
+        # #1072: a trailing ® or ™ prevented matching the host label, so
+        # marketresearchreports.com fell back to "Marketresearchreports".
+        for mark in ("®", "™"):
+            with self.subTest(mark=mark):
+                source = self._source(
+                    f"Global Polyurethane Coatings Market Report 2035 | Market Research Reports{mark}",
+                    "https://www.marketresearchreports.com/reports/polyurethane-coatings-market",
+                )
+                self.assertEqual(source.publisher, "Market Research Reports")
+
+    def test_title_ending_trademarked_other_site_falls_back_to_publisher(self):
+        source = self._source(
+            "Sodium-ion Battery Anode Material Market Research Report 2035 | Reuters®",
+            "https://www.wiseguyreports.com/reports/sodium-ion-battery-anode-material-market",
+        )
+        self.assertEqual(source.publisher, "Wiseguyreports")
+
     def test_title_no_pipe_falls_back_to_publisher(self):
         source = self._source(
             "Sodium-ion Battery Anode Material Market Research Report 2035",
@@ -2083,6 +2101,8 @@ class PublisherAndCitationFormattingTests(TestCase):
             ("www.example.co.uk", "Example"),
             ("finance.yahoo.com", "Yahoo"),
             ("www.energy.gov", "Energy"),
+            ("market.us", "Market.us"),
+            ("www.market.us", "Market.us"),
         ]
         for host, expected in cases:
             with self.subTest(host=host):

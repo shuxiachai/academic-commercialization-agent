@@ -1938,7 +1938,17 @@ def _site_label(host: str) -> tuple[str, bool]:
     return site_label, is_gov_or_regulator
 
 
+# Hosts whose publisher name includes the TLD or otherwise differs from the
+# title-cased main domain label (#1072).
+_HOST_PUBLISHER_NAMES: dict[str, str] = {
+    "market.us": "Market.us",
+}
+
+
 def _publisher_for_host(host: str) -> str:
+    normalized = host.strip().lower().removeprefix("www.")
+    if normalized in _HOST_PUBLISHER_NAMES:
+        return _HOST_PUBLISHER_NAMES[normalized]
     site_label, is_gov_or_regulator = _site_label(host)
     if not site_label:
         return host
@@ -1949,8 +1959,9 @@ def _publisher_for_host(host: str) -> str:
 
 def _title_matches_site_name(title: str, host: str) -> str | None:
     """If title ends with a site-name separator (' | ', ' - ', ' – ', ' — ')
-    and Name matches the host's site label (ignoring an optional leading 'The '),
-    return Name as written. Otherwise return None."""
+    and Name (without any trailing ® or ™) matches the host's site label
+    (ignoring an optional leading 'The '), return Name without the mark.
+    Otherwise return None."""
     separators = (" | ", " - ", " – ", " — ")
     best_idx = -1
     best_sep = ""
@@ -1961,7 +1972,7 @@ def _title_matches_site_name(title: str, host: str) -> str | None:
             best_sep = sep
     if best_idx < 0:
         return None
-    name_part = title[best_idx + len(best_sep) :].strip()
+    name_part = title[best_idx + len(best_sep) :].strip().rstrip("®™").strip()
     if not name_part:
         return None
 
