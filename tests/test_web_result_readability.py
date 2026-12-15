@@ -278,6 +278,7 @@ if (input.scores) {
     rationale: n.children[1].children.length
       ? n.children[1].children.map(c => c.text ?? c.textContent).join("") : n.children[1].textContent,
     level: flat(n).find(c => c.className === "dim__level")?.textContent ?? null,
+    sources_label: flat(n).find(c => c.className === "dim__sources")?.textContent ?? null,
     cites: flat(n).filter(c => c.className === "cite").map(c => c.dataset.cite) }));
   const caveat = nodes.find(n => (n.className ?? "").includes("scorecard__market-caveat"));
   out.dims = nodes.filter(n => n.className === "dim").map(n => [n.children[0].textContent, n.children[2].textContent]);
@@ -734,8 +735,12 @@ class ResultReadabilityTests(unittest.TestCase):
         why = self._run(scores=scores)["why"]
         self.assertEqual([w["summary"] for w in why], ["Why TRL 4 (score 4 / 9)", "Why 1 / 10"])
         self.assertEqual(why[0]["rationale"], "Component validation only.")
+        self.assertEqual(why[0]["sources_label"], "Based on: ")
         self.assertEqual(why[0]["cites"], ["A2 M3"])
+        self.assertIsNone(why[1]["sources_label"])
         self.assertEqual(why[1]["cites"], [])
+        zh_why = self._run(scores=scores, language="Simplified Chinese")["why"]
+        self.assertEqual(zh_why[0]["sources_label"], "依据：")
 
     def test_a_run_without_a_cap_record_says_so_rather_than_unreadable(self):
         """A run from before the receipt existed never wrote one. "Record

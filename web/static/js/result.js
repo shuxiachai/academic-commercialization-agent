@@ -995,7 +995,7 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
       const ids = scores[base + "_source_ids"];
       const cited = detailStrings(ids) ? ids.filter(id => /^[APM]\d+$/.test(id)) : [];
       if (cited.length) {
-        const line = el("p", "dim__sources", `${t("dim_sources")}: `);
+        const line = el("p", "dim__sources", t("dim_sources") + t("verdict_label_colon"));
         line.append(citeButton(cited));
         why.append(line);
       }
