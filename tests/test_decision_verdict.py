@@ -1017,10 +1017,14 @@ def test_the_card_gives_a_quick_pick_in_the_report_s_language():
     typed = {"decision_owner": "技术转移办公室（专利组）", "decision_type": "License the technology"}
     assert card_text(typed, conclusion, "English")["asked"] == [
         "Decision owner: 技术转移办公室（专利组）", "Decision to make: License the technology"]
-    # A decision pick in the owner field is not a pick of that field, and a
-    # report in a third language keeps the words.
+    # A decision pick in the owner field is not a pick of that field; a report
+    # in neither English nor Chinese gets the English label for a Chinese pick,
+    # while Traditional Chinese and an unknown language keep the Chinese label.
     assert card_text({"decision_owner": "是否投资"}, conclusion, "English")["asked"] == ["Decision owner: 是否投资"]
-    assert card_text(chinese_picks, conclusion, "Japanese")["asked"][0].endswith("技术转移办公室")
+    assert card_text(chinese_picks, conclusion, "Japanese")["asked"][0] == "Decision owner: Technology transfer office"
+    assert decision_verdict.pick_in("decision_owner", "创业者", "Korean") == "Startup founder"
+    assert decision_verdict.pick_in("decision_owner", "创业者", "Traditional Chinese") == "创业者"
+    assert decision_verdict.pick_in("decision_owner", "创业者", None) == "创业者"
     # The PDF's context line says the same.
     from academic_agent import report_summary
 
