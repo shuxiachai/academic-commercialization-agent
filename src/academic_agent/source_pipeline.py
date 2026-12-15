@@ -2574,7 +2574,7 @@ def _web_source(
     accessed_date: date,
     url_checker: UrlChecker,
 ) -> tuple[EvidenceSource | None, str]:
-    title = _clean_text(str(result.get("title", "")))
+    title = re.sub(" [|\u2013\u2014-]$", "", _clean_text(str(result.get("title", ""))))
     link = str(result.get("link", "")).strip()
     snippet = str(result.get("snippet", ""))
     if not link:
