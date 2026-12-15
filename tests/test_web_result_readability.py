@@ -727,6 +727,24 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual(self._run(sources=sources, language="English")["publishers"],
                          [["Individual inventor: A; B"], ["Individual inventor"]])
 
+    def test_the_sources_tab_shows_no_database_as_an_academic_sources_publisher(self):
+        # The database a paper was found in is saved as its publisher when the
+        # record names no venue; the tab shows only the year then (#1090).
+        def row(source_id, publisher):
+            return {"source_id": source_id, "title": f"Title {source_id}", "publisher": publisher,
+                    "published_date": "2025-03-01", "accessed_date": "2026-12-15",
+                    "url": f"https://e.test/{source_id}", "evidence_summary": "Saved text.",
+                    "summary_source": "abstract"}
+        sources = {"academic_sources": [row("A1", "Semantic Scholar"), row("A2", "OpenAlex"),
+                                        row("A3", "Remote Sensing"), row("A4", "OpenAlex Press")],
+                   "patent_sources": [row("P1", "OpenAlex")],
+                   "market_sources": [row("M1", "Semantic Scholar")]}
+        for language in ("English", "Simplified Chinese"):
+            with self.subTest(language=language):
+                self.assertEqual(self._run(sources=sources, language=language)["publishers"],
+                                 [["2025"], ["2025"], ["Remote Sensing · 2025"], ["OpenAlex Press · 2025"],
+                                  ["OpenAlex · 2025"], ["Semantic Scholar · 2025"]])
+
     def test_prose_citations_are_not_mistaken_for_references(self):
         index = self._run(markdown="Efficiency rose [A1].\n\n## References\n\n[A1] Title. Venue. Published: 2021-05-01. https://e.test/a")["index"]
         self.assertEqual(list(index), ["A1"])

@@ -465,6 +465,32 @@ def test_a_title_ending_in_one_stop_still_shows_one(legend):
     assert ".." not in line and "…." not in line, line
 
 
+_A5_TITLE = "An Integrated Multi-Sensor UAV System for Early Wildfire Detection and Risk Assessment"
+
+
+@pytest.mark.parametrize("legend,published", [(EN_LEGEND, "Published:"), (ZH_LEGEND, "发布：")])
+@pytest.mark.parametrize("database", ["OpenAlex", "Semantic Scholar"])
+def test_an_academic_entry_does_not_name_its_database_as_the_publisher(legend, published, database):
+    # Seen live 2026-12-15: "[A5] An Integrated … Risk Assessment. OpenAlex.
+    # Published: …", where a reader expects the venue (#1090).
+    entry = _reference_entry("A5", _A5_TITLE, database).replace("Type: patent", "Type: academic_paper")
+    line = _shown_reference_line(entry, legend)
+    assert line.startswith(f"[A5] {_A5_TITLE}. {published}"), line
+    assert database not in line, line
+
+
+@pytest.mark.parametrize("legend", [EN_LEGEND, ZH_LEGEND])
+def test_a_journal_and_non_academic_entries_keep_their_publisher(legend):
+    journal = _reference_entry("A1", "Wildfire detection", "Remote Sensing").replace(
+        "Type: patent", "Type: academic_paper")
+    assert "[A1] Wildfire detection. Remote Sensing. " in _shown_reference_line(journal, legend)
+    # Only an academic entry's publisher is a venue placeholder; a patent or
+    # market row naming the database is shown as saved.
+    for source_id in ("P2", "M3"):
+        line = _shown_reference_line(_reference_entry(source_id, "A title", "OpenAlex"), legend)
+        assert f"[{source_id}] A title. OpenAlex. " in line, line
+
+
 def test_individual_inventor_is_chinese_in_a_chinese_report_and_as_saved_in_an_english_one():
     named = _reference_entry("P5", "WO2018104965A1 - Something", "Individual inventor: A; B")
     zh = _shown_reference_line(named, ZH_LEGEND)

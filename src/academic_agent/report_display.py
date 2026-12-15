@@ -144,6 +144,26 @@ _TIERS_ZH = {"high": "高", "medium": "中", "low": "低"}
 PATENT_SITE_SUFFIX = re.compile(r"\s+-\s+Google Patents(?=\.\s|\.?$)")
 
 
+# source_pipeline.py saves the database a paper was found in as its
+# publisher when the record names no venue, since a source's publisher can't
+# be empty: "OpenAlex" when OpenAlex's primary_location has no source, and
+# "Semantic Scholar" when Semantic Scholar has no publicationVenue. 13 of the
+# 1,092 distinct academic reference lines saved on the maintainer's machine
+# (2026-12-15) name one of the two in the venue's place, where a reader
+# expects a journal. An academic entry is shown without it; the saved report
+# keeps it, and so does the preprint note in source_pipeline.py, which reads
+# it. result.js DATABASE_PUBLISHERS leaves them off the Sources tab alike
+# (the test compares the two). #1090.
+DATABASE_PUBLISHERS = ("OpenAlex", "Semantic Scholar")
+_DATABASE_PUBLISHER = re.compile(r"\.\s+(?:" + "|".join(map(re.escape, DATABASE_PUBLISHERS)) + r")$")
+
+
+def without_database_publisher(head: str) -> str:
+    """An academic entry's title and publisher without a database named as the publisher."""
+    shown = _DATABASE_PUBLISHER.sub("", head)
+    return shown if shown.strip() else head
+
+
 def without_site_name(title: str) -> str:
     """A title without the patent site's name; the title itself when nothing else is left."""
     shown = PATENT_SITE_SUFFIX.sub("", title)
@@ -518,6 +538,8 @@ def _references(report: str, language: str) -> str:
         head = without_site_name(
             re.sub(r"\.{2,}", ".", entry["head"].replace("...", "…")).rstrip(". ")
         )
+        if entry["id"].startswith("A"):
+            head = without_database_publisher(head)
         if language == "Simplified Chinese":
             head = _individual_inventor_zh(head)
         why = entry["why"].rstrip(". ")
