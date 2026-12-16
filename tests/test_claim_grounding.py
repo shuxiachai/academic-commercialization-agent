@@ -639,6 +639,19 @@ class ScreenEdgeTests(TestCase):
     """Paths the coverage run showed untested: notation limits, date ranges,
     the unit on each side of a comparison, and how an unknown unit is reported."""
 
+    def test_computer_vision_metrics_skip_thresholds_and_read_comparisons(self):
+        """Metric thresholds are labels; comparison words are prose and FPS is a unit."""
+        self.assertEqual(
+            checkable_figures(
+                "66.78±0.12% mAP@0.5 versus 64.87±0.12% mAP@0.5, "
+                "with 50.0 versus 48.8 FPS"
+            ),
+            [("66.78", "%"), ("64.87", "%"), ("48.8", "fps")],
+        )
+        self.assertEqual(checkable_figures("AP@50"), [])
+        self.assertEqual(checkable_figures("tested @ 25 °C"), [("25", "°c")])
+        self.assertEqual(checkable_figures("41.2 vs 39.8"), [("41.2", ""), ("39.8", "")])
+
     def test_milli_and_mega_prefixes_never_become_the_same_unit(self):
         self.assertEqual(checkable_figures("1.5 mWh"), [("1.5", "milliwatt-hour")])
         self.assertEqual(checkable_figures("1.5 MWh"), [("1.5", "mwh")])
