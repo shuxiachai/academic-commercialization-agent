@@ -366,9 +366,10 @@ def test_the_runs_recorded_language_names_the_headings_of_a_report_that_names_no
     fixed = HEADING_TRANSLATIONS[name]
     shown = report_for_display(report, name)
     gap = " " if fixed[0].endswith(":") else ""
-    # The reference list is the report's own business: its heading is shown in
-    # Chinese only where the report itself (paragraph or legend) is Chinese.
-    assert _headings(shown) == [f"{fixed[0]}{gap}topic words", *fixed[1:-1], "## References"]
+    # A Chinese report keeps its own rule (paragraph or legend must be Chinese);
+    # every other language in HEADING_TRANSLATIONS shows its last heading.
+    ref_heading = "## References" if name == "Simplified Chinese" else fixed[-1]
+    assert _headings(shown) == [f"{fixed[0]}{gap}topic words", *fixed[1:-1], ref_heading]
     # Without it the report is taken for English, as a sample or a file is.
     assert _headings(report_for_display(report)) == _headings(report)
     assert _headings(report_for_display(report, "English")) == _headings(report)
@@ -390,8 +391,8 @@ def test_what_the_report_itself_says_comes_before_the_runs_record():
     assert "**Scope of this assessment:**" in shown and _headings(shown)[1] == "## 요약"
     # Its own legend names it before the run's record does.
     assert _headings(report_for_display(delivered, "Portuguese"))[1] == "## 요약"
-    # The reference list is translated for a Chinese report only, heading included.
-    assert _headings(shown)[-1] == "## References"
+    # Non-English/Chinese reports show their own reference heading.
+    assert _headings(shown)[-1] == "## 참고문헌"
     # An English paragraph leaves room only for a language it has no copy in:
     # with a Chinese or a Japanese legend, or record, the report is English.
     for name in ("Simplified Chinese", "Japanese"):
@@ -399,14 +400,19 @@ def test_what_the_report_itself_says_comes_before_the_runs_record():
                                          decision_gate=DecisionContext().gate_snapshot(), output_language="English")
         assert _headings(report_for_display(forged))[1] == "## Executive Summary"
         assert _headings(report_for_display(forged, name))[1] == "## Executive Summary"
+        assert _headings(report_for_display(forged))[-1] == "## References"
     english = add_applicability_block(_english_headed(), decision_gate=DecisionContext().gate_snapshot(),
                                       output_language="English")
     assert _headings(report_for_display(english, "Portuguese"))[1] == "## Resumo executivo"
+    assert _headings(report_for_display(english, "Portuguese"))[-1] == "## Referências"
     assert _headings(report_for_display(english, "Hindi"))[1] == "## कार्यकारी सारांश"
+    assert _headings(report_for_display(english, "Hindi"))[-1] == "## संदर्भ"
     german = add_applicability_block(_english_headed(), decision_gate=DecisionContext().gate_snapshot(),
                                      output_language="German")
     assert _headings(report_for_display(german))[1] == "## Zusammenfassung"
+    assert _headings(report_for_display(german))[-1] == "## Quellenverzeichnis"
     assert _headings(report_for_display(german, "French"))[1] == "## Zusammenfassung"
+    assert _headings(report_for_display(german, "French"))[-1] == "## Quellenverzeichnis"
 
 
 def test_an_english_report_keeps_its_headings():
