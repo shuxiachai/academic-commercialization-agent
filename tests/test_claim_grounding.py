@@ -787,6 +787,59 @@ class ScreenEdgeTests(TestCase):
         self.assertEqual(result.checks[0].status, "grounded")
 
 
+class SmallSourceFigureWithUnknownUnitTests(TestCase):
+    """A source that gives the claim's number with an unreadable unit is not silent (#1085).
+
+    Seen on the live site: finding AF2 stated "4 °C" and was reported
+    ungrounded, although its abstract, from Semantic Scholar, which drops the
+    degree sign, says "at 4 C for at least 24 weeks". checkable_figures()
+    drops a small number with no recognised unit, so the collision check never
+    saw the source's 4.
+    """
+
+    _SOURCE = _abstract(
+        "Lipid nanoparticles were stored at ambient temperature for 12 weeks "
+        "and at 4 C for at least 24 weeks."
+    )
+
+    def _status(self, claim):
+        result = check_report(_Report(
+            findings=[_Finding("F1", claim, ["A1"])],
+            sources=[_Source("A1", self._SOURCE)],
+        ))
+        return result.checks[0].status
+
+    def test_the_same_number_with_an_unreadable_unit_sets_the_claim_aside(self):
+        self.assertEqual(self._status("The particles remained stable for 24 weeks at 4 °C."), "unverifiable")
+
+    def test_a_number_the_source_does_not_state_is_still_ungrounded(self):
+        self.assertEqual(self._status("The particles remained stable for 24 weeks at 5 °C."), "ungrounded")
+
+    def test_other_unit_symbols_without_their_degree_sign_set_the_claim_aside(self):
+        for source in ("Stored at 4 F overnight.", "Stored at 4 oC overnight.", "Stored at 4 ºC overnight."):
+            with self.subTest(source=source):
+                result = check_report(_Report(
+                    findings=[_Finding("F1", "Stored at 4 °C.", ["A1"])],
+                    sources=[_Source("A1", _abstract(source))],
+                ))
+                self.assertEqual(result.checks[0].status, "unverifiable")
+
+    def test_the_same_small_number_before_an_ordinary_word_is_still_ungrounded(self):
+        """A word after a small number is not a unit that lost its symbol
+        (review of #1103): the source stating 4 weeks says nothing about 4 °C."""
+        for claim, source in (
+            ("Stored at 4 °C.", "Stored for 4 weeks at 25 °C."),
+            ("Stored at 4 °C.", "Tested in 4 patients at 25 °C."),
+            ("Stored at 3 °C.", "We used 3 doses at 25 °C."),
+        ):
+            with self.subTest(source=source):
+                result = check_report(_Report(
+                    findings=[_Finding("F1", claim, ["A1"])],
+                    sources=[_Source("A1", _abstract(source))],
+                ))
+                self.assertEqual(result.checks[0].status, "ungrounded")
+
+
 class PerGramAndAreaUnitTests(TestCase):
     """Specific capacity, specific current and specific surface area are read in their usual spellings (#1014)."""
 
