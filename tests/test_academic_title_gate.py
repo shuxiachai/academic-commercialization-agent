@@ -11,7 +11,7 @@ import json
 from datetime import date
 from pathlib import Path
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from academic_agent import source_pipeline as pipeline
 from academic_agent.language import TopicSearchPlan
@@ -19,6 +19,14 @@ from academic_agent.language import TopicSearchPlan
 _EVAL = Path(__file__).resolve().parents[1] / "evals" / "academic_title_gate_v1"
 _DATE = date(2026, 10, 20)
 _HYPERLOOP_PLAN = "Hyperloop high-speed vacuum tube transportation"
+_SODIUM_TOPIC = "Solid-state electrolytes for sodium-ion batteries in grid-scale energy storage"
+_SODIUM_ALIAS = "Inorganic solid electrolytes for sodium-ion battery systems in stationary energy storage"
+_LITHIUM_TITLE = "30 Years of Lithium-Ion Batteries"
+_LI_WHISKERS_TITLE = "The edge growth trend of Li whiskers on ZnO-coated solid state electrolytes"
+_BATTERY_ABSTRACT = (
+    "This study measures the electrochemical performance and long-term cycling stability "
+    "of candidate electrode materials."
+)
 
 
 def _frozen_rules():
@@ -141,6 +149,168 @@ class AcademicTitleGateTests(TestCase):
     def test_an_input_longer_than_the_replay_is_not_an_anchor(self) -> None:
         long_topic = "solid state lithium metal batteries electric vehicles fast charging cold climates"
         self.assertEqual(pipeline._academic_anchor_topic(long_topic, long_topic), "")
+
+
+def _openalex_work(title, *, index=1, abstract=_BATTERY_ABSTRACT):
+    inverted_index = {}
+    for position, word in enumerate(abstract.split()):
+        inverted_index.setdefault(word, []).append(position)
+    return {
+        "title": title,
+        "doi": f"https://doi.org/10.1234/element-paper-{index}",
+        "abstract_inverted_index": inverted_index,
+    }
+
+
+class AcademicElementGateTests(TestCase):
+    def test_element_names_and_symbols_respect_word_boundaries(self) -> None:
+        cases = {
+            "LITHIUM and sodium-ion, Uranium-235": {"Li", "Na", "U"},
+            "aluminium, aluminum, caesium, cesium, sulfur, sulphur": {"Al", "Cs", "S"},
+            "Li-ion, Li 2, and Li whiskers": {"Li"},
+            "LiCoO2, Na3PS4, Al 7075, MgO, ZnO": {"Li", "Na", "Al", "Mg", "Zn"},
+            "Lithography, Nature, Algae, Liège, xLi, li, NA": set(),
+            "Co- and In with carbon, oxygen, lead, gold, and silver": set(),
+            "lithiumlike, desodiumization, and tinning": set(),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(pipeline._elements_named(text), expected)
+
+    def test_only_another_element_in_the_title_triggers_the_rule(self) -> None:
+        other = pipeline._other_element_only
+        topic = "Sodium or potassium ion batteries"
+        self.assertEqual(other("Lithium and zinc cells", _BATTERY_ABSTRACT, topic), {"Li", "Zn"})
+        self.assertEqual(other("Lithium and potassium cells", _BATTERY_ABSTRACT, topic), set())
+        self.assertEqual(other("Lithium cells", "Na3PS4 was used as a comparison.", topic), set())
+        self.assertEqual(other("Solid-state cells", "Lithium cells were used as a comparison.", topic), set())
+
+    def test_openalex_rejects_the_six_reported_titles_after_the_title_gate(self) -> None:
+        cases = {
+            "Van der Waals Engineering of Li2B12H12-Based Solid-State Electrolytes …": "Li",
+            _LI_WHISKERS_TITLE: "Li, Zn",
+            _LITHIUM_TITLE: "Li",
+            "Closed-Loop Neural Operator and Kohn–Sham DFT Screening of Ultra-Low-Tantalum Cubic Ia-3d …": "Ta",
+            "A machine-learned superionic, Li-metal-compatible, and cost-effective halide electrolyte …": "Li",
+            "Li-ion battery materials: present and future": "Li",
+        }
+        for title, elements in cases.items():
+            with self.subTest(title=title):
+                source, reason = pipeline._academic_source_from_openalex(
+                    _openalex_work(title), "A1", _DATE, _SODIUM_TOPIC, title_gate=lambda *_: True,
+                )
+                self.assertIsNone(source)
+                self.assertEqual(reason, f"paper names {elements} and not the topic's element: {title!r}")
+
+    def test_each_lane_rejects_lithium_paper_that_passes_the_real_title_gate(self) -> None:
+        paper = {"title": _LITHIUM_TITLE, "abstract": _BATTERY_ABSTRACT}
+        lanes = (
+            (pipeline._academic_source_from_openalex, _openalex_work(_LITHIUM_TITLE)),
+            (pipeline._academic_source_from_s2, {**paper, "externalIds": {"DOI": "10.1234/s2"}}),
+            (pipeline._academic_source_from_arxiv, {**paper, "arxiv_url": "https://arxiv.org/abs/2401.00001"}),
+            (pipeline._academic_source_from_pubmed, {**paper, "pmid": "1"}),
+        )
+        self.assertTrue(pipeline._academic_title_matches(_LITHIUM_TITLE, _SODIUM_TOPIC))
+        for converter, record in lanes:
+            with self.subTest(lane=converter.__name__):
+                source, reason = converter(record, "A1", _DATE, _SODIUM_TOPIC)
+                self.assertIsNone(source)
+                self.assertEqual(reason, f"paper names Li and not the topic's element: {_LITHIUM_TITLE!r}")
+
+    def test_openalex_keeps_sodium_in_the_title_or_abstract(self) -> None:
+        nasicon = "NASICON-type Na3Zr2Si2PO12 solid electrolytes for sodium metal batteries"
+        substituted = "Li-substituted P2 layered oxide cathodes"
+        sodium_abstract = _BATTERY_ABSTRACT + " The authors compared sodium-ion cathodes."
+        cases = (
+            (nasicon, _BATTERY_ABSTRACT, _SODIUM_ALIAS, None),
+            (substituted, sodium_abstract, _SODIUM_TOPIC, lambda *_: True),
+            (f"{substituted} for solid-state batteries", sodium_abstract, _SODIUM_TOPIC, None),
+        )
+        for title, abstract, topic, title_gate in cases:
+            with self.subTest(title=title):
+                source, reason = pipeline._academic_source_from_openalex(
+                    _openalex_work(title, abstract=abstract), "A1", _DATE, topic, title_gate=title_gate,
+                )
+                self.assertIsNotNone(source, reason)
+
+    def test_openalex_checks_the_abstract_recovered_from_semantic_scholar(self) -> None:
+        client = Mock(spec=pipeline.SemanticScholarClient)
+        work = _openalex_work(_LITHIUM_TITLE, abstract="")
+        cases = (
+            ("Brief abstract.", "abstract too thin"),
+            (_BATTERY_ABSTRACT, "paper names Li"),
+            (_BATTERY_ABSTRACT + " The authors compared sodium-ion cathodes.", ""),
+        )
+        for abstract, rejected_for in cases:
+            with self.subTest(rejected_for=rejected_for):
+                client.lookup_abstract.return_value = (abstract, None)
+                source, reason = pipeline._academic_source_from_openalex(
+                    work, "A1", _DATE, _SODIUM_TOPIC, s2_client=client,
+                )
+                if rejected_for:
+                    self.assertIsNone(source)
+                    self.assertIn(rejected_for, reason)
+                else:
+                    self.assertIsNotNone(source, reason)
+        self.assertEqual(client.lookup_abstract.call_count, len(cases))
+
+    def test_uranium_topic_rejects_hydrogen_production(self) -> None:
+        title = "Hydrogen Production and Storage"
+        source, reason = pipeline._academic_source_from_openalex(
+            _openalex_work(title), "A1", _DATE, "Uranium-235 production and storage",
+            title_gate=pipeline._legacy_academic_title_gate,
+        )
+        self.assertIsNone(source)
+        self.assertEqual(reason, f"paper names H and not the topic's element: {title!r}")
+
+    def test_openalex_preserves_phrase_decisions_without_an_element_conflict(self) -> None:
+        cases = (
+            ("Pseudocapacitive oxide materials for high-rate electrochemical energy storage", _SODIUM_TOPIC, True),
+            ("Rubidium perovskite solar cell performance", "perovskite solar cells", True),
+            ("Rubidium thermochemistry", "perovskite solar cells", False),
+        )
+        for title, topic, accepted in cases:
+            with self.subTest(title=title):
+                source, reason = pipeline._academic_source_from_openalex(
+                    _openalex_work(title), "A1", _DATE, topic,
+                )
+                self.assertEqual(source is not None, accepted, reason)
+
+    def test_rejected_primary_candidates_leave_room_for_alias_and_supplement(self) -> None:
+        alias = "Lithium-ion batteries for stationary energy storage"
+        supplement_title = "Solid-state sodium-ion batteries"
+        lithium_work = _openalex_work(_LITHIUM_TITLE)
+        openalex = Mock(spec=pipeline.OpenAlexClient, last_error=None)
+        openalex.search_recent.return_value = [lithium_work]
+        openalex.search.side_effect = lambda query, **_: (
+            [lithium_work] if query == alias else [_openalex_work(_LI_WHISKERS_TITLE, index=2)]
+        )
+        s2 = Mock(spec=pipeline.SemanticScholarClient, last_error=None)
+        s2.search.return_value = [{
+            "title": supplement_title, "abstract": _BATTERY_ABSTRACT, "externalIds": {"DOI": "10.1234/sodium"},
+        }]
+        pubmed = Mock(spec=pipeline.PubMedClient, last_error=None)
+        arxiv = Mock(spec=pipeline.ArxivClient, last_error=None)
+        pubmed.search.return_value = arxiv.search.return_value = []
+
+        sources, audits = pipeline._collect_academic_primary(
+            _SODIUM_TOPIC, openalex, s2, _DATE, maximum_sources=2, synonyms=[alias], pubmed=pubmed, arxiv=arxiv,
+        )
+        self.assertEqual([source.title for source in sources], [_LITHIUM_TITLE, supplement_title])
+        self.assertEqual([audit.accepted_source_ids for audit in audits], [[], [], ["A1"], ["A2"]])
+        self.assertIn("paper names Li", audits[0].rejected_reasons[0])
+        self.assertIn("paper names Li, Zn", audits[1].rejected_reasons[0])
+
+    def test_relaxed_top_up_cannot_readmit_a_conflicting_element(self) -> None:
+        sodium_title = "Solid-state sodium-ion batteries"
+        self.assertTrue(pipeline._legacy_academic_title_gate(_LI_WHISKERS_TITLE, _SODIUM_TOPIC))
+        works = [_openalex_work(_LI_WHISKERS_TITLE), _openalex_work(sodium_title, index=2)]
+        top_up = pipeline._relaxed_top_up_factory(
+            _SODIUM_TOPIC, _DATE, object(), [(works, pipeline._academic_source_from_openalex, _SODIUM_TOPIC)],
+        )
+        added, audit = top_up(1, [])
+        self.assertEqual([source.title for source in added], [sodium_title])
+        self.assertEqual(audit.accepted_source_ids, ["A1"])
 
 
 class AcademicLaneWiringTests(TestCase):

@@ -1427,6 +1427,79 @@ def _openalex_topic_relevant(work: dict[str, Any], research_topic: str) -> bool 
     return False
 
 
+_ELEMENTS_BY_NAME = {
+    "lithium": "Li",
+    "sodium": "Na",
+    "potassium": "K",
+    "magnesium": "Mg",
+    "calcium": "Ca",
+    "zinc": "Zn",
+    "aluminium": "Al",
+    "aluminum": "Al",
+    "iron": "Fe",
+    "nickel": "Ni",
+    "cobalt": "Co",
+    "manganese": "Mn",
+    "vanadium": "V",
+    "titanium": "Ti",
+    "copper": "Cu",
+    "silicon": "Si",
+    "tin": "Sn",
+    "tantalum": "Ta",
+    "niobium": "Nb",
+    "zirconium": "Zr",
+    "lanthanum": "La",
+    "germanium": "Ge",
+    "rubidium": "Rb",
+    "caesium": "Cs",
+    "cesium": "Cs",
+    "uranium": "U",
+    "thorium": "Th",
+    "plutonium": "Pu",
+    "platinum": "Pt",
+    "iridium": "Ir",
+    "ruthenium": "Ru",
+    "palladium": "Pd",
+    "hydrogen": "H",
+    "sulfur": "S",
+    "sulphur": "S",
+}
+_ELEMENT_NAME_PATTERN = re.compile(r"\b(?:" + "|".join(_ELEMENTS_BY_NAME) + r")\b")
+# Other standalone symbols are too easily confused with ordinary text.
+_ELEMENT_SYMBOL_PATTERN = re.compile(r"\b(?:Li|Na|Mg|Zn|Al)")
+
+
+def _elements_named(text: str) -> set[str]:
+    """Recognize whole element names and selected symbols at the start of a word."""
+    elements = {_ELEMENTS_BY_NAME[name] for name in _ELEMENT_NAME_PATTERN.findall(text.lower())}
+    for match in _ELEMENT_SYMBOL_PATTERN.finditer(text):
+        # A digit or a capital can continue a formula (Na3PS4, LiCoO2).
+        if not text[match.end():match.end() + 1].islower():
+            elements.add(match.group())
+    return elements
+
+
+def _other_element_only(title: str, abstract: str, topic: str) -> set[str]:
+    """Return conflicting title elements if the paper never names a topic element."""
+    topic_elements = _elements_named(topic)
+    if not topic_elements:
+        return set()
+    title_elements = _elements_named(title)
+    if not title_elements or title_elements & topic_elements or _elements_named(abstract) & topic_elements:
+        return set()
+    return title_elements
+
+
+def _other_element_rejection(title: str, abstract: str, topic: str) -> str:
+    # A generic phrase such as "solid state" can pass the title gate. Refuse a
+    # named competing chemistry before it takes a slot that an alias or a
+    # later lane could fill. Each converter supplies its own search phrase.
+    elements = _other_element_only(title, abstract, topic)
+    if not elements:
+        return ""
+    return f"paper names {', '.join(sorted(elements))} and not the topic's element: {title!r}"
+
+
 def _academic_source_from_openalex(
     work: dict[str, Any],
     source_id: str,
@@ -1498,6 +1571,9 @@ def _academic_source_from_openalex(
                 f"{unanswered}): {title!r}"
             )
         return None, f"abstract too thin ({len(abstract)} chars): {title!r}"
+    element_rejection = _other_element_rejection(title, abstract, research_topic)
+    if element_rejection:
+        return None, element_rejection
 
     primary = work.get("primary_location") or {}
     source_meta = primary.get("source") or {}
@@ -1606,6 +1682,9 @@ def _academic_source_from_s2(
         return None, f"S2 title not relevant to topic: {title!r}"
     if len(abstract) < 60:
         return None, f"S2 abstract too thin ({len(abstract)} chars): {title!r}"
+    element_rejection = _other_element_rejection(title, abstract, research_topic)
+    if element_rejection:
+        return None, element_rejection
 
     venue = paper.get("publicationVenue") or {}
     publisher = _clean_text(str(venue.get("name") or ""))
@@ -1679,6 +1758,9 @@ def _academic_source_from_arxiv(
         return None, f"arXiv title not relevant to topic: {title!r}"
     if len(abstract) < 60:
         return None, f"arXiv abstract too thin ({len(abstract)} chars): {title!r}"
+    element_rejection = _other_element_rejection(title, abstract, research_topic)
+    if element_rejection:
+        return None, element_rejection
 
     published: date | None = None
     try:
@@ -1755,6 +1837,9 @@ def _academic_source_from_pubmed(
         return None, f"PubMed title not relevant to topic: {title!r}"
     if len(abstract) < 60:
         return None, f"PubMed abstract too thin ({len(abstract)} chars): {title!r}"
+    element_rejection = _other_element_rejection(title, abstract, research_topic)
+    if element_rejection:
+        return None, element_rejection
 
     published: date | None = None
     try:
