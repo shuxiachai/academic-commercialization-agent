@@ -66,6 +66,22 @@ def s2_wait_turn() -> None:
         _s2_next_turn = now + _S2_MIN_INTERVAL_SECONDS
 
 
+def _abstract_retry_wait(retry_after: str | None) -> float:
+    """Seconds to wait before asking Semantic Scholar again for a refused
+    abstract: its Retry-After in seconds, at most 5, or 2 without a usable one.
+
+    search() honours Retry-After up to 60 s, but an abstract lookup is
+    best-effort and runs once per paper, so a longer wait is not worth it.
+    """
+    try:
+        wait = float(retry_after) if retry_after else 2.0
+    except ValueError:
+        return 2.0
+    if wait != wait or wait < 0:
+        return 2.0
+    return min(wait, 5.0)
+
+
 class SemanticScholarClient:
     """Client for the Semantic Scholar Academic Graph API.
 
@@ -88,6 +104,8 @@ class SemanticScholarClient:
         # Set when search gives up, so the audit can tell a refusal from a
         # topic with no papers. Abstract lookups are best-effort and do not set it.
         self.last_error: str | None = None
+        # Abstract lookups in a row that ended in HTTP 429; see lookup_abstract().
+        self._abstract_refusals = 0
 
     def get_abstract_by_doi(self, doi: str) -> str:
         """Fetch abstract text for a paper by DOI from S2. Returns '' on failure."""
@@ -101,24 +119,51 @@ class SemanticScholarClient:
         status, a network error or an unreadable reply. The two used to share
         "": measured on 2026-11-27, S2 answered "abstract": null for Elsevier
         works OpenAlex also lists without one, and HTTP 429 for others, and the
-        audit called both "0 chars". It is asked once: a lookup is best-effort
-        and a retry after a refusal would hold the run for every such paper.
+        audit called both "0 chars".
+
+        A refusal (HTTP 429) is asked once more, after the wait its
+        Retry-After header names, at most 5 s, or 2 s without one. A paper whose
+        abstract can't be had is left out (the writer and the citation check
+        work from the abstract), so a refusal that lasts a moment cost the
+        paper: on 2026-12-15 one run lost six papers that way, three plainly
+        on its topic, as "Semantic Scholar did not answer: HTTP 429" (#1083).
+        Only one retry, and none once three lookups in a row have ended in a
+        429, for the rest of the client's life: when Semantic Scholar keeps
+        refusing, a retry per paper would hold the run up for every one of
+        them for nothing. An answer starts the count again. Any other
+        failure is not retried, and the reasons are as before: "HTTP 429"
+        when the second request is refused too.
         """
         url = f"{self._BASE_URL}/DOI:{quote(doi, safe='')}?fields=abstract"
         request = Request(url, headers=self.headers)
-        try:
-            s2_wait_turn()
-            with urlopen(request, timeout=self.timeout) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-        except HTTPError as exc:
-            return "", f"HTTP {exc.code}"
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return "", "unreadable reply"
-        except (OSError, URLError, TimeoutError):
-            return "", "network error"
-        if not isinstance(payload, dict):
-            return "", "unreadable reply"
-        return str(payload.get("abstract") or ""), None
+
+        retry_after: list[str | None] = [None]
+
+        def ask() -> tuple[str, str | None]:
+            try:
+                s2_wait_turn()
+                with urlopen(request, timeout=self.timeout) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+            except HTTPError as exc:
+                retry_after[0] = exc.headers.get("Retry-After") if exc.headers else None
+                return "", f"HTTP {exc.code}"
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return "", "unreadable reply"
+            except (OSError, URLError, TimeoutError):
+                return "", "network error"
+            if not isinstance(payload, dict):
+                return "", "unreadable reply"
+            return str(payload.get("abstract") or ""), None
+
+        text, reason = ask()
+        if reason == "HTTP 429" and self._abstract_refusals < 3:
+            time.sleep(_abstract_retry_wait(retry_after[0]))
+            text, reason = ask()
+        if reason == "HTTP 429":
+            self._abstract_refusals += 1
+        elif reason is None:
+            self._abstract_refusals = 0
+        return text, reason
 
     def search(self, topic: str, rows: int = 15) -> list[dict[str, Any]]:
         params = urlencode({

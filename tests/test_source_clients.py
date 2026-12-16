@@ -95,8 +95,9 @@ class SemanticScholarAbstractLookupTests(unittest.TestCase):
                 mock_urlopen.return_value = _FakeResponse(payload)
                 self.assertEqual(self._client().lookup_abstract("10.1/x"), (expected, None))
 
+    @patch("academic_agent.source_clients.time.sleep")
     @patch("academic_agent.source_clients.urlopen")
-    def test_no_answer_says_why(self, mock_urlopen):
+    def test_no_answer_says_why(self, mock_urlopen, _sleep):
         for error, expected in (
             (HTTPError("u", 429, "Too Many Requests", {}, None), "HTTP 429"),
             (HTTPError("u", 500, "Server Error", {}, None), "HTTP 500"),
@@ -110,10 +111,88 @@ class SemanticScholarAbstractLookupTests(unittest.TestCase):
         mock_urlopen.return_value = _FakeResponse("not json {{")
         self.assertEqual(self._client().lookup_abstract("10.1/x"), ("", "unreadable reply"))
 
+    @patch("academic_agent.source_clients.time.sleep")
     @patch("academic_agent.source_clients.urlopen")
-    def test_the_old_string_method_still_answers_with_text_only(self, mock_urlopen):
+    def test_the_old_string_method_still_answers_with_text_only(self, mock_urlopen, _sleep):
         mock_urlopen.side_effect = HTTPError("u", 429, "Too Many Requests", {}, None)
         self.assertEqual(self._client().get_abstract_by_doi("10.1/x"), "")
+
+
+@patch("academic_agent.source_clients.s2_wait_turn")
+@patch("academic_agent.source_clients.time.sleep")
+@patch("academic_agent.source_clients.urlopen")
+class SemanticScholarAbstractRetryTests(unittest.TestCase):
+    """A refused abstract lookup is asked once more, until refusals run on (#1083).
+
+    Seen live 2026-12-15: six papers, three plainly about the run's topic,
+    were left out as "Semantic Scholar did not answer: HTTP 429" on a run
+    that was alone on its host. A paper without an abstract is left out, so a
+    refusal that lasted a moment cost the paper.
+    """
+
+    @staticmethod
+    def _refused():
+        return HTTPError("u", 429, "Too Many Requests", {}, None)
+
+    def test_a_refusal_then_an_answer_returns_the_abstract(self, mock_urlopen, sleep, turn):
+        mock_urlopen.side_effect = [self._refused(), _FakeResponse({"abstract": "text"})]
+        client = SemanticScholarClient(timeout=5, retries=0)
+        self.assertEqual(client.lookup_abstract("10.1/x"), ("text", None))
+        self.assertEqual(mock_urlopen.call_count, 2)
+        sleep.assert_called_once_with(2)
+        # The second request takes its turn like every other one.
+        self.assertEqual(turn.call_count, 2)
+
+    def test_the_retry_waits_for_retry_after_up_to_five_seconds(self, mock_urlopen, sleep, _turn):
+        for header, wait in (("1", 1.0), ("3.5", 3.5), ("30", 5.0), ("0", 0.0),
+                             ("Wed, 16 Dec 2026 10:00:00 GMT", 2.0), ("-1", 2.0), ("", 2.0)):
+            with self.subTest(header=header):
+                sleep.reset_mock()
+                refused = HTTPError("u", 429, "Too Many Requests", {"Retry-After": header}, None)
+                mock_urlopen.side_effect = [refused, _FakeResponse({"abstract": "text"})]
+                client = SemanticScholarClient(timeout=5, retries=0)
+                self.assertEqual(client.lookup_abstract("10.1/x"), ("text", None))
+                sleep.assert_called_once_with(wait)
+
+    def test_two_refusals_say_http_429(self, mock_urlopen, sleep, _turn):
+        mock_urlopen.side_effect = [self._refused(), self._refused()]
+        client = SemanticScholarClient(timeout=5, retries=0)
+        self.assertEqual(client.lookup_abstract("10.1/x"), ("", "HTTP 429"))
+        self.assertEqual(mock_urlopen.call_count, 2)
+        sleep.assert_called_once_with(2)
+
+    def test_retries_stop_after_three_refused_lookups_in_a_row(self, mock_urlopen, sleep, _turn):
+        mock_urlopen.side_effect = lambda *args, **kwargs: (_ for _ in ()).throw(self._refused())
+        client = SemanticScholarClient(timeout=5, retries=0)
+        for _ in range(5):
+            self.assertEqual(client.lookup_abstract("10.1/x"), ("", "HTTP 429"))
+        # Retries for the first three, then one request each.
+        self.assertEqual(mock_urlopen.call_count, 8)
+        self.assertEqual(sleep.call_count, 3)
+
+    def test_an_answer_starts_the_count_again(self, mock_urlopen, _sleep, _turn):
+        refused = self._refused
+        mock_urlopen.side_effect = [
+            refused(), refused(), refused(), refused(), refused(), refused(),  # three lookups, retried
+            _FakeResponse({"abstract": "text"}),  # answered at once
+            refused(), _FakeResponse({"abstract": "again"}),  # retried again
+        ]
+        client = SemanticScholarClient(timeout=5, retries=0)
+        for _ in range(3):
+            self.assertEqual(client.lookup_abstract("10.1/x"), ("", "HTTP 429"))
+        self.assertEqual(client.lookup_abstract("10.1/x"), ("text", None))
+        self.assertEqual(client.lookup_abstract("10.1/x"), ("again", None))
+        self.assertEqual(mock_urlopen.call_count, 9)
+
+    def test_other_failures_are_not_retried(self, mock_urlopen, sleep, _turn):
+        for error in (HTTPError("u", 500, "Server Error", {}, None), URLError("timeout")):
+            with self.subTest(error=error):
+                mock_urlopen.reset_mock()
+                sleep.reset_mock()
+                mock_urlopen.side_effect = error
+                SemanticScholarClient(timeout=5, retries=0).lookup_abstract("10.1/x")
+                self.assertEqual(mock_urlopen.call_count, 1)
+                sleep.assert_not_called()
 
 
 class SemanticScholarSearchTests(unittest.TestCase):
