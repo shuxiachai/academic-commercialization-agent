@@ -354,6 +354,17 @@ def _first_recommendation(markdown: str) -> str | None:
 
 _GATE_COLUMN = re.compile(r"^(?:gates?|stages?|门控|关口|阶段|段階)\Z", _AI)
 _EVIDENCE_COLUMN = re.compile(r"^(?:evidence (?:needed|required)|证据需求)|所需证据|必要な証拠", _AI)
+_LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
+_LISTED_GATE_NAME = re.compile(_js(
+    r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|门控|关口|阶段|段階|ゲート)\s*[\d一二三四五六七八九十]+"
+    r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|ゲート))"
+    + _LABEL_REMARK + r"\s*(?:[:：.。\-–—]|\Z)"), _AI)
+_LISTED_EVIDENCE = re.compile(_js(
+    r"(?:^|[\s.。])(?:evidence\s+(?:needed|required)|所需证据|证据需求|必要な証拠"
+    r"|evidencia\s+(?:requerida|necesaria)|preuves\s+(?:requises|n[éÉ]cessaires))"
+    r"[^:：\n]{0,20}[:：]\s*(" + _DOT + r"+)\Z"), _AI)
+_LIST_MARKER = re.compile(_js(r"^\s*(?:[-*]|\d+[.)])\s+"), _A)
+_CLOSING_PUNCT = re.compile(_js(r"[:：.。\s]+\Z"), _A)
 _TABLE_RULE = re.compile(_js(r"^\|?\s*:?-{3,}"), _A)
 _LINE_BREAK = re.compile(r"<br\s*/?>", _AI)
 _HAN = re.compile("[\u3400-\u9fff]")
@@ -365,11 +376,61 @@ def _cells(row: str) -> list[str]:
     return [_cleaned(_LINE_BREAK.sub(" ", cell)) for cell in re.sub(r"^\||\|\Z", "", row).split("|")]
 
 
+def _format_gate(name: str, needed: str) -> str:
+    if not needed:
+        return name
+    return name + ("：" if _HAN.search(name) else ": ") + needed
+
+
+def _listed_gate(lines: list[str]) -> str | None:
+    inside = False
+    name: str | None = None
+    for line in lines:
+        if _H2.search(line):
+            if name is not None:
+                return None
+            inside = bool(_RECOMMENDATION_HEADINGS.search(line))
+            continue
+        if not inside:
+            continue
+        text = _trim(line)
+        if not text:
+            continue
+        if name is None:
+            hit = _LISTED_GATE_LINE.search(line)
+            if not hit:
+                continue
+            cand = _cleaned(hit.group(1))
+            if not _LISTED_GATE_NAME.search(cand):
+                continue
+            name = _CLOSING_PUNCT.sub("", cand)
+            rest = re.sub(r"\*+", "", hit.group(2))
+            ev = _LISTED_EVIDENCE.search(rest)
+            if ev:
+                needed = (sentences_of(ev.group(1)) or [None])[0]
+                if needed:
+                    return _format_gate(name, needed)
+            continue
+        if text.startswith("#"):
+            return None
+        hit = _LISTED_GATE_LINE.search(line)
+        if hit and _LISTED_GATE_NAME.search(_cleaned(hit.group(1))):
+            return None
+        plain = re.sub(r"\*+", "", _LIST_MARKER.sub("", line, count=1))
+        ev = _LISTED_EVIDENCE.search(plain)
+        if ev:
+            needed = (sentences_of(ev.group(1)) or [None])[0]
+            if needed:
+                return _format_gate(name, needed)
+    return None
+
+
 def _first_gate(markdown: str) -> str | None:
     """result.js firstGate."""
+    lines = _lines(markdown)
     inside = False
     table: list[str] = []
-    for line in [*_lines(markdown), ""]:
+    for line in [*lines, ""]:
         text = _trim(line)
         if text.startswith("|") and inside:
             table.append(text)
@@ -381,13 +442,11 @@ def _first_gate(markdown: str) -> str | None:
             name = first[gate] if 0 <= gate < len(first) else ""
             if evidence >= 0 and name:
                 needed = first[evidence] if evidence < len(first) else ""
-                if not needed:
-                    return name
-                return name + ("：" if _HAN.search(name) else ": ") + needed
+                return _format_gate(name, needed)
         table = []
         if _H2.search(line):
             inside = bool(_RECOMMENDATION_HEADINGS.search(line))
-    return None
+    return _listed_gate(lines)
 
 
 def _first_step(markdown: str, verdict: str | None, proceed: str) -> str | None:

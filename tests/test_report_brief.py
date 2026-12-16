@@ -339,6 +339,62 @@ def test_a_deferred_conclusion_without_a_step_keeps_the_fallback():
         "If the decision is to proceed, the preferred route is: Out-license to a module maker.")
 
 
+def test_a_deferred_conclusion_reads_a_listed_first_gate():
+    """When the gated plan is a list rather than a table, DEFER and NO_GO still
+    give the first gate and its evidence, matching on the page and in Python (#1094)."""
+    scores = {"overall_score": 61.0, "key_opportunities": ["A fallback opportunity."]}
+    en_list = (
+        _ROUTE + "\n\n"
+        "1. **Gate 1: Technical Validation.**\n"
+        "   * *Action:* Run the pilot.\n"
+        "   * *Evidence Needed:* Independent cycle-life data over 1,000 cycles. Anything less fails.\n"
+    )
+    fr_list = (
+        _ROUTE + "\n\n"
+        "- **Jalon 1 — Qualification de l'actif (avant signature).** Preuves requises : titularité du code.\n"
+    )
+    es_list = (
+        _ROUTE + "\n\n"
+        "- **Puerta 0 — Diligencia de evidencia y derechos.** Evidencia requerida: titularidad de las patentes.\n"
+    )
+    zh_list = (
+        _ZH_ROUTE + "\n\n"
+        "**第一阶段：技术核实**\n"
+        "- 所需证据：第三方测试报告。\n"
+    )
+    en_no_evidence = (
+        _ROUTE + "\n\n"
+        "1. **Gate 1: Technical Validation.**\n"
+        "   * *Action:* Run the pilot.\n"
+    )
+    phase_prose = (
+        _ROUTE + "\n\n"
+        "**Phase 3 trial data** show promising results. Evidence needed: confirmation.\n"
+    )
+    expected = [
+        (_report("Pilot lines exist [A1].", en_list), "defer", "English",
+         "Gate 1: Technical Validation: Independent cycle-life data over 1,000 cycles."),
+        (_report("Pilot lines exist [A1].", fr_list), "defer", "English",
+         "Jalon 1 — Qualification de l'actif (avant signature): titularité du code."),
+        (_report("Pilot lines exist [A1].", es_list), "defer", "English",
+         "Puerta 0 — Diligencia de evidencia y derechos: titularidad de las patentes."),
+        (_report("该技术已有试点 [A1]。", zh_list), "defer", "Simplified Chinese",
+         "第一阶段：技术核实：第三方测试报告。"),
+        (_report("Pilot lines exist [A1].", en_no_evidence), "defer", "English",
+         "If the decision is to proceed, the preferred route is: Out-license to a module maker."),
+        (_report("Pilot lines exist [A1].", phase_prose), "defer", "English",
+         "If the decision is to proceed, the preferred route is: Out-license to a module maker."),
+        (_report("Pilot lines exist [A1].", en_list), None, "English",
+         "Out-license to a module maker."),
+    ]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict, "lang": lang}
+             for markdown, verdict, lang, _ in expected]
+    for case, page, (*_, step) in zip(cases, _page(cases), expected, strict=True):
+        assert brief_lines(scores, case["markdown"], verdict=case["verdict"], language=case["lang"])["next"] == step
+        assert page["next"] == step
+    _same(cases)
+
+
 def test_a_scorecard_without_risks_or_opportunities():
     _same([
         {"scores": {"overall_score": 50, "key_risks": [], "key_opportunities": []}, "markdown": _report("", "")},
