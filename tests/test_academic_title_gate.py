@@ -138,6 +138,36 @@ class AcademicTitleGateTests(TestCase):
         title = "Efficient preliminary floating offshore wind turbine design and testing methodologies"
         self.assertTrue(pipeline._academic_title_matches(title, "floating offshore wind energy", ""))
 
+    def test_korean_topic_does_not_require_aem_in_every_title(self) -> None:
+        """The live search rejected three papers that spelled out AEM."""
+        phrase = "Green hydrogen production using anion exchange membrane water electrolysis"
+        anchor = pipeline._academic_anchor_topic(
+            "음이온 교환막(AEM) 수전해를 이용한 그린수소 생산", phrase, ("AEM water electrolysis",),
+        )
+        self.assertEqual(anchor, "")
+        for title in (
+            "Green hydrogen from anion exchange membrane water electrolysis",
+            "Anion-Exchange-Membrane Electrolysis with Alkali-Free Water Feed.",
+            "Recent Advances in Green Hydrogen Production by Electrolyzing Water with Anion-Exchange Membrane.",
+        ):
+            with self.subTest(title=title):
+                self.assertTrue(pipeline._academic_title_matches(title, phrase, anchor))
+
+    def test_an_abbreviation_in_a_chinese_or_japanese_topic_is_not_an_anchor(self) -> None:
+        phrase = "large language models for clinical diagnosis"
+        for topic in ("基于LLM的临床诊断", "LLMを用いた臨床診断"):
+            with self.subTest(topic=topic):
+                anchor = pipeline._academic_anchor_topic(topic, phrase, ("LLM clinical diagnosis",))
+                self.assertEqual(anchor, "")
+                self.assertTrue(pipeline._academic_title_matches(
+                    "Large language models for clinical diagnosis: a review", phrase, anchor,
+                ))
+                self.assertFalse(pipeline._academic_title_matches("LLM for poetry generation", phrase, anchor))
+
+    def test_a_greek_letter_does_not_discard_an_english_anchor(self) -> None:
+        topic = "β-Ga2O3 power devices"
+        self.assertEqual(pipeline._academic_anchor_topic(topic, topic), topic)
+
     def test_a_request_is_not_an_anchor(self) -> None:
         anchor = pipeline._academic_anchor_topic(
             "We are building an LLM for scriptwriting; assess its value",
