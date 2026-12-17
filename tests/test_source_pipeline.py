@@ -2124,6 +2124,50 @@ class GooglePatentsTitleNumberTests(TestCase):
         )
 
 
+class ClinicalTrialsTitleTests(TestCase):
+    """ClinicalTrials.gov rows preserve or prefix their NCT identifier for issue 1086."""
+
+    def _web(self, title: str, link: str):
+        s = "The study record summarizes protocol design, enrollment criteria, and endpoints."
+        row = {"title": title, "link": link, "snippet": s}
+        return _web_source(row, "M1", "market", date.today(), lambda _url: (True, ""))
+
+    def test_clinicaltrials_titles(self) -> None:
+        pdf = "https://cdn.clinicaltrials.gov/large-docs/94/NCT05639894/Prot_000.pdf"
+        ct = "https://clinicaltrials.gov/study"
+        nct = "NCT06326736"
+        study = f"{ct}/{nct}"
+        doc = "NCT05639894 - ClinicalTrials.gov study document"
+        proto = "Clinical Research Protocol"
+        cases = [
+            ("NCT: NCT05639894", pdf, doc),
+            ("NCT05639894", pdf, doc),
+            (proto, pdf.replace("94/NCT05639894", "37/NCT05710237"), f"NCT05710237 - {proto}"),
+            (f"Study Details | {nct} | Example", study, f"Study Details | {nct} | Example"),
+            ("Clinical Study Summary", f"{study}?x=1", f"{nct} - Clinical Study Summary"),
+            ("Clinical Study Overview", f"{ct}/overview?id={nct}", "Clinical Study Overview"),
+            (proto, f"{study}9", proto),
+            ("Study details", f"{ct}/nct06326736", f"{nct} - Study details"),
+            (f"Study {nct}9", study, f"{nct} - Study {nct}9"),
+        ]
+        for title, link, expected in cases:
+            with self.subTest(link=link, title=title):
+                src, reason = self._web(title, link)
+                self.assertIsNotNone(src, reason)
+                self.assertEqual(src.title, expected)
+                self.assertEqual(src.publisher, "ClinicalTrials.gov")
+                self.assertEqual(src.source_type, "research_institute")
+        src, reason = self._web("PDF", study)
+        self.assertIsNone(src)
+        self.assertEqual(reason, "search result lacks a usable title or URL")
+
+    def test_other_registry_unchanged(self) -> None:
+        title = "Clinical Research Protocol"
+        src, reason = self._web(title, "https://clinicaltrialsregister.eu/study/NCT06326736")
+        self.assertIsNotNone(src, reason)
+        self.assertEqual(src.title, title)
+
+
 class PublisherAndCitationFormattingTests(TestCase):
     """Regulator/country-SLD publisher names and singular/plural citation notes (#949)."""
 
