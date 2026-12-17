@@ -284,3 +284,59 @@ def test_the_conclusion_card_quotes_the_words_the_report_shows():
     card = conclusion_for_display(find_verdict(saved), saved)
     assert card["statement"].startswith("In decision support mode the conclusion is DEFER")
     assert card["needle"] in report_for_display(saved)
+
+
+@pytest.mark.parametrize(("language", "saved", "shown"), [
+    ("Spanish", "el propietario de la decisión es **not established** (no establecido)",
+     "el propietario de la decisión es **no establecido**"),
+    ("Spanish", "**Propietario de la decisión:** not established.",
+     "**Propietario de la decisión:** no establecido."),
+    ("Spanish", "Modo: decision_support (`orientation`), decision_context_incomplete.",
+     "Modo: apoyo a la decisión (orientación), contexto de decisión incompleto."),
+    ("Spanish", "Modo **decision support** (apoyo a la decisión).",
+     "Modo **apoyo a la decisión**."),
+    ("Spanish", "xnot established y not establishedx",
+     "xnot established y not establishedx"),
+    ("French", "**Mode d'évaluation : decision support.**",
+     "**Mode d'évaluation : aide à la décision.**"),
+    ("French", "Critères **not established** (non établi) ; mode `orientation` et decision context incomplete.",
+     "Critères **non établi** ; mode orientation et contexte de décision incomplet."),
+    ("Japanese", "**not established**", "**未確定**"),
+    ("Japanese", "意思決定者はnot established（未確定）である。", "意思決定者は未確定である。"),
+    ("Japanese", "評価モード：`decision_support`、`decision_context_incomplete`、`orientation`。",
+     "評価モード：意思決定支援、意思決定の文脈が不完全、オリエンテーション評価。"),
+    ("Japanese", "評価モード：decision support（意思決定支援）。",
+     "評価モード：意思決定支援。"),
+    ("English", "Owner: not established; mode: decision support.",
+     "Owner: not established; mode: decision support."),
+])
+def test_spanish_french_and_japanese_mode_words_and_not_established(language, saved, shown):
+    assert text_for_display(saved, language) == shown
+
+
+@pytest.mark.parametrize(("language", "sentence", "expected"), [
+    ("Spanish",
+     "**Conclusion:** DEFER en modo decision support porque el criterio es **not established** (no establecido) [A1].",
+     "**Conclusion:** DEFER en modo apoyo a la decisión porque el criterio es **no establecido** [A1]."),
+    ("French",
+     "**Conclusion:** DEFER en mode decision support car le critère est not established [A1].",
+     "**Conclusion:** DEFER en mode aide à la décision car le critère est non établi [A1]."),
+    ("Japanese",
+     "**Conclusion:** DEFER（decision_supportモード、基準はnot established）[A1]。",
+     "**Conclusion:** DEFER（意思決定支援モード、基準は未確定）[A1]。"),
+])
+def test_conclusion_card_matches_localized_spanish_french_japanese_report(language, sentence, expected):
+    gate = DecisionContext(asset_description="x", target_application="y",
+                           decision_owner="z", decision_type="w").gate_snapshot()
+    saved = add_applicability_block(
+        f"# Report\n\n## 5. Commercialization Opportunities & Recommendations\n\n{sentence}\n",
+        decision_gate=gate,
+        output_language=language,
+    )
+    shown = report_for_display(saved)
+    card = conclusion_for_display(find_verdict(saved), saved)
+    plain = re.sub(r"\*\*|`", "", shown)
+    assert expected in shown
+    assert card["needle"] in plain
+    assert "not established" not in card["statement"] and "decision support" not in card["statement"]
+    assert "decision_support" not in card["statement"]

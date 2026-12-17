@@ -5,8 +5,8 @@ Two code-written parts of it read badly as delivered:
 
 - The applicability paragraph states the gate as codes ("Mode `orientation`
   ... `not_established`"). Shown, it becomes the same facts as sentences, in
-  English, Chinese or Japanese; other languages keep the paragraph as saved,
-  without its marker (applicability_for_display).
+  English, Chinese, Japanese, Spanish or French; other languages keep the
+  paragraph as saved, without its marker (applicability_for_display).
 - The reference list is written by the pinned evidence.py: a title or reason
   that already ends in a full stop gets a second one, and a non-English report
   carries an English heading ("## References") and English labels and codes.
@@ -38,9 +38,13 @@ Two code-written parts of it read badly as delivered:
   plan", "analyst proposal"), and a report in another language can keep that
   English as a gloss after its translation. Shown, that gloss goes; others stay.
   In Chinese prose, a standalone "not established" reads "未确立".
+  In Spanish, French and Japanese reports, standalone "not established" is
+  written in the report's language ("no establecido", "non établi", 未確定),
+  dropping a bracketed repeat.
 - The writer is also told the gate's mode by its code, and a report can say
   "Assessment mode: decision_support." Shown, the code is a word: "decision
-  support", "orientation" (决策支持, 方向性简报 in a Chinese report).
+  support", "orientation" (and the corresponding words in Chinese, Spanish,
+  French and Japanese reports).
 - Each reference entry states its source's type as evidence.py's code
   ("Type: company_disclosure"), and a patent's title as Google Patents served
   it, with " - Google Patents" on the end. Shown, the type is a phrase in the
@@ -122,6 +126,36 @@ _SCOPE: dict[str, dict[str, str]] = {
         "user_supplied_unapproved": "成功基準は示されていますが、担当者の確認を受けていません。",
         "owner_approved": "成功基準は担当者が承認しています。",
     },
+    "Spanish": {
+        "label": "Alcance de esta evaluación",
+        "orientation": "Informe de orientación: no se indicó un contexto de decisión, por lo que no "
+                       f"ofrece un {GO_NO_GO} para un responsable de decisión concreto.",
+        "decision_context_incomplete": "El contexto de decisión está incompleto, por lo que no se "
+                                       f"ofrece un {GO_NO_GO} para un responsable de decisión concreto.",
+        "decision_support": f"Apoyo a la decisión: el contexto indicado permite un {GO_NO_GO} para "
+                            "este responsable de decisión; la evidencia citada sigue siendo la que decide.",
+        "not_allowed": f"No se ofrece un {GO_NO_GO} para un responsable de decisión concreto.",
+        "not_established": "No se indicaron criterios de éxito, por lo que todos los umbrales del "
+                           "informe son propuestas del analista.",
+        "user_supplied_unapproved": "Se indicaron criterios de éxito, pero el responsable de decisión "
+                                    "no los ha confirmado.",
+        "owner_approved": "El responsable de decisión aprobó los criterios de éxito.",
+    },
+    "French": {
+        "label": "Portée de cette évaluation",
+        "orientation": "Rapport d’orientation : aucun contexte de décision n’a été indiqué ; il ne "
+                       f"donne donc pas de {GO_NO_GO} pour un décideur particulier.",
+        "decision_context_incomplete": f"Le contexte de décision est incomplet ; aucun {GO_NO_GO} "
+                                       "n’est donc donné pour un décideur particulier.",
+        "decision_support": f"Aide à la décision : le contexte indiqué permet un {GO_NO_GO} pour ce "
+                            "décideur ; les éléments cités restent déterminants.",
+        "not_allowed": f"Aucun {GO_NO_GO} n’est donné pour un décideur particulier.",
+        "not_established": "Aucun critère de réussite n’a été indiqué ; tous les seuils du rapport "
+                           "sont donc des propositions de l’analyste.",
+        "user_supplied_unapproved": "Des critères de réussite ont été indiqués, mais le décideur ne "
+                                    "les a pas confirmés.",
+        "owner_approved": "Le décideur a approuvé les critères de réussite.",
+    },
 }
 _MODES = ("orientation", "decision_context_incomplete", "decision_support")
 _PROVENANCE = ("not_established", "user_supplied_unapproved", "owner_approved")
@@ -202,6 +236,15 @@ _MODE_WORDS: dict[str, dict[str, str]] = {
     "Simplified Chinese": {"decision_support": "决策支持",
                            "decision_context_incomplete": "决策背景不完整",
                            "orientation": "方向性简报"},
+    "Spanish": {"decision_support": "apoyo a la decisión",
+                "decision_context_incomplete": "contexto de decisión incompleto",
+                "orientation": "orientación"},
+    "French": {"decision_support": "aide à la décision",
+               "decision_context_incomplete": "contexte de décision incomplet",
+               "orientation": "orientation"},
+    "Japanese": {"decision_support": "意思決定支援",
+                 "decision_context_incomplete": "意思決定の文脈が不完全",
+                 "orientation": "オリエンテーション評価"},
 }
 _MODE_CODE = re.compile(
     r"`(decision_support|decision_context_incomplete|orientation)`"
@@ -214,14 +257,42 @@ _ZH_MODE_GLOSSES = tuple(
     for code, label in _MODE_WORDS["Simplified Chinese"].items()
     if code != "orientation"
 )
+_MODE_CODE_OR_PHRASE = re.compile(
+    r"`(decision[_ ]support|decision[_ ]context[_ ]incomplete|orientation)`"
+    r"|(?<![A-Za-z0-9_])(decision[_ ]support|decision[_ ]context[_ ]incomplete)(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+_NOT_ESTABLISHED_WORDS: dict[str, str] = {
+    "Spanish": "no establecido",
+    "French": "non établi",
+    "Japanese": "未確定",
+}
+_NOT_ESTABLISHED_PROSE = re.compile(r"`not established`|(?<![A-Za-z])not established(?![A-Za-z])", re.IGNORECASE)
 # A Chinese character or full-width mark; a space between one and the word
 # that replaces a code was there to set the code off, and goes with it.
 _CJK = re.compile(r"[　-〿㐀-鿿＀-￯]")
 
 
+def _drop_bracketed_repeat(text: str, words: tuple[str, ...]) -> str:
+    for word in words:
+        escaped = re.escape(word)
+        text = re.sub(
+            rf"({escaped})(\**)[ \t]*[(（][ \t]*\**{escaped}\**[ \t]*[)）]",
+            r"\1\2",
+            text,
+            flags=re.IGNORECASE,
+        )
+    return text
+
+
 def _mode_words(text: str, language: str | None) -> str:
     chinese = language == "Simplified Chinese"
-    words = _MODE_WORDS["Simplified Chinese" if chinese else "English"]
+    words = _MODE_WORDS.get(language or "", _MODE_WORDS["English"])
+    if language in ("Spanish", "French", "Japanese"):
+        replaced = _MODE_CODE_OR_PHRASE.sub(
+            lambda m: words[(m.group(1) or m.group(2)).lower().replace(" ", "_")], text
+        )
+        return _drop_bracketed_repeat(replaced, tuple(words.values()))
     if not chinese:
         return _MODE_CODE.sub(lambda m: words[m.group(1) or m.group(2)], text)
     for gloss in _ZH_MODE_GLOSSES:
@@ -237,6 +308,13 @@ def _mode_words(text: str, language: str | None) -> str:
             last = end + 1
     out.append(text[last:])
     return "".join(out)
+
+
+def _not_established_words(text: str, language: str | None) -> str:
+    word = _NOT_ESTABLISHED_WORDS.get(language or "")
+    if word is None:
+        return text
+    return _drop_bracketed_repeat(_NOT_ESTABLISHED_PROSE.sub(word, text), (word,))
 
 _REFERENCES = "\n## References\n"
 # evidence._REF_LEGEND, the first line under the heading, in the report's
@@ -438,10 +516,12 @@ def text_for_display(text: str, language: str | None = None) -> str:
     """Report prose with the verdict vocabulary written the page's way, the
     gate's mode codes as words of the report's `language` (English
     otherwise), and the contract's English terms not glossed again after
-    their translation."""
+    their translation (or written in the report's language for "not
+    established" in Spanish, French and Japanese)."""
     text = _verdict_words(_GO_NO_GO.sub(GO_NO_GO, text), language)
     text = _without_contract_glosses(_mode_words(text, language), language)
-    return _localize_not_established(text, language)
+    text = _localize_not_established(text, language)
+    return _not_established_words(text, language)
 
 
 def _delivered_block(report: str) -> re.Match[str] | None:
@@ -481,6 +561,8 @@ def _scope_paragraph(block: str, language: str) -> str | None:
     # space between sentences.
     if language in ("Simplified Chinese", "Japanese"):
         return f"**{scope['label']}：**" + "".join(sentences)
+    if language == "French":
+        return f"**{scope['label']} :** " + " ".join(sentences)
     return f"**{scope['label']}:** " + " ".join(sentences)
 
 
@@ -652,8 +734,8 @@ def _after_the_scope(rest: str, language: str, heading_language: str) -> str:
     body, tail = (rest, "") if at == -1 else (rest[:at], rest[at:])
     notes_at = tail.rfind(_NOTES)
     refs, notes = (tail, "") if notes_at == -1 else (tail[:notes_at], tail[notes_at:])
-    shown = (text_for_display(_sections(body, heading_language), language) + refs
-             + text_for_display(notes, language))
+    shown = (text_for_display(_sections(body, heading_language), heading_language) + refs
+             + text_for_display(notes, heading_language))
     return _notes_heading(_references(shown, language, heading_language), language)
 
 
@@ -694,7 +776,7 @@ def display_parts(report: str, language: str | None = None) -> tuple[str, str]:
     if opening is not None:
         line = opening.group()
         bare = line.rstrip("\r\n")
-        head = head[:opening.start()] + text_for_display(_title(bare, heading_language), own) + line[len(bare):] \
+        head = head[:opening.start()] + text_for_display(_title(bare, heading_language), heading_language) + line[len(bare):] \
             + head[opening.end():]
     return head + paragraph, _after_the_scope(rest, own, heading_language)
 
@@ -722,9 +804,6 @@ def conclusion_for_display(conclusion: dict[str, Any], report: str,
     here; nothing about the verdict changes.
     """
     heading_language = _heading_language(report, language)
-    # The language display_parts respells the prose in, so that a quoted
-    # sentence is found in the report the page drew.
-    own = _report_language(report)
     fixed = HEADING_TRANSLATIONS.get(heading_language)
     names = {} if fixed is None else {
         _plain_heading(english): _plain_heading(shown)
@@ -735,13 +814,16 @@ def conclusion_for_display(conclusion: dict[str, Any], report: str,
         out = dict(item)
         for key in ("statement", "needle"):
             if isinstance(out.get(key), str):
-                out[key] = text_for_display(out[key], own)
+                out[key] = text_for_display(out[key], heading_language)
         if isinstance(out.get("follows"), list):
-            out["follows"] = [text_for_display(s, own) if isinstance(s, str) else s for s in out["follows"]]
+            out["follows"] = [
+                text_for_display(s, heading_language) if isinstance(s, str) else s
+                for s in out["follows"]
+            ]
         section = out.get("section")
         if isinstance(section, str):
             title = _plain_heading(_title(f"# {section}", heading_language))
-            out["section"] = names.get(section, text_for_display(title, own))
+            out["section"] = names.get(section, text_for_display(title, heading_language))
         return out
 
     shown = said(conclusion)
