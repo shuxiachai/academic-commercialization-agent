@@ -469,6 +469,49 @@ def _same_numeric_value(claim: str, source: str) -> bool:
         return False
 
 
+_SYMBOL_LIKE_UNIT = re.compile(r"(?=[^\W\d_]{0,1}[A-Z])[^\W\d_]{1,2}")
+
+
+def _source_states_number_with_unknown_unit(number: str, haystack: str) -> bool:
+    """Whether `haystack` states `number` with a unit the check cannot read.
+
+    The collision check in _check_report() used to look only at the figures
+    checkable_figures() keeps, and that function drops a small number with no
+    recognised unit as not distinctive. So when Semantic Scholar's copy of an
+    abstract lost the degree sign, its "at 4 C" was never seen, and a claim of
+    "4 °C" was reported ungrounded, the most serious status, although the
+    source gives the number (#1085). Small figures count here because the
+    question is not whether the source's figure is worth checking on its own,
+    but whether the source is really silent about the claim's number. A source
+    that states it with an unreadable unit is not, and by the module's rule an
+    unknown unit earns neither a pass nor a false accusation: the claim is set
+    aside as unverifiable.
+
+    A bare "C" is deliberately not read as °C, so "4 C" stays an unknown unit
+    here and is never a match: battery papers write charge rates as "1 C".
+
+    Only a symbol-like leftover counts: one or two letters with a capital, the
+    shape a unit takes when it loses its degree sign ("C", "F", "oC"). Small
+    numbers are everywhere in abstracts, so a word such as "weeks", "patients"
+    or "doses" after the number would otherwise make most wrong small-number
+    claims unverifiable: "4 °C" against "Stored for 4 weeks at 25 °C." stays
+    ungrounded.
+    """
+    for match in _FIGURE_RE.finditer(haystack or ""):
+        unit = _figure_unit(match, haystack)
+        if not unit.startswith(_UNKNOWN_UNIT):
+            continue
+        if not _SYMBOL_LIKE_UNIT.fullmatch(unit[len(_UNKNOWN_UNIT):].rstrip(".,;:)")):
+            continue
+        try:
+            source_number = _normalize_number(match.group("num"))
+        except (ValueError, InvalidOperation):
+            continue
+        if _same_numeric_value(number, source_number):
+            return True
+    return False
+
+
 def _supported(number: str, unit: str, present: list[tuple[str, str]],
                haystack: str) -> bool:
     """Whether a cited source states this figure.
@@ -587,7 +630,7 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
                 source_unit.startswith(_UNKNOWN_UNIT)
                 and (source_unit == _UNKNOWN_UNIT + "numeric notation" or _same_numeric_value(number, source_number))
                 for source_number, source_unit in present
-            ):
+            ) or _source_states_number_with_unknown_unit(number, haystack):
                 source_unknown_collision = True
             else:
                 miss.append(_render(number, unit))
