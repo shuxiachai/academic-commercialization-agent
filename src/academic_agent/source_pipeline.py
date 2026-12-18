@@ -2448,6 +2448,41 @@ def _topic_domain_keywords(topic: str) -> frozenset[str]:
     return frozenset()
 
 
+def _topic_technology_words(topic: str) -> frozenset[str]:
+    """Extract technology words only when an over-broad setting disables its filter.
+
+    Share the domain splitter's length guard and preposition priority. When its
+    setting has too many keywords, require one useful word from the technology
+    before it instead. Two distinct non-generic words are needed to enable this
+    check; longer specifications and short, already-filtered settings stay as-is.
+    A missing technology match scores zero, not -1, so sparse academic results
+    remain available to min_keep. Patent and market callers bypass both filters.
+    """
+    if len(re.findall(r"[a-z]+", topic.lower())) > _DOMAIN_KEYWORD_MAX_TOPIC_WORDS:
+        return frozenset()
+
+    lower = topic.lower()
+    for prep in (" in ", " for ", " applied to ", " used in "):
+        idx = lower.find(prep)
+        if idx > 0:
+            words = re.findall(r"[a-z]{4,}", lower[idx + len(prep):])
+            domain_kw = frozenset(
+                w for w in words
+                if w not in _STOP_WORDS and w not in _GENERIC_TECH_TERMS
+            )
+            if domain_kw:
+                if len(domain_kw) <= _DOMAIN_KEYWORD_MAX_TERMS:
+                    return frozenset()
+                # Splitting "used in" at "in" leaves "used" in the prefix.
+                # An abstract saying "was used" carries no technology signal.
+                technology_words = frozenset(
+                    _singular(word) for word in _topic_keywords(lower[:idx])
+                    if word != "used" and word not in _PATENT_GATE_GENERIC_TERMS
+                )
+                return technology_words if len(technology_words) >= 2 else frozenset()
+    return frozenset()
+
+
 def _normalise_text(text: str) -> str:
     """Lowercase and replace hyphens/underscores with spaces for consistent matching."""
     return re.sub(r"[-_]", " ", text.lower())
@@ -2544,6 +2579,7 @@ def _relevance_score(
     keywords: frozenset[str],
     bigrams: frozenset[str],
     domain_keywords: frozenset[str] = frozenset(),
+    technology_words: frozenset[str] = frozenset(),
 ) -> int:
     """Score relevance: 1 pt per keyword hit + 2 pts per bigram hit.
 
@@ -2555,6 +2591,11 @@ def _relevance_score(
     to prevent cross-domain papers from slipping through on generic tech terms
     alone (e.g. an SQL-injection paper scoring high on "large language models"
     when the topic is "large language models in clinical medicine").
+
+    When an over-broad setting disables that filter, technology_words can
+    require a word-start match in the title or summary of a Latin-titled source.
+    A missing match scores zero rather than -1, preserving the min_keep fallback.
+    Non-Latin titles keep their existing scoring without an English-word gate.
     """
     if not keywords:
         return 1
@@ -2565,6 +2606,11 @@ def _relevance_score(
     # belong to a completely different application domain.
     if domain_keywords and not any(dk in body_text for dk in domain_keywords):
         return -1
+
+    if technology_words and _topic_keywords(source.title) and not any(
+        _starts_a_word(word, body_text) for word in technology_words
+    ):
+        return 0
 
     score = (
         sum(1 for kw in keywords if _starts_a_word(kw, body_text))
@@ -2597,10 +2643,14 @@ def _filter_by_relevance(
     score order. That is intentionally not a hidden top-N filter: the upstream
     source budget already bounds the list, while min_keep protects sparse topics.
 
-    skip_domain_filter: when True, the hard domain-keyword exclusion (score=-1) is
-    bypassed.  Use for market sources, which commonly use industry shorthand such as
-    "PV" instead of "photovoltaic" — terms that the domain filter would incorrectly
-    reject despite the source being clearly on-topic.
+    When a setting is too broad for its domain filter, Latin-titled academic
+    sources without any technology word score zero, remaining eligible for the
+    fallback. Each topic or alias supplies its own profile; the best score wins.
+
+    skip_domain_filter: when True, bypass both the hard domain-keyword exclusion
+    (score=-1) and the technology check (score=0). Patent titles name inventions
+    rather than their setting; market sources commonly use industry shorthand
+    such as "PV" instead of "photovoltaic". Neither should acquire this gate.
     """
     topic_variants = tuple(dict.fromkeys((topic, *aliases)))
     scoring_profiles = [
@@ -2610,6 +2660,9 @@ def _filter_by_relevance(
             frozenset()
             if skip_domain_filter
             else _topic_domain_keywords(candidate),
+            frozenset()
+            if skip_domain_filter
+            else _topic_technology_words(candidate),
         )
         for candidate in topic_variants
     ]
@@ -2622,8 +2675,8 @@ def _filter_by_relevance(
             (
                 source,
                 max(
-                    _relevance_score(source, keywords, bigrams, domain_keywords)
-                    for keywords, bigrams, domain_keywords in scoring_profiles
+                    _relevance_score(source, keywords, bigrams, domain_keywords, technology_words)
+                    for keywords, bigrams, domain_keywords, technology_words in scoring_profiles
                 ),
             )
             for source in sources

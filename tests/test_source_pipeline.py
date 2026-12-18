@@ -2343,6 +2343,200 @@ class WordStartRelevanceTests(TestCase):
         )
 
 
+class AcademicTechnologyRelevanceTests(TestCase):
+    """Long settings must not qualify papers that name none of the technology (#1078)."""
+
+    TOPIC = "Self-healing polyurethane coatings for wind turbine blade leading edge protection"
+    # The public issue supplies these setting suffixes, not the full aliases.
+    ALIASES = (
+        "Self-healing polyurethane coatings for leading edge erosion protection of wind turbine blades",
+        "Self-healing polyurethane coatings for wind turbine blade rain erosion resistance",
+    )
+
+    @staticmethod
+    def _source(source_id, title, summary=None):
+        from academic_agent.evidence import EvidenceSource
+
+        return EvidenceSource(
+            source_id=source_id, title=title, url=f"https://example.org/{source_id}",
+            publisher="Synthetic relevance control", accessed_date=date(2026, 12, 15),
+            source_type="academic_paper",
+            evidence_summary=summary or (
+                f"{title}. This synthetic short abstract describes the subject named in the title."
+            ),
+        )
+
+    def _coating_sources(self):
+        # A4/A5/A7/A8 are verbatim public-issue titles. The positive titles and
+        # all abstracts are synthetic; no private run's original data is claimed.
+        titles = (
+            ("A1", "Self-healing polyurethane coatings for wind turbine blade protection"),
+            ("A2", "Self-healing polyurethane coating for controlled-release fertilizer"),
+            ("A3", "Polyurethane coatings for leading edge erosion protection"),
+            ("A4", "An Examination of Rotational Effects on Large Wind Turbine Blades"),
+            ("A5", "Reliability-based lifetime fatigue damage assessment of offshore composite wind turbine blades"),
+            ("A6", "Self-healing coatings for wind turbine blade rain erosion resistance"),
+            ("A7", "Modeling the effect of wind speed and direction shear on utility-scale wind turbine power production"),
+            ("A8", "Frequency support Scheme based on parametrized power curve for de-loaded "
+             "Wind Turbine under various wind speed"),
+        )
+        return [self._source(source_id, title) for source_id, title in titles]
+
+    def test_only_technology_papers_survive_the_long_setting_and_aliases(self):
+        """The four public turbine-only titles must score zero; fertilizer coating stays."""
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        kept, removed = _filter_by_relevance(
+            self._coating_sources(), self.TOPIC, min_score=3, min_keep=3, aliases=self.ALIASES,
+        )
+        self.assertEqual({source.source_id for source in kept}, {"A1", "A2", "A3", "A6"})
+        self.assertEqual({source.source_id: score for source, score in removed},
+                         {"A4": 0, "A5": 0, "A7": 0, "A8": 0})
+
+    def test_zero_scores_remain_available_to_the_sparse_topic_fallback(self):
+        """Returning -1 instead of zero would discard two of the three sparse hits."""
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        sources = [source for source in self._coating_sources() if source.source_id in {"A1", "A4", "A5"}]
+        kept, removed = _filter_by_relevance(
+            sources, self.TOPIC, min_score=3, min_keep=3, aliases=self.ALIASES,
+        )
+        self.assertEqual([source.source_id for source in kept], ["A1", "A4", "A5"])
+        self.assertEqual(removed, [])
+
+    def test_used_in_does_not_qualify_a_paper_without_the_technology(self):
+        """A turbine paper saying 'was used' cannot qualify for carbon fibres."""
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        topic = "carbon fibres used in wind turbine blade leading edge protection"
+        source = self._source(
+            "A4", "An Examination of Rotational Effects on Large Wind Turbine Blades",
+            "Blade element momentum theory was used to model wind turbine blade leading edge loads.",
+        )
+
+        kept, removed = _filter_by_relevance([source], topic, min_score=3, min_keep=0)
+
+        self.assertEqual(kept, [])
+        self.assertEqual(removed, [(source, 0)])
+
+    def test_technology_words_share_the_setting_filter_guards(self):
+        """Only an over-broad setting enables the gate, with two distinct useful words."""
+        from academic_agent.source_pipeline import _topic_technology_words
+
+        long_setting = "wind turbine blade protection"
+        fourteen_words = "carbon fibres for wind turbine blade leading edge rain erosion protection offshore ocean severe"
+        cases = (
+            (self.TOPIC, {"self", "healing", "polyurethane", "coating"}),
+            (self.ALIASES[0], {"self", "healing", "polyurethane", "coating"}),
+            (self.ALIASES[1], {"self", "healing", "polyurethane", "coating"}),
+            (f"carbon fibres for {long_setting}", {"carbon", "fibre"}),
+            (f"carbon fibres in {long_setting}", {"carbon", "fibre"}),
+            (f"carbon fibres applied to {long_setting}", {"carbon", "fibre"}),
+            (f"carbon fibres used in {long_setting}", {"carbon", "fibre"}),
+            (f"carbon fibres for paint in {long_setting}", {"carbon", "fibre", "paint"}),
+            (fourteen_words, {"carbon", "fibre"}),
+            (fourteen_words + " weather", set()),
+            ("carbon fibres for wind turbine blades", set()),
+            ("carbon fibres for novel advanced systems", set()),
+            ("carbon fibres", set()),
+            (f"advanced manufacturing for {long_setting}", set()),
+            (f"polyurethane manufacturing for {long_setting}", set()),
+            (f"fibres fibre for {long_setting}", set()),
+            ("large language models in clinical medicine", set()),
+            ("", set()),
+        )
+        for topic, expected in cases:
+            with self.subTest(topic=topic):
+                self.assertEqual(_topic_technology_words(topic), frozenset(expected))
+
+    def test_technology_matches_only_at_a_word_start_in_title_or_abstract(self):
+        """An embedded carbon is not technology evidence; singular prefixes are enough."""
+        from academic_agent.source_pipeline import _relevance_score
+
+        cases = (
+            ("Wind turbine durability", "A polycarbonate shell surrounds the wind turbine under variable loading.", 0),
+            ("Wind turbine durability", "A carbonised shell surrounds the wind turbine under variable loading.", 4),
+            ("Wind turbine durability", "A fibre shell surrounds the wind turbine under variable loading conditions.", 4),
+            ("Carbon-fibre wind turbine durability", "A shell surrounds the wind turbine under variable loading conditions.", 4),
+        )
+        for title, summary, expected in cases:
+            with self.subTest(title=title, summary=summary):
+                source = self._source("A1", title, summary)
+                self.assertEqual(_relevance_score(
+                    source, frozenset({"wind", "turbine"}), frozenset({"wind turbine"}),
+                    technology_words=frozenset({"carbon", "fibre"}),
+                ), expected)
+
+    def test_title_without_latin_keywords_keeps_its_existing_score(self):
+        """A non-Latin title must not be rejected for missing English technology words."""
+        from academic_agent.source_pipeline import _relevance_score
+
+        source = self._source(
+            "A1", "风力涡轮机叶片研究",
+            "This study examines wind turbine durability under variable loading conditions.",
+        )
+        self.assertEqual(_relevance_score(
+            source, frozenset({"wind", "turbine"}), frozenset({"wind turbine"}),
+            technology_words=frozenset({"carbon", "fibre"}),
+        ), 4)
+
+    def test_short_clinical_setting_keeps_main_scores_and_hard_exclusion(self):
+        """The new zero-score gate must not soften an existing -1 domain mismatch."""
+        from academic_agent.source_pipeline import (
+            _filter_by_relevance, _relevance_score, _topic_bigrams,
+            _topic_domain_keywords, _topic_keywords, _topic_technology_words,
+        )
+
+        topic = "large language models in clinical medicine"
+        clinical = self._source("A1", "Large language models in clinical medicine")
+        unrelated = self._source("A2", "Large language models for SQL injection")
+        self.assertEqual(_topic_technology_words(topic), frozenset())
+        for source, expected in ((clinical, 11), (unrelated, -1)):
+            with self.subTest(source=source.source_id):
+                self.assertEqual(_relevance_score(
+                    source, _topic_keywords(topic), _topic_bigrams(topic), _topic_domain_keywords(topic),
+                    technology_words=_topic_technology_words(topic),
+                ), expected)
+        kept, removed = _filter_by_relevance([clinical, unrelated], topic, min_score=3, min_keep=3)
+        self.assertEqual(kept, [clinical])
+        self.assertEqual(removed, [(unrelated, -1)])
+
+    def test_each_reading_keeps_its_own_technology_and_the_best_score_wins(self):
+        """An alias can admit a synonym that the canonical technology correctly scores zero."""
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        source = self._source("A1", "Carbon fibre reinforcement for wind turbine blades")
+        alias = "carbon fibres for wind turbine blade leading edge protection"
+        kept, removed = _filter_by_relevance([source], self.TOPIC, min_score=3, min_keep=0)
+        self.assertEqual(kept, [])
+        self.assertEqual(removed, [(source, 0)])
+        for topic, aliases in ((self.TOPIC, (alias,)), (alias, (self.TOPIC,))):
+            with self.subTest(topic=topic):
+                kept, removed = _filter_by_relevance([source], topic, min_score=3, min_keep=0, aliases=aliases)
+                self.assertEqual(kept, [source])
+                self.assertEqual(removed, [])
+
+    def test_patent_and_market_bypass_preserves_the_ungated_scores_and_selection(self):
+        """Patent titles name inventions and market pages use shorthand; neither gets this gate."""
+        from academic_agent.source_pipeline import (
+            _filter_by_relevance, _relevance_score, _topic_bigrams, _topic_keywords,
+        )
+
+        sources = [source for source in self._coating_sources() if source.source_id in {"A4", "A5", "A7", "A8"}]
+        for source_type in ("patent", "market_report"):
+            with self.subTest(source_type=source_type):
+                candidates = [source.model_copy(update={"source_type": source_type}) for source in sources]
+                self.assertEqual([
+                    _relevance_score(source, _topic_keywords(self.TOPIC), _topic_bigrams(self.TOPIC))
+                    for source in candidates
+                ], [7, 7, 4, 4])
+                kept, removed = _filter_by_relevance(
+                    candidates, self.TOPIC, min_score=3, min_keep=0, skip_domain_filter=True, aliases=self.ALIASES,
+                )
+                self.assertEqual(kept, candidates)
+                self.assertEqual(removed, [])
+
+
 class CanonicalUrlSessionTests(TestCase):
     """Session tokens in a link say nothing about which document it is (#1031)."""
 
