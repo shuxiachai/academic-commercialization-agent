@@ -2679,6 +2679,23 @@ def _record_relevance_filter(
     ))
 
 
+def _market_title_and_publisher(title: str, canonical: str, host: str) -> tuple[str, str]:
+    if not _host_matches(host, {"clinicaltrials.gov"}):
+        return title, _title_matches_site_name(title, host) or _publisher_for_host(host)
+    publisher = "ClinicalTrials.gov"
+    match = re.search(r"/(NCT[0-9]{8})(?:/|\Z)", urlsplit(canonical).path, re.IGNORECASE)
+    stripped = title.strip()
+    if match is None or len(stripped) < 5:
+        return title, publisher
+    number = match.group(1).upper()
+    if re.fullmatch(rf"(?:NCT:\s*)?{number}", stripped, re.IGNORECASE):
+        return f"{number} - ClinicalTrials.gov study document", publisher
+    pattern = rf"(?<![A-Za-z0-9]){number}(?![A-Za-z0-9])"
+    if not re.search(pattern, stripped, re.IGNORECASE | re.ASCII):
+        return f"{number} - {stripped}", publisher
+    return title, publisher
+
+
 def _web_source(
     result: dict[str, Any],
     source_id: str,
@@ -2730,6 +2747,7 @@ def _web_source(
             if patent_year else
             f"{record_description}; legal scope still requires claim review."
         )
+        publisher = _publisher_for_host(host)
     else:
         profile = _market_source_profile(canonical, host)
         if profile is None:
@@ -2783,6 +2801,7 @@ def _web_source(
                 f"({', '.join(title_decision.reason_codes)}); the display label "
                 "contains only the identifier from the validated official URL."
             )
+        title, publisher = _market_title_and_publisher(title, canonical, host)
         if len(title) < 5:
             return None, "search result lacks a usable title or URL"
 
@@ -2821,10 +2840,6 @@ def _web_source(
     # a 60-character minimum. Letting that propagate aborts the entire run over
     # one unusable row, which is exactly what happened once the patent domain
     # started requesting a full budget instead of three results.
-    if domain == "market":
-        publisher = _title_matches_site_name(title, host) or _publisher_for_host(host)
-    else:
-        publisher = _publisher_for_host(host)
     try:
         source = EvidenceSource(
             source_id=source_id,
