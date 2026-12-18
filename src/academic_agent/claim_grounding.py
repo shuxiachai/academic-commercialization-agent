@@ -50,10 +50,11 @@ _LARGE_ENOUGH = 1000
 # figure; the optional unit group then bypasses the bare-year exclusion below.
 # Weight, atomic and volume percent come first so that "4.53 wt.%" is read as
 # one unit instead of leaving "wt.%" behind as an unknown suffix.
+# Computer-vision findings use FPS for throughput, not as an unknown suffix.
 _UNIT_PATTERN = (
     r"(?:(?:wt|at|vol)[ \t]*\.?[ \t]*%|weight[ \t]+percent|"
     r"%|percent|wh\s*/\s*kg|wh\s*/\s*l|mah|kwh|mwh|gwh|kw|mw|gw|mpa|gpa|kpa|"
-    r"°c|℃|k|nm|µm|um|mm|cm|km|kg|mg|µg|ug|ml|mol|hz|khz|mhz|ghz|"
+    r"°c|℃|k|nm|µm|um|mm|cm|km|kg|mg|µg|ug|ml|mol|fps|hz|khz|mhz|ghz|"
     r"usd|eur|billion|million|trillion|bn|yr|years?|months?|cycles?|x)"
     r"(?![A-Za-z])"
 )
@@ -185,7 +186,8 @@ _FIGURE_RE = re.compile(
     # Do not restart inside a malformed exponent or a leading-decimal value.
     # Also consume an attached ± uncertainty so "a ± b unit" and "(a ± b) unit"
     # bind `unit` to `a` without emitting `b` as a separate figure.
-    r"(?<![\w.])(?P<num>(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
+    # The @ in mAP@0.5 binds a metric threshold, not a measured result.
+    r"(?<![\w.@])(?P<num>(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
     r"(?:e[\d+\-−. \t]*|[ \t]*[×*][ \t]*10[ \t]*\^[+\-−\d. \t]*"
     r"|[ \t]*[–—-][ \t]*\d+(?:\.\d+)?)?)"
     r"(?:\s*±\s*(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:\s*\))?)?"
@@ -205,7 +207,8 @@ _PROSE_AFTER_NUMBER = {"under", "in", "at", "for", "and", "or", "of", "to", "as"
                        # read as unknown units, they were the one form of a
                        # figure the screen could never compare, so a claim
                        # quoting a source's 3.73-fold was never checked.
-                       "times", "fold"}
+                       # "versus" and "vs" connect figures; they are not units.
+                       "times", "fold", "versus", "vs"}
 _UNKNOWN_UNIT = "?unknown:"
 
 
