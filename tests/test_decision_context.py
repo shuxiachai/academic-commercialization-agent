@@ -186,3 +186,7 @@ def test_a_quick_pick_reaches_the_writer_in_the_report_s_language() -> None:
         {"topic": "t", "decision_context": {**CORE_CONTEXT, "decision_owner": "技术转移办公室（专利组）"}})
     kept = json.loads(typed.decision_crew_inputs("English")["decision_context_json"])
     assert kept["decision_owner"] == "技术转移办公室（专利组）"
+
+    german = json.loads(spec.decision_crew_inputs("German")["decision_context_json"])
+    assert german["decision_owner"] == "Technology transfer office"
+    assert german["decision_type"] == "License the technology"

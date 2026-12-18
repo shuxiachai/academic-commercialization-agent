@@ -621,14 +621,16 @@ def joined(sentences: list[str]) -> str:
     return passage
 
 
-# The Decision Context quick picks (#1029). A pick fills its field with its
-# label in the page's language, so a reader of the Chinese page who asked for
-# an English report sent "技术转移办公室" as the decision owner, and the
-# writer, the card and the PDF quoted the Chinese words. Where a field holds
-# exactly one pick's label in one language and the report is in the other,
-# the pick's label in the report's language is used. Text the reader typed or
-# edited stays as typed; the saved run spec keeps the reader's words. The
-# labels are i18n.js's decision_owner_pick_* and decision_type_pick_*
+# The Decision Context quick picks (#1029, #1074). A pick fills its field with
+# its label in the page's language, so a reader of the Chinese page who asked
+# for an English or Korean report sent "技术转移办公室" or "创业者" as the
+# decision owner, and the writer, the card and the PDF quoted the Chinese
+# words. Where a field holds exactly one pick's label in one of English and
+# Simplified Chinese and the report is in the other, the pick's label in the
+# report's language is used; for a report in neither English nor Chinese, the
+# English label is used when the field holds a pick's Chinese label. Text the
+# reader typed or edited stays as typed; the saved run spec keeps the reader's
+# words. The labels are i18n.js's decision_owner_pick_* and decision_type_pick_*
 # entries, held to them by a test.
 #: i18n.js key: (English label, Simplified Chinese label), by the field the pick fills.
 PICK_LABELS: dict[str, dict[str, tuple[str, str]]] = {
@@ -650,10 +652,16 @@ _LANGUAGES = ("English", "Simplified Chinese")
 
 def pick_in(field: str, value: Any, language: str | None) -> Any:
     """A field's value in the report's language when it is exactly one pick's
-    label in the other of English and Simplified Chinese; else the value."""
-    if language not in _LANGUAGES or not isinstance(value, str):
+    label in the other of English and Simplified Chinese, or its English label
+    for a report in neither English nor Chinese; else the value."""
+    if not isinstance(value, str) or not isinstance(language, str) or not language.strip():
         return value
-    mine = _LANGUAGES.index(language)
+    if language in _LANGUAGES:
+        mine = _LANGUAGES.index(language)
+    elif "chinese" in language.lower():
+        return value
+    else:
+        mine = 0
     trimmed = value.strip()
     for labels in PICK_LABELS.get(field, {}).values():
         if trimmed == labels[1 - mine]:
