@@ -102,7 +102,11 @@ def band(score: float) -> str:
 
 _CITATION_RUN = re.compile(_js(r"[\[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]"), _A)
 _SUMMARY_HEADINGS = re.compile(r"executive summary|执行摘要|エグゼクティブサマリー", _AI)
-_RECOMMENDATION_HEADINGS = re.compile(r"commercialization opportunities|商业化机遇|商业化机会|商業化の機会", _AI)
+_RECOMMENDATION_HEADINGS = re.compile(
+    r"commercialization opportunities|商业化机遇|商业化机会|商業化の機会"
+    r"|oportunidades de comercialización|opportunités de commercialisation",
+    _AI,
+)
 BRIEF_SENTENCE_LIMIT = 240
 
 _REPORT_QUALIFIER = _js(r"(?:(?:orientation(?:-mode)?|evidence-linked|commerciali[sz]ation|present|current)\s+)")
@@ -223,12 +227,17 @@ _LABEL_LIMIT = 80
 _SECTION_NOTE = re.compile(_js(
     r"^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|es|e)|rationale|cost, capital and time"
     r"|provenance legend|责任决策者|证据基础|推荐理由)\s*[:：.。]"), _AI)
-_ROUTE_LABEL = (r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
-                r"|主たる(?:事業化|商業化)?ルート")
+_ROUTE_LABEL = (
+    r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
+    r"|主(?:たる)?(?:事業化|商業化)?ルート"
+    r"|ruta (?:primaria|principal)(?: de comercialización)?"
+    r"|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?"
+)
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
 _LEADING_LABEL = re.compile(_js(
-    "^(?:" + _ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)" + _LABEL_REMARK + r"\s*[:：.。]\s*"), _AI)
-_ROUTE_LEAD = re.compile(_js("^(?:" + _ROUTE_LABEL + ")" + _LABEL_REMARK + r"\s*[:：.。]"), _AI)
+    "^(?:" + _ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
+    + _LABEL_REMARK + r"\s*(?:[:：.。]|は、)\s*"), _AI)
+_ROUTE_LEAD = re.compile(_js("^(?:" + _ROUTE_LABEL + ")" + _LABEL_REMARK + r"\s*(?:[:：.。]|は、)"), _AI)
 _ROUTE_HEADING = re.compile(_js(
     r"^#{3,}\s+(?:\d+(?:\.\d+)*[.)]?\s+)?(?:" + _ROUTE_LABEL + ")" + _LABEL_REMARK
     + r"\s*(?:[:：]\s*(" + _DOT + r"*))?\Z"), _AI)

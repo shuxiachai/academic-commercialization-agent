@@ -475,7 +475,7 @@ def test_chinese_and_japanese_gate_tables_routes_and_report_sentences_are_found(
                 "NMPA 注册，并以临床中心及具备质量体系的医学实验室作为主要验证与未来交付节点。")
     summary_ja = ("学術エビデンスには本テーマを直接扱う資料がなく、特許エビデンスも無関係な1件のみであるため、"
                   "国別の製造成熟度を確定的に評価することはできない。")
-    route_ja = "主たるルートは、国内ロボットOEMとの共同開発・共同検証を通じ、協働ロボットおよび輸出市場向け軸への設計採用を目指すことである。"
+    route_ja = "国内ロボットOEMとの共同開発・共同検証を通じ、協働ロボットおよび輸出市場向け軸への設計採用を目指すことである。"
     gate_ja = "1. 一次情報確認：688017の取引所開示を用いて、企業同一性、出荷台数、平均価格を照合する"
     japanese_headings = _JA_REPORT.replace("## 执行摘要", "## エグゼクティブサマリー").replace(
         "## 5. 商业化机遇与建议", "## 5. 商業化の機会と推奨事項")
@@ -494,4 +494,55 @@ def test_chinese_and_japanese_gate_tables_routes_and_report_sentences_are_found(
         assert ours["next"] == step and page["next"] == step
         if summary:
             assert ours["summary"] == summary and page["summary"] == summary
+    _same(cases)
+
+
+def test_spanish_french_and_japanese_routes_are_found_without_their_labels():
+    """#1093: Spanish and French section 5 headings and route labels are read,
+    and Japanese 主ルートは、 is stripped before the route text."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    es_report = (
+        "# Evaluación de comercialización académica: x\n\n"
+        "## 5. Oportunidades de comercialización y recomendaciones\n\n"
+        "**Modo de evaluación:** Orientación.\n\n"
+        "**Ruta primaria de comercialización (una).** La ruta primaria propuesta es licenciar el módulo.\n"
+    )
+    es_principal = (
+        "# Evaluación de comercialización académica: x\n\n"
+        "## 5. Oportunidades de comercialización y recomendaciones\n\n"
+        "**Ruta principal:** Licenciar el módulo a fabricantes europeos.\n"
+    )
+    fr_report = (
+        "# Évaluation de commercialisation académique : x\n\n"
+        "## 5. Opportunités de commercialisation et recommandations\n\n"
+        "**Mode d'évaluation :** Orientation.\n\n"
+        "**Voie de commercialisation principale recommandée.** La voie proposée est une licence non exclusive.\n"
+    )
+    fr_alt = (
+        "# Évaluation de commercialisation académique : x\n\n"
+        "## 5. Opportunités de commercialisation et recommandations\n\n"
+        "**Voie principale de commercialisation :** Partenariat industriel avec un équipementier.\n"
+    )
+    ja_report = (
+        "# 学術成果商業化評価：x\n\n"
+        "## 5. 商業化の機会と推奨事項\n\n"
+        "**評価モード：意思決定支援。**\n\n"
+        "**主ルートは、自社でワクチン製品を開発するルートである。**\n"
+    )
+    expected = [
+        (es_report, None, "English", "La ruta primaria propuesta es licenciar el módulo."),
+        (es_principal, None, "English", "Licenciar el módulo a fabricantes europeos."),
+        (fr_report, None, "English", "La voie proposée est une licence non exclusive."),
+        (fr_alt, None, "English", "Partenariat industriel avec un équipementier."),
+        (ja_report, None, "English", "自社でワクチン製品を開発するルートである。"),
+        (ja_report, "defer", "English",
+         "If the decision is to proceed, the preferred route is: 自社でワクチン製品を開発するルートである。"),
+        (ja_report, "defer", "Simplified Chinese",
+         "如果决定推进，首选路线是：自社でワクチン製品を開発するルートである。"),
+    ]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict, "lang": lang}
+             for markdown, verdict, lang, _ in expected]
+    for case, page, (_, _, _, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict=case["verdict"], language=case["lang"])
+        assert ours["next"] == step and page["next"] == step
     _same(cases)

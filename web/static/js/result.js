@@ -1480,7 +1480,7 @@ export function passageIn(blocks, needle, section) {
 const CITATION_RUN = /[[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]/g;
 const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
 const SUMMARY_HEADINGS = /executive summary|执行摘要|エグゼクティブサマリー/i;
-const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会/i;
+const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会|oportunidades de comercialización|opportunités de commercialisation/i;
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
@@ -1703,10 +1703,12 @@ const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|
 // Under a sub-heading that already says "Primary route", the line is labelled
 // "**Route: …**" and no more.
 const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
-  + "|主たる(?:事業化|商業化)?ルート";
+  + "|主(?:たる)?(?:事業化|商業化)?ルート"
+  + "|ruta (?:primaria|principal)(?: de comercialización)?"
+  + "|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
-  + LABEL_REMARK + "\\s*[:：.。]\\s*", "iu");
+  + LABEL_REMARK + "\\s*(?:[:：.。]|は、)\\s*", "iu");
 // The route itself. Since October 2026 the writer's contract has the section
 // name exactly one primary commercialization route, among statements of mode,
 // owner, cost and provenance in whatever order and under whatever labels the
@@ -1715,9 +1717,9 @@ const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?
 // already showed the route and 5 showed something else (2026-11-13): three the
 // first reason listed under "### 首选商业化路径：<the route>", because a
 // sub-heading was never read, and two a statement whose label was not listed.
-// A line is labelled as the route by the full label, closed by punctuation; a
-// bare "Route:" further down is one entry's detail.
-const ROUTE_LEAD = new RegExp("^(?:" + ROUTE_LABEL + ")" + LABEL_REMARK + "\\s*[:：.。]", "iu");
+// A line is labelled as the route by the full label, closed by punctuation
+// (or Japanese "は、"); a bare "Route:" further down is one entry's detail.
+const ROUTE_LEAD = new RegExp("^(?:" + ROUTE_LABEL + ")" + LABEL_REMARK + "\\s*(?:[:：.。]|は、)", "iu");
 // A sub-heading that is the route's label, with the route's name after a
 // colon or with nothing: then the route is the text under it. "### Primary
 // route options compared" is neither.
