@@ -1154,6 +1154,10 @@ def _academic_anchor_topic(
 ) -> str:
     """The submitted text when it names a topic, else "" (no anchor).
 
+    In a topic written in another script, the Latin words may be just an
+    abbreviation. Requiring "AEM" would reject titles that spell it out
+    as "anion exchange membrane", so let the planned phrase decide.
+
     The replay inputs were short topics ("hyperloop", "fusion power"), and
     every plan kept at least half of their words. A request such as "We are
     building an LLM for scriptwriting; assess its value" carries words no
@@ -1161,6 +1165,10 @@ def _academic_anchor_topic(
     one longer than the replay's six words, leaves the planned phrase to
     decide.
     """
+    from academic_agent.language import detect_language
+
+    if detect_language(display_topic) != "en":
+        return ""
     core = set(_academic_content_words(display_topic))
     if not core or len(core) > _MAX_USER_CORE_WORDS:
         return ""
