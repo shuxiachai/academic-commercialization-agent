@@ -608,6 +608,9 @@ _TRACKING_PARAMS: frozenset[str] = frozenset({
 _PATENTSCOPE_SESSION_PARAMS: frozenset[str] = frozenset({"_cid"})
 # A ";jsessionid=..." path parameter, up to the next "/", "?" or "#".
 _JSESSIONID_PATH_PARAM = re.compile(r";jsessionid=[^/?#]*", re.IGNORECASE)
+# A Google Patents page path with something after the number, such as a
+# language ("/ko") or a scrap of search text ("/enAug"); see _canonical_url.
+_GOOGLE_PATENT_PAGE_PATH = re.compile(r"/patent/([A-Z]{2}[A-Z0-9]+)/.+")
 _MIN_EVIDENCE_SUMMARY_CHARS = 100
 # Minimum number of characters for an abstract/patent body to be considered non-trivial.
 _ABSTRACT_MIN_CHARS: int = 20
@@ -957,6 +960,12 @@ def _canonical_url(value: str) -> str:
     # so the query filter below never sees it. It names a visit, not a document.
     path = _JSESSIONID_PATH_PARAM.sub("", parsed.path)
     path = unquote(path).rstrip("/.,;)>]") or "/"
+    # Google Patents serves one patent in many languages under one number.
+    # Link every such page in English, as the applicant lookup already does.
+    if (parsed.hostname or "") == "patents.google.com":
+        page = _GOOGLE_PATENT_PAGE_PATH.fullmatch(path)
+        if page:
+            path = f"/patent/{page.group(1)}/en"
     # Strip tracking/session parameters that don't identify content (e.g. srsltid,
     # utm_*, gclid) so the same page with different tracking tokens deduplicates.
     # PATENTSCOPE's _cid is per visit there; elsewhere _cid may name content, so
@@ -2172,7 +2181,7 @@ def _parse_patent_year(url: str, snippet: str = "") -> int | None:
     """
     current_year = date.today().year
     path = urlsplit(url).path
-    m = re.search(r"/patent/([A-Z]{2}\d[\w]*)/", path, re.IGNORECASE)
+    m = re.search(r"/patent/([A-Z]{2}\d[\w]*)(?:/|$)", path, re.IGNORECASE)
     if m:
         pnum = m.group(1).upper()
         for pattern in (
