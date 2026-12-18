@@ -3550,6 +3550,19 @@ const shownPublisher = (text) => {
   });
 };
 
+// source_pipeline.py saves the database a paper was found in, "OpenAlex" or
+// "Semantic Scholar", as its publisher when the record names no venue, since
+// a source's publisher can't be empty. It's where the paper was found, not
+// who published it, so an academic source saved with exactly one of these
+// names shows no publisher here, only its year. Display only: the saved
+// publisher, which the preprint note reads, stays, and search still reads it.
+// The reference list is report_display.py's DATABASE_PUBLISHERS (the test
+// compares the two). #1090.
+const DATABASE_PUBLISHERS = ["OpenAlex", "Semantic Scholar"];
+const savedSourcePublisher = (source) => (
+  source.group === "academic_sources" && DATABASE_PUBLISHERS.includes(source.publisher.text)
+    ? null : shownPublisher(source.publisher.text));
+
 function renderSavedSource(source, titleObserver = null, titleControls = new WeakMap(),
                            updateTitleControlVisibility = () => {}) {
   const li = el("li", "source");
@@ -3565,7 +3578,7 @@ function renderSavedSource(source, titleObserver = null, titleControls = new Wea
     title.rel = "noopener noreferrer";
   }
   const meta = el("div", "source__meta");
-  const bits = [shownPublisher(source.publisher.text), source.published_date.text?.slice(0, 4)].filter(Boolean);
+  const bits = [savedSourcePublisher(source), source.published_date.text?.slice(0, 4)].filter(Boolean);
   meta.append(el("span", null, bits.join(" · ")));
   if (source.credibility_tier.text) {
     // A rating the page knows is said in the interface's language, as the

@@ -19,6 +19,7 @@ from academic_agent import evidence, report_display
 from academic_agent.decision_verdict import find_verdict
 from academic_agent.report_applicability import add_applicability_block
 from academic_agent.report_display import (
+    DATABASE_PUBLISHERS,
     PATENT_SITE_SUFFIX,
     SOURCE_TYPES,
     conclusion_for_display,
@@ -91,6 +92,14 @@ def test_the_site_name_rule_is_the_one_result_js_uses():
     js = re.search(r"const PATENT_SITE_SUFFIX = /(.+)/u;", _RESULT_JS)
     assert js is not None
     assert js.group(1) == PATENT_SITE_SUFFIX.pattern
+
+
+def test_the_database_publishers_are_the_ones_result_js_hides():
+    """The reference list (here) and the Sources tab (result.js) leave out the
+    same database names when they stand for an academic source's venue (#1090)."""
+    js = re.search(r"const DATABASE_PUBLISHERS = \[(.+?)\];", _RESULT_JS)
+    assert js is not None
+    assert tuple(re.findall(r'"([^"]+)"', js.group(1))) == DATABASE_PUBLISHERS
 
 
 @pytest.mark.parametrize(("title", "shown"), [
