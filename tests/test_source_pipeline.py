@@ -1575,6 +1575,29 @@ class SectorAndEncyclopediaSourceTests(TestCase):
         )
         self.assertEqual(source.publisher, "WiseGuyReports")
 
+    def test_title_strips_dangling_trailing_separators(self):
+        link = "https://www.wiseguyreports.com/reports/lipid-nanoparticle-cdmo-market"
+        cases = [
+            ("Lipid Nanoparticle CDMO Market Outlook 2026-2031 |", "Lipid Nanoparticle CDMO Market Outlook 2026-2031"),
+            ("Lipid nanoparticle CDMO - ", "Lipid nanoparticle CDMO"),
+            ("Lipid Nanoparticle CDMO Market –", "Lipid Nanoparticle CDMO Market"),
+            ("Lipid Nanoparticle CDMO Market — ", "Lipid Nanoparticle CDMO Market"),
+            ("Lipid Nanoparticle CDMO Market Outlook 2026-2031", "Lipid Nanoparticle CDMO Market Outlook 2026-2031"),
+            ("Lipid Nanoparticle CDMO Market-", "Lipid Nanoparticle CDMO Market-"),
+            ("Lipid Nanoparticle CDMO Market|", "Lipid Nanoparticle CDMO Market|"),
+        ]
+        for title, expected in cases:
+            with self.subTest(title=title):
+                self.assertEqual(self._source(title, link).title, expected)
+
+    def test_title_with_separator_and_site_name_stays_intact(self):
+        source = self._source(
+            "Lipid Nanoparticle CDMO Market Report | Grand View Research",
+            "https://www.grandviewresearch.com/industry-analysis/lipid-nanoparticle-cdmo-market",
+        )
+        self.assertEqual(source.title, "Lipid Nanoparticle CDMO Market Report | Grand View Research")
+        self.assertEqual(source.publisher, "Grand View Research")
+
     def test_title_ends_with_site_name_marqstats(self):
         source = self._source(
             "Sodium-ion Battery Anode Material Market | Marqstats",
