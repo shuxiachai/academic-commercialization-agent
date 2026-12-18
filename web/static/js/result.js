@@ -1818,13 +1818,64 @@ function firstRecommendation(markdown) {
 const NOT_YET = new Set(["defer", "no_go"]);
 const GATE_COLUMN = /^(?:gates?|stages?|门控|关口|阶段|段階)$/i;
 const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|证据需求)|所需证据|必要な証拠/i;
+const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
+const LISTED_GATE_NAME = new RegExp(
+  "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|门控|关口|阶段|段階|ゲート)\\s*[\\d一二三四五六七八九十]+"
+  + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|ゲート))"
+  + LABEL_REMARK + "\\s*(?:[:：.。\\-–—]|$)", "iu");
+const LISTED_EVIDENCE = new RegExp(
+  "(?:^|[\\s.。])(?:evidence\\s+(?:needed|required)|所需证据|证据需求|必要な証拠"
+  + "|evidencia\\s+(?:requerida|necesaria)|preuves\\s+(?:requises|n[éÉ]cessaires))"
+  + "[^:：\\n]{0,20}[:：]\\s*(.+)$", "iu");
+const LIST_MARKER = /^\s*(?:[-*]|\d+[.)])\s+/;
+const CLOSING_PUNCT = /[:：.。\s]+$/;
 const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map(cell => cleaned(cell.replace(/<br\s*\/?>/gi, " ")));
+const formatGate = (name, needed) => (!needed ? name : name + (/[\u3400-\u9fff]/.test(name) ? "：" : ": ") + needed);
+
+function listedGate(lines) {
+  let inside = false;
+  let name = null;
+  for (const line of lines) {
+    if (/^##\s/.test(line)) {
+      if (name !== null) return null;
+      inside = RECOMMENDATION_HEADINGS.test(line);
+      continue;
+    }
+    if (!inside) continue;
+    const text = line.trim();
+    if (!text) continue;
+    if (name === null) {
+      const hit = line.match(LISTED_GATE_LINE);
+      if (!hit) continue;
+      const cand = cleaned(hit[1]);
+      if (!LISTED_GATE_NAME.test(cand)) continue;
+      name = cand.replace(CLOSING_PUNCT, "");
+      const ev = hit[2].replace(/\*+/g, "").match(LISTED_EVIDENCE);
+      if (ev) {
+        const needed = sentencesOf(ev[1])[0];
+        if (needed) return formatGate(name, needed);
+      }
+      continue;
+    }
+    if (text.startsWith("#")) return null;
+    const hit = line.match(LISTED_GATE_LINE);
+    if (hit && LISTED_GATE_NAME.test(cleaned(hit[1]))) return null;
+    const plain = line.replace(LIST_MARKER, "").replace(/\*+/g, "");
+    const ev = plain.match(LISTED_EVIDENCE);
+    if (ev) {
+      const needed = sentencesOf(ev[1])[0];
+      if (needed) return formatGate(name, needed);
+    }
+  }
+  return null;
+}
 
 /** The first gate of the recommendations section's gated plan, or null. */
 function firstGate(markdown) {
+  const lines = markdown.split(/\r?\n/);
   let inside = false;
   let table = [];
-  for (const line of [...markdown.split(/\r?\n/), ""]) {
+  for (const line of [...lines, ""]) {
     const text = line.trim();
     if (text.startsWith("|") && inside) { table.push(text); continue; }
     if (table.length > 2 && /^\|?\s*:?-{3,}/.test(table[1])) {
@@ -1834,14 +1885,13 @@ function firstGate(markdown) {
       const name = gate >= 0 ? first[gate] ?? "" : "";
       if (evidence >= 0 && name) {
         const needed = first[evidence] ?? "";
-        if (!needed) return name;
-        return name + (/[\u3400-\u9fff]/.test(name) ? "：" : ": ") + needed;
+        return formatGate(name, needed);
       }
     }
     table = [];
     if (/^##\s/.test(line)) inside = RECOMMENDATION_HEADINGS.test(line);
   }
-  return null;
+  return listedGate(lines);
 }
 
 /** The brief's first step, given the conclusion the report states. */
