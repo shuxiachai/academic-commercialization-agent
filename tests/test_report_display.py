@@ -95,7 +95,8 @@ def test_other_languages_keep_the_saved_paragraph(language):
     saved_words = applicability_for_display(delivered).split("## References")[0]
     assert "`GO/NO_GO`" in saved_words and "`not_established`" in saved_words
     heading = HEADING_TRANSLATIONS[language][1]
-    assert shown.split("## References")[0] == (
+    ref_heading = HEADING_TRANSLATIONS[language][-1]
+    assert shown.split(ref_heading)[0] == (
         saved_words.replace("`GO/NO_GO`", "GO / NO-GO").replace("## Executive Summary", heading))
 
 
@@ -202,8 +203,12 @@ def test_the_paragraph_still_decides_where_there_is_one():
                                             ("Japanese", ZH_LEGEND, False)):
         delivered = add_applicability_block(_bare(legend), decision_gate=gate, output_language=block_language)
         shown = report_for_display(delivered)
-        assert ("## 参考文献" in shown) is chinese, (block_language, legend)
         assert ("发布：2021-05-01" in shown) is chinese, (block_language, legend)
+        assert ("Published: 2021-05-01" in shown) is (not chinese), (block_language, legend)
+        if block_language == "English":
+            assert "## References" in shown and "## 参考文献" not in shown
+        else:
+            assert "## 参考文献" in shown
 
 
 def test_only_the_line_under_the_heading_is_the_legend():
@@ -221,8 +226,40 @@ def test_the_other_legends_name_languages_the_list_is_not_translated_into():
     japanese = "*引用コード：**A** = 学術論文 · **P** = 特許 · **M** = 市場/業界情報*"
     assert report_display._report_language(_bare(japanese)) == "Japanese"
     shown = report_for_display(_bare(japanese))
-    assert "## References" in shown and "Published: 2021-05-01. Accessed: 2026-10-21." in shown
+    assert "## 参考文献" in shown and "Published: 2021-05-01. Accessed: 2026-10-21." in shown
     assert "\n## Reviewer Notes\n" in shown
+
+
+def test_korean_reference_heading_keeps_citation_index_entries():
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+    from academic_agent import report_display
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    korean_legend = report_display._LEGENDS["Korean"]
+    korean_shown = report_for_display(_bare(korean_legend))
+    english_shown = report_for_display(_bare(EN_LEGEND))
+    assert "\n## 참고문헌\n" in korean_shown and "\n## References\n" not in korean_shown
+    result_js = Path(__file__).resolve().parents[1] / "web" / "static" / "js" / "result.js"
+    script = (
+        f"import {{ citationIndex }} from {json.dumps(result_js.as_uri())};\n"
+        "const input = JSON.parse(await new Response(process.stdin).text());\n"
+        "const out = Object.fromEntries(Object.entries(input).map(([k, v]) => [k, Object.fromEntries(citationIndex(v))]));\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    proc = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        input=json.dumps({"ko": korean_shown, "en": english_shown}),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    parsed = json.loads(proc.stdout)
+    assert parsed["ko"] == parsed["en"] and "A1" in parsed["ko"]
 
 
 def test_the_legends_are_the_ones_the_pipeline_writes():

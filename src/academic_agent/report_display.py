@@ -8,9 +8,11 @@ Two code-written parts of it read badly as delivered:
   English, Chinese or Japanese; other languages keep the paragraph as saved,
   without its marker (applicability_for_display).
 - The reference list is written by the pinned evidence.py: a title or reason
-  that already ends in a full stop gets a second one, and a Chinese report
-  carries English labels and codes. Shown, the doubled stops go (a cut title's
-  "..." stays as one ellipsis character), and a Chinese report gets Chinese
+  that already ends in a full stop gets a second one, and a non-English report
+  carries an English heading ("## References") and English labels and codes.
+  Shown, the doubled stops go (a cut title's "..." stays as one ellipsis
+  character), a report in another language of HEADING_TRANSLATIONS shows the
+  list under that language's heading, and a Chinese report also gets Chinese
   labels, including "个人发明人" for a patent with no company applicant. A
   Chinese report also shows each credibility note source_pipeline.py writes in
   Chinese (credibility_notes_zh); a note that table does not know stays as
@@ -532,7 +534,7 @@ def _individual_inventor_zh(head: str) -> str:
     return _INDIVIDUAL_INVENTOR.sub(shown, head)
 
 
-def _references(report: str, language: str) -> str:
+def _references(report: str, language: str, heading_language: str = "English") -> str:
     marker = _REFERENCES
     at = report.find(marker)
     if at == -1:
@@ -576,6 +578,8 @@ def _references(report: str, language: str) -> str:
     refs = "\n".join(lines)
     if language == "Simplified Chinese":
         refs = refs.replace(marker, "\n## 参考文献\n", 1)
+    elif heading_language in HEADING_TRANSLATIONS and heading_language != "Simplified Chinese":
+        refs = refs.replace(marker, f"\n{HEADING_TRANSLATIONS[heading_language][-1]}\n", 1)
     return body + refs
 
 
@@ -585,9 +589,11 @@ def _after_the_scope(rest: str, language: str, heading_language: str) -> str:
     The verdict vocabulary and the mode codes are respelt in the report's
     prose and in the proofreading record, which quotes that prose. The
     reference list between them is not: a source's title is the source's,
-    apart from the patent site's name on it. Its heading and labels are
-    translated for a Chinese report, its source types are words in English
-    or Chinese, and otherwise the list is shown as evidence.py wrote it.
+    apart from the patent site's name on it. Its heading is shown in the
+    report's heading language (a Chinese report still follows its own rule),
+    its labels are translated for a Chinese report, its source types are words
+    in English or Chinese, and otherwise the list is shown as evidence.py
+    wrote it.
     """
     at = rest.find(_REFERENCES)
     body, tail = (rest, "") if at == -1 else (rest[:at], rest[at:])
@@ -595,7 +601,7 @@ def _after_the_scope(rest: str, language: str, heading_language: str) -> str:
     refs, notes = (tail, "") if notes_at == -1 else (tail[:notes_at], tail[notes_at:])
     shown = (text_for_display(_sections(body, heading_language), language) + refs
              + text_for_display(notes, language))
-    return _notes_heading(_references(shown, language), language)
+    return _notes_heading(_references(shown, language, heading_language), language)
 
 
 def display_parts(report: str, language: str | None = None) -> tuple[str, str]:
