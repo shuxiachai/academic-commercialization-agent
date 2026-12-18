@@ -600,7 +600,8 @@ class FigureNotationBoundaryTests(TestCase):
         self.assertEqual(checkable_figures("1e-3%"), [("0.001", "%")])
 
     def test_ranges_powers_and_unknown_units_abstain_rather_than_guess(self):
-        for text in ("10–20%", "5 ×10^3 K", "328.5 ppm", "1.5 ppm"):
+        self.assertEqual(checkable_figures("10–20%"), [("10–20", "%")])
+        for text in ("5 ×10^3 K", "328.5 ppm", "1.5 ppm"):
             with self.subTest(text=text):
                 figures = checkable_figures(text)
                 self.assertEqual(len(figures), 1)
@@ -666,7 +667,7 @@ class ScreenEdgeTests(TestCase):
         self.assertEqual(checkable_figures("the 2020-2024 programme"), [])
         self.assertEqual(checkable_figures("funded 2019–23"), [])
         self.assertEqual(checkable_figures("TRL 4-5 today"), [])
-        self.assertEqual(checkable_figures("costs 1000-2000"), [("1000-2000", "?unknown:numeric notation")])
+        self.assertEqual(checkable_figures("costs 1000-2000"), [("1000–2000", "")])
 
     def test_a_rendered_figure_keeps_its_unit_spacing(self):
         report = _Report(
@@ -1005,3 +1006,46 @@ class TeslaAndPeakWattTests(TestCase):
                     (result.checked_count, result.ungrounded_count, result.unverifiable_count),
                     (1, ungrounded, 0),
                 )
+
+
+class RangeAndRateUnitTests(TestCase):
+    """Ranges and rate units are checked in the citation screen (#1089)."""
+
+    def test_solar_desalination_ranges_and_rates_ground_or_abstain(self):
+        source = _Source(
+            "A1",
+            _abstract(
+                "The plant delivered 5000 kJ/h of useful energy with collector outlet "
+                "temperatures of 20-85 °C over the day, and an LCOW of 6.68 USD/m3 in the base case."
+            ),
+        )
+        af4 = check_report(_Report(
+            findings=[_Finding("AF4", "collector outlet solar-fluid temperatures of 20–85 °C, 5000 kJ/hr of useful energy", ["A1"])],
+            sources=[source],
+        ))
+        self.assertEqual(af4.checks[0].status, "grounded")
+
+        af5 = check_report(_Report(
+            findings=[_Finding("AF5", "LCOW of 6.68 USD/m³.", ["A1"])],
+            sources=[source],
+        ))
+        self.assertEqual(af5.checks[0].status, "grounded")
+
+        unmatched_range = check_report(_Report(
+            findings=[_Finding("AF6", "outlet 20–90 °C", ["A1"])],
+            sources=[source],
+        ))
+        self.assertEqual(unmatched_range.checks[0].status, "unverifiable")
+
+    def test_rate_matches_compound_spelling_and_unknown_rate_stays_unknown(self):
+        self.assertEqual(checkable_figures("120 kg/s"), checkable_figures("120 kg s−1"))
+        self.assertTrue(checkable_figures("26.1 kg/mystery")[0][1].startswith("?unknown:"))
+        self.assertTrue(checkable_figures("1000 Wh/passenger-mile")[0][1].startswith("?unknown:"))
+        self.assertNotEqual(checkable_figures("6.68 $/m³"), checkable_figures("6.68 USD/m³"))
+
+    def test_source_range_still_makes_missing_claim_figure_abstain(self):
+        report = _Report(
+            findings=[_Finding("F1", "Efficiency reached 15% in operation.", ["A1"])],
+            sources=[_Source("A1", _abstract("The unit operated at 10–20% efficiency across trials."))],
+        )
+        self.assertEqual(check_report(report).checks[0].status, "unverifiable")
