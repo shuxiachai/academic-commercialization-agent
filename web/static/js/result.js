@@ -1479,8 +1479,10 @@ export function passageIn(blocks, needle, section) {
 // Half- or full-width: "（A2）" and "（P4，M1）" are common in Chinese scorecards (#872).
 const CITATION_RUN = /[[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]/g;
 const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
-const SUMMARY_HEADINGS = /executive summary|执行摘要|エグゼクティブサマリー/i;
-const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会|oportunidades de comercialización|opportunités de commercialisation/i;
+// The summary heading in English and in every language of HEADING_TRANSLATIONS
+// (report_display.py); report_brief.py reads the same ones.
+const SUMMARY_HEADINGS = /executive summary|执行摘要|執行摘要|エグゼクティブサマリー|요약|zusammenfassung|résumé exécutif|resumen ejecutivo|sintesi esecutiva|resumo executivo|Краткое резюме|الملخص التنفيذي|कार्यकारी सारांश/i;
+const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会|oportunidades de comercialización|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen/i;
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
@@ -1530,6 +1532,8 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|assessment mode\\b|no actor-specific\\b|actor-specific go\\s*\\/\\s*no[_-]go\\b"
   + "|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\\b"
   + "|本(?:报告|评估|分析|文)|本(?:報告|評価|分析)書?は|需要(?:明确|说明|指出)的是|评估模式|評価モード"
+  + "|본\\s*(?:보고서는|평가는|분석은)|dieser\\s+bericht\\b|der\\s+vorliegende\\s+bericht\\b"
+  + "|die\\s+vorliegende\\s+(?:bewertung|analyse)\\b"
   + ")", "iu");
 // The mode can also be stated after a clause, where the anchored pattern above
 // does not see it: "该工艺属于直接再生技术家族中的“补锂—缺陷修复”路线，本报告在决策支持模式下
@@ -1675,7 +1679,7 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード)/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード|평가 방식|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -1695,14 +1699,15 @@ const LABEL_LIMIT = 80;
 // own APIs (2026-11-12): "**Cost, capital and time:** not established." and
 // "**Provenance legend.** *Observed facts* are…". The contract asks for both
 // statements and leaves their labels to the model.
-const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|es|e)|rationale|cost, capital and time|provenance legend|责任决策者|证据基础|推荐理由)\s*[:：.。]/iu;
+const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|es|e)|rationale|cost, capital and time|provenance legend|责任决策(?:者|人)|证据基础|推荐理由)\s*[:：.。]/iu;
 // A label in front of the step, on the step's own line: the route's
 // ("**Primary Commercialization Route**: A partnership…", or written as a
 // sentence with a remark in brackets) and the recommendation's own
 // ("**Recommendation:** Companies could…"). The step is what follows it.
 // Under a sub-heading that already says "Primary route", the line is labelled
 // "**Route: …**" and no more.
-const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
+const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:唯一)?(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
+  + "|(?:유일한\\s*)?주요?\\s*(?:상업화\\s*)?경로|primärer kommerzialisierungsweg"
   + "|主(?:たる)?(?:事業化|商業化)?ルート"
   + "|ruta (?:primaria|principal)(?: de comercialización)?"
   + "|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?";
@@ -1818,8 +1823,8 @@ function firstRecommendation(markdown) {
  * decision is to proceed. A GO, a conditional GO or no stated conclusion
  * leave the step as it was. report_brief._first_step is the same rule. */
 const NOT_YET = new Set(["defer", "no_go"]);
-const GATE_COLUMN = /^(?:gates?|stages?|门控|关口|阶段|段階)$/i;
-const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|证据需求)|所需证据|必要な証拠/i;
+const GATE_COLUMN = /^(?:gates?|stages?|phase|门控|关口|阶段|段階|단계)$/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|证据需求|필요한 증거|benötigte evidenz)|所需证据|必要な証拠/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
   "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|门控|关口|阶段|段階|ゲート)\\s*[\\d一二三四五六七八九十]+"
@@ -1986,7 +1991,8 @@ const BRIEF_CHANGERS_LIMIT = 4;
  * paragraph ending with a colon introduces the ones after it and is passed
  * over, and the first sentence of each of the rest is quoted, up to three.
  * A section with list entries is read by them alone. */
-const LIMITS_HEADING = /^##\s+(?:\d+(?:\.\d+)*[.)]?\s+)?(?:evidence limitations|证据局限)/iu;
+// The Evidence Limitations heading in English and in every language of HEADING_TRANSLATIONS.
+const LIMITS_HEADING = /^##\s+(?:\d+(?:\.\d+)*[.)]?\s+)?(?:evidence limitations|证据局限|證據侷限|エビデンスの限界|증거의 한계|grenzen der evidenz|limites des éléments probants|limitaciones de la evidencia|limiti delle evidenze|limitações das evidências|ограничения доказательной базы|حدود الأدلة|साक्ष्य की सीमाएँ)/iu;
 const LIMITS_ENTRY = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/;
 const LABEL_ALONE = /^\*\*[^*]+\*\*\s*[:：.。]?$/;
 const PARAGRAPH_LABEL = /^\*\*[^*]+\*\*\s*[:：.。]?\s*/u;

@@ -2529,6 +2529,22 @@ class DecisionBriefTests(unittest.TestCase):
                          "Market figures that measure the same thing: the ones collected may not, "
                          "so they cannot be compared directly.")
 
+    def test_every_translated_limitations_heading_gives_the_report_s_own_gaps(self):
+        """#1076: the brief's "what would change it" quoted the Evidence
+        Limitations section only in English and Chinese; in every other
+        language of HEADING_TRANSLATIONS it showed the automated checks' lines
+        instead of the report's own gaps, and read no summary."""
+        from academic_agent.report_display import HEADING_TRANSLATIONS
+
+        finding = "The incumbent device is already sold in three markets."
+        gap = "No market data was found for the region."
+        for language, headings in HEADING_TRANSLATIONS.items():
+            title, summary, *_, limits, references = headings
+            brief = self._brief(markdown=(
+                f"{title} x\n\n{summary}\n\n{finding}\n\n{limits}\n\n- {gap} More.\n\n{references}\n"))["brief"]
+            self.assertEqual(brief["summary"], finding, language)
+            self.assertIn({"key": "brief_change_report", "text": gap}, brief["changers"], language)
+
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class TrlWordingTests(unittest.TestCase):
