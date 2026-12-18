@@ -344,7 +344,6 @@ def test_failed_status_cache_refreshes_in_both_directions(root):
     failed_pages, failed_info = _read(failed_chinese.content)
     assert "运行状态：失败。" in _flat(failed_pages[0])
     assert FAILED_STATUS_MARK in failed_info["Keywords"].split()
-
     (changing_run_dir / "terminal.json").unlink()
     completed = _get(_ZH_RUN)
     first, info = _read(completed.content)
@@ -884,3 +883,54 @@ def test_a_piece_with_no_such_place_is_cut_only_where_nothing_else_fits():
     url = "https://example.test/" + "x" * 120
     lines = wrap_url(url, "Helvetica", 10, 160)
     assert "".join(lines) == url and lines[0] == "https://example.test/"
+
+
+def test_english_pdf_has_language_and_display_title(root):
+    _english(root)
+    reply = _get(_EN_RUN)
+
+    assert b"/Lang (en)" in reply.content
+    assert b"/DisplayDocTitle true" in reply.content
+
+
+def test_chinese_pdf_has_language_and_display_title(root):
+    _chinese(root)
+    reply = _get(_ZH_RUN)
+
+    assert b"/Lang (zh-CN)" in reply.content
+    assert b"/DisplayDocTitle true" in reply.content
+
+
+def test_unknown_language_pdf_omits_language_without_error(root):
+    _sample_run(
+        root,
+        "pdf-unknown-language",
+        "perovskite-silicon-tandem",
+        topic="perovskite silicon tandem solar cells",
+        output_language="Klingon",
+        decision_gate=DecisionContext().gate_snapshot(),
+        llm_model="deepseek-v4-pro",
+    )
+
+    reply = _get("pdf-unknown-language")
+
+    assert reply.status_code == 200
+    assert b"/Lang" not in reply.content
+    assert b"/DisplayDocTitle true" in reply.content
+
+
+def test_old_pdf_cache_regenerates_with_language_and_title(root):
+    run_dir = _english(root)
+
+    stale = f"%PDF-1.4 /Keywords (v7 {DECISION_CARD_MARK}) ordinary pages\n%%EOF".encode()
+    pdf_path = run_dir / "commercialization_report.pdf"
+    pdf_path.write_bytes(stale)
+
+    reply = _get(_EN_RUN)
+
+    assert reply.content != stale
+    assert DISPLAY_MARK.encode() in reply.content
+    assert b"/Lang (en)" in reply.content
+    assert b"/DisplayDocTitle true" in reply.content
+
+    assert _get(_EN_RUN).content == reply.content
