@@ -1724,6 +1724,41 @@ class AuthorityQueryPlanningTests(TestCase):
         self.assertFalse(any("clinicaltrials.gov" in query for query in market))
 
 
+class RepositoryPaperPageTests(TestCase):
+    """University repository paper pages are not market sources (#1071)."""
+
+    def test_pure_paper_pages_are_left_out(self):
+        from academic_agent.source_pipeline import _market_source_profile
+
+        for url, host in (
+            (
+                "https://orbit.dtu.dk/en/publications/advances-in-smart-coating-technologies",
+                "orbit.dtu.dk",
+            ),
+            (
+                "https://pure.psu.edu/en/publications/mrna-vaccines-for-cancer-immunotherapy",
+                "pure.psu.edu",
+            ),
+        ):
+            with self.subTest(host=host):
+                self.assertIsNone(_market_source_profile(url, host))
+
+    def test_listed_institution_and_unprefixed_publications_paths_are_kept(self):
+        from academic_agent.source_pipeline import _market_source_profile
+
+        oecd = _market_source_profile(
+            "https://www.oecd.org/en/publications/example.html", "www.oecd.org"
+        )
+        self.assertIsNotNone(oecd)
+        self.assertEqual(oecd[0], "research_institute")
+
+        company = _market_source_profile(
+            "https://example.com/publications/example", "example.com"
+        )
+        self.assertIsNotNone(company)
+        self.assertEqual(company[0], "company_disclosure")
+
+
 class AuthoritySourceClassificationTests(TestCase):
     """Authority labels require the real institution's DNS boundary."""
 

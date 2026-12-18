@@ -2045,6 +2045,12 @@ _ORG_HOST = re.compile(r"\.org(?:\.[a-z]{2})?$")
 _MARKET_WORD = re.compile(r"\bmarket\b", re.IGNORECASE)
 
 
+# A paper record in a university repository (Pure): a language segment, then
+# "/publications/", then the paper's title, as in orbit.dtu.dk/en/publications/...
+# A paper is not market evidence (see _ACADEMIC_PUBLISHER_DOMAINS).
+_REPOSITORY_PAPER_PATH = re.compile(r"/[a-z]{2}(?:-[a-z]{2})?/publications/", re.IGNORECASE)
+
+
 def _market_source_profile(
     canonical_url: str,
     host: str,
@@ -2107,6 +2113,10 @@ def _market_source_profile(
             "high",
             "Official government source; authoritative within its stated scope.",
         )
+    # Checked after the lists above, so a listed institution's report page
+    # under /en/publications/ (such as OECD's) is still accepted.
+    if _REPOSITORY_PAPER_PATH.match(urlsplit(canonical_url).path):
+        return None
     if host.endswith(".edu") or re.search(r"\.edu\.[a-z]{2}$", host):
         return (
             "research_institute",
