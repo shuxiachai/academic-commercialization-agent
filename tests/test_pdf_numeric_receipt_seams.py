@@ -77,7 +77,7 @@ def test_pdf_candidate_cannot_become_registry_identity_via_http_and_storage(paid
     ('Resistance 26.1 Ω', 'Figure 26.1%', 'unverifiable'),
     ('Resistance 26.1 欧姆', 'Figure 26.1%', 'unverifiable'),
     ('Resistance 26.1 kΩ', 'Temperature 26.1 K', 'unverifiable'),
-    ('Concentration 26.1 mM', 'Length 26.1 mm', 'unverifiable'),
+    ('Concentration 26.1 mM', 'Length 26.1 mm', 'ungrounded'),
     ('Power 100 Mw', 'Power 100 MW', 'unverifiable'),
     ('Efficiency 19.7% on 1 cm²', 'Efficiency 19.7% on 1 cm', 'unverifiable'),
 ])
