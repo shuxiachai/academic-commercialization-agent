@@ -133,6 +133,20 @@ class AcademicTitleGateTests(TestCase):
             "space-based solar power",
         ))
 
+    def test_based_in_title_does_not_break_adjacent_word_pair(self) -> None:
+        """Hyphenated '-based' compounds ('lipid-based nanoparticles') broke title adjacency for three-word phrases."""
+        topic = "Lyophilization of lipid nanoparticles for ambient-temperature storage of mRNA vaccines"
+        self.assertTrue(pipeline._academic_title_matches(
+            "Advances in stabilizing lipid-based nanoparticles: The central role of lyophilization",
+            topic,
+            "",
+        ))
+        self.assertFalse(pipeline._academic_title_matches(
+            "Lipid membranes and silica nanoparticles in lyophilization",
+            topic,
+            "",
+        ))
+
     def test_without_user_words_the_planned_phrase_decides(self) -> None:
         self.assertEqual(pipeline._academic_anchor_topic("漂浮式海上风电", "floating offshore wind energy"), "")
         title = "Efficient preliminary floating offshore wind turbine design and testing methodologies"
