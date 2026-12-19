@@ -1200,19 +1200,21 @@ export function decisionAsked(progress) {
 
 // The Decision Context quick picks, by the field each fills (index.html).
 // A field holding exactly one pick's label in English or Simplified Chinese
-// is shown in the report's language — or in English when the report is in
-// neither English nor Chinese (#1029, #1074): decision_verdict.pick_in.
+// is shown in the report's language — or in the page's language when the
+// report is in neither English nor Chinese (#1029, #1074, #1129):
+// decision_verdict.pick_in.
 const DECISION_PICKS = {
   decision_owner: ["decision_owner_pick_investor", "decision_owner_pick_tto", "decision_owner_pick_rnd", "decision_owner_pick_founder"],
   decision_type: ["decision_type_pick_invest", "decision_type_pick_license", "decision_type_pick_pilot", "decision_type_pick_spinout"],
 };
 const PICK_LANGUAGES = ["English", "Simplified Chinese"];
 
-/** Pure: a decision-context field's value in the report's language. */
+/** A decision-context field's value in the report's language, or the page's
+ * when the report is in neither English nor Chinese. */
 export function pickIn(field, value, reportLanguage) {
   if (typeof value !== "string" || typeof reportLanguage !== "string" || !reportLanguage.trim()) return value;
   if (!PICK_LANGUAGES.includes(reportLanguage) && reportLanguage.toLowerCase().includes("chinese")) return value;
-  const target = PICK_LANGUAGES.includes(reportLanguage) ? reportLanguage : "English";
+  const target = PICK_LANGUAGES.includes(reportLanguage) ? reportLanguage : language();
   const other = PICK_LANGUAGES.find(name => name !== target);
   const key = (DECISION_PICKS[field] ?? []).find(name => phraseIn(other, name) === value.trim());
   return key ? phraseIn(target, key) : value;
