@@ -114,6 +114,9 @@ def _one(sentence: str) -> dict:
               "并完成首批三家客户的现场验证”这一决策，DEFER（暂缓）。"),
     # A label with an aside before its colon.
     ("defer", "**Key conclusion (decision-support mode):** DEFER until module data exist [A2]."),
+    # A Portuguese label, with the verdict word right after the colon (#1140).
+    ("defer", "**Conclusão: DEFER.** Recomenda-se não iniciar agora o piloto [A1]."),
+    ("no_go", "**Conclusão:** NO-GO. Faltam dados [A1]."),
     # What a condition is not: "once again", "若干", a "when" inside the
     # reason, a condition in a clause of its own before a semicolon.
     ("defer", "Once again, the conclusion is DEFER [A2]."),
@@ -205,6 +208,10 @@ def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     # An aside that is a condition.
     "**Key conclusion (if the pilot is funded):** GO.",
     "关键结论（若试点获批）：GO。",
+    # A Portuguese label takes no aside and no words before the verdict (#1140).
+    "Conclusão: se o piloto passar, GO [A1].",
+    "Conclusão (se o piloto for financiado): GO [A1].",
+    "Conclusão: o piloto exige dados de campo antes de qualquer GO [A1].",
     # A word inside a quotation is quoted, not concluded: only a quotation
     # closed before the word is set aside.
     "结论：“不建议 DEFER”的说法证据不足。",
@@ -455,6 +462,15 @@ def test_bare_is_a_conclusion_line_that_says_the_verdict_and_nothing_else():
         assert found["status"] == "stated", line
         assert found["bare"] is bare, line
     assert find_verdict("")["bare"] is False
+
+
+def test_a_portuguese_conclusion_line_is_bare_and_its_next_sentences_are_its_reasons():
+    """Production, 2026-12-19 (#1140): a Portuguese report ended its section 5
+    with "Conclusão: DEFER." and the card said it stated no conclusion."""
+    found = _one("**Conclusão: DEFER.** Recomenda-se não iniciar agora o piloto [A1].")
+    assert (found["status"], found["verdict"]) == ("stated", "defer")
+    assert found["bare"] is True
+    assert found["follows"] == ["Recomenda-se não iniciar agora o piloto [A1]."]
 
 
 def test_two_chinese_ways_of_stating_a_conclusion_are_found():
