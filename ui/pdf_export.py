@@ -74,7 +74,24 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v9 (2026-12-13): under a DEFER or NO_GO conclusion the summary's first step
 #: is the gated plan's first gate, or the route led as the route if the
 #: decision is to proceed.
-DISPLAY_MARK = "report-display:v9"
+#: v10 (2026-12-15): PDF viewers receive the report language and display its title.
+DISPLAY_MARK = "report-display:v10"
+
+_REPORT_LANGUAGE_TAGS = {
+    "English": "en",
+    "Simplified Chinese": "zh-CN",
+    "Traditional Chinese": "zh-TW",
+    "Japanese": "ja",
+    "Korean": "ko",
+    "German": "de",
+    "French": "fr",
+    "Spanish": "es",
+    "Italian": "it",
+    "Portuguese": "pt",
+    "Russian": "ru",
+    "Arabic": "ar",
+    "Hindi": "hi",
+}
 
 # The marks live in the document information's Keywords. Until v3 they were
 # its Subject, which a reader's document properties show as the PDF's subject:
@@ -1153,6 +1170,7 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
     if status_notice:
         marks.append(FAILED_STATUS_MARK)
     info = {"keywords": " ".join(marks), "creator": "ACA"}
+    language_tag = _REPORT_LANGUAGE_TAGS.get(output_language)
     if page is not None:
         info.update(title=page["title"], author=page["author"], subject=page["subject"])
 
@@ -1168,6 +1186,8 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
             str(temporary), pagesize=A4,
             rightMargin=2 * cm, leftMargin=2 * cm,
             topMargin=2 * cm,   bottomMargin=2 * cm,
+            lang=language_tag,
+            displayDocTitle=True,
             **info,
         )
         if page is None:
