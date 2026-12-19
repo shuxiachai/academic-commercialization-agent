@@ -968,3 +968,29 @@ class VoltageHardnessMicroAmpAndFormulaTests(TestCase):
                 ))
                 self.assertEqual((result.checked_count, result.ungrounded_count, result.unverifiable_count), (1, 1, 0))
                 self.assertEqual(result.checks[0].status, "ungrounded")
+
+
+class TeslaAndPeakWattTests(TestCase):
+    def test_tesla_and_peak_watts_are_read(self):
+        self.assertEqual(checkable_figures("requires 76.56 MWp of solar"), [("76.56", "mwp")])
+        self.assertEqual(checkable_figures("a 9.2 T on-axis field"), [("9.2", "tesla")])
+        self.assertEqual(checkable_figures("a 5.5 kWp array"), [("5.5", "kwp")])
+        self.assertEqual(checkable_figures("a 1.2 GWp fleet"), [("1.2", "gwp")])
+
+    def test_tonnes_and_terminal_counts_are_not_tesla(self):
+        for text in ("2 t of steel", "a 2T module", "a 3T configuration"):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [])
+
+    def test_peak_watts_do_not_match_watts(self):
+        source = _Source("A1", _abstract("The plant has a total installed capacity of 76.56 MWp."))
+        for claim, ungrounded in (
+            ("The plant requires 76.56 MWp of solar PV capacity.", 0),
+            ("The plant requires 76.56 MW of solar PV capacity.", 1),
+        ):
+            with self.subTest(claim=claim):
+                result = check_report(_Report(findings=[_Finding("F1", claim, ["A1"])], sources=[source]))
+                self.assertEqual(
+                    (result.checked_count, result.ungrounded_count, result.unverifiable_count),
+                    (1, ungrounded, 0),
+                )

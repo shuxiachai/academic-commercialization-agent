@@ -52,8 +52,10 @@ _LARGE_ENOUGH = 1000
 # one unit instead of leaving "wt.%" behind as an unknown suffix.
 _UNIT_PATTERN = (
     r"(?:(?:wt|at|vol)[ \t]*\.?[ \t]*%|weight[ \t]+percent|"
-    r"%|percent|wh\s*/\s*kg|wh\s*/\s*l|[mµun]mol\s*/\s*l|mah|kwh|mwh|gwh|kw|mw|gw|mpa|gpa|kpa|"
+    r"%|percent|wh\s*/\s*kg|wh\s*/\s*l|[mµun]mol\s*/\s*l|mah|kwh|mwh|gwh|kwp|mwp|gwp|kw|mw|gw|mpa|gpa|kpa|"
     r"mv|hv|v(?![0-9])|"
+    # Upper-case T after a space is tesla; "t" is a tonne and "2T" a cell type.
+    r"(?<=\s)(?-i:T)|"
     r"°c|℃|k|nm|µm|um|mm|cm|km|kg|mg|µg|ug|ml|mol|hz|khz|mhz|ghz|"
     r"usd|eur|billion|million|trillion|bn|yr|years?|months?|cycles?|x)"
     r"(?![A-Za-z])"
@@ -83,10 +85,13 @@ _UNIT_SYNONYMS = {
 # claim against an unreadable "5 mmol/L" source would turn a correct sentence
 # into an ungrounded one. Other concentration forms, such as mg/mL, stay
 # unreadable.
+# Peak watts (kWp, MWp, GWp) are a rating, not an output, so they stay apart
+# from kW, MW and GW. Upper-case T is tesla; lower-case t is not listed.
 _SI_UNITS = {
     "Wh/kg": "wh/kg", "Wh/L": "wh/l", "Wh/l": "wh/l", "mAh": "mah",
     "kWh": "kwh", "MWh": "mwh", "GWh": "gwh",
     "kW": "kw", "MW": "mw", "GW": "gw",
+    "kWp": "kwp", "MWp": "mwp", "GWp": "gwp", "T": "tesla",
     "V": "v", "mV": "mv", "HV": "hv", "Hv": "hv",
     "MPa": "mpa", "GPa": "gpa", "kPa": "kpa", "°C": "°c", "℃": "°c", "K": "k",
     "nm": "nm", "µm": "µm", "um": "µm", "mm": "mm", "cm": "cm", "km": "km",
