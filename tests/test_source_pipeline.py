@@ -233,6 +233,76 @@ class SourcePipelineTests(TestCase):
         self.assertIn(plan.search_topic, openalex.queries)
         self.assertIn(plan.aliases[0], openalex.queries)
 
+    def test_market_relevance_filter_receives_aliases_and_patents_do_not(self) -> None:
+        """#1126: market relevance scoring receives the plan's aliases; patents do not."""
+        from academic_agent import source_pipeline
+
+        raw_topic = "我们在做剧本创作相关的大模型，帮我看看价值如何"
+        plan = TopicSearchPlan(
+            search_topic="large language models for screenplay creation",
+            aliases=("LLM assisted screenwriting", "generative AI scriptwriting"),
+        )
+        abstract = (
+            "This study evaluates language-model assistance for screenplay writing, "
+            "including author control, narrative coherence, creative workflow design, "
+            "and repeated human evaluation of generated scripts in professional practice."
+        )
+        titles = [
+            "LLM Assisted Screenwriting for Narrative Production",
+            "Professional Writer Evaluation of LLM Assisted Screenwriting",
+            "Narrative Coherence and Author Control in LLM Assisted Screenwriting",
+        ]
+
+        def work(index: int) -> dict:
+            inverted: dict[str, list[int]] = {}
+            for position, word in enumerate(abstract.split()):
+                inverted.setdefault(word, []).append(position)
+            return {
+                "title": titles[index - 1],
+                "doi": f"https://doi.org/10.1234/screenwriting-{index}",
+                "abstract_inverted_index": inverted,
+                "primary_location": {"source": {"display_name": "Creative AI Journal"}},
+                "publication_date": "2024-01-01",
+                "cited_by_count": 10 + index,
+                "topics": [],
+            }
+
+        class AliasOnlyOpenAlex(_NullOpenAlex):
+            def search(self, query: str, *args, **kwargs) -> list:  # type: ignore[override]
+                if query == "LLM assisted screenwriting":
+                    return [work(index) for index in range(1, 4)]
+                return []
+
+        with (
+            patch("academic_agent.language.plan_topic_search", return_value=plan),
+            patch.object(
+                source_pipeline,
+                "_filter_by_relevance",
+                wraps=source_pipeline._filter_by_relevance,
+            ) as mock_filter,
+        ):
+            collect_source_collection(
+                raw_topic,
+                searcher=lambda _query: {"organic": []},
+                crossref=MatchingCrossref(),
+                openalex=AliasOnlyOpenAlex(),
+                s2=_NullS2(),
+                pubmed=_NullPubMed(),
+                arxiv=_NullArXiv(),
+                lens=_NullLens(),
+                url_checker=lambda url: (True, ""),
+                minimum_sources=3,
+                maximum_sources=3,
+                accessed_date=date(2026, 8, 19),
+            )
+
+        market_calls = [c for c in mock_filter.call_args_list if c.kwargs.get("min_score") == 2]
+        patent_calls = [c for c in mock_filter.call_args_list if c.kwargs.get("min_score") == 1]
+        self.assertEqual(len(market_calls), 1)
+        self.assertEqual(market_calls[0].kwargs.get("aliases"), list(plan.aliases))
+        self.assertEqual(len(patent_calls), 1)
+        self.assertFalse(patent_calls[0].kwargs.get("aliases"))
+
     def test_relevance_filter_shortage_triggers_strict_web_recovery(self) -> None:
         """Recover at the seam where the production screenwriting run failed.
 

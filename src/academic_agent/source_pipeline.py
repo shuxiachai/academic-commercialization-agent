@@ -4807,8 +4807,12 @@ def collect_source_collection(
                                                  skip_domain_filter=True)
     _record_relevance_filter(_pat_removed, "patent", all_audits, min_score=1)
 
-    market, _mkt_removed = _filter_by_relevance(market, normalized_topic, min_score=2, min_keep=2,
-                                                 skip_domain_filter=True)
+    # An alias is the same topic in other words, and market queries use only
+    # the main phrase, so the scoring is the only place the alias is used.
+    market, _mkt_removed = _filter_by_relevance(
+        market, normalized_topic, min_score=2, min_keep=2,
+        skip_domain_filter=True, aliases=topic_synonyms,
+    )
     _record_relevance_filter(_mkt_removed, "market", all_audits, min_score=2)
     if paper_seed is not None:
         academic = [paper_seed] + academic
