@@ -546,3 +546,101 @@ def test_spanish_french_and_japanese_routes_are_found_without_their_labels():
         ours = brief_lines(scores, case["markdown"], verdict=case["verdict"], language=case["lang"])
         assert ours["next"] == step and page["next"] == step
     _same(cases)
+
+
+# #1076: a Korean and a German report written under HEADING_TRANSLATIONS'
+# headings, with the lines quoted in the issue, and the Chinese 5.1 route.
+_KO_REPORT = """# 학술 성과 상업화 평가: 고체 전해질
+## 요약
+본 보고서는 의사결정 맥락이 없는 오리엔테이션 평가이다. 현재 증거는 실험실 수준의 성능을 보여 주지만 양산 데이터는 없다.
+## 5. 상업화 기회 및 권장 사항
+**평가 방식:** 의사결정 지원.
+
+**책임 의사결정자:** 기술이전 사무소.
+### 5.2 유일한 주 상업화 경로
+배터리 제조사와의 공동 개발 계약을 통해 파일럿 라인에서 전해질을 검증한다.
+### 5.3 증거 기반 실행 계획
+| 단계 | 필요한 증거와 활동 | 판단 기준 | 중단 조건 |
+|---|---|---|---|
+| 1. 자산·권리 확정 | 특허 출원인과 발명자 지분을 확인한다. | 분석가 제안 | 권리가 불명확하면 중단한다. |
+## 증거의 한계
+- 시장 자료가 부족하다.
+"""
+_DE_REPORT = """# Bewertung der Kommerzialisierung akademischer Forschung: Festelektrolyt
+## Zusammenfassung
+Dieser Bericht ist eine Orientierungsbewertung ohne Entscheidungskontext. Die vorliegende Evidenz zeigt eine frühe Laborreife mit zwei Patentfamilien.
+## 5. Kommerzialisierungschancen und Empfehlungen
+**Bewertungsmodus:** Orientierung.
+
+**Verantwortlicher Entscheidungsträger:** Transferstelle der Universität.
+
+**Primärer Kommerzialisierungsweg:** Lizenzierung an einen Hersteller von Leistungselektronik.
+### 5.3 Evidenzbasierter Aktionsplan
+| Phase | Benötigte Evidenz und Aktivitäten | Entscheidungskriterium | Abbruchbedingung |
+|---|---|---|---|
+| 1. Evidenz- und Rechteprüfung | Patentstatus und Erfinderanteile klären. | Vorschlag des Analysten | Abbruch bei unklaren Rechten. |
+## Grenzen der Evidenz
+- Marktdaten fehlen.
+"""
+_ZH_SOLE_ROUTE = """# 学术成果商业化评估：电池回收
+## 执行摘要
+现有证据显示该工艺已完成实验室验证，但尚无中试数据。
+## 5. 商业化机遇与建议
+**责任决策人：技术转移办公室。**
+### 5.1 唯一主要商业化路径
+以非独占许可方式将工艺授权给国内电池回收企业，并由技术转移办公室牵头开展中试验证。
+## 证据局限性
+略。
+"""
+
+
+def test_korean_and_german_reports_give_their_summary_route_and_first_gate():
+    """#1076: Korean and German reports had no summary line, and the first
+    opportunity stood in for the first step; a Chinese route under
+    "唯一主要商业化路径" gave its 责任决策人 line as the step."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    summary_ko = "현재 증거는 실험실 수준의 성능을 보여 주지만 양산 데이터는 없다."
+    route_ko = "배터리 제조사와의 공동 개발 계약을 통해 파일럿 라인에서 전해질을 검증한다."
+    summary_de = "Die vorliegende Evidenz zeigt eine frühe Laborreife mit zwei Patentfamilien."
+    route_de = "Lizenzierung an einen Hersteller von Leistungselektronik."
+    route_zh = "以非独占许可方式将工艺授权给国内电池回收企业，并由技术转移办公室牵头开展中试验证。"
+    expected = [
+        (_KO_REPORT, None, "Korean", summary_ko, route_ko),
+        (_KO_REPORT, "defer", "Korean", summary_ko, "1. 자산·권리 확정: 특허 출원인과 발명자 지분을 확인한다."),
+        (_DE_REPORT, None, "German", summary_de, route_de),
+        (_DE_REPORT, "defer", "German", summary_de,
+         "1. Evidenz- und Rechteprüfung: Patentstatus und Erfinderanteile klären."),
+        (_ZH_SOLE_ROUTE, "defer", "Simplified Chinese", None, "如果决定推进，首选路线是：" + route_zh),
+        # With no route label, the mode and owner lines are passed over for the next item.
+        (_KO_REPORT.replace("### 5.2 유일한 주 상업화 경로\n", "### 5.2 권장 사항\n1. "), None, "Korean", summary_ko, route_ko),
+        (_DE_REPORT.replace("**Primärer Kommerzialisierungsweg:** ", "1. "), None, "German", summary_de, route_de),
+        # With no route heading, the 责任决策人 line is a section note, not the step.
+        (_ZH_SOLE_ROUTE.replace("### 5.1 唯一主要商业化路径\n", "### 5.1 行动建议\n1. "), None,
+         "Simplified Chinese", None, route_zh),
+    ]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict, "lang": lang}
+             for markdown, verdict, lang, _, _ in expected]
+    for case, page, (_, verdict, _, summary, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict=verdict, language=case["lang"])
+        assert ours["next"] == step and page["next"] == step, ours["next"]
+        if summary:
+            assert ours["summary"] == summary and page["summary"] == summary, ours["summary"]
+    _same(cases)
+
+
+def test_every_translated_summary_heading_is_read():
+    """#1076: the summary under each language's heading from
+    HEADING_TRANSLATIONS is the brief's summary, on the page and in the PDF."""
+    from academic_agent.report_display import HEADING_TRANSLATIONS
+
+    scores = {"overall_score": 50.0}
+    finding = "The incumbent device is already sold in three markets."
+    cases = []
+    for language, headings in HEADING_TRANSLATIONS.items():
+        title, summary, *_, opportunities, limits, references = headings
+        cases.append({"scores": scores, "lang": language, "markdown": (
+            f"{title} x\n\n{summary}\n\n{finding}\n\n{opportunities}\n\n{limits}\n\n- Sparse.\n\n{references}\n")})
+    for case, page in zip(cases, _page(cases), strict=True):
+        ours = brief_lines(scores, case["markdown"], language=case["lang"])
+        assert ours["summary"] == finding and page["summary"] == finding, case["lang"]
+    _same(cases)

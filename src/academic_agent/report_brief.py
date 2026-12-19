@@ -101,10 +101,15 @@ def band(score: float) -> str:
 
 
 _CITATION_RUN = re.compile(_js(r"[\[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]"), _A)
-_SUMMARY_HEADINGS = re.compile(r"executive summary|执行摘要|エグゼクティブサマリー", _AI)
+# The summary heading in English and in every language of report_display.HEADING_TRANSLATIONS.
+_SUMMARY_HEADINGS = re.compile(
+    r"executive summary|执行摘要|執行摘要|エグゼクティブサマリー|요약|zusammenfassung|résumé exécutif"
+    r"|resumen ejecutivo|sintesi esecutiva|resumo executivo|Краткое резюме|الملخص التنفيذي|कार्यकारी सारांश",
+    _AI,
+)
 _RECOMMENDATION_HEADINGS = re.compile(
     r"commercialization opportunities|商业化机遇|商业化机会|商業化の機会"
-    r"|oportunidades de comercialización|opportunités de commercialisation",
+    r"|oportunidades de comercialización|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen",
     _AI,
 )
 BRIEF_SENTENCE_LIMIT = 240
@@ -119,6 +124,8 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|assessment mode\b|no actor-specific\b|actor-specific go\s*\/\s*no[_-]go\b"
     + r"|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\b"
     + r"|本(?:报告|评估|分析|文)|本(?:報告|評価|分析)書?は|需要(?:明确|说明|指出)的是|评估模式|評価モード"
+    + r"|본\s*(?:보고서는|평가는|분석은)|dieser\s+bericht\b|der\s+vorliegende\s+bericht\b"
+    + r"|die\s+vorliegende\s+(?:bewertung|analyse)\b"
     + ")"), _AI)
 _REPORT_MODE = re.compile(_js(
     "本报告" + _DOT + "*(?:决策支持|导向)模式"
@@ -220,15 +227,17 @@ def _quoted_at_clause(sentence: str) -> str | None:
 
 
 _RECOMMENDATION_PREAMBLE = re.compile(
-    r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード)", _AI)
+    r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード"
+    r"|평가 방식|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger)", _AI)
 _BARE_LABEL = re.compile(
     r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z", _AI)
 _LABEL_LIMIT = 80
 _SECTION_NOTE = re.compile(_js(
     r"^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|es|e)|rationale|cost, capital and time"
-    r"|provenance legend|责任决策者|证据基础|推荐理由)\s*[:：.。]"), _AI)
+    r"|provenance legend|责任决策(?:者|人)|证据基础|推荐理由)\s*[:：.。]"), _AI)
 _ROUTE_LABEL = (
-    r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
+    r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:唯一)?(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
+    r"|(?:유일한\s*)?주요?\s*(?:상업화\s*)?경로|primärer kommerzialisierungsweg"
     r"|主(?:たる)?(?:事業化|商業化)?ルート"
     r"|ruta (?:primaria|principal)(?: de comercialización)?"
     r"|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?"
@@ -361,8 +370,8 @@ def _first_recommendation(markdown: str) -> str | None:
     return _capitalized(_recommendation_in(lines, True) or _recommendation_in(lines, False))
 
 
-_GATE_COLUMN = re.compile(r"^(?:gates?|stages?|门控|关口|阶段|段階)\Z", _AI)
-_EVIDENCE_COLUMN = re.compile(r"^(?:evidence (?:needed|required)|证据需求)|所需证据|必要な証拠", _AI)
+_GATE_COLUMN = re.compile(r"^(?:gates?|stages?|phase|门控|关口|阶段|段階|단계)\Z", _AI)
+_EVIDENCE_COLUMN = re.compile(r"^(?:evidence (?:needed|required)|证据需求|필요한 증거|benötigte evidenz)|所需证据|必要な証拠", _AI)
 _LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
 _LISTED_GATE_NAME = re.compile(_js(
     r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|门控|关口|阶段|段階|ゲート)\s*[\d一二三四五六七八九十]+"
