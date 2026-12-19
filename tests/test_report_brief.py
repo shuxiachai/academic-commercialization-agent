@@ -644,3 +644,42 @@ def test_every_translated_summary_heading_is_read():
         ours = brief_lines(scores, case["markdown"], language=case["lang"])
         assert ours["summary"] == finding and page["summary"] == finding, case["lang"]
     _same(cases)
+
+
+# #1143: a Portuguese report under HEADING_TRANSLATIONS' headings, with the
+# route label and the gate table the issue quotes from the live site.
+_PT_REPORT = """# Avaliação da comercialização da pesquisa acadêmica: baterias residenciais
+## Resumo executivo
+As evidências atuais mostram desempenho de laboratório, mas ainda não há dados de produção.
+## 5. Oportunidades de comercialização e recomendações
+**Rota primária única proposta:** atuar como integrador do sistema [M1].
+### 5.2 Plano de ação
+| Etapa | Evidência e trabalho necessários | Critério de passagem |
+|---|---|---|
+| **Porta 1 — verificação dos critérios** | Levantar fornecedores e certificados | Critérios comprovados |
+## Limitações das evidências
+- Faltam dados de mercado.
+"""
+
+
+def test_a_portuguese_report_gives_its_route_and_first_gate():
+    """#1143: a Portuguese report's section 5 was not read, so the scorecard's
+    first opportunity stood in for the route and for the first gate."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    summary = "As evidências atuais mostram desempenho de laboratório, mas ainda não há dados de produção."
+    route = "Atuar como integrador do sistema."
+    gate = "Porta 1 — verificação dos critérios: Levantar fornecedores e certificados"
+    expected = [
+        (_PT_REPORT, None, route),
+        (_PT_REPORT, "defer", gate),
+        (_PT_REPORT, "no_go", gate),
+        # The other wording the label allows, as the Spanish "ruta principal de comercialización".
+        (_PT_REPORT.replace("Rota primária única proposta", "Rota principal de comercialização"), None, route),
+    ]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict, "lang": "Portuguese"}
+             for markdown, verdict, _ in expected]
+    for case, page, (_, verdict, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict=verdict, language=case["lang"])
+        assert ours["next"] == step and page["next"] == step, (ours["next"], page["next"])
+        assert ours["summary"] == summary and page["summary"] == summary, ours["summary"]
+    _same(cases)

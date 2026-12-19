@@ -109,7 +109,8 @@ _SUMMARY_HEADINGS = re.compile(
 )
 _RECOMMENDATION_HEADINGS = re.compile(
     r"commercialization opportunities|商业化机遇|商业化机会|商業化の機会"
-    r"|oportunidades de comercialización|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen",
+    r"|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation"
+    r"|상업화 기회|kommerzialisierungschancen",
     _AI,
 )
 BRIEF_SENTENCE_LIMIT = 240
@@ -240,6 +241,7 @@ _ROUTE_LABEL = (
     r"|(?:유일한\s*)?주요?\s*(?:상업화\s*)?경로|primärer kommerzialisierungsweg"
     r"|主(?:たる)?(?:事業化|商業化)?ルート"
     r"|ruta (?:primaria|principal)(?: de comercialización)?"
+    r"|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
     r"|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?"
 )
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
@@ -370,8 +372,10 @@ def _first_recommendation(markdown: str) -> str | None:
     return _capitalized(_recommendation_in(lines, True) or _recommendation_in(lines, False))
 
 
-_GATE_COLUMN = re.compile(r"^(?:gates?|stages?|phase|门控|关口|阶段|段階|단계)\Z", _AI)
-_EVIDENCE_COLUMN = re.compile(r"^(?:evidence (?:needed|required)|证据需求|필요한 증거|benötigte evidenz)|所需证据|必要な証拠", _AI)
+_GATE_COLUMN = re.compile(r"^(?:gates?|stages?|phase|etapa|门控|关口|阶段|段階|단계)\Z", _AI)
+_EVIDENCE_COLUMN = re.compile(
+    r"^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|필요한 증거|benötigte evidenz)"
+    r"|所需证据|必要な証拠", _AI)
 _LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
 _LISTED_GATE_NAME = re.compile(_js(
     r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|门控|关口|阶段|段階|ゲート)\s*[\d一二三四五六七八九十]+"
