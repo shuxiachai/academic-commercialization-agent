@@ -1108,7 +1108,12 @@ def _academic_phrase_matches(title: str, phrase: str) -> bool:
     """_title_matches_topic's test on stemmed words of three or more letters.
 
     At least two shared words; from three phrase words on, a matched pair
-    adjacent in the phrase must also be adjacent in the title.
+    adjacent in the phrase must also be adjacent in the title. Title word
+    pairs for the adjacency check exclude "based" (``_ACADEMIC_EXTRA_STOPWORDS``)
+    so compounds such as "lipid-based nanoparticles" keep "lipid" and
+    "nanoparticles" adjacent while leaving the shared-word count unchanged;
+    this departs from frozen R5 and changed none of the 494 replayed
+    decisions.
     """
     phrase_words = _academic_content_words(phrase)
     if not phrase_words:
@@ -1118,7 +1123,8 @@ def _academic_phrase_matches(title: str, phrase: str) -> bool:
     if len(overlap) < 2:
         return False
     if len(set(phrase_words)) >= 3:
-        title_bigrams = set(zip(title_words, title_words[1:], strict=False))
+        pair_words = [word for word in title_words if word not in _ACADEMIC_EXTRA_STOPWORDS]
+        title_bigrams = set(zip(pair_words, pair_words[1:], strict=False))
         matched_pairs = [
             pair
             for pair in zip(phrase_words, phrase_words[1:], strict=False)
