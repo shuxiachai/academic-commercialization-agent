@@ -3367,6 +3367,18 @@ class DecisionConclusionTests(unittest.TestCase):
             ["创业者"],
         )
         self.assertEqual([item["value"] for item in self._card(founder)["view"]["asked"]], ["创业者"])
+        # #1129: a report in neither English nor Chinese gets the page's label.
+        japanese = {**_reply(), "question": {"decision_owner": "创业者", "decision_type": "Invest or pass"}}
+        self.assertEqual(
+            [item["value"] for item in self._card(japanese, language="Simplified Chinese",
+                                                  report_language="Japanese")["view"]["asked"]],
+            ["创业者", "是否投资"],
+        )
+        self.assertEqual(
+            [item["value"] for item in self._card(japanese, language="English",
+                                                  report_language="Japanese")["view"]["asked"]],
+            ["Startup founder", "Invest or pass"],
+        )
 
     def test_the_link_opens_the_passage_in_the_report_and_is_absent_without_a_report_tab(self):
         card = self._card(_reply())["card"]
