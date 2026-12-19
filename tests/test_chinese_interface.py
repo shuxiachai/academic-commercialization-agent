@@ -281,6 +281,7 @@ NOT_TRANSLATED = {
     "brief_dims_and": "punctuation: Chinese lists two names with the same mark as more",
     "sample_verdict": "a pattern of placeholders",
     "reviewer_notes_join": "punctuation",
+    "list_sep": "punctuation",
     "rel_numbers_sep": "punctuation",
     "byok_llm_placeholder": "the term on every provider's console",
     "byok_serper_placeholder": "a provider's name and the same term",

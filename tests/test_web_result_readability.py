@@ -3282,11 +3282,20 @@ class CheckWordingTests(unittest.TestCase):
                     "claim_grounding": {"status": "partial", "checked": 3, "ungrounded": 0, "unverifiable": 1,
                                         "unavailable_domains": ["market", "other"]}}
         rows = self._checks("Simplified Chinese", progress=progress)["rows"]
-        self.assertIn("未包含 专利", rows["sources"])
-        self.assertIn("市场, other", rows["grounding"])
+        self.assertIn("未包含专利", rows["sources"])
+        self.assertIn("市场、other", rows["grounding"])
         rows = self._checks(progress=progress)["rows"]
         self.assertIn("without Patents", rows["sources"])
         self.assertIn("Market, other", rows["grounding"])
+
+    def test_missing_authority_categories_follow_the_check_panel_language(self):
+        progress = {"authority_coverage": {"status": "incomplete",
+                                           "missing_categories": ["regulatory", "clinical_registry"]}}
+        rows = self._checks("Simplified Chinese", progress=progress)["rows"]
+        self.assertEqual(rows["authority"], "缺少已接受的监管机构、临床试验注册来源；这不代表相关记录不存在")
+        rows = self._checks(progress=progress)["rows"]
+        self.assertEqual(rows["authority"],
+                         "No accepted regulator, clinical-trial registry source; this does not prove that no record exists")
 
 
 _ASKED = {"state": "completed", "decision_gate": {"mode": "decision_support", "go_no_go_allowed": True}}
