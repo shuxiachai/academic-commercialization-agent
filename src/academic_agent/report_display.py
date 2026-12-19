@@ -14,7 +14,9 @@ Two code-written parts of it read badly as delivered:
   Shown, the doubled stops go (a cut title's "..." stays as one ellipsis
   character), a report in another language of HEADING_TRANSLATIONS shows the
   list under that language's heading, and a Chinese report also gets Chinese
-  labels, including "个人发明人" for a patent with no company applicant. A
+  labels, including "个人发明人" for a patent with no company applicant. For
+  German, French, Spanish, Italian, Portuguese, Russian, Arabic and Hindi the
+  English legend line under it is shown in that language (_DISPLAY_LEGENDS). A
   Chinese report also shows each credibility note source_pipeline.py writes in
   Chinese (credibility_notes_zh); a note that table does not know stays as
   written.
@@ -362,6 +364,23 @@ _LEGENDS: dict[str, str] = {
     "Traditional Chinese": "*文獻編碼說明：**A** = 學術論文 · **P** = 專利 · **M** = 市場/產業來源*",
     "Japanese":            "*引用コード：**A** = 学術論文 · **P** = 特許 · **M** = 市場/業界情報*",
     "Korean":              "*참고문헌 코드：**A** = 학술 논문 · **P** = 특허 · **M** = 시장/업계 자료*",
+}
+# evidence._REF_LEGEND_EN, the line every language without an entry in
+# _REF_LEGEND gets. Also a copy, held to the original by the same test.
+_LEGEND_EN = "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*"
+# The English line, shown in the language of the heading above it for the
+# languages evidence.py has no line for. Not _LEGENDS: that table is held equal
+# to evidence._REF_LEGEND and tells a saved report's language, and these lines
+# are never written into a saved report.
+_DISPLAY_LEGENDS: dict[str, str] = {
+    "German":     "*Referenzcodes: **A** = Wissenschaftlicher Artikel · **P** = Patent · **M** = Markt-/Branchenquelle*",
+    "French":     "*Codes de référence : **A** = Article scientifique · **P** = Brevet · **M** = Source marché/secteur*",
+    "Spanish":    "*Códigos de referencia: **A** = Artículo académico · **P** = Patente · **M** = Fuente de mercado/sector*",
+    "Italian":    "*Codici di riferimento: **A** = Articolo accademico · **P** = Brevetto · **M** = Fonte di mercato/settore*",
+    "Portuguese": "*Códigos de referência: **A** = Artigo acadêmico · **P** = Patente · **M** = Fonte de mercado/setor*",
+    "Russian":    "*Коды ссылок: **A** = Научная статья · **P** = Патент · **M** = Рыночный или отраслевой источник*",
+    "Arabic":     "*رموز المراجع: **A** = ورقة أكاديمية · **P** = براءة اختراع · **M** = مصدر سوقي أو صناعي*",
+    "Hindi":      "*संदर्भ कोड: **A** = शैक्षणिक शोधपत्र · **P** = पेटेंट · **M** = बाज़ार/उद्योग स्रोत*",
 }
 _NOTES = "\n## Reviewer Notes\n"
 _NOTES_ZH = "\n## 自动校对记录\n"       # result.js NOTES_HEADING finds the fold by either
@@ -751,7 +770,12 @@ def _references(report: str, language: str, heading_language: str = "English") -
     if language == "Simplified Chinese":
         refs = refs.replace(marker, "\n## 参考文献\n", 1)
     elif heading_language in HEADING_TRANSLATIONS and heading_language != "Simplified Chinese":
-        refs = refs.replace(marker, f"\n{HEADING_TRANSLATIONS[heading_language][-1]}\n", 1)
+        heading = f"\n{HEADING_TRANSLATIONS[heading_language][-1]}\n"
+        refs = refs.replace(marker, heading, 1)
+        # Only the first line under the heading, and only when it is exactly the English one.
+        english = heading + "\n" + _LEGEND_EN
+        if heading_language in _DISPLAY_LEGENDS and refs.startswith(english):
+            refs = heading + "\n" + _DISPLAY_LEGENDS[heading_language] + refs[len(english):]
     return body + refs
 
 

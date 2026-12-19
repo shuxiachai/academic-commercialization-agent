@@ -282,6 +282,36 @@ def test_korean_reference_heading_keeps_citation_index_entries():
     assert parsed["ko"] == parsed["en"] and "A1" in parsed["ko"]
 
 
+def test_the_english_legend_line_is_shown_in_the_headings_language():
+    from academic_agent import report_display
+
+    for language, heading in (("Russian", "## Список источников"), ("Arabic", "## المراجع")):
+        saved = _bare(EN_LEGEND, "## Executive Summary\n\nEvidence is thin [A1].\n")
+        shown = report_for_display(saved, language)
+        assert f"\n{heading}\n\n{report_display._DISPLAY_LEGENDS[language]}\n" in shown, language
+        assert EN_LEGEND not in shown, language
+    # Every language in the table has a heading to sit under, and none repeats another's line.
+    assert set(report_display._DISPLAY_LEGENDS) <= set(report_display.HEADING_TRANSLATIONS)
+    assert len(set(report_display._DISPLAY_LEGENDS.values())) == len(report_display._DISPLAY_LEGENDS)
+
+
+def test_english_and_unrecorded_reports_keep_the_english_legend_line():
+    saved = _bare(EN_LEGEND, "## Executive Summary\n\nEvidence is thin [A1].\n")
+    for shown in (report_for_display(saved), report_for_display(saved, "English")):
+        assert "\n## References\n\n" + EN_LEGEND + "\n" in shown
+    # Only the first line under the heading is replaced, and only when it is the English line.
+    own = _bare("*A line the writer chose*", "## Executive Summary\n\nEvidence [A1].\n")
+    assert "*A line the writer chose*" in report_for_display(own, "Russian")
+    quoted = _bare(EN_LEGEND).replace(ENTRIES, ENTRIES + "\n" + EN_LEGEND + "\n")
+    assert report_for_display(quoted, "Russian").count(EN_LEGEND) == 1
+
+
+def test_the_english_legend_copy_is_the_original():
+    from academic_agent import evidence, report_display
+
+    assert report_display._LEGEND_EN == evidence._REF_LEGEND_EN
+
+
 def test_the_legends_are_the_ones_the_pipeline_writes():
     """report_display keeps its own copy, because evidence.py imports CrewAI
     and the display code is read on every page load. This holds the copy to
