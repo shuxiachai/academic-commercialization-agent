@@ -3385,7 +3385,7 @@ function rejectionReason(reason) {
 
 /** A source domain key as the reader sees it in the source lists. */
 const domainLabel = key => Object.hasOwn(DOMAIN_LABELS, key) ? t(DOMAIN_LABELS[key]) : String(key);
-const domainList = keys => (Array.isArray(keys) ? keys : []).map(domainLabel).join(", ");
+const domainList = keys => (Array.isArray(keys) ? keys : []).map(domainLabel).join(t("list_sep"));
 
 /* ── Failed retrieval diagnostics ─────────────────────────────────────
  * A failed pre-agent run has no validated_sources.json, so this is the only
@@ -4211,7 +4211,7 @@ export function reliabilityRows(progress) {
   if (authority?.status === "incomplete") {
     const missing = (authority.missing_categories ?? []).map(
       category => t("authority_" + category),
-    ).join(", ");
+    ).join(t("list_sep"));
     rows.push({ id: "authority", tone: "warn", label: t("rel_authority"),
                 detail: t("rel_authority_missing").replace("{categories}", missing) });
   } else if (authority?.status === "complete") {

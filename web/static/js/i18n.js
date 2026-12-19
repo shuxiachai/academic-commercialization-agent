@@ -574,6 +574,7 @@ const STRINGS = {
     // Reliability panel — what the automated checks found, above the score
     // rather than inside a JSON file. A reader meets the flags before the
     // number they qualify.
+    list_sep: ", ",
     rel_title: "Automated checks",
     rel_metadata_unreadable: "Stored audit summary is unreadable — no result is claimed; the report remains available",
     // Counts, not adjectives: "too little could be checked" told a reader
@@ -1533,6 +1534,7 @@ const STRINGS = {
     reject_market_host: "市场来源站点被屏蔽或未获批准：{subject}",
     reject_official_title: "官方来源的标题结构不可用（{detail}），且网址没有受支持的标识符",
 
+    list_sep: "、",
     rel_title: "自动检查",
     rel_metadata_unreadable: "已保存的审计摘要无法读取——不对该项结果作出判断；报告仍可查看",
     tab_report_audit: "报告审计",
@@ -1602,7 +1604,7 @@ const STRINGS = {
     rel_grounding_degraded: "以下证据域未能完成引用核查：{domains}",
     rel_grounding_unknown: "本次运行未记录引用核查状态",
     rel_sources: "来源覆盖",
-    rel_sources_failed: "本次评估未包含 {domains}——该域检索失败",
+    rel_sources_failed: "本次评估未包含{domains}——该域检索失败",
     rel_sources_ok: "三个证据域均返回了来源",
     rel_report_audit: "报告审计",
     rel_report_audit_flagged: "有 {count} 项窄范围阈值或引用问题需要复核",
@@ -1613,7 +1615,7 @@ const STRINGS = {
     rel_report_audit_english_only: "仅读取英文报告；未对本报告运行",
     rel_report_audit_unknown: "本次运行未记录报告审计状态",
     rel_authority: "\u4e34\u5e8a\u6743\u5a01\u6765\u6e90\u8986\u76d6",
-    rel_authority_missing: "\u7f3a\u5c11\u5df2\u63a5\u53d7\u7684 {categories} \u6765\u6e90\uff1b\u8fd9\u4e0d\u4ee3\u8868\u76f8\u5173\u8bb0\u5f55\u4e0d\u5b58\u5728",
+    rel_authority_missing: "\u7f3a\u5c11\u5df2\u63a5\u53d7\u7684{categories}\u6765\u6e90\uff1b\u8fd9\u4e0d\u4ee3\u8868\u76f8\u5173\u8bb0\u5f55\u4e0d\u5b58\u5728",
     rel_authority_complete: "\u5df2\u63a5\u53d7\u672c\u4e3b\u9898\u8981\u6c42\u7684\u5168\u90e8\u4e34\u5e8a\u6743\u5a01\u6765\u6e90\u7c7b\u522b",
     rel_authority_unchecked: "\u672c\u6b21\u8fd0\u884c\u672a\u8bb0\u5f55\u6b64\u68c0\u67e5\uff0c\u4e0d\u80fd\u89c6\u4e3a\u5df2\u901a\u8fc7",
     rel_components: "复合系统证据覆盖",
