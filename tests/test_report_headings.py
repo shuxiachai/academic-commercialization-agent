@@ -528,6 +528,8 @@ def test_the_scope_paragraph_says_it_the_same_way_in_every_form():
         ("Japanese", "**評価の範囲：**オリエンテーション評価：意思決定の文脈が示されていないため、"
                      "特定の担当者向けの GO / NO-GO は示しません。"
                      "成功基準が示されていないため、報告書内の判断閾値はすべて分析者の提案です。"),
+        ("Spanish", "por lo que no ofrece un GO / NO-GO para un responsable de decisión concreto."),
+        ("French", "il ne donne donc pas de GO / NO-GO pour un décideur particulier."),
         # No sentences of ours in German: the saved words, GO / NO-GO spelt the page's way.
         ("German", "Ein akteursbezogenes GO / NO-GO wurde nicht bewertet."),
     ):

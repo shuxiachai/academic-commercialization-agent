@@ -58,6 +58,40 @@ def test_the_chinese_paragraph_is_chinese():
     assert "Mode `" not in shown
 
 
+def test_the_spanish_paragraph_is_spanish():
+    shown = report_for_display(_delivered("Spanish"))
+    expected = (
+        "**Alcance de esta evaluación:** Informe de orientación: no se indicó un contexto de decisión, "
+        "por lo que no ofrece un GO / NO-GO para un responsable de decisión concreto. "
+        "No se indicaron criterios de éxito, por lo que todos los umbrales del informe son propuestas del analista."
+    )
+    assert expected in shown
+    assert "Mode" not in shown and "`orientation`" not in shown and "`not_established`" not in shown
+
+    support = report_for_display(_delivered("Spanish", **SUPPORT, success_criteria="Nitrato < 10 mg/L",
+                                            success_criteria_authority="owner_approved"))
+    assert "**Alcance de esta evaluación:** Apoyo a la decisión: el contexto indicado permite un GO / NO-GO" in support
+    assert "El responsable de decisión aprobó los criterios de éxito." in support
+    assert "un benchmark citado no demuestra esa aprobación." in support
+
+
+def test_the_french_paragraph_is_french():
+    support = report_for_display(_delivered("French", **SUPPORT, success_criteria="Nitrate < 10 mg/L",
+                                            success_criteria_authority="owner_approved"))
+    assert ("**Portée de cette évaluation :** Aide à la décision : le contexte indiqué permet un GO / NO-GO "
+            "pour ce décideur ; les éléments cités restent déterminants.") in support
+    assert "Le décideur a approuvé les critères de réussite." in support
+    assert "un benchmark cité ne prouve pas cette approbation." in support
+    assert "Mode" not in support and "`decision_support`" not in support and "`owner_approved`" not in support
+
+    orientation = report_for_display(_delivered("French"))
+    assert ("**Portée de cette évaluation :** Rapport d’orientation : aucun contexte de décision n’a été indiqué ; "
+            "il ne donne donc pas de GO / NO-GO pour un décideur particulier. "
+            "Aucun critère de réussite n’a été indiqué ; tous les seuils du rapport sont donc des propositions "
+            "de l’analyste.") in orientation
+    assert "Mode" not in orientation and "`orientation`" not in orientation and "`not_established`" not in orientation
+
+
 def test_decision_support_says_so_and_keeps_the_caveat():
     shown = report_for_display(_delivered(**SUPPORT, success_criteria="Nitrate below 10 mg/L",
                                           success_criteria_authority="owner_approved"))
@@ -85,7 +119,7 @@ def test_a_permission_the_mode_does_not_carry_keeps_the_saved_words():
     assert "Mode `orientation`" in shown and "Scope of this assessment" not in shown
 
 
-@pytest.mark.parametrize("language", ["German", "French", "Spanish"])
+@pytest.mark.parametrize("language", ["German"])
 def test_other_languages_keep_the_saved_paragraph(language):
     """Its words as saved, with the verdict vocabulary spelt as the page spells
     it; the English heading under it is shown in the paragraph's language
