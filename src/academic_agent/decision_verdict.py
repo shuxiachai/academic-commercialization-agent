@@ -129,6 +129,13 @@ _CHINESE_LABEL = re.compile(
     r"^(?:[一-鿿]{0,8})?(?:结论|决策结论|决策建议|最终建议|建议结论|判定|裁定|决策)(?:为|是)?"
     rf"{_ASIDE}\s*[:：]\s*(?P<rest>.+)$"
 )
+# A Portuguese report's "Conclusão: DEFER." (production, 2026-12-19). No aside
+# before the colon and no words between it and the verdict: the words that make
+# a label a gate's ("se", "não", ...) are known only in English and Chinese.
+_PORTUGUESE_LABEL = re.compile(
+    r"^conclusão\s*[:：]\s*(?P<rest>(?:CONDITIONAL[ _-]GO|NO[ _-]GO|DEFER|GO)\b.*)$",
+    re.IGNORECASE,
+)
 _STATEMENT = re.compile(
     rf"\b{_CONCLUSION_NOUN}\b(?P<between>[^.;:!?。；：]{{0,80}}?)"
     r"\b(?:is|was|remains|stands at|is therefore|is thus|is to|is a|is an)\s+(?P<rest>.+)$",
@@ -306,7 +313,7 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
     plain = _LIST_ITEM.sub("", plain)
     if _NOT_A_CONCLUSION.search(plain):
         return None
-    for label in (_LABEL, _CHINESE_LABEL):
+    for label in (_LABEL, _CHINESE_LABEL, _PORTUGUESE_LABEL):
         match = label.match(plain)
         if match and not _CONDITIONED_LABEL.search(plain[:match.start("rest")]):
             code = _bound_verdict(match["rest"], labelled=True)
@@ -370,7 +377,7 @@ def _says_only_the_verdict(statement: str) -> bool:
     DEFER until module data exist" or "决策结论：DEFER（待模块数据）。",
     which carry a condition or reason."""
     plain = _plain(_CITATION.sub("", statement))
-    for label in (_LABEL, _CHINESE_LABEL):
+    for label in (_LABEL, _CHINESE_LABEL, _PORTUGUESE_LABEL):
         match = label.match(plain)
         if match:
             plain = match["rest"]
