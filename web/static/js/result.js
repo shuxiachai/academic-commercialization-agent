@@ -1484,7 +1484,7 @@ const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
 // The summary heading in English and in every language of HEADING_TRANSLATIONS
 // (report_display.py); report_brief.py reads the same ones.
 const SUMMARY_HEADINGS = /executive summary|执行摘要|執行摘要|エグゼクティブサマリー|요약|zusammenfassung|résumé exécutif|resumen ejecutivo|sintesi esecutiva|resumo executivo|Краткое резюме|الملخص التنفيذي|कार्यकारी सारांश/i;
-const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会|oportunidades de comercialización|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen/i;
+const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen/i;
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
@@ -1712,6 +1712,7 @@ const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:�
   + "|(?:유일한\\s*)?주요?\\s*(?:상업화\\s*)?경로|primärer kommerzialisierungsweg"
   + "|主(?:たる)?(?:事業化|商業化)?ルート"
   + "|ruta (?:primaria|principal)(?: de comercialización)?"
+  + "|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
   + "|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
@@ -1825,8 +1826,8 @@ function firstRecommendation(markdown) {
  * decision is to proceed. A GO, a conditional GO or no stated conclusion
  * leave the step as it was. report_brief._first_step is the same rule. */
 const NOT_YET = new Set(["defer", "no_go"]);
-const GATE_COLUMN = /^(?:gates?|stages?|phase|门控|关口|阶段|段階|단계)$/i;
-const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|证据需求|필요한 증거|benötigte evidenz)|所需证据|必要な証拠/i;
+const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|门控|关口|阶段|段階|단계)$/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|필요한 증거|benötigte evidenz)|所需证据|必要な証拠/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
   "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|门控|关口|阶段|段階|ゲート)\\s*[\\d一二三四五六七八九十]+"
