@@ -5,8 +5,9 @@ Two code-written parts of it read badly as delivered:
 
 - The applicability paragraph states the gate as codes ("Mode `orientation`
   ... `not_established`"). Shown, it becomes the same facts as sentences, in
-  English, Chinese, Japanese, Spanish or French; other languages keep the
-  paragraph as saved, without its marker (applicability_for_display).
+  English, Chinese, Japanese, Korean, German, Spanish or French. Other
+  languages keep the paragraph as saved, without its marker
+  (applicability_for_display).
 - The reference list is written by the pinned evidence.py: a title or reason
   that already ends in a full stop gets a second one, and a non-English report
   carries an English heading ("## References") and English labels and codes.
@@ -38,13 +39,12 @@ Two code-written parts of it read badly as delivered:
   plan", "analyst proposal"), and a report in another language can keep that
   English as a gloss after its translation. Shown, that gloss goes; others stay.
   In Chinese prose, a standalone "not established" reads "未确立".
-  In Spanish, French and Japanese reports, standalone "not established" is
-  written in the report's language ("no establecido", "non établi", 未確定),
-  dropping a bracketed repeat.
+  Spanish, French, Japanese, Korean and German reports translate standalone
+  "not established" and drop a bracketed repeat.
 - The writer is also told the gate's mode by its code, and a report can say
   "Assessment mode: decision_support." Shown, the code is a word: "decision
-  support", "orientation" (and the corresponding words in Chinese, Spanish,
-  French and Japanese reports).
+  support", "orientation" (with localized wording in Chinese, Spanish,
+  French, Japanese, Korean and German reports).
 - Each reference entry states its source's type as evidence.py's code
   ("Type: company_disclosure"), and a patent's title as Google Patents served
   it, with " - Google Patents" on the end. Shown, the type is a phrase in the
@@ -54,7 +54,9 @@ Two code-written parts of it read badly as delivered:
 Which language a report is in comes from its applicability paragraph where
 it has one. A report made from the command line has none, and was taken for
 English whatever it was written in; it is now known by the legend evidence.py
-writes as the first line of every reference list.
+writes as the first line of every reference list. Korean scope and prose
+follow the headings' language: the saved gate is English, while the legend
+or recorded output language identifies Korean.
 
 Nothing here changes what the gate allowed: the sentences are chosen from the
 codes in the saved paragraph, and an unknown code keeps the saved wording.
@@ -67,7 +69,7 @@ import unicodedata
 from typing import Any
 
 from academic_agent.credibility_notes_zh import note_in_chinese
-from academic_agent.decision_verdict import _CARD_COPY
+from academic_agent.decision_verdict import _CARD_COPY, _needle
 from academic_agent.report_applicability import (
     _COPY,
     _OPENING_TITLE,
@@ -125,6 +127,27 @@ _SCOPE: dict[str, dict[str, str]] = {
         "not_established": "成功基準が示されていないため、報告書内の判断閾値はすべて分析者の提案です。",
         "user_supplied_unapproved": "成功基準は示されていますが、担当者の確認を受けていません。",
         "owner_approved": "成功基準は担当者が承認しています。",
+    },
+    "Korean": {
+        "label": "평가 범위",
+        "orientation": f"방향성 보고서: 의사결정 맥락이 제시되지 않아 특정 의사결정자에 대한 {GO_NO_GO} 판단은 제시하지 않습니다.",
+        "decision_context_incomplete": f"의사결정 맥락이 불완전하여 특정 의사결정자에 대한 {GO_NO_GO} 판단은 제시하지 않습니다.",
+        "decision_support": f"의사결정 지원: 제시된 맥락에 따라 이 의사결정자에 대한 {GO_NO_GO} 판단을 제시할 수 있으며, 결론은 인용된 근거에 따릅니다.",
+        "not_allowed": f"특정 의사결정자에 대한 {GO_NO_GO} 판단은 제시하지 않습니다.",
+        "not_established": "성공 기준이 제시되지 않아 보고서의 판단 기준값은 모두 분석자의 제안입니다.",
+        "user_supplied_unapproved": "성공 기준이 제시되었지만 의사결정자의 확인을 받지 않았습니다.",
+        "owner_approved": "의사결정자가 성공 기준을 승인했습니다.",
+        "caveat": "승인된 기준이라고 명시되지 않은 추가 판단 기준값은 모두 분석자의 제안이며, 인용된 벤치마크는 의사결정자의 승인을 뜻하지 않습니다.",
+    },
+    "German": {
+        "label": "Geltungsbereich dieser Bewertung",
+        "orientation": f"Orientierungsbericht: Es wurde kein Entscheidungskontext angegeben, daher gibt er kein {GO_NO_GO} für bestimmte Entscheidungsträger.",
+        "decision_context_incomplete": f"Der Entscheidungskontext ist unvollständig, daher wird kein {GO_NO_GO} für bestimmte Entscheidungsträger gegeben.",
+        "decision_support": f"Entscheidungsunterstützung: Der angegebene Kontext erlaubt ein {GO_NO_GO} für diese Entscheidungsträger; maßgeblich bleiben die zitierten Belege.",
+        "not_allowed": f"Es wird kein {GO_NO_GO} für bestimmte Entscheidungsträger gegeben.",
+        "not_established": "Es wurden keine Erfolgskriterien angegeben, daher sind alle Schwellenwerte im Bericht Analystenvorschläge.",
+        "user_supplied_unapproved": "Erfolgskriterien wurden angegeben, aber nicht von den Entscheidungsträgern bestätigt.",
+        "owner_approved": "Die Entscheidungsträger haben die Erfolgskriterien genehmigt.",
     },
     "Spanish": {
         "label": "Alcance de esta evaluación",
@@ -245,6 +268,12 @@ _MODE_WORDS: dict[str, dict[str, str]] = {
     "Japanese": {"decision_support": "意思決定支援",
                  "decision_context_incomplete": "意思決定の文脈が不完全",
                  "orientation": "オリエンテーション評価"},
+    "Korean": {"decision_support": "의사결정 지원",
+               "decision_context_incomplete": "의사결정 맥락 불완전",
+               "orientation": "방향성 보고서"},
+    "German": {"decision_support": "Entscheidungsunterstützung",
+               "decision_context_incomplete": "Entscheidungskontext unvollständig",
+               "orientation": "Orientierung"},
 }
 _MODE_CODE = re.compile(
     r"`(decision_support|decision_context_incomplete|orientation)`"
@@ -266,6 +295,8 @@ _NOT_ESTABLISHED_WORDS: dict[str, str] = {
     "Spanish": "no establecido",
     "French": "non établi",
     "Japanese": "未確定",
+    "Korean": "미확정",
+    "German": "nicht festgestellt",
 }
 _NOT_ESTABLISHED_PROSE = re.compile(r"`not established`|(?<![A-Za-z])not established(?![A-Za-z])", re.IGNORECASE)
 # A Chinese character or full-width mark; a space between one and the word
@@ -288,7 +319,7 @@ def _drop_bracketed_repeat(text: str, words: tuple[str, ...]) -> str:
 def _mode_words(text: str, language: str | None) -> str:
     chinese = language == "Simplified Chinese"
     words = _MODE_WORDS.get(language or "", _MODE_WORDS["English"])
-    if language in ("Spanish", "French", "Japanese"):
+    if language in _NOT_ESTABLISHED_WORDS:
         replaced = _MODE_CODE_OR_PHRASE.sub(
             lambda m: words[(m.group(1) or m.group(2)).lower().replace(" ", "_")], text
         )
@@ -314,7 +345,12 @@ def _not_established_words(text: str, language: str | None) -> str:
     word = _NOT_ESTABLISHED_WORDS.get(language or "")
     if word is None:
         return text
-    return _drop_bracketed_repeat(_NOT_ESTABLISHED_PROSE.sub(word, text), (word,))
+    def translate(match: re.Match[str]) -> str:
+        if language == "German" and match.group().lstrip("`")[0].isupper():
+            return word.capitalize()
+        return word
+
+    return _drop_bracketed_repeat(_NOT_ESTABLISHED_PROSE.sub(translate, text), (word,))
 
 _REFERENCES = "\n## References\n"
 # evidence._REF_LEGEND, the first line under the heading, in the report's
@@ -516,8 +552,8 @@ def text_for_display(text: str, language: str | None = None) -> str:
     """Report prose with the verdict vocabulary written the page's way, the
     gate's mode codes as words of the report's `language` (English
     otherwise), and the contract's English terms not glossed again after
-    their translation (or written in the report's language for "not
-    established" in Spanish, French and Japanese)."""
+    their translation. Supported languages also translate standalone
+    "not established"."""
     text = _verdict_words(_GO_NO_GO.sub(GO_NO_GO, text), language)
     text = _without_contract_glosses(_mode_words(text, language), language)
     text = _localize_not_established(text, language)
@@ -543,20 +579,21 @@ def _block_language(block: str) -> str | None:
     return None
 
 
-def _scope_paragraph(block: str, language: str) -> str | None:
+def _scope_paragraph(block: str, language: str, saved_language: str) -> str | None:
     scope = _SCOPE.get(language)
     codes = _CODE.findall(block)
     if scope is None or len(codes) != 2 or codes[0] not in _MODES or codes[1] not in _PROVENANCE:
         return None
     mode, provenance = codes
-    allowed = _COPY[language]["allowed"] in block
+    # The Korean display can read its permission from an English saved gate.
+    allowed = _COPY[saved_language]["allowed"] in block
     if allowed and mode != "decision_support":
         return None  # a permission the mode does not carry: keep the saved words
     # A support label without the permission is described by the permission.
     sentences = [scope[mode] if mode != "decision_support" or allowed else scope["not_allowed"]]
     sentences.append(scope[provenance])
     if provenance != "not_established":
-        sentences.append(_COPY[language]["caveat"])
+        sentences.append(scope.get("caveat", _COPY[saved_language]["caveat"]))
     # Chinese and Japanese take a full-width colon after the label and set no
     # space between sentences.
     if language in ("Simplified Chinese", "Japanese"):
@@ -761,7 +798,8 @@ def display_parts(report: str, language: str | None = None) -> tuple[str, str]:
         cut = title.end() if title is not None else 0
         head, paragraph, rest = report[:cut], "", report[cut:]
     else:
-        paragraph = _scope_paragraph(block.group(), own)
+        scope_language = heading_language if heading_language in _SCOPE else own
+        paragraph = _scope_paragraph(block.group(), scope_language, own)
         if paragraph is None:
             # The saved words, as report_applicability.applicability_for_display
             # gives them: the marker line dropped, each line without its "> ".
@@ -815,11 +853,14 @@ def conclusion_for_display(conclusion: dict[str, Any], report: str,
         for key in ("statement", "needle"):
             if isinstance(out.get(key), str):
                 out[key] = text_for_display(out[key], heading_language)
-        if isinstance(out.get("follows"), list):
-            out["follows"] = [
-                text_for_display(s, heading_language) if isinstance(s, str) else s
-                for s in out["follows"]
-            ]
+        if (heading_language in ("Korean", "German") and isinstance(out.get("needle"), str)
+                and isinstance(out.get("statement"), str)):
+            # The saved search span can end inside a phrase that display translates.
+            out["needle"] = _needle(out["statement"])
+        quoted_lists = ("follows", "items") if heading_language in ("Korean", "German") else ("follows",)
+        for key in quoted_lists:
+            if isinstance(out.get(key), list):
+                out[key] = [text_for_display(s, heading_language) if isinstance(s, str) else s for s in out[key]]
         section = out.get("section")
         if isinstance(section, str):
             title = _plain_heading(_title(f"# {section}", heading_language))

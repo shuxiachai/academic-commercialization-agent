@@ -75,7 +75,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: is the gated plan's first gate, or the route led as the route if the
 #: decision is to proceed.
 #: v10 (2026-12-15): PDF viewers receive the report language and display its title.
-DISPLAY_MARK = "report-display:v10"
+#: v11: Korean and German scope sentences, mode words and missing-evidence
+#: terms, including the decision card's quotes.
+DISPLAY_MARK = "report-display:v11"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

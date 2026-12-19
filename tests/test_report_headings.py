@@ -388,7 +388,7 @@ def test_what_the_report_itself_says_comes_before_the_runs_record():
     delivered = add_applicability_block(korean, decision_gate=DecisionContext().gate_snapshot(),
                                         output_language="Korean")
     shown = report_for_display(delivered)
-    assert "**Scope of this assessment:**" in shown and _headings(shown)[1] == "## 요약"
+    assert "**평가 범위:**" in shown and _headings(shown)[1] == "## 요약"
     # Its own legend names it before the run's record does.
     assert _headings(report_for_display(delivered, "Portuguese"))[1] == "## 요약"
     # Non-English/Chinese reports show their own reference heading.
@@ -530,8 +530,7 @@ def test_the_scope_paragraph_says_it_the_same_way_in_every_form():
                      "成功基準が示されていないため、報告書内の判断閾値はすべて分析者の提案です。"),
         ("Spanish", "por lo que no ofrece un GO / NO-GO para un responsable de decisión concreto."),
         ("French", "il ne donne donc pas de GO / NO-GO pour un décideur particulier."),
-        # No sentences of ours in German: the saved words, GO / NO-GO spelt the page's way.
-        ("German", "Ein akteursbezogenes GO / NO-GO wurde nicht bewertet."),
+        ("German", "**Geltungsbereich dieser Bewertung:** Orientierungsbericht:"),
     ):
         delivered = add_applicability_block("# 报告\n\n## 执行摘要\n\n正文。\n", decision_gate=gate, output_language=name)
         assert "`GO/NO_GO`" in delivered
@@ -541,8 +540,6 @@ def test_the_scope_paragraph_says_it_the_same_way_in_every_form():
         assert head + rest == shown and expected in head
         if name == "Japanese":
             assert not any(word in shown for word in ("Mode", "orientation", "not_established", ": "))
-        if name == "German":
-            assert "Mode `orientation`" in shown and "`not_established`" in shown
     for scope in report_display._SCOPE.values():
         assert all("GO/NO" not in sentence for sentence in scope.values())
 
@@ -1116,3 +1113,57 @@ def test_the_python_helpers_stay_importable_without_the_environment():
                             cwd=_ROOT, env={**__import__("os").environ, "PYTHONPATH": str(_ROOT / "src")})
     assert result.returncode == 0, result.stderr[-600:]
     assert result.stdout.strip() == "12"
+
+
+@pytest.mark.parametrize("name", ["Korean", "German"])
+def test_local_report_and_decision_endpoints_deliver_the_same_words_and_original_download(run, name):
+    """#1077: the actual HTTP responses must agree, including the card's search text."""
+    legend = report_display._LEGENDS.get(name, "*Reference codes: **A** = Academic paper*")
+    saved = ("# Academic Commercialization Assessment: a topic\n\n## Executive Summary\n\n"
+             "In decision_support mode the conclusion is DEFER because capacity is not established [A1].\n\n"
+             "## References\n\n" + legend + "\n")
+    saved = add_applicability_block(saved, decision_gate=_SUPPORT.gate_snapshot(), output_language=name)
+    run_id, directory = run(saved, language_name=name, context=_SUPPORT)
+    client = TestClient(main.app)
+    shown = client.get(f"/api/runs/{run_id}/report", params={"view": "display"})
+    reply = client.get(f"/api/runs/{run_id}/decision")
+    assert shown.status_code == reply.status_code == 200
+    card = reply.json()["conclusion"]
+    assert card["status"] == "stated" and card["verdict"] == "defer"
+    assert card["needle"] in shown.text and "not established" not in card["needle"]
+    assert ("의사결정 지원" if name == "Korean" else "Entscheidungsunterstützung") in card["statement"]
+    assert shown.text == report_for_display(saved, name)
+    for view in ({}, {"view": "saved"}):
+        assert client.get(f"/api/runs/{run_id}/report", params=view).content == saved.encode()
+    assert (directory / "commercialization_report.md").read_bytes() == saved.encode()
+
+
+@pytest.mark.parametrize("name", ["Korean", "German"])
+def test_a_v10_pdf_is_rebuilt_once_with_local_scope_and_prose(run, name):
+    """#1077: existing cached pages must gain the new words on their next download."""
+    legend = report_display._LEGENDS.get(name, "*Reference codes: **A** = Academic paper*")
+    saved = ("# Academic Commercialization Assessment: a topic\n\n## Executive Summary\n\n"
+             "decision_support; not established [A1].\n\n## References\n\n" + legend + "\n")
+    saved = add_applicability_block(saved, decision_gate=DecisionContext().gate_snapshot(), output_language=name)
+    run_id, directory = run(saved, language_name=name)
+    pdf = directory / "commercialization_report.pdf"
+    pdf.write_bytes(b"%PDF-1.4 /Keywords (report-display:v10) old pages\n%%EOF")
+    assert not pdf_export.pdf_carries_display(pdf)
+    client = TestClient(main.app)
+    # Installed TrueType fonts take precedence over the CID fallback, so
+    # changing only the CID name left Windows using a system font. Disable
+    # Korean TrueType candidates too: this text/cache regression must use
+    # the same portable Korean CID face on every platform.
+    with patch.dict(pdf_export._CJK_TTF_CANDIDATES, {"Korean": []}), \
+            patch.dict(pdf_export._CID_FONT_MAP, {"Korean": "HYSMyeongJo-Medium"}), \
+            patch.object(pdf_export, "_generate_pdf", wraps=pdf_export._generate_pdf) as render:
+        response = client.get(f"/api/runs/{run_id}/report.pdf")
+        assert response.status_code == 200 and pdf_export.pdf_carries_display(pdf)
+        text = _pdf_text(pdf)
+        for words in (("평가 범위", "방향성 보고서", "의사결정 지원", "미확정") if name == "Korean" else
+                      ("Geltungsbereich dieser Bewertung", "Orientierungsbericht", "Entscheidungsunterstützung", "nicht festgestellt")):
+            assert words in text
+        assert "not established" not in text and "decision_support" not in text
+        assert client.get(f"/api/runs/{run_id}/report.pdf").content == response.content
+    assert render.call_count == 1
+    assert (directory / "commercialization_report.md").read_bytes() == saved.encode()
