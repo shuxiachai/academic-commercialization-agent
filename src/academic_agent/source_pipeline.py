@@ -2364,12 +2364,17 @@ _STOP_WORDS: frozenset[str] = frozenset({
 # Generic experimental terms that appear in virtually every empirical paper
 # regardless of domain (e.g. "process parameters" matches Al-alloy drilling
 # and CFRP autoclave curing equally).  Excluded from keyword relevance scoring
-# so only domain-specific terms contribute to source relevance.
+# so only domain-specific terms contribute to source relevance.  "using" and
+# "used" belong here too: they occur in almost every abstract, so counting
+# them let papers reach the relevance limit on those words alone.  They must
+# not go in _STOP_WORDS instead, because _topic_bigrams drops stop words
+# before pairing the rest and would invent bigrams the topic does not have.
 _EXPERIMENTAL_NOISE_TERMS: frozenset[str] = frozenset({
     "process", "processes", "parameter", "parameters",
     "sample", "samples", "experiment", "experiments",
     "measurement", "measurements", "property", "properties",
     "result", "results", "value", "values", "data",
+    "using", "used",
 })
 
 # High-frequency technology/method terms that appear across ALL domains and
