@@ -315,7 +315,7 @@ _MODE_CODE_OR_PHRASE = re.compile(
 )
 _NOT_ESTABLISHED_WORDS: dict[str, str] = {
     "Spanish": "no establecido",
-    "French": "non établi",
+    "French": "à établir",
     "Japanese": "未確定",
     "Korean": "미확정",
     "German": "nicht festgestellt",
@@ -364,10 +364,27 @@ def _mode_words(text: str, language: str | None) -> str:
     return "".join(out)
 
 
+# A French writer's own word next to the English term, on either side; it
+# already agrees with its subject, so it stays and the English term goes.
+_FRENCH_OWN_WORD = r"non établie?s?"
+_ENGLISH_TERM = r"`?not established`?"
+_FRENCH_OWN_WORD_AFTER = re.compile(
+    rf"{_ENGLISH_TERM}(\**)[ \t]*[(（][ \t]*\**({_FRENCH_OWN_WORD})\**[ \t]*[)）]",
+    re.IGNORECASE,
+)
+_FRENCH_OWN_WORD_BEFORE = re.compile(
+    rf"({_FRENCH_OWN_WORD})(\**)[ \t]*[(（][ \t]*\**{_ENGLISH_TERM}\**[ \t]*[)）]",
+    re.IGNORECASE,
+)
+
+
 def _not_established_words(text: str, language: str | None) -> str:
     word = _NOT_ESTABLISHED_WORDS.get(language or "")
     if word is None:
         return text
+    if language == "French":
+        text = _FRENCH_OWN_WORD_AFTER.sub(r"\2\1", text)
+        text = _FRENCH_OWN_WORD_BEFORE.sub(r"\1\2", text)
     def translate(match: re.Match[str]) -> str:
         if language == "German" and match.group().lstrip("`")[0].isupper():
             return word.capitalize()
