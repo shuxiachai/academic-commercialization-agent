@@ -1550,9 +1550,9 @@ const REPORT_MODE = /本报告.*(?:决策支持|导向)模式|\bthis\s+report\b.
 const TITLE_LIMIT = 60;
 // A summary sentence that restates the decision context the reader typed in
 // ("评估对象为……，决策方为……，决策事项为……（上述决策背景为委托方提供的未经核实数据）。")
-// tells the reader nothing new: it carries the writer's note on where the
-// context came from, or names two or more of its fields.
-const CONTEXT_NOTE = /上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified/iu;
+// carries the writer's note on where the context came from, repeats the
+// approved success criteria, or names two or more context fields.
+const CONTEXT_NOTE = /上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified|已批准的成功标准为|\bapproved success criteria (?:are|is)\b/i;
 function restatesContext(sentence) {
   return CONTEXT_NOTE.test(sentence) || new Set(sentence.match(/决策(?:方|事项|期限)为/gu) ?? []).size >= 2;
 }
@@ -1813,18 +1813,14 @@ function firstRecommendation(markdown) {
   return capitalized(recommendationIn(lines, true) ?? recommendationIn(lines, false));
 }
 
-/* Under a DEFER or NO_GO conclusion the route is not the first step. The
- * public sample perovskite-silicon-tandem concludes DEFER, and its brief gave
- * "Out-license to an established crystalline-silicon module manufacturer…"
- * as the first step (live site, 2026-12-13, #977): "Defer", then "first step:
- * license it". Its section 5 says what comes first meanwhile, in the gated
- * action plan the writer's contract asks for (tasks.yaml): a table with a
- * gate column and an evidence column, whose first row is the first gate. Its
- * name and the evidence it needs are the step. A plan written as a list, as
- * older orientation samples have it, is not read; nor is a table without an
- * evidence column. Without a gate, the route is given as the route if the
- * decision is to proceed. A GO, a conditional GO or no stated conclusion
- * leave the step as it was. report_brief._first_step is the same rule. */
+/* Under DEFER or NO_GO, show the first gate and its evidence when available.
+ * The perovskite-silicon-tandem sample concluded DEFER and then put its route,
+ * "Out-license to an established crystalline-silicon module manufacturer…",
+ * first (live site, 2026-12-13, #977). Since then a route to go ahead is
+ * conditional under those conclusions. A route that opens by declining
+ * already tells the reader what to do (#1144). Under other conclusions, or
+ * without one, use the recommendation directly. report_brief._first_step
+ * is the same rule. */
 const NOT_YET = new Set(["defer", "no_go"]);
 const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|门控|关口|阶段|段階|단계)$/i;
 const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|필요한 증거|benötigte evidenz)|所需证据|必要な証拠/i;
@@ -1904,11 +1900,16 @@ function firstGate(markdown) {
   return listedGate(lines);
 }
 
+const DECLINING_ROUTE = /^(?:暂不|暂缓|不(?![仅只但单])|放弃|停止|终止|拒绝|(?:do not|don't|decline|halt|stop|no investment|no entry|not (?:to )?(?:invest|proceed|enter|pursue))\b)/i;
+
 /** The brief's first step, given the conclusion the report states. */
 function firstStep(markdown, verdict) {
   const route = firstRecommendation(markdown);
   if (!NOT_YET.has(verdict)) return route;
-  return firstGate(markdown) ?? (route ? labelBefore("brief_next_if_proceeding") + route : null);
+  const gate = firstGate(markdown);
+  if (gate) return gate;
+  if (!route || DECLINING_ROUTE.test(route)) return route;
+  return labelBefore("brief_next_if_proceeding") + route;
 }
 
 const SOURCE_LISTS = ["academic_sources", "patent_sources", "market_sources"];

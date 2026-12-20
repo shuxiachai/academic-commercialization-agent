@@ -134,9 +134,11 @@ _REPORT_MODE = re.compile(_js(
 _TITLE_LIMIT = 60
 # A summary sentence that restates the decision context the reader typed in
 # ("评估对象为……，决策方为……，决策事项为……（上述决策背景为委托方提供的未经核实数据）。")
-# tells the reader nothing new: it carries the writer's note on where the
-# context came from, or names two or more of its fields.
-_CONTEXT_NOTE = re.compile(r"上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified", _AI)
+# carries the writer's note on where the context came from, repeats the
+# approved success criteria, or names two or more context fields.
+_CONTEXT_NOTE = re.compile(
+    r"上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified"
+    r"|已批准的成功标准为|\bapproved success criteria (?:are|is)\b", _AI)
 _CONTEXT_FIELD = re.compile(r"决策(?:方|事项|期限)为", _A)
 
 
@@ -390,7 +392,7 @@ _CLOSING_PUNCT = re.compile(_js(r"[:：.。\s]+\Z"), _A)
 _TABLE_RULE = re.compile(_js(r"^\|?\s*:?-{3,}"), _A)
 _LINE_BREAK = re.compile(r"<br\s*/?>", _AI)
 _HAN = re.compile("[\u3400-\u9fff]")
-#: The conclusions under which the route is not yet the first step.
+#: The conclusions under which the gated plan takes priority over the route.
 NOT_YET = frozenset({"defer", "no_go"})
 
 
@@ -471,6 +473,12 @@ def _first_gate(markdown: str) -> str | None:
     return _listed_gate(lines)
 
 
+# A route that opens by declining already tells the reader what to do.
+_DECLINING_ROUTE = re.compile(
+    r"^(?:暂不|暂缓|不(?![仅只但单])|放弃|停止|终止|拒绝"
+    r"|(?:do not|don't|decline|halt|stop|no investment|no entry|not (?:to )?(?:invest|proceed|enter|pursue))\b)", _AI)
+
+
 def _first_step(markdown: str, verdict: str | None, proceed: str) -> str | None:
     """result.js firstStep."""
     route = _first_recommendation(markdown)
@@ -479,7 +487,9 @@ def _first_step(markdown: str, verdict: str | None, proceed: str) -> str | None:
     gate = _first_gate(markdown)
     if gate:
         return gate
-    return (proceed if proceed.endswith("：") else proceed + " ") + route if route else None
+    if not route or _DECLINING_ROUTE.match(route):
+        return route
+    return (proceed if proceed.endswith("：") else proceed + " ") + route
 
 
 def _strings(value: Any) -> bool:

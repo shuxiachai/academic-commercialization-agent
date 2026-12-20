@@ -77,7 +77,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v10 (2026-12-15): PDF viewers receive the report language and display its title.
 #: v11: Korean and German scope sentences, mode words and missing-evidence
 #: terms, including the decision card's quotes.
-DISPLAY_MARK = "report-display:v11"
+#: v12: the first step can give a route that declines directly, and the
+#: summary skips restated approved success criteria.
+DISPLAY_MARK = "report-display:v12"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
