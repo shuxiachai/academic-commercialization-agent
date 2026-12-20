@@ -2776,6 +2776,29 @@ def _market_title_and_publisher(title: str, canonical: str, host: str) -> tuple[
     return title, publisher
 
 
+# The wording a Justia page title puts around the invention's title:
+# "U.S. Patent Application for <title> Patent Application (Application
+# #20040005563 issued January 8, 2004) - Justia Patents Search".
+_JUSTIA_TITLE_SUFFIX = re.compile(r"\s+-\s+Justia Patents Search\s*$", re.IGNORECASE)
+_JUSTIA_TITLE_PREFIX = re.compile(r"^U\.?S\.? Patent (?:Application )?for\s+", re.IGNORECASE)
+_JUSTIA_TITLE_RECORD = re.compile(
+    r"\s+Patent(?: Application)?\s*\((?:Application|Patent)\s*#[^()]*\bissued\b[^()]*\)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _justia_patent_title(title: str, link: str) -> str:
+    """The invention's title of a Justia patent row, after its publication
+    number; a title without Justia's wording is left as it is."""
+    stripped = title
+    for pattern in (_JUSTIA_TITLE_SUFFIX, _JUSTIA_TITLE_PREFIX, _JUSTIA_TITLE_RECORD):
+        stripped = pattern.sub("", stripped)
+    if stripped == title or not stripped.strip():
+        return title
+    number = publication_number(link)
+    return f"{number} - {stripped}" if number else stripped
+
+
 def _web_source(
     result: dict[str, Any],
     source_id: str,
@@ -2810,6 +2833,8 @@ def _web_source(
             number = publication_number(canonical)
             if number and number.lower() not in title.lower():
                 title = f"{number} - {title}"
+        elif host == "patents.justia.com":
+            title = _justia_patent_title(title, canonical)
         source_type = "patent"
         patent_year = _parse_patent_year(canonical, snippet)
         if host in _OFFICIAL_PATENT_HOSTS:
