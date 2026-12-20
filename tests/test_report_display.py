@@ -617,6 +617,17 @@ _LOCAL_SCOPE = {
         "owner_approved": "Die Entscheidungsträger haben die Erfolgskriterien genehmigt.",
         "caveat": "Jeder zusätzliche Entscheidungsschwellenwert ist ein Analystenvorschlag, sofern er nicht ausdrücklich als genehmigt gekennzeichnet ist; ein zitierter Benchmark belegt keine Genehmigung.",
     },
+    "Hindi": {
+        "label": "इस आकलन का दायरा",
+        "orientation": "अभिमुखीकरण रिपोर्ट: कोई निर्णय-संदर्भ नहीं दिया गया, इसलिए यह किसी विशेष निर्णयकर्ता के लिए GO / NO-GO नहीं देती।",
+        "decision_context_incomplete": "निर्णय-संदर्भ अधूरा है, इसलिए किसी विशेष निर्णयकर्ता के लिए GO / NO-GO नहीं दिया जाता।",
+        "decision_support": "निर्णय सहायता: दिया गया संदर्भ इस निर्णयकर्ता के लिए GO / NO-GO की अनुमति देता है; उद्धृत साक्ष्य ही इसका आधार बना रहता है।",
+        "not_allowed": "किसी विशेष निर्णयकर्ता के लिए GO / NO-GO नहीं दिया जाता।",
+        "not_established": "सफलता मानदंड नहीं दिए गए, इसलिए रिपोर्ट के सभी सीमा-मान विश्लेषक के प्रस्ताव हैं।",
+        "user_supplied_unapproved": "सफलता मानदंड दिए गए, लेकिन निर्णयकर्ता ने उनकी पुष्टि नहीं की।",
+        "owner_approved": "निर्णयकर्ता ने सफलता मानदंडों को स्वीकृति दी है।",
+        "caveat": "कोई भी अतिरिक्त निर्णय सीमा-मान विश्लेषक का प्रस्ताव है, जब तक उसे स्पष्ट रूप से निर्णयकर्ता द्वारा स्वीकृत न बताया गया हो; उद्धृत मानक से यह स्वीकृति स्थापित नहीं होती।",
+    },
 }
 
 
@@ -695,4 +706,16 @@ def test_korean_scope_and_prose_can_use_the_recorded_output_language():
     shown = report_for_display(saved, "Korean")
     assert "**평가 범위:** 방향성 보고서:" in shown
     assert "**미확정**이다 [A1]." in shown and "## 요약" in shown
+    assert "**Scope of this assessment:**" in report_for_display(saved)
+
+
+def test_hindi_scope_uses_the_recorded_output_language():
+    """#1153: a Hindi report showed its English scope paragraph and the mode as English words."""
+    saved = _delivered("Hindi", **SUPPORT, success_criteria="Nitrate below 10 mg/L",
+                       success_criteria_authority="owner_approved")
+    copy = _LOCAL_SCOPE["Hindi"]
+    shown = report_for_display(saved, "Hindi")
+    assert shown.startswith("# Report\n\n**इस आकलन का दायरा:** " + " ".join(
+        [copy["decision_support"], copy["owner_approved"], copy["caveat"]]) + "\n\n")
+    assert "Scope of this assessment" not in shown
     assert "**Scope of this assessment:**" in report_for_display(saved)
