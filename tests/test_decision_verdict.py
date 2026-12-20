@@ -140,6 +140,28 @@ def test_a_sentence_that_ties_a_verdict_word_to_the_conclusion_states_it(verdict
     assert (found["status"], found["verdict"]) == ("stated", verdict), found
 
 
+# A GO for part of what was asked is not a plain GO (#1168): "limited to",
+# "restricted to", "... pilot only", 限/限于/仅限/但仅限. A pilot without a
+# limiting word, a limit inside the reason, "bounded by" and 限期 stay GO.
+@pytest.mark.parametrize("verdict, sentence", [
+    ("conditional_go", "Conclusion: GO, limited to a small-scale pilot."),
+    ("conditional_go", "The decision is GO for a small pilot only [M2]."),
+    ("conditional_go", "结论：GO（限小范围试点）。"),
+    ("conditional_go", "本报告的结论为 GO，但仅限小范围试点[M2]。"),
+    ("conditional_go", "**Decision: GO — small-scale pilot only.**"),
+    ("conditional_go", "The conclusion is GO, but limited to one line [M2]."),
+    ("conditional_go", "The conclusion is GO (restricted to one site) [M2]."),
+    ("go", "**Conclusion: GO.**"),
+    ("go", "**Conclusion: GO for a pilot.**"),
+    ("go", "The decision is GO, bounded by the evidence [A1]."),
+    ("go", "Recommendation: GO because the market is limited to Europe [M2]."),
+    ("go", "结论：GO，限期两年内完成[M2]。"),
+])
+def test_a_go_limited_to_part_of_the_decision_reads_as_conditional(verdict, sentence):
+    found = _one(sentence)
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
 def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     found = find_verdict("## 5. Recommendations\n\n### Decision: DEFER\n\nModule data are missing [A1].\n")
     assert (found["status"], found["verdict"], found["section"]) == ("stated", "defer", "5. Recommendations")
