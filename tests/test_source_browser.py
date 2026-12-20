@@ -110,7 +110,7 @@ def test_saved_sources_api_bytes_drive_searchable_safe_browser_dom(tmp_path, mon
     assert response.status_code == report.status_code == 200
     assert response.json() == collection
     assert report.text == REPORT
-    result = _render(response.json(), report=report.text, actions=[
+    result = _render(response.json(), report=report.text, observe_pager=True, actions=[
         {"search": " A1 "}, {"search": "[a1]"}, {"search": "body mentions A1"},
         {"search": ".*"}, {"search": "TITLE NEEDLE"}, {"search": "市场资料"},
         {"search": "excerpt needle"}, {"search": "EXACT_TAIL"},
@@ -136,6 +136,8 @@ def test_saved_sources_api_bytes_drive_searchable_safe_browser_dom(tmp_path, mon
     assert _ids(states[12]) == expected_ids[:50] and states[12]["prev"]["disabled"]
     assert states[13]["active_tab"] == "report" and REPORT in states[13]["report_html"]
     assert _ids(states[14]) == expected_ids[:50]
+    # 56 rows need a second page; every search above leaves one page or less.
+    assert [state["pager"]["hidden"] for state in states] == [False, *[True] * 9, *[False] * 5]
     for state in states:
         assert state["warnings"], "Partial-search warning must survive filtering and paging"
         assert state["source_html_writes"] == state["forbidden_tags"] == []
@@ -388,6 +390,28 @@ def test_row_budget_page_size_and_search_beyond_visible_page():
     # The limit counts inspected malformed rows too, not only renderable ones.
     malformed = _render(_collection(*([None] * 1000), _source("A1")))["states"][0]
     assert malformed["rows"] == [] and malformed["warnings"]
+
+
+@pytest.mark.parametrize("language,previous,next_page", [
+    ("English", "Previous page", "Next page"),
+    ("Simplified Chinese", "上一页", "下一页"),
+])
+def test_pager_shows_only_while_matches_span_more_than_one_page(language, previous, next_page):
+    """Disabled "Previous 50" and "Next 50" under 24 rows read as if 50 more rows were waiting."""
+    def render(count: int, *actions: dict[str, str]) -> list[dict]:
+        rows = _collection(*[_source(f"A{i}") for i in range(1, count + 1)])
+        return _render(rows, language=language, observe_pager=True, actions=list(actions))["states"]
+
+    for count in (24, 50):
+        state = render(count)[0]
+        assert len(state["rows"]) == count and state["pager"] == {"hidden": True}
+    states = render(51, {"search": "Title for A5"}, {"search": "not anywhere"}, {"click": "clear"}, {"click": "next"})
+    assert len(states[0]["rows"]) == 50 and states[0]["pager"] == {"hidden": False}
+    assert (states[0]["prev"]["text"], states[0]["next"]["text"]) == (previous, next_page)
+    assert _ids(states[1]) == ["A5", "A50", "A51"] and states[1]["pager"] == {"hidden": True}
+    assert states[2]["rows"] == [] and states[2]["pager"] == {"hidden": True}
+    assert len(states[3]["rows"]) == 50 and states[3]["pager"] == {"hidden": False}
+    assert _ids(states[4]) == ["A51"] and states[4]["pager"] == {"hidden": False}
 
 
 def test_string_budget_counts_utf16_and_omits_whole_field_not_tail():

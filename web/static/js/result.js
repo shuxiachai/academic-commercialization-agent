@@ -3833,6 +3833,9 @@ function renderSources(collection) {
     clear.disabled = !search.value;
     previous.disabled = page === 0;
     next.disabled = start + SOURCE_PAGE_SIZE >= matches.length;
+    // One page has nothing to page through, so the pager only shows while
+    // the matches span more than one page.
+    pager.hidden = matches.length <= SOURCE_PAGE_SIZE;
   };
   const filter = () => {
     query = search.value.trim().toLowerCase();

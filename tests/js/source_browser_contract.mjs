@@ -184,6 +184,11 @@ function snapshot() {
     active_tab: byClass(root, "tab").find(n => n.dataset.active === "true")?.dataset.view ?? null,
     search: control("sources__search"), clear: control("sources__clear"),
     prev: control("sources__prev"), next: control("sources__next"),
+    // Opt-in, like the title controls: the frozen comparison pins this output.
+    ...(input.observe_pager === true ? (() => {
+      const pager = find(root, "sources__pager");
+      return { pager: pager ? { hidden: pager.hidden } : null };
+    })() : {}),
     ...(input.read_failure ? {
       panels: Object.fromEntries(byClass(root, "panel").map(panel => [panel.dataset.view, {
         text: panel.textContent,
