@@ -443,7 +443,8 @@ at [a343a95](https://github.com/shuxiachai/academic-commercialization-agent/comm
 Created by [shuxiachai](https://github.com/shuxiachai).
 Contributors: [Song Guoyu (@7776403yu)](https://github.com/7776403yu),
 [@xiaobaozhou165-sudo](https://github.com/xiaobaozhou165-sudo),
-[Abhishek Vyas (@Baddevil512)](https://github.com/Baddevil512).
+[Abhishek Vyas (@Baddevil512)](https://github.com/Baddevil512),
+[Akshat Bhaskar (@aksbhaskar)](https://github.com/aksbhaskar).
 API credits for development and testing were provided by [Infistar](https://infistar.cc).
 Explore [more projects on the author's GitHub profile](https://github.com/shuxiachai).
 
