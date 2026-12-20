@@ -236,6 +236,32 @@ def test_a_sentence_naming_the_report_s_mode_is_not_the_summary():
         assert page["summary"] == lead
 
 
+def test_the_summary_skips_a_restatement_of_the_approved_success_criteria():
+    """The LK-99 decision brief repeated the investor's criterion ahead of its finding (#1144)."""
+    chinese_finding = "核心结论：证据不支持当前投资。"
+    english_finding = "Evidence does not support the investment."
+    chinese_evaluation = "成功标准尚未满足，证据不支持投资"
+    english_evaluation = "Whether the approved success criteria were met is uncertain"
+    disapproved = "The disapproved success criteria are immaterial to the investment"
+    cases = [
+        ("本报告面向一项投资决策。投资人已批准的成功标准为：2028 年底前交付 100 米电缆样品。"
+         "\n\n核心结论：证据不支持当前投资 [A1]。", chinese_finding),
+        ("The owner-approved success criteria are delivery of a 100 m cable by 2028. "
+         "Evidence does not support the investment [A1].", english_finding),
+        ("The APPROVED SUCCESS CRITERIA IS an independently verified sample. "
+         "Evidence does not support the investment [A1].", english_finding),
+        (f"{chinese_evaluation} [A1]。", f"{chinese_evaluation}。"),
+        (f"{english_evaluation} [A1].", f"{english_evaluation}."),
+        (f"{disapproved} [A1].", f"{disapproved}."),
+    ]
+    scores = {"overall_score": 61.0}
+    inputs = [{"scores": scores, "markdown": _report(summary)} for summary, _ in cases]
+    for case, page, (_, expected) in zip(inputs, _page(inputs), cases, strict=True):
+        lines = brief_lines(scores, case["markdown"])
+        assert lines["summary"] == page["summary"] == expected
+        assert lines == {field: page[field] for field in _FIELDS}
+
+
 def test_full_width_citations_are_taken_off_the_brief_s_lines():
     """A Chinese report cites as "（A2）" and "（P4，M1）". The page takes those
     off its summary and first step (CITATION_RUN in result.js), and the PDF's
@@ -322,6 +348,49 @@ def test_a_deferred_conclusion_gives_the_first_gate_or_the_route_as_conditional(
         assert brief_lines(scores, case["markdown"], verdict=case["verdict"], language=case["lang"])["next"] == step
         assert page["next"] == step
     _same(cases)
+
+
+def test_a_route_that_declines_to_proceed_is_already_a_first_step():
+    """The LK-99 brief prefixed its recommendation to decline with 'if proceeding' (#1144)."""
+    zh = "Simplified Chinese"
+    en = "English"
+    zh_lead = "如果决定推进，首选路线是："
+    en_lead = "If the decision is to proceed, the preferred route is: "
+    zh_label = "**主要商业化路线：** "
+    en_label = "- **Primary commercialization route:** "
+    zh_decline = f"{zh_label}暂不进入电缆制造投资，转向独立验证 [A1]。"
+    en_decline = f"{en_label}do not invest now; fund an independent replication first [A1]."
+    expected = [
+        (zh_decline, "no_go", zh, "暂不进入电缆制造投资，转向独立验证。"),
+        (zh_decline, "defer", zh, "暂不进入电缆制造投资，转向独立验证。"),
+        (en_decline, "no_go", en, "Do not invest now; fund an independent replication first."),
+        (_GATED.replace(_ROUTE, en_decline), "no_go", en,
+         "G1. Asset performance: Certified efficiency of the asset"),
+        (zh_decline + "\n\n**第一阶段：技术核实**\n- 所需证据：第三方测试报告。",
+         "defer", zh, "第一阶段：技术核实：第三方测试报告。"),
+        (_ROUTE, "no_go", en, en_lead + "Out-license to a module maker."),
+    ]
+    for route in ("暂缓投资", "不进入电缆制造", "放弃当前路线", "停止投产", "终止试点", "拒绝追加投资"):
+        expected.append((f"{zh_label}{route} [A1]。", "no_go", zh, f"{route}。"))
+    for route in ("不仅许可，还提供技术支持", "不只考虑许可，也考虑合资",
+                  "不但投资，还推进试点", "不单提供样品，也提供数据"):
+        expected.append((f"{zh_label}{route} [A1]。", "no_go", zh, f"{zh_lead}{route}。"))
+    for route in ("Don't invest now", "Decline the offer", "HALT investment", "Stop the pilot",
+                  "No investment this year", "No entry into the market", "Not invest this year",
+                  "Not to proceed with the pilot", "Not enter the market", "Not to pursue a licence"):
+        expected.append((f"{en_label}{route} [A1].", "defer", en, f"{route}."))
+    for route in ("Stopwatch suppliers should be contacted", "Not investment but licensing is advised",
+                  "Review why we should not invest"):
+        expected.append((f"{en_label}{route} [A1].", "no_go", en, f"{en_lead}{route}."))
+
+    scores = {"overall_score": 61.0}
+    cases = [{"scores": scores, "markdown": _report("Pilot lines exist.", recommendation),
+              "verdict": verdict, "lang": language}
+             for recommendation, verdict, language, _ in expected]
+    for case, page, (*_, step) in zip(cases, _page(cases), expected, strict=True):
+        lines = brief_lines(scores, case["markdown"], verdict=case["verdict"], language=case["lang"])
+        assert lines["next"] == page["next"] == step
+        assert lines == {field: page[field] for field in _FIELDS}
 
 
 def test_a_deferred_conclusion_without_a_step_keeps_the_fallback():
