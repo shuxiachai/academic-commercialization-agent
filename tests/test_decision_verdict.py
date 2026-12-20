@@ -1094,3 +1094,18 @@ def test_the_card_gives_a_quick_pick_in_the_report_s_language():
                                    mode="decision_support", question=chinese_picks, markdown="", language="English")
     assert block["context"][2] == ["Decision owner: Technology transfer office",
                                    "Decision to make: License the technology"]
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Conclusion: GO, limited to a small-scale pilot.",
+        "The decision is GO for a small pilot only [M2].",
+        "结论：GO（限小范围试点）。",
+        "本报告的结论为 GO，但仅限小范围试点[M2]。",
+    ],
+)
+def test_pilot_limited_go_is_conditional_go(sentence: str) -> None:
+    result = find_verdict(sentence)
+    assert result["status"] == "stated"
+    assert result["verdict"] == "conditional_go"

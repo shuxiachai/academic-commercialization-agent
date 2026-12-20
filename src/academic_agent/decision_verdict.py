@@ -68,8 +68,10 @@ _ENUMERATION = re.compile(
 # "we defer to the registry" and "go to market" are not conclusions.
 _CONDITIONAL_BEFORE = r"(?:CONDITIONAL|Conditional|conditional|QUALIFIED|Qualified|qualified|有条件(?:的)?)[ _-]?"
 _CONDITIONAL_AFTER = (
-    r"\s*[,(（—–-]?\s*(?:with conditions?|conditional(?:ly)?\b|subject to\b|contingent (?:up)?on\b"
-    r"|provided that\b|附条件|有条件)"
+    r"\s*[,，(（—–-]?\s*(?:with conditions?|conditional(?:ly)?\b|subject to\b|contingent (?:up)?on\b"
+    r"|provided that\b|limited to\b|restricted to\b|only for\b"
+    r"|for a (?:small(?:[- ]scale)? )?pilot\b|for pilot\b"
+    r"|附条件|有条件|(?:但)?(?:仅)?限(?:于)?)"
 )
 _TOKEN = re.compile(
     rf"(?P<conditional>{_CONDITIONAL_BEFORE}GO\b|\bGO\b(?={_CONDITIONAL_AFTER}))"
@@ -95,7 +97,8 @@ _CHINESE_TOKEN = re.compile(
 )
 _AFTER_A_LABELLED_WORD = re.compile(
     r"\s*(?:$|[.。;；,，:：—–(（\[]|\*\*|`|-\s"
-    r"|(?:because|since|given|until|pending|unless|while|for now|at this stage|subject to)\b)",
+    r"|(?:because|since|given|until|pending|unless|while|for now|at this stage|subject to"
+    r"|limited to|restricted to|only for|for a (?:small(?:[- ]scale)? )?pilot|for pilot)\b)",
     re.IGNORECASE,
 )
 # "GO" is also graphene oxide and part of product names ("we recommend GO
