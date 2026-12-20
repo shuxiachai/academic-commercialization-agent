@@ -697,6 +697,49 @@ def test_korean_and_german_reports_give_their_summary_route_and_first_gate():
     _same(cases)
 
 
+def test_french_and_korean_reports_give_their_summary_route_and_first_gate():
+    """#1161: French report context displaced the finding, and French and
+    Korean route labels left the assessment mode as the first step."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    fr_report = (
+        "# Évaluation de commercialisation académique : thérapie\n\n"
+        "## Résumé exécutif\n\n"
+        "Cette évaluation porte sur la décision de lancer ou non un programme pilote. "
+        "Le contexte décisionnel précise que le centre achèterait un produit autorisé.\n\n"
+        "Le socle clinique est solide pour établir que la thérapie est utilisable [A1].\n\n"
+        "## 5. Opportunités de commercialisation et recommandations\n\n"
+        "**Mode d’évaluation : aide à la décision.** L’analyse répond à la décision de lancer le pilote.\n\n"
+        "**Voie principale de commercialisation et de mise en œuvre : un programme pilote hospitalier conditionnel.** "
+        "Cette voie est préférée [A1].\n"
+    )
+    ko_report = """# 학술 성과 상업화 평가: 파일럿 셀
+## 요약
+파일럿 셀의 적합성은 추가 검증이 필요하다.
+## 5. 상업화 기회 및 권장 사항
+**평가 모드: 의사결정 지원.** 본 절은 파일럿 도입 여부를 다룬다.
+
+**단일 주요 상업화 경로.** 주요 경로는 독립형 파일럿 셀을 구매하여 검증하는 방식이다[M2].
+
+| 단계 | 필요한 증거와 활동 | 의사결정 기준 |
+|---|---|---|
+| 0. 도입 전 적합성 확인 | 대상 제품의 나사 종류를 기록한다[A4]. | 책임자 승인 |
+"""
+    summary_fr = "Le socle clinique est solide pour établir que la thérapie est utilisable."
+    summary_ko = "파일럿 셀의 적합성은 추가 검증이 필요하다."
+    expected = [
+        (fr_report, None, "English", summary_fr, "Un programme pilote hospitalier conditionnel."),
+        (ko_report, None, "Korean", summary_ko, "주요 경로는 독립형 파일럿 셀을 구매하여 검증하는 방식이다."),
+        (ko_report, "defer", "Korean", summary_ko, "0. 도입 전 적합성 확인: 대상 제품의 나사 종류를 기록한다."),
+    ]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict, "lang": lang}
+             for markdown, verdict, lang, _, _ in expected]
+    for case, page, (_, verdict, _, summary, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict=verdict, language=case["lang"])
+        assert ours["summary"] == page["summary"] == summary
+        assert ours["next"] == page["next"] == step
+    _same(cases)
+
+
 def test_every_translated_summary_heading_is_read():
     """#1076: the summary under each language's heading from
     HEADING_TRANSLATIONS is the brief's summary, on the page and in the PDF."""

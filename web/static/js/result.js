@@ -1536,6 +1536,8 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|本(?:报告|评估|分析|文)|本(?:報告|評価|分析)書?は|需要(?:明确|说明|指出)的是|评估模式|評価モード"
   + "|본\\s*(?:보고서는|평가는|분석은)|dieser\\s+bericht\\b|der\\s+vorliegende\\s+bericht\\b"
   + "|die\\s+vorliegende\\s+(?:bewertung|analyse)\\b"
+  + "|cette\\s+(?:[éÉ]valuation|analyse)\\b|(?:ce|le\\s+pr[éÉ]sent)\\s+rapport\\b"
+  + "|la\\s+pr[éÉ]sente\\s+(?:[éÉ]valuation|analyse)\\b"
   + ")", "iu");
 // The mode can also be stated after a clause, where the anchored pattern above
 // does not see it: "该工艺属于直接再生技术家族中的“补锂—缺陷修复”路线，本报告在决策支持模式下
@@ -1552,7 +1554,7 @@ const TITLE_LIMIT = 60;
 // ("评估对象为……，决策方为……，决策事项为……（上述决策背景为委托方提供的未经核实数据）。")
 // carries the writer's note on where the context came from, repeats the
 // approved success criteria, or names two or more context fields.
-const CONTEXT_NOTE = /上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified|已批准的成功标准为|\bapproved success criteria (?:are|is)\b/i;
+const CONTEXT_NOTE = /上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified|已批准的成功标准为|\bapproved success criteria (?:are|is)\b|\ble contexte d[éÉ]cisionnel (?:pr[éÉ]cise|indique)\b/i;
 function restatesContext(sentence) {
   return CONTEXT_NOTE.test(sentence) || new Set(sentence.match(/决策(?:方|事项|期限)为/gu) ?? []).size >= 2;
 }
@@ -1681,7 +1683,7 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード|평가 방식|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger)/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -1709,11 +1711,11 @@ const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|
 // Under a sub-heading that already says "Primary route", the line is labelled
 // "**Route: …**" and no more.
 const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:唯一)?(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
-  + "|(?:유일한\\s*)?주요?\\s*(?:상업화\\s*)?경로|primärer kommerzialisierungsweg"
+  + "|(?:(?:유일한|단일)\\s*)?주요?\\s*(?:상업화\\s*)?경로|primärer kommerzialisierungsweg"
   + "|主(?:たる)?(?:事業化|商業化)?ルート"
   + "|ruta (?:primaria|principal)(?: de comercialización)?"
   + "|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
-  + "|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?";
+  + "|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
   + LABEL_REMARK + "\\s*(?:[:：.。]|は、)\\s*", "iu");
