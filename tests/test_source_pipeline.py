@@ -2783,6 +2783,41 @@ class PatentTitleGateWordsTests(TestCase):
         self.assertLess(self._score("WHEAT-EAR POINT CLOUD SEGMENTATION METHOD BASED ON DEEP LEARNING",
                                     topic="federated learning for medical image segmentation", aliases=()), 2)
 
+    def test_manner_terms_and_phrases_containing_them_score_nothing(self):
+        from academic_agent.source_pipeline import _patent_title_score_for
+
+        topic = "Solar-powered membrane distillation desalination for rural communities"
+        self.assertEqual(
+            _patent_title_score_for("WO2025002602 - STRUCTURE FOR A SOLAR-POWERED AIRCRAFT", topic),
+            1,
+        )
+        self.assertEqual(
+            _patent_title_score_for("Solar-driven membrane distillation desalination device", topic),
+            8,
+        )
+        self.assertEqual(
+            _patent_title_score_for("Photothermal membrane for solar desalination", topic),
+            3,
+        )
+
+    def test_technology_compounds_with_assisted_and_based_still_pass_the_gate(self):
+        from academic_agent.source_pipeline import _patent_title_score_for
+
+        self.assertEqual(
+            _patent_title_score_for(
+                "WO/2016/083189 DEVICE FOR ROBOT-ASSISTED SURGERY",
+                "Robotic-assisted surgery",
+            ),
+            4,
+        )
+        self.assertEqual(
+            _patent_title_score_for(
+                "US9704964B1 - Graphene-based device with liquid metal contacts",
+                "graphene-based flexible electronics",
+            ),
+            3,
+        )
+
     def test_a_plural_topic_word_matches_its_singular_and_look_alike_plurals_stay(self):
         from academic_agent.source_pipeline import _patent_title_score
 

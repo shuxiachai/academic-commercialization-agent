@@ -2516,6 +2516,18 @@ _PATENT_GATE_GENERIC_TERMS: frozenset[str] = (
     })
 )
 
+# Words that say how a thing is run rather than what it is, so they score
+# nothing on their own or in a two-word phrase at the web patent title gate:
+# "WO2025002602 - STRUCTURE FOR A SOLAR-POWERED AIRCRAFT" shared only
+# "solar-powered" with a solar-powered desalination topic (#1088).
+# "based", "assisted", "enabled", and "aided" are deliberately omitted: in
+# compounds like "robot-assisted" or "graphene-based", the first word is
+# usually the technology itself rather than a power source, and dropping them
+# pushes on-topic patents below the gate.
+_PATENT_GATE_MANNER_TERMS: frozenset[str] = frozenset({
+    "powered", "driven", "fuelled", "fueled", "operated",
+})
+
 
 def _singular(word: str) -> str:
     """A plural topic word's singular, so "reducers" also matches "reducer".
@@ -2561,11 +2573,15 @@ def _patent_title_score_for(title: str, topic: str) -> int:
     # title: "reducers" also matches "reducer", and "batteries" still matches
     # "batteries" although "battery" does not start it.
     keyword_forms = {
-        (kw, _singular(kw)) for kw in keywords if kw not in _PATENT_GATE_GENERIC_TERMS
+        (kw, _singular(kw))
+        for kw in keywords
+        if kw not in _PATENT_GATE_GENERIC_TERMS and kw not in _PATENT_GATE_MANNER_TERMS
     }
     bigram_forms = {
-        (bg, " ".join(_singular(word) for word in bg.split())) for bg in bigrams
+        (bg, " ".join(_singular(word) for word in bg.split()))
+        for bg in bigrams
         if not set(bg.split()) <= _PATENT_GATE_GENERIC_TERMS
+        and not (set(bg.split()) & _PATENT_GATE_MANNER_TERMS)
     }
     return (
         sum(1 for forms in keyword_forms if any(_starts_a_word(f, normalized) for f in forms))
