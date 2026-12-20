@@ -2116,6 +2116,25 @@ class GooglePatentsTitleNumberTests(TestCase):
                     existing,
                 )
 
+    def test_justia_wording_is_removed_and_the_number_put_in_front(self):
+        cases = [
+            (
+                "U.S. Patent Application for Methods of diagnosis of ovarian cancer, … Patent "
+                "Application (Application #20040005563 issued January 8, 2004) - Justia Patents Search",
+                "https://patents.justia.com/patent/20040005563",
+                "US20040005563 - Methods of diagnosis of ovarian cancer, …",
+            ),
+            (
+                "US Patent for Battery separator with ceramic coating Patent (Patent # 9,123,456 "
+                "issued October 6, 2015) - Justia Patents Search",
+                "https://patents.justia.com/patent/9123456",
+                "US9123456 - Battery separator with ceramic coating",
+            ),
+        ]
+        for title, link, expected in cases:
+            with self.subTest(link=link):
+                self.assertEqual(self._title(title, link), expected)
+
     def test_other_patent_host_is_unchanged(self):
         title = "Biodegradable magnesium bone screw and method of making it"
         self.assertEqual(
