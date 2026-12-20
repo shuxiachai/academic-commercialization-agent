@@ -143,6 +143,9 @@ _PARTS: tuple[tuple[str, str], ...] = (
     (r"News-style page inferred from URL shape; the site is on none of the approved news lists, and its "
      r"publisher and ownership are unverified\. Corroborate claims at the original source\.",
      "根据网址形态推断的新闻类页面；该网站不在已核准的新闻名单上，发布方和所有权均未核实。请在原始来源处佐证相关说法。"),
+    (r"The site limited the rate of requests \(HTTP 429\) when the address was checked, so the "
+     r"address was not confirmed\.",
+     "检查该网址时，网站限制了请求频率（HTTP 429），因此该网址未经确认。"),
     # The full stop closing a part that ends without one, such as "(... verified)."
     (r"\.", "。"),
 )

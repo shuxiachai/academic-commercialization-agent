@@ -477,6 +477,62 @@ class SourcePipelineTests(TestCase):
                 self.assertIsNone(source)
                 self.assertIn("blocked or not approved", reason)
 
+    def test_a_rate_limited_market_page_is_kept_with_a_note(self) -> None:
+        # EMA answered the link check with HTTP 429 after several requests
+        # in a row; a temporary refusal is not a dead link (#1127).
+        source, reason = _web_source(
+            {
+                "title": "Comirnaty EPAR medicine overview",
+                "link": "https://www.ema.europa.eu/en/medicines/human/EPAR/comirnaty",
+                "snippet": (
+                    "European public assessment report for a centrally authorised "
+                    "medicine, with its product information and assessment history."
+                ),
+            },
+            "M1",
+            "market",
+            date(2026, 12, 19),
+            lambda url: (False, "HTTP status 429"),
+        )
+
+        self.assertEqual(reason, "")
+        self.assertIsNotNone(source)
+        self.assertTrue(
+            source.credibility_reason.endswith(
+                "The site limited the rate of requests (HTTP 429) when the "
+                "address was checked, so the address was not confirmed."
+            ),
+            source.credibility_reason,
+        )
+        chinese = note_in_chinese(source.credibility_reason)
+        self.assertIsNotNone(chinese)
+        self.assertTrue(chinese.endswith("因此该网址未经确认。"), chinese)
+
+    def test_a_missing_market_page_is_still_dropped(self) -> None:
+        source, reason = _web_source(
+            {
+                "title": "Comirnaty EPAR medicine overview",
+                "link": "https://www.ema.europa.eu/en/medicines/human/EPAR/comirnaty",
+                "snippet": (
+                    "European public assessment report for a centrally authorised "
+                    "medicine, with its product information and assessment history."
+                ),
+            },
+            "M1",
+            "market",
+            date(2026, 12, 19),
+            lambda url: (False, "HTTP status 404"),
+        )
+
+        self.assertIsNone(source)
+        self.assertEqual(
+            reason,
+            "unreachable URL "
+            "https://www.ema.europa.eu/en/medicines/human/EPAR/comirnaty: "
+            "HTTP status 404",
+        )
+
+
     def test_market_sources_receive_type_and_credibility_grades(self) -> None:
         cases = (
             (

@@ -2887,7 +2887,15 @@ def _web_source(
         reachable, reason = True, ""
     else:
         reachable, reason = url_checker(canonical)
-    if not reachable:
+    if not reachable and reason == "HTTP status 429":
+        # The site asked the checker to slow down; that is a temporary
+        # refusal, not a dead link, so keep the page as a 401 or 403 is kept
+        # and say the address itself was not confirmed (#1127).
+        credibility_reason += (
+            " The site limited the rate of requests (HTTP 429) when the "
+            "address was checked, so the address was not confirmed."
+        )
+    elif not reachable:
         return None, f"unreachable URL {canonical}: {reason}"
     published_date: date | None = None
     if domain == "patent" and patent_year:
