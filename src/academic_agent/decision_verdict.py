@@ -67,9 +67,17 @@ _ENUMERATION = re.compile(
 # A verdict word as the writer's contract spells it. Upper case in prose:
 # "we defer to the registry" and "go to market" are not conclusions.
 _CONDITIONAL_BEFORE = r"(?:CONDITIONAL|Conditional|conditional|QUALIFIED|Qualified|qualified|有条件(?:的)?)[ _-]?"
+# A GO limited to part of what was asked is not a plain GO either (#1168):
+# "GO, limited to a small-scale pilot", "GO for a small pilot only",
+# "GO（限小范围试点）", "GO，但仅限...". A pilot with no limiting word stays
+# GO, since starting a pilot may be the whole question, and 限制, 限期 and
+# 限额 name a limit without limiting the GO.
 _CONDITIONAL_AFTER = (
-    r"\s*[,(（—–-]?\s*(?:with conditions?|conditional(?:ly)?\b|subject to\b|contingent (?:up)?on\b"
-    r"|provided that\b|附条件|有条件)"
+    r"\s*[,，(（—–-]?\s*(?:with conditions?|conditional(?:ly)?\b|subject to\b|contingent (?:up)?on\b"
+    r"|provided that\b|附条件|有条件"
+    r"|(?:but\s+)?(?:limited|restricted)\s+to\b"
+    r"|(?:for\s+a\s+)?(?:[\w-]+\s+){0,2}pilot\s+only\b"
+    r"|但?仅限|限于|限(?![制期额]))"
 )
 _TOKEN = re.compile(
     rf"(?P<conditional>{_CONDITIONAL_BEFORE}GO\b|\bGO\b(?={_CONDITIONAL_AFTER}))"
