@@ -117,6 +117,16 @@ def _one(sentence: str) -> dict:
     # A Portuguese label, with the verdict word right after the colon (#1140).
     ("defer", "**Conclusão: DEFER.** Recomenda-se não iniciar agora o piloto [A1]."),
     ("no_go", "**Conclusão:** NO-GO. Faltam dados [A1]."),
+    # Labels and sentences in other languages, the verdict ending the sentence (#1160).
+    ("defer", "**Conclusion décisionnelle : DEFER.** Le pilote attend des données [A1]."),
+    ("defer", "**Décision : DEFER.** Le pilote attend des données [A1]."),
+    ("defer", "**최종 판단: DEFER.** 모듈 데이터가 필요하다 [A1]."),
+    ("defer", "따라서 본 보고서의 결론은 **DEFER**이다. 모듈 데이터가 필요하다 [A1]."),
+    ("defer", "**結論はDEFERである。** モジュールのデータが必要である[A1]。"),
+    ("defer", "**結論：DEFER（判断留保）**。モジュールのデータが必要である[A1]。"),
+    ("defer", "**Итог решения: DEFER.** Нужны данные модуля [A1]."),
+    ("defer", "**Entscheidung: DEFER.** Moduldaten fehlen [A1]."),
+    ("no_go", "**Conclusión: NO-GO.** Faltan datos [A1]."),
     # What a condition is not: "once again", "若干", a "when" inside the
     # reason, a condition in a clause of its own before a semicolon.
     ("defer", "Once again, the conclusion is DEFER [A2]."),
@@ -212,6 +222,15 @@ def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     "Conclusão: se o piloto passar, GO [A1].",
     "Conclusão (se o piloto for financiado): GO [A1].",
     "Conclusão: o piloto exige dados de campo antes de qualquer GO [A1].",
+    # Nor do the other languages' (#1160): a condition or a denial after the
+    # verdict, or before the report's own conclusion, leaves the line unread.
+    "Décision : GO si le pilote réussit [A1].",
+    "Décision : NO_GO si la perte dépasse 3 % par an [A1].",
+    "Décision : GO (si le pilote réussit) [A1].",
+    "파일럿이 통과하면 결론은 GO이다 [A1].",
+    "결론은 DEFER가 아니다 [A1].",
+    "パイロットが合格すれば、結論はGOである[A1]。",
+    "Décision : GO/NO_GO [A1].",
     # A word inside a quotation is quoted, not concluded: only a quotation
     # closed before the word is set aside.
     "结论：“不建议 DEFER”的说法证据不足。",
@@ -471,6 +490,33 @@ def test_a_portuguese_conclusion_line_is_bare_and_its_next_sentences_are_its_rea
     assert (found["status"], found["verdict"]) == ("stated", "defer")
     assert found["bare"] is True
     assert found["follows"] == ["Recomenda-se não iniciar agora o piloto [A1]."]
+
+
+@pytest.mark.parametrize(("line", "follows"), [
+    ("**Conclusion décisionnelle : DEFER.** Le pilote attend des données [A1].",
+     "Le pilote attend des données [A1]."),
+    ("**Décision : DEFER.** Le pilote attend des données [A1].", "Le pilote attend des données [A1]."),
+    ("**최종 판단: DEFER.** 모듈 데이터가 필요하다 [A1].", "모듈 데이터가 필요하다 [A1]."),
+    ("따라서 본 보고서의 결론은 **DEFER**이다. 모듈 데이터가 필요하다 [A1].", "모듈 데이터가 필요하다 [A1]."),
+    ("**結論はDEFERである。** モジュールのデータが必要である[A1]。", "モジュールのデータが必要である[A1]。"),
+    ("**結論：DEFER（判断留保）**。モジュールのデータが必要である[A1]。", "モジュールのデータが必要である[A1]。"),
+    ("**Итог решения: DEFER.** Нужны данные модуля [A1].", "Нужны данные модуля [A1]."),
+    ("**Entscheidung: DEFER.** Moduldaten fehlen [A1].", "Moduldaten fehlen [A1]."),
+])
+def test_a_conclusion_line_in_another_language_is_bare_and_its_next_sentence_follows(line, follows):
+    """Production, 2026-12-20 (#1160): French and Korean reports stated
+    "Décision : DEFER." and "본 보고서의 결론은 DEFER이다." and the card said
+    they stated no conclusion."""
+    found = _one(line)
+    assert (found["status"], found["verdict"]) == ("stated", "defer")
+    assert found["bare"] is True
+    assert found["follows"] == [follows]
+
+
+def test_a_spanish_no_go_line_is_bare():
+    found = _one("**Conclusión: NO-GO.** Faltan datos [A1].")
+    assert (found["status"], found["verdict"], found["bare"]) == ("stated", "no_go", True)
+    assert found["follows"] == ["Faltan datos [A1]."]
 
 
 def test_two_chinese_ways_of_stating_a_conclusion_are_found():
