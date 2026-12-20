@@ -30,6 +30,7 @@ from academic_agent.pipeline_worker import (
     _recover_from_reviewer_failure,
     _review_quality_from_outputs,
     _select_report_and_scores,
+    _strip_report_preamble,
 )
 from academic_agent.run_spec import DecisionContext, RunSpec
 from academic_agent.source_clients import SourceCollectionError
@@ -89,6 +90,65 @@ class SelectReportAndScoresTests(unittest.TestCase):
         report, scores = _select_report_and_scores(tasks, fallback_raw="unused")
         self.assertEqual(report, "t4")
         self.assertEqual(scores, "t5")
+
+
+class StripReportPreambleTests(unittest.TestCase):
+    def test_uses_the_last_portuguese_title_before_the_summary(self):
+        from academic_agent.report_display import HEADING_TRANSLATIONS
+
+        report = (
+            "# Avaliação da comercialização da pesquisa acadêmica:X\n\n"
+            "## Resumo executivo\n\nTexto [A1].\n"
+        )
+        preamble = (
+            'I need produce complete report.\n\n'
+            'Potential title: "# Avaliação da comercialização da pesquisa acadêmica:X" Must exactly.\n\n'
+            "I'll proceed."
+        )
+        self.assertEqual(_strip_report_preamble(preamble + report, HEADING_TRANSLATIONS["Portuguese"]), report)
+
+    def test_empty_headings_use_english(self):
+        report = "# Academic Commercialization Assessment: X\n\n## Executive Summary\n\nText [A1].\n"
+        self.assertEqual(_strip_report_preamble("Thinking first.\n\n" + report, []), report)
+
+    def test_uses_the_first_summary_line_and_preserves_crlf_and_trailing_space(self):
+        title = "# Academic Commercialization Assessment: X"
+        summary = "## Executive Summary"
+        report = f"{title}\r\n\r\n{summary}\r\n\r\nQuoting {title}\r\n\r\n{summary}\r\nText.  \r\n"
+        preamble = f"I should write {summary} later.\r\n"
+        self.assertEqual(_strip_report_preamble(preamble + report, []), report)
+
+    def test_ambiguous_report_starts_are_preserved(self):
+        title = "# Academic Commercialization Assessment: X"
+        summary = "## Executive Summary"
+        report = f"{title}\n\n{summary}\n\nText.\n"
+        cases = {
+            "whitespace before title": " \t\n\n" + report,
+            "missing summary": f"Notes.\n{title}\nText.\n",
+            "inline summary only": f"Notes.\n{title}\nThis mentions {summary}.\n",
+            "missing title": f"Notes.\n{summary}\nText.\n",
+            "title below summary": f"Notes.\n{summary}\n{title}\nText.\n",
+            "earlier heading": "Notes.\n## Introduction\n\n" + report,
+        }
+        for name, original in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(_strip_report_preamble(original, []), original)
+
+    def test_incomplete_heading_pairs_are_preserved(self):
+        report = "Notes.\n# Some title\n\n## Executive Summary\n\nText.\n"
+        for headings in (("# Some title",), ("", "## Executive Summary"), ("# Some title", "")):
+            with self.subTest(headings=headings):
+                self.assertEqual(_strip_report_preamble(report, headings), report)
+
+    def test_title_first_reports_are_preserved_in_every_supported_language(self):
+        from academic_agent.report_display import HEADING_TRANSLATIONS
+
+        heading_sets = {"English": ("# Academic Commercialization Assessment:", "## Executive Summary")}
+        heading_sets.update(HEADING_TRANSLATIONS)
+        for language, headings in heading_sets.items():
+            with self.subTest(language=language):
+                report = f"{headings[0]} X\n\n{headings[1]}\n\nText.  \n"
+                self.assertEqual(_strip_report_preamble(report, [] if language == "English" else headings), report)
 
 
 class ReviewQualityTests(unittest.TestCase):
@@ -461,6 +521,59 @@ class MainEndToEndTests(unittest.TestCase):
     def _crew_result(self, n_tasks=6):
         tasks = [_task(f"t{i}") for i in range(n_tasks)]
         return SimpleNamespace(tasks_output=tasks, raw="fallback")
+
+    def test_writer_preamble_is_removed_before_audit_and_delivery(self):
+        """A verdict quoted in the writer's notes must not become the report's verdict."""
+        from academic_agent.decision_verdict import find_verdict
+        from academic_agent.report_display import HEADING_TRANSLATIONS
+
+        headings = HEADING_TRANSLATIONS["Portuguese"]
+        self._source_collection.output_language = "Portuguese"
+        self._source_collection.localized_headings = list(headings)
+        title = f"{headings[0]}X"
+        preamble = (
+            'I need produce complete report.\n\n'
+            f'Potential title: "{title}" Must exactly.\n\n'
+            'Final conclusion: "Conclusão: DEFER."\n\n'
+            "I'll proceed."
+        )
+        report = f"{title}\n\n{headings[1]}\n\nTexto [A1].\n\n{headings[6]}\n\n**Conclusão: DEFER.**"
+        notes = "## Reviewer Notes\n\nNo corrections required."
+        result = self._crew_result()
+        result.tasks_output[_IDX_REVIEW] = _task(f"{preamble}{report}\n\n{notes}\n")
+        crew = MagicMock()
+        crew.agents = []
+        crew.kickoff.return_value = result
+        spec = RunSpec(
+            topic="a topic",
+            decision_context=DecisionContext(
+                asset_description="LFP home storage",
+                target_application="Home batteries",
+                decision_owner="Technology transfer team",
+                decision_type="Whether to fund a pilot",
+            ),
+        )
+
+        with (
+            patch("academic_agent.crew.AcademicAgent") as agent_cls,
+            patch("academic_agent.report_audit.save_report_audit", return_value={}) as audit,
+            patch.object(sys, "stderr", new_callable=io.StringIO) as stderr,
+        ):
+            agent_cls.return_value.crew.return_value = crew
+            run_dir = self._run(spec=spec)
+
+        saved = (run_dir / "commercialization_report.md").read_text(encoding="utf-8")
+        audit.assert_called_once()
+        self.assertEqual(audit.call_args.args[0], report)
+        self.assertEqual(saved.splitlines()[0], title)
+        self.assertNotIn(preamble, saved)
+        self.assertNotIn("Reviewer Notes", saved)
+        self.assertEqual((run_dir / "reviewer_notes.md").read_text(encoding="utf-8"), notes)
+        verdict = find_verdict(saved)
+        self.assertEqual(verdict["statement"], "Conclusão: DEFER.")
+        self.assertEqual(verdict["section"], headings[6].removeprefix("## "))
+        preamble_logs = [line for line in stderr.getvalue().splitlines() if "[report-preamble]" in line]
+        self.assertEqual(preamble_logs, [f"[report-preamble] removed {len(preamble)} characters before the title"])
 
     def test_pdf_market_queries_reach_collector_with_shared_rolling_years(self):
         """The ordinary queries aged correctly while the PDF prelude stayed in 2025."""

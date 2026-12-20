@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -146,6 +146,37 @@ def _select_report_and_scores(
     if len(tasks_output) >= 2:
         return tasks_output[-1].raw, None
     return fallback_raw, None
+
+
+def _strip_report_preamble(report: str, headings: Sequence[str]) -> str:
+    """Drop writer notes when the report's title and summary mark a clear start.
+
+    The notes may quote the title and then run straight into the real one.
+    An earlier Markdown heading could belong to the report, so preserve it.
+    """
+    if not headings:
+        from academic_agent.evidence import _REQUIRED_REPORT_HEADINGS
+
+        headings = _REQUIRED_REPORT_HEADINGS
+    if len(headings) < 2 or not all(headings[:2]):
+        return report
+    title_heading, summary_heading = headings[:2]
+
+    summary_start = 0
+    for line in report.splitlines(keepends=True):
+        if line.startswith(summary_heading):
+            break
+        summary_start += len(line)
+    else:
+        return report
+
+    title_start = report.rfind(title_heading, 0, summary_start)
+    if title_start <= 0:
+        return report
+    preamble = report[:title_start]
+    if not preamble.strip() or any(line.startswith("#") for line in preamble.splitlines()):
+        return report
+    return report[title_start:]
 
 
 def _review_quality_from_outputs(tasks_output: list[Any]) -> dict[str, Any]:
@@ -1378,6 +1409,16 @@ def main() -> None:
                 report_raw[m_rev.start():].strip(), run_id=args.run_id, output_root=DEFAULT_OUTPUT_ROOT,
             )
             report_raw = report_raw[: m_rev.start()].rstrip()
+
+        if report_raw is not None:
+            trimmed_report = _strip_report_preamble(report_raw, source_collection.localized_headings)
+            if trimmed_report != report_raw:
+                print(
+                    f"[report-preamble] removed {len(report_raw) - len(trimmed_report)} characters before the title",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                report_raw = trimmed_report
 
         report_audit = {
             "status": "unavailable",
