@@ -373,6 +373,10 @@ def test_conclusion_card_matches_localized_spanish_french_japanese_report(langua
     ("Hindi", "विधा: `orientation`।", "विधा: अभिमुखीकरण।"),
     ("Hindi", "स्थिति: **not established**।", "स्थिति: **स्थापित नहीं**।"),
     ("Hindi", "उत्पाद होना **not established** है।", "उत्पाद होना **स्थापित नहीं** है।"),
+    ("Portuguese", "**Modo de avaliação: `decision_support` (apoio à decisão).**", "**Modo de avaliação: apoio à decisão.**"),
+    ("Portuguese", "Modo: decision_context_incomplete.", "Modo: contexto de decisão incompleto."),
+    ("Portuguese", "Modo: `orientation`.", "Modo: orientação."),
+    ("Portuguese", "Responsável: **not established**.", "Responsável: **não estabelecido**."),
 ])
 def test_korean_and_german_prose_uses_its_own_mode_and_contract_words(language, saved, shown):
     """#1077: both languages kept the writer's mode codes and English contract term."""

@@ -719,3 +719,25 @@ def test_hindi_scope_uses_the_recorded_output_language():
         [copy["decision_support"], copy["owner_approved"], copy["caveat"]]) + "\n\n")
     assert "Scope of this assessment" not in shown
     assert "**Scope of this assessment:**" in report_for_display(saved)
+
+
+def test_portuguese_scope_mode_and_not_established():
+    """#1142: Portuguese reports show their scope, mode words and not established in Portuguese."""
+    saved = _delivered(
+        "Portuguese",
+        **SUPPORT,
+        success_criteria="Nitrato < 10 mg/L",
+        success_criteria_authority="owner_approved",
+    )
+    shown = report_for_display(saved, "Portuguese")
+    expected = (
+        "**Escopo desta avaliação:** Apoio à decisão: o contexto informado permite um "
+        "GO / NO-GO para este tomador de decisão; a evidência citada continua sendo o que decide. "
+        "O tomador de decisão aprovou os critérios de sucesso. "
+        "Qualquer limiar de decisão adicional é uma proposta do analista, salvo indicação "
+        "expressa de que foi aprovado pelo tomador de decisão; uma referência citada não "
+        "estabelece essa aprovação."
+    )
+    assert expected in shown
+    assert "**Scope of this assessment:**" not in shown
+    assert "**Scope of this assessment:**" in report_for_display(saved)

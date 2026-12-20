@@ -5,7 +5,7 @@ Two code-written parts of it read badly as delivered:
 
 - The applicability paragraph states the gate as codes ("Mode `orientation`
   ... `not_established`"). Shown, it becomes the same facts as sentences, in
-  English, Chinese, Japanese, Korean, German, Spanish, French or Hindi. Other
+  English, Chinese, Japanese, Korean, German, Spanish, French, Hindi or Portuguese. Other
   languages keep the paragraph as saved, without its marker
   (applicability_for_display).
 - The reference list is written by the pinned evidence.py: a title or reason
@@ -150,6 +150,17 @@ _SCOPE: dict[str, dict[str, str]] = {
         "not_established": "Es wurden keine Erfolgskriterien angegeben, daher sind alle Schwellenwerte im Bericht Analystenvorschläge.",
         "user_supplied_unapproved": "Erfolgskriterien wurden angegeben, aber nicht von den Entscheidungsträgern bestätigt.",
         "owner_approved": "Die Entscheidungsträger haben die Erfolgskriterien genehmigt.",
+    },
+    "Portuguese": {
+        "label": "Escopo desta avaliação",
+        "orientation": f"Relatório de orientação: não foi informado um contexto de decisão, por isso não oferece um {GO_NO_GO} para um tomador de decisão específico.",
+        "decision_context_incomplete": f"O contexto de decisão está incompleto, por isso não se oferece um {GO_NO_GO} para um tomador de decisão específico.",
+        "decision_support": f"Apoio à decisão: o contexto informado permite um {GO_NO_GO} para este tomador de decisão; a evidência citada continua sendo o que decide.",
+        "not_allowed": f"Não se oferece um {GO_NO_GO} para um tomador de decisão específico.",
+        "not_established": "Não foram informados critérios de sucesso, por isso todos os limiares do relatório são propostas do analista.",
+        "user_supplied_unapproved": "Foram informados critérios de sucesso, mas o tomador de decisão não os confirmou.",
+        "owner_approved": "O tomador de decisão aprovou os critérios de sucesso.",
+        "caveat": "Qualquer limiar de decisão adicional é uma proposta do analista, salvo indicação expressa de que foi aprovado pelo tomador de decisão; uma referência citada não estabelece essa aprovação.",
     },
     "Spanish": {
         "label": "Alcance de esta evaluación",
@@ -296,6 +307,9 @@ _MODE_WORDS: dict[str, dict[str, str]] = {
     "Hindi": {"decision_support": "निर्णय सहायता",
               "decision_context_incomplete": "निर्णय-संदर्भ अधूरा",
               "orientation": "अभिमुखीकरण"},
+    "Portuguese": {"decision_support": "apoio à decisão",
+                   "decision_context_incomplete": "contexto de decisão incompleto",
+                   "orientation": "orientação"},
 }
 _MODE_CODE = re.compile(
     r"`(decision_support|decision_context_incomplete|orientation)`"
@@ -320,6 +334,7 @@ _NOT_ESTABLISHED_WORDS: dict[str, str] = {
     "Korean": "미확정",
     "German": "nicht festgestellt",
     "Hindi": "स्थापित नहीं",
+    "Portuguese": "não estabelecido",
 }
 _NOT_ESTABLISHED_PROSE = re.compile(r"`not established`|(?<![A-Za-z])not established(?![A-Za-z])", re.IGNORECASE)
 # A Chinese character or full-width mark; a space between one and the word
