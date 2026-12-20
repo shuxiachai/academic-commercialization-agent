@@ -619,6 +619,17 @@ class FigureNotationBoundaryTests(TestCase):
         # A bare small count stays untaken even with the word after it.
         self.assertEqual(checkable_figures("taken 3 times a day"), [])
 
+    def test_map_threshold_versus_and_fps_units(self):
+        """Skip '@' in 'mAP@0.5', read 'versus'/'vs' as prose, and 'FPS' as a unit."""
+        text = "66.78±0.12% mAP@0.5 versus 64.87±0.12% mAP@0.5, with 50.0 versus 48.8 FPS"
+        self.assertEqual(
+            checkable_figures(text),
+            [("66.78", "%"), ("64.87", "%"), ("48.8", "fps")],
+        )
+        figures_vs = checkable_figures("41.2 vs 39.8")
+        self.assertFalse(any(unit.startswith("?unknown:") for _, unit in figures_vs))
+
+
     def test_fullwidth_digits_and_percent_are_not_read(self):
         """Pinned, not endorsed: a Chinese report writing ５０％ states a figure
         this screen cannot see, so it is neither checked nor flagged."""

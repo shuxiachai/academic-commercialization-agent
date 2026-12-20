@@ -57,7 +57,8 @@ _UNIT_PATTERN = (
     # Upper-case T after a space is tesla; "t" is a tonne and "2T" a cell type.
     r"(?<=\s)(?-i:T)|"
     r"°c|℃|k|nm|µm|um|mm|cm|km|kg|mg|µg|ug|ml|mol|hz|khz|mhz|ghz|"
-    r"usd|eur|billion|million|trillion|bn|yr|years?|months?|cycles?|x)"
+    # "FPS" / "fps" (frames per second), e.g. "50.0 versus 48.8 FPS"
+    r"fps|usd|eur|billion|million|trillion|bn|yr|years?|months?|cycles?|x)"
     r"(?![A-Za-z])"
 )
 
@@ -209,7 +210,8 @@ _FIGURE_RE = re.compile(
     # Do not restart inside a malformed exponent or a leading-decimal value.
     # Also consume an attached ± uncertainty so "a ± b unit" and "(a ± b) unit"
     # bind `unit` to `a` without emitting `b` as a separate figure.
-    r"(?<![\w.])(?P<num>(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
+    # Do not start right after '@' in metric thresholds like "mAP@0.5" or "AP@50".
+    r"(?<![\w.@])(?P<num>(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
     r"(?:e[\d+\-−. \t]*|[ \t]*[×*][ \t]*10[ \t]*\^[+\-−\d. \t]*"
     r"|[ \t]*[–—-][ \t]*\d+(?:\.\d+)?)?)"
     r"(?:\s*±\s*(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:\s*\))?)?"
@@ -224,6 +226,8 @@ _UNIT_TAIL = re.compile(r"(?:[^\W\d_]|[°℃%])[\w°℃%/^²³·*_-]*")
 _PROSE_AFTER_NUMBER = {"under", "in", "at", "for", "and", "or", "of", "to", "as",
                        "is", "was", "were", "with", "by", "from", "than",
                        "citation", "citations",
+                       # Connective words after/between numbers, e.g. "66.78% versus 64.87%", "41.2 vs 39.8"
+                       "versus", "vs",
                        # Multipliers spelled as words. "3.73 times" and
                        # "3.73 fold" state the same quantity as "3.73-fold";
                        # read as unknown units, they were the one form of a
