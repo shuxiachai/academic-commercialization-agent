@@ -2904,3 +2904,54 @@ class PatentTitleGateWordsTests(TestCase):
         with_aliases, _ = _collect_domain(*args, research_aliases=self.ALIASES, **kwargs)
         self.assertEqual(without, [])
         self.assertEqual([s.title for s in with_aliases], ["US7453176B2 - Harmonic drive motor - Google Patents"])
+
+    def test_lyophilization_matches_lyophilized_in_patent_gate_and_relevance_score(self):
+        """#1125: -ize/-ise family words match across inflectional forms."""
+        from academic_agent.source_pipeline import (
+            _patent_title_score,
+            _relevance_score,
+            _topic_bigrams,
+            _topic_keywords,
+            _word_forms,
+        )
+
+        topic = "Lyophilization of lipid nanoparticles for ambient-temperature storage of mRNA vaccines"
+        self.assertGreaterEqual(
+            _patent_title_score(
+                "WO2023021421A1 - Low-dose lyophilized rna vaccines and methods for preparing and using the same",
+                topic,
+            ),
+            2,
+        )
+        self.assertGreaterEqual(
+            _patent_title_score(
+                "US20230310323A1 - Co-lyophilized rna and nanostructured lipid carrier",
+                topic,
+            ),
+            2,
+        )
+
+        from types import SimpleNamespace
+
+        trial = SimpleNamespace(
+            title="Safety, Reactogenicity, and Immunogenicity Study of a Lyophilized COVID-19 mRNA Vaccine",
+            evidence_summary="",
+        )
+        self.assertEqual(
+            _relevance_score(trial, _topic_keywords(topic), _topic_bigrams(topic)),
+            2,
+        )
+
+        self.assertEqual(_word_forms("lyophilization"), ("lyophilization", "lyophiliz", "lyophilis"))
+        self.assertEqual(_word_forms("utilization"), ("utilization",))
+        self.assertEqual(_word_forms("promise"), ("promise",))
+
+        gas_source = SimpleNamespace(title="Gasoline sensor calibration", evidence_summary="")
+        self.assertEqual(
+            _relevance_score(
+                gas_source,
+                _topic_keywords("gas sensor"),
+                _topic_bigrams("gas sensor"),
+            ),
+            2,
+        )
