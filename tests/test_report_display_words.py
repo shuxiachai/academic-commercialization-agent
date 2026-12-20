@@ -360,13 +360,18 @@ def test_conclusion_card_matches_localized_spanish_french_japanese_report(langua
     ("German", "Modus: `orientation`.", "Modus: Orientierung."),
     ("German", "Entscheidungsträger: **not established**.", "Entscheidungsträger: **nicht festgestellt**."),
     ("German", "(Lücke, not established) [M1]", "(Lücke, nicht festgestellt) [M1]"),
+    ("Hindi", "**मूल्यांकन विधा: decision support।**", "**मूल्यांकन विधा: निर्णय सहायता।**"),
+    ("Hindi", "विधा: decision_context_incomplete।", "विधा: निर्णय-संदर्भ अधूरा।"),
+    ("Hindi", "विधा: `orientation`।", "विधा: अभिमुखीकरण।"),
+    ("Hindi", "स्थिति: **not established**।", "स्थिति: **स्थापित नहीं**।"),
+    ("Hindi", "उत्पाद होना **not established** है।", "उत्पाद होना **स्थापित नहीं** है।"),
 ])
 def test_korean_and_german_prose_uses_its_own_mode_and_contract_words(language, saved, shown):
     """#1077: both languages kept the writer's mode codes and English contract term."""
     assert text_for_display(saved, language) == shown
 
 
-@pytest.mark.parametrize("language", ["Korean", "German"])
+@pytest.mark.parametrize("language", ["Korean", "German", "Hindi"])
 @pytest.mark.parametrize("saved", [
     "my_decision_support decision_support_mode decision_supports",
     "xnot established; not establishedx; anot establishedz",

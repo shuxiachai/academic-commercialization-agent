@@ -5,7 +5,7 @@ Two code-written parts of it read badly as delivered:
 
 - The applicability paragraph states the gate as codes ("Mode `orientation`
   ... `not_established`"). Shown, it becomes the same facts as sentences, in
-  English, Chinese, Japanese, Korean, German, Spanish or French. Other
+  English, Chinese, Japanese, Korean, German, Spanish, French or Hindi. Other
   languages keep the paragraph as saved, without its marker
   (applicability_for_display).
 - The reference list is written by the pinned evidence.py: a title or reason
@@ -181,6 +181,23 @@ _SCOPE: dict[str, dict[str, str]] = {
                                     "les a pas confirmés.",
         "owner_approved": "Le décideur a approuvé les critères de réussite.",
     },
+    "Hindi": {
+        "label": "इस आकलन का दायरा",
+        "orientation": "अभिमुखीकरण रिपोर्ट: कोई निर्णय-संदर्भ नहीं दिया गया, इसलिए यह किसी विशेष "
+                       f"निर्णयकर्ता के लिए {GO_NO_GO} नहीं देती।",
+        "decision_context_incomplete": "निर्णय-संदर्भ अधूरा है, इसलिए किसी विशेष निर्णयकर्ता के लिए "
+                                       f"{GO_NO_GO} नहीं दिया जाता।",
+        "decision_support": f"निर्णय सहायता: दिया गया संदर्भ इस निर्णयकर्ता के लिए {GO_NO_GO} की "
+                            "अनुमति देता है; उद्धृत साक्ष्य ही इसका आधार बना रहता है।",
+        "not_allowed": f"किसी विशेष निर्णयकर्ता के लिए {GO_NO_GO} नहीं दिया जाता।",
+        "not_established": "सफलता मानदंड नहीं दिए गए, इसलिए रिपोर्ट के सभी सीमा-मान विश्लेषक के "
+                           "प्रस्ताव हैं।",
+        "user_supplied_unapproved": "सफलता मानदंड दिए गए, लेकिन निर्णयकर्ता ने उनकी पुष्टि नहीं की।",
+        "owner_approved": "निर्णयकर्ता ने सफलता मानदंडों को स्वीकृति दी है।",
+        "caveat": "कोई भी अतिरिक्त निर्णय सीमा-मान विश्लेषक का प्रस्ताव है, जब तक उसे स्पष्ट रूप से "
+                  "निर्णयकर्ता द्वारा स्वीकृत न बताया गया हो; उद्धृत मानक से यह स्वीकृति स्थापित "
+                  "नहीं होती।",
+    },
 }
 _MODES = ("orientation", "decision_context_incomplete", "decision_support")
 _PROVENANCE = ("not_established", "user_supplied_unapproved", "owner_approved")
@@ -276,6 +293,9 @@ _MODE_WORDS: dict[str, dict[str, str]] = {
     "German": {"decision_support": "Entscheidungsunterstützung",
                "decision_context_incomplete": "Entscheidungskontext unvollständig",
                "orientation": "Orientierung"},
+    "Hindi": {"decision_support": "निर्णय सहायता",
+              "decision_context_incomplete": "निर्णय-संदर्भ अधूरा",
+              "orientation": "अभिमुखीकरण"},
 }
 _MODE_CODE = re.compile(
     r"`(decision_support|decision_context_incomplete|orientation)`"
@@ -299,6 +319,7 @@ _NOT_ESTABLISHED_WORDS: dict[str, str] = {
     "Japanese": "未確定",
     "Korean": "미확정",
     "German": "nicht festgestellt",
+    "Hindi": "स्थापित नहीं",
 }
 _NOT_ESTABLISHED_PROSE = re.compile(r"`not established`|(?<![A-Za-z])not established(?![A-Za-z])", re.IGNORECASE)
 # A Chinese character or full-width mark; a space between one and the word
