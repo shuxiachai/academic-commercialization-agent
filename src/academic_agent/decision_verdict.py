@@ -129,12 +129,37 @@ _CHINESE_LABEL = re.compile(
     r"^(?:[一-鿿]{0,8})?(?:结论|决策结论|决策建议|最终建议|建议结论|判定|裁定|决策)(?:为|是)?"
     rf"{_ASIDE}\s*[:：]\s*(?P<rest>.+)$"
 )
-# A Portuguese report's "Conclusão: DEFER." (production, 2026-12-19). No aside
-# before the colon and no words between it and the verdict: the words that make
-# a label a gate's ("se", "não", ...) are known only in English and Chinese.
-_PORTUGUESE_LABEL = re.compile(
-    r"^conclusão\s*[:：]\s*(?P<rest>(?:CONDITIONAL[ _-]GO|NO[ _-]GO|DEFER|GO)\b.*)$",
+# A conclusion line in a language other than English and Chinese: Portuguese
+# "Conclusão: DEFER." (production, 2026-12-19, #1140), French "Décision :
+# DEFER.", Korean "최종 판단: DEFER." and "본 보고서의 결론은 DEFER이다.",
+# Japanese "結論はDEFERである。" (#1160). The verdict must come right after the
+# label and end the sentence, with at most a bracketed gloss: the words that
+# make a line a gate's or deny it ("si", "se", "경우", "아니다", "すれば", ...)
+# are known only in English and Chinese, so "Décision : GO si le pilote
+# réussit" and "결론은 DEFER가 아니다" stay unread rather than read as said.
+_OTHER_VERDICT = (
+    r"(?P<rest>(?:CONDITIONAL[ _-]GO|NO[ _-]GO|GO|DEFER(?:\s*[（(][^（）()]{1,20}[）)])?))"
+)
+_OTHER_LABEL = re.compile(
+    r"^(?:conclusão|decisão"
+    r"|(?:conclusion|décision|recommandation)(?:\s+(?:décisionnelle|finale))?"
+    r"|conclusión|decisión"
+    r"|conclusione|decisione"
+    r"|entscheidung|schlussfolgerung|fazit"
+    r"|итог(?:\s+решения)?|решение|вывод"
+    r"|(?:最終)?(?:結論|判断)"
+    r"|(?:최종\s*)?(?:결론|판단|결정))"
+    rf"\s*[:：]\s*{_OTHER_VERDICT}\s*[.。]?$",
     re.IGNORECASE,
+)
+# The same verdict said in a sentence: "따라서 본 보고서의 결론은 DEFER이다.",
+# "結論はDEFERである。". Only the report's own conclusion as the subject and a
+# plain copula after the word; anything before the subject, such as a
+# condition ("파일럿이 통과하면", "合格すれば"), leaves it unread.
+_OTHER_STATEMENT = re.compile(
+    r"^(?:(?:(?:따라서|그러므로)\s+)?(?:본\s*(?:보고서|평가)의\s+)?(?:최종\s*)?(?:결론|판단)은"
+    r"|(?:(?:したがって|よって)、?)?(?:本(?:報告書?|評価)の)?(?:最終)?(?:結論|判断)は)"
+    rf"\s*{_OTHER_VERDICT}\s*(?:이다|입니다|である|です)\s*[.。]?$",
 )
 _STATEMENT = re.compile(
     rf"\b{_CONCLUSION_NOUN}\b(?P<between>[^.;:!?。；：]{{0,80}}?)"
@@ -313,7 +338,7 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
     plain = _LIST_ITEM.sub("", plain)
     if _NOT_A_CONCLUSION.search(plain):
         return None
-    for label in (_LABEL, _CHINESE_LABEL, _PORTUGUESE_LABEL):
+    for label in (_LABEL, _CHINESE_LABEL, _OTHER_LABEL, _OTHER_STATEMENT):
         match = label.match(plain)
         if match and not _CONDITIONED_LABEL.search(plain[:match.start("rest")]):
             code = _bound_verdict(match["rest"], labelled=True)
@@ -361,12 +386,18 @@ def _gloss_key(text: str) -> str:
     return _CJK_LATIN_GAP.sub("", text.strip().casefold())
 
 
+# Glosses a Japanese or Korean report puts after DEFER that name the same
+# verdict, as the card's own strings do in Chinese: "結論：DEFER（判断留保）。" (#1160).
+_OTHER_GLOSSES = {"defer": {"判断留保", "保留", "보류", "판단 보류", "판단보류"}}
+
+
 def _verdict_names(code: str, token: str) -> set[str]:
     """Words that name the same verdict as `code`: the card's strings in every
     language (verdict_defer is "暂缓" in Chinese, verdict_conditional_go is
     "有条件 GO") and the matched token itself."""
     names = {_gloss_key(copy[code]) for copy in _CARD_COPY.values() if code in copy}
     names.add(_gloss_key(token))
+    names |= _OTHER_GLOSSES.get(code, set())
     return names
 
 
@@ -377,7 +408,7 @@ def _says_only_the_verdict(statement: str) -> bool:
     DEFER until module data exist" or "决策结论：DEFER（待模块数据）。",
     which carry a condition or reason."""
     plain = _plain(_CITATION.sub("", statement))
-    for label in (_LABEL, _CHINESE_LABEL, _PORTUGUESE_LABEL):
+    for label in (_LABEL, _CHINESE_LABEL, _OTHER_LABEL, _OTHER_STATEMENT):
         match = label.match(plain)
         if match:
             plain = match["rest"]
