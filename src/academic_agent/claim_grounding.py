@@ -239,6 +239,39 @@ _UNKNOWN_UNIT = "?unknown:"
 
 _CHEMICAL_FORMULAS = ("CO2", "H2", "H2O", "O2", "N2", "CH4", "NH3")
 
+_RATE_DENOMS = {
+    "s", "min", "h", "hr", "hour", "d", "day", "yr", "year",
+    "m", "cm", "mm", "km", "L", "l", "mL", "ml",
+    "g", "kg", "t", "Ah", "mAh", "Wh", "kWh", "MWh", "W", "kW", "MW",
+}
+_RATE_UNIT_RE = re.compile(
+    r"(?P<num>[A-Za-zµμ]{1,4}|[$€£¥₹])/"
+    r"(?P<den>[A-Za-z]+)(?P<exp>\^[23]| ?[23]|[²³])?"
+    r"(?=[.,;:)\s]|$)"
+)
+
+
+def _parse_rate_unit(candidate: str) -> str | None:
+    match = _RATE_UNIT_RE.match(candidate)
+    if not match:
+        return None
+    den = match.group("den")
+    if den not in _RATE_DENOMS:
+        return None
+    num = match.group("num").replace("μ", "µ")
+    num_norm = _COMPOUND_NUMS.get(num, num.lower())
+    if den in {"hr", "hour"}:
+        den_norm = "h"
+    else:
+        den_norm = _COMPOUND_DENOMS.get(den, den.lower())
+    exp = match.group("exp") or ""
+    if exp:
+        digit = exp.strip().lstrip("^").translate(_SUPERSCRIPT_EXPONENTS)
+        exp_norm = f"^{digit}"
+    else:
+        exp_norm = ""
+    return f"{num_norm}/{den_norm}{exp_norm}"
+
 
 def _figure_unit(match: re.Match, text: str) -> str:
     raw = (match.group("unit") or "").strip()
@@ -252,9 +285,19 @@ def _figure_unit(match: re.Match, text: str) -> str:
     if compound and compound.group().strip() in _CHEMICAL_FORMULAS:
         compound = None
     if raw and (tail.lstrip().startswith(("/", "^", "²", "³", "·", "*")) or compound or extra or tail[:1].isalnum()):
+        rate = _parse_rate_unit(raw + tail)
+        if rate is not None:
+            return rate
         return _UNKNOWN_UNIT + raw + tail.split()[0]
     if not raw and extra and extra.group().lower() not in _PROSE_AFTER_NUMBER:
+        rate = _parse_rate_unit(tail)
+        if rate is not None:
+            return rate
         return _UNKNOWN_UNIT + extra.group()
+    if not raw and not extra:
+        rate = _parse_rate_unit(tail)
+        if rate is not None:
+            return rate
     return _normalize_unit(raw)
 
 #: Words that turn a following round number into a bound rather than a
@@ -369,6 +412,23 @@ def _normalize_number(raw: str) -> str:
     return cleaned or "0"
 
 
+_RANGE_RE = re.compile(
+    r"((?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+))\s*[-–—]\s*(\d[\d,]*(?:\.\d*)?|\.\d+)"
+)
+
+
+def _parse_range(raw: str) -> tuple[str, str] | None:
+    match = _RANGE_RE.fullmatch(raw.strip())
+    if not match:
+        return None
+    try:
+        lo = _normalize_number(match.group(1))
+        hi = _normalize_number(match.group(2))
+    except (ValueError, InvalidOperation):
+        return None
+    return lo, hi
+
+
 def checkable_figures(text: str) -> list[tuple[str, str]]:
     """Distinctive (number, unit) pairs stated in `text`, normalised.
 
@@ -397,12 +457,19 @@ def checkable_figures(text: str) -> list[tuple[str, str]]:
             number = _normalize_number(raw)
             value = float(number)
         except (ValueError, InvalidOperation):
-            # A small bare count range (TRL 4-5, 3-50 peptide epitopes) was
-            # never checkable. Unsupported *quantities* stay visible without
-            # expanding the denominator to ordinary counts and calendar prose.
-            count_range = re.fullmatch(r"(\d+)\s*[-–—]\s*(\d+)", raw.strip())
-            if (count_range and not unit_raw
-                    and all(int(x) < _LARGE_ENOUGH for x in count_range.groups())):
+            bounds = _parse_range(raw)
+            if bounds is not None:
+                lo, hi = bounds
+                has_known_unit = bool(unit) and not unit.startswith(_UNKNOWN_UNIT)
+                has_unit = has_known_unit or bool(unit_raw)
+                has_decimal = "." in lo or "." in hi
+                if not (has_unit or has_decimal or float(hi) >= _LARGE_ENOUGH):
+                    continue
+                range_number = f"{lo}–{hi}"
+                key = f"{range_number}|{unit}"
+                if key not in seen:
+                    seen.add(key)
+                    found.append((range_number, unit))
                 continue
             found.append((raw, _UNKNOWN_UNIT + "numeric notation"))
             continue
@@ -427,7 +494,7 @@ def checkable_figures(text: str) -> list[tuple[str, str]]:
 
         # A recognised base with an unsupported suffix (1 cm², 2 kg/foo) is
         # still a quantity requiring abstention, not a disposable small count.
-        has_unit_prefix = bool(unit_raw)
+        has_unit_prefix = bool(unit_raw) or (bool(unit) and not unit.startswith(_UNKNOWN_UNIT))
         distinctive = has_unit_prefix or "." in number or "e" in raw.lower() or abs(value) >= _LARGE_ENOUGH
         key = f"{number}|{unit}"
         if distinctive and key not in seen:
@@ -502,6 +569,19 @@ def _same_numeric_value(claim: str, source: str) -> bool:
         return False
 
 
+def _same_figure_value(claim: str, source: str) -> bool:
+    """Compare single figures or a–b ranges using `_same_numeric_value()`."""
+    claim_is_range = "–" in claim
+    source_is_range = "–" in source
+    if claim_is_range or source_is_range:
+        if not (claim_is_range and source_is_range):
+            return False
+        c_lo, c_hi = claim.split("–", 1)
+        s_lo, s_hi = source.split("–", 1)
+        return _same_numeric_value(c_lo, s_lo) and _same_numeric_value(c_hi, s_hi)
+    return _same_numeric_value(claim, source)
+
+
 def _supported(number: str, unit: str, present: list[tuple[str, str]],
                haystack: str) -> bool:
     """Whether a cited source states this figure.
@@ -520,7 +600,7 @@ def _supported(number: str, unit: str, present: list[tuple[str, str]],
             continue
         if source_unit and unit and source_unit != unit:
             continue
-        if _same_numeric_value(number, source_number):
+        if _same_figure_value(number, source_number):
             return True
     # Last resort for a figure the extractor did not pick up as distinctive on
     # the source side — but only for unitless claims, since a bare substring
@@ -532,8 +612,11 @@ def _supported(number: str, unit: str, present: list[tuple[str, str]],
             try:
                 observed = _normalize_number(match.group(1))
             except (ValueError, InvalidOperation):
-                continue
-            if _same_numeric_value(number, observed):
+                bounds = _parse_range(match.group(1))
+                if bounds is None:
+                    continue
+                observed = f"{bounds[0]}–{bounds[1]}"
+            if _same_figure_value(number, observed):
                 return True
     return False
 
@@ -616,9 +699,15 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
         for number, unit in readable:
             if _supported(number, unit, present, haystack):
                 hit.append(_render(number, unit))
-            elif any(
-                source_unit.startswith(_UNKNOWN_UNIT)
-                and (source_unit == _UNKNOWN_UNIT + "numeric notation" or _same_numeric_value(number, source_number))
+            elif "–" in number or any(
+                "–" in source_number
+                or (
+                    source_unit.startswith(_UNKNOWN_UNIT)
+                    and (
+                        source_unit == _UNKNOWN_UNIT + "numeric notation"
+                        or _same_figure_value(number, source_number)
+                    )
+                )
                 for source_number, source_unit in present
             ):
                 source_unknown_collision = True
