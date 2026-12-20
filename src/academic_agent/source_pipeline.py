@@ -3744,7 +3744,14 @@ def _collect_academic_primary(
         audit.accepted_source_ids.append(source.source_id)
         return True
 
-    def _fill_oa(works: list[dict], audit: SearchAudit, limit: int, *, match_topic: str = topic) -> None:
+    def _fill_oa(
+        works: list[dict],
+        audit: SearchAudit,
+        limit: int,
+        *,
+        match_topic: str = topic,
+        title_gate: Callable[[str, str, str], bool] | None = None,
+    ) -> None:
         """Convert and dedup OpenAlex works into accepted up to limit."""
         for work in works:
             if len(accepted) >= limit:
@@ -3752,7 +3759,7 @@ def _collect_academic_primary(
             src_id = f"A{len(accepted) + 1}"
             source, reason = _academic_source_from_openalex(
                 work, src_id, accessed_date, match_topic, s2_client=s2,
-                user_topic=user_topic,
+                user_topic=user_topic, title_gate=title_gate,
             )
             if source is None:
                 audit.rejected_reasons.append(reason)
@@ -3909,6 +3916,17 @@ def _collect_academic_primary(
                 _fill(mesh_papers, mesh_audit, _academic_source_from_pubmed, maximum_sources)
 
     # ── Phase 6: Citation snowball ────────────────────────────────────────────
+    def _citation_title_gate(title: str, planned_topic: str, gate_user_topic: str) -> bool:
+        # A cited paper is found through the paper that cites it, not through
+        # a search phrase, so its title may use the words of an alias rather
+        # than the phrase that retrieved the citing paper.  Accept it when
+        # the gate accepts it for the topic or for any alias, judged against
+        # the same user topic as every other lane.
+        return any(
+            _academic_title_matches(title, candidate, gate_user_topic)
+            for candidate in (planned_topic, *all_synonyms)
+        )
+
     if len(accepted) < maximum_sources:
         snowball_candidates = sorted(
             [s for s in accepted if s.doi and (s.citation_count or 0) >= 5],
@@ -3936,7 +3954,10 @@ def _collect_academic_primary(
                         result_count=len(snowball_works),
                     )
                     audits.append(sb_audit)
-                    _fill_oa(snowball_works, sb_audit, limit=maximum_sources)
+                    _fill_oa(
+                        snowball_works, sb_audit, limit=maximum_sources,
+                        title_gate=_citation_title_gate,
+                    )
 
     # An empty result that was really a refusal or a failure must not read as
     # "no papers on this topic". The S2/PubMed/arXiv rows exist only when the

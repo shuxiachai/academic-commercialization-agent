@@ -345,6 +345,45 @@ class AcademicElementGateTests(TestCase):
         self.assertIn("paper names Li", audits[0].rejected_reasons[0])
         self.assertIn("paper names Li, Zn", audits[1].rejected_reasons[0])
 
+    def test_citation_pass_accepts_a_title_matching_an_alias(self) -> None:
+        """Seen live: the snowball pass rejected an on-topic cited paper (#1164).
+
+        A cited paper is found through the paper that cites it, not through a
+        search phrase, so the citation pass gates titles against the topic
+        and every alias; without synonyms the topic alone decides, as before.
+        """
+        topic = "Photovoltaic road pavement for electricity generation on public highways"
+        alias = "Solar road pavement systems for highway power generation"
+        seed_title = "Photovoltaic road pavement for highways"
+        cited_title = "Solar pavement: A new emerging technology"
+        seed = _openalex_work(seed_title)
+        seed["cited_by_count"] = 12
+        cited = [
+            _openalex_work(cited_title, index=2),
+            _openalex_work("Smart radio environments", index=3),
+        ]
+        openalex = Mock(spec=pipeline.OpenAlexClient, last_error=None)
+        openalex.search_recent.return_value = []
+        openalex.search.side_effect = lambda query, **_: [seed] if query == topic else []
+        openalex.fetch_referenced_works.return_value = ["W-seed"]
+        openalex.fetch_works_by_ids.return_value = cited
+        s2 = Mock(spec=pipeline.SemanticScholarClient, last_error=None)
+        s2.search.return_value = []
+        pubmed = Mock(spec=pipeline.PubMedClient, last_error=None)
+        arxiv = Mock(spec=pipeline.ArxivClient, last_error=None)
+        pubmed.search.return_value = arxiv.search.return_value = []
+
+        for synonyms, expected in (
+            ([alias], [seed_title, cited_title]),
+            (None, [seed_title]),
+        ):
+            with self.subTest(synonyms=synonyms):
+                sources, _ = pipeline._collect_academic_primary(
+                    topic, openalex, s2, _DATE, maximum_sources=6,
+                    synonyms=synonyms, pubmed=pubmed, arxiv=arxiv,
+                )
+                self.assertEqual([source.title for source in sources], expected)
+
     def test_relaxed_top_up_cannot_readmit_a_conflicting_element(self) -> None:
         sodium_title = "Solid-state sodium-ion batteries"
         self.assertTrue(pipeline._legacy_academic_title_gate(_LI_WHISKERS_TITLE, _SODIUM_TOPIC))
