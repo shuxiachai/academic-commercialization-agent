@@ -770,13 +770,15 @@ class OpenAlexClient:
         self.last_error: str | None = None
 
     def search(self, topic: str, rows: int = 15) -> list[dict[str, Any]]:
-        # Use default.search (title + abstract) with the core noun phrase so we
-        # catch papers where the concept appears in the abstract but not the title.
+        # Use title_and_abstract.search with the core noun phrase so we catch
+        # papers where the concept appears in the abstract but not the title.
+        # default.search also matches full text, and sorted by citations that
+        # returns famous papers from other fields.
         # Truncating to the core phrase still avoids over-broad matches from
         # secondary qualifiers like "for grid energy storage".
         core = _topic_core_phrase(topic)
         params = urlencode({
-            "filter": f"default.search:{core}",
+            "filter": f"title_and_abstract.search:{core}",
             "sort": "cited_by_count:desc",
             "per-page": min(rows, 50),
             "select": self._SELECT,

@@ -7,6 +7,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -468,6 +469,14 @@ class OpenAlexKeyAndRefusalTests(unittest.TestCase):
         client = OpenAlexClient(timeout=5, retries=1)
         self.assertEqual(client.search("hyperloop"), [])
         self.assertEqual(client.last_error, OPENALEX_RATE_LIMITED)
+
+    @patch("academic_agent.source_clients.urlopen")
+    def test_search_filters_on_title_and_abstract_by_citations(self, mock_urlopen):
+        mock_urlopen.return_value = _FakeResponse({"results": []})
+        OpenAlexClient(timeout=5, retries=0).search("perovskite solar cells for grid storage")
+        query = parse_qs(urlsplit(mock_urlopen.call_args.args[0].full_url).query)
+        self.assertEqual(query["filter"], ["title_and_abstract.search:perovskite solar cells"])
+        self.assertEqual(query["sort"], ["cited_by_count:desc"])
 
 
 class SemanticScholarPacingTests(unittest.TestCase):
