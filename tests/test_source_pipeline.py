@@ -2419,6 +2419,40 @@ class AcademicTechnologyRelevanceTests(TestCase):
         self.assertEqual(kept, [])
         self.assertEqual(removed, [(source, 0)])
 
+    def test_using_and_used_are_not_topic_keywords(self):
+        """Seen live: a road-sign paper reached the limit on "using" alone (#1165)."""
+        from academic_agent.source_pipeline import _topic_keywords
+
+        keywords = _topic_keywords(
+            "Energy-harvesting road infrastructure using embedded photovoltaic modules"
+        )
+        self.assertNotIn("using", keywords)
+        self.assertNotIn("used", _topic_keywords("Roads used for energy harvesting"))
+        self.assertIn("road", keywords)
+        self.assertIn("photovoltaic", keywords)
+
+    def test_using_does_not_carry_a_paper_over_the_relevance_limit(self):
+        """The live road-sign paper scores 2 without "using", not the passing 3 (#1165)."""
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        topic = "Energy-harvesting road infrastructure using embedded photovoltaic modules"
+        keepers = [
+            self._source("K1", "Photovoltaic road pavement with embedded energy harvesting modules"),
+            self._source("K2", "Solar photovoltaic modules embedded in road infrastructure for power generation"),
+            self._source("K3", "Energy harvesting from photovoltaic road surfaces and embedded modules"),
+        ]
+        target = self._source(
+            "T1",
+            "Road asset detection on highways using vision models",
+            "Road signs and equipment are detected in images of roads; "
+            "the infrastructure is photographed near highways.",
+        )
+
+        kept, removed = _filter_by_relevance([*keepers, target], topic, min_score=3, min_keep=3)
+
+        self.assertEqual({source.source_id for source in kept}, {"K1", "K2", "K3"})
+        self.assertEqual(removed, [(target, 2)])
+
     def test_technology_words_share_the_setting_filter_guards(self):
         """Only an over-broad setting enables the gate, with two distinct useful words."""
         from academic_agent.source_pipeline import _topic_technology_words
