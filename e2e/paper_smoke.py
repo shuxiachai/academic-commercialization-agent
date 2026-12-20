@@ -157,6 +157,13 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
     context = browser.new_context(locale=locale, viewport=PHONE if phone else WIDE)
     _routes(context, base, audit)
     page = context.new_page()
+    # Intercept file choosers from the start, not from step 1's
+    # expect_file_chooser. The first listener is what turns interception on,
+    # and the Python client sends that without waiting for it, so the Enter
+    # below could reach the page first: headless Chromium then cancelled the
+    # real chooser at once and the wait ran out after 30 s, in about 1 of 3
+    # CI runs (tests/test_smoke_file_chooser.py has the measurements).
+    page.on("filechooser", lambda _chooser: None)
     page.on("pageerror", lambda err: audit["page_errors"].append(str(err)))
     try:
         response = page.goto(base, wait_until="domcontentloaded")
