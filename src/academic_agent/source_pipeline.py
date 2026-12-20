@@ -2546,6 +2546,63 @@ def _singular(word: str) -> str:
     return word
 
 
+_IZE_ENDING_RE = re.compile(r"^([a-z]{5,})i[zs](?:ation|ing|ed|es|e)$")
+
+
+def _word_forms(word: str) -> tuple[str, ...]:
+    """A word and its -iz/-is stem when it ends in an -ize/-ise family suffix.
+
+    At least five letters must stand before the ending so short words such as
+    "utilization" or "promise" return only themselves. Because _starts_a_word()
+    matches word prefixes, "lyophilization" -> ("lyophilization", "lyophiliz",
+    "lyophilis") matches "lyophilized", "lyophilization", and "lyophilizing"
+    without broadening "-ation" to "-ated" (which admitted off-topic patents).
+    """
+    match = _IZE_ENDING_RE.match(word)
+    if match is None:
+        return (word,)
+    stem = f"{match.group(1)}i"
+    return (word, f"{stem}z", f"{stem}s")
+
+
+def _term_matches_in(term: str, normalized: str, *, include_singular: bool = False) -> bool:
+    """Whether a word or two-word phrase matches by its forms at a word start."""
+    words = term.split()
+    if len(words) == 1:
+        forms = list(_word_forms(term))
+        if include_singular:
+            for f in _word_forms(_singular(term)):
+                if f not in forms:
+                    forms.append(f)
+        return any(_starts_a_word(f, normalized) for f in forms)
+    word_patterns = []
+    last_idx = len(words) - 1
+    for idx, word in enumerate(words):
+        candidates = [word]
+        if include_singular:
+            sing = _singular(word)
+            if sing != word:
+                candidates.append(sing)
+        parts: list[str] = []
+        seen: set[str] = set()
+        for cand in candidates:
+            wf = _word_forms(cand)
+            stem_forms = set(wf[1:])
+            for f in wf:
+                if f in seen:
+                    continue
+                seen.add(f)
+                # Keep non-final words whole unless they are -iz/-is stems, so
+                # "gas sensor" does not match "Gasoline sensor calibration" (#1125).
+                if idx < last_idx and f not in stem_forms:
+                    parts.append(re.escape(f))
+                else:
+                    parts.append(rf"{re.escape(f)}[a-z]*")
+        word_patterns.append(rf"(?:{'|'.join(parts)})")
+    pattern = r"(?<![^\W_])" + r"\s+".join(word_patterns)
+    return re.search(pattern, normalized) is not None
+
+
 def _patent_title_score(title: str, topic: str, *, aliases: Sequence[str] = ()) -> int:
     """A web patent title's score against the topic or its best alias.
 
@@ -2574,23 +2631,27 @@ def _patent_title_score_for(title: str, topic: str) -> int:
     # still qualifies active/semi-active tags. Do not require an application-domain
     # word or extend the rule to all generic sensing terms.
     normalized = _normalise_text(title)
-    # A topic word counts once when it or its singular starts a word in the
-    # title: "reducers" also matches "reducer", and "batteries" still matches
-    # "batteries" although "battery" does not start it.
-    keyword_forms = {
-        (kw, _singular(kw))
-        for kw in keywords
+    # A topic word counts once when its forms (or its singular's forms) start a
+    # word in the title: "reducers" matches "reducer", "batteries" matches
+    # "batteries", and "lyophilization" matches "lyophilized" (#1125).
+    keywords_to_check = [
+        kw for kw in keywords
         if kw not in _PATENT_GATE_GENERIC_TERMS and kw not in _PATENT_GATE_MANNER_TERMS
-    }
-    bigram_forms = {
-        (bg, " ".join(_singular(word) for word in bg.split()))
-        for bg in bigrams
+    ]
+    bigrams_to_check = [
+        bg for bg in bigrams
         if not set(bg.split()) <= _PATENT_GATE_GENERIC_TERMS
         and not (set(bg.split()) & _PATENT_GATE_MANNER_TERMS)
-    }
+    ]
     return (
-        sum(1 for forms in keyword_forms if any(_starts_a_word(f, normalized) for f in forms))
-        + sum(2 for forms in bigram_forms if any(_starts_a_word(f, normalized) for f in forms))
+        sum(
+            1 for kw in keywords_to_check
+            if _term_matches_in(kw, normalized, include_singular=True)
+        )
+        + sum(
+            2 for bg in bigrams_to_check
+            if _term_matches_in(bg, normalized, include_singular=True)
+        )
         + compound_score
     )
 
@@ -2639,12 +2700,14 @@ def _relevance_score(
     ):
         return 0
 
+    # Match -ize/-ise family forms (e.g. "lyophilization" <-> "lyophilized")
+    # without adding singulars, which admitted off-topic academic papers (#1125).
     score = (
-        sum(1 for kw in keywords if _starts_a_word(kw, body_text))
-        + sum(2 for bg in bigrams if _starts_a_word(bg, body_text))
+        sum(1 for kw in keywords if _term_matches_in(kw, body_text))
+        + sum(2 for bg in bigrams if _term_matches_in(bg, body_text))
     )
-    title_kw = sum(1 for kw in keywords if _starts_a_word(kw, title_text))
-    title_bg = sum(1 for bg in bigrams if _starts_a_word(bg, title_text))
+    title_kw = sum(1 for kw in keywords if _term_matches_in(kw, title_text))
+    title_bg = sum(1 for bg in bigrams if _term_matches_in(bg, title_text))
     if title_kw == 0 and title_bg == 0 and any(m in title_text for m in _COMPARISON_TITLE_MARKERS):
         score = max(0, score - 2)
     return score
