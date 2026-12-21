@@ -16,6 +16,19 @@ from academic_agent.source_pipeline import (
 )
 
 
+_RETINOPATHY_SCREENING_TOPIC = (
+    "Artificial intelligence-based retinal image analysis for early diabetic retinopathy screening"
+)
+_MEDICAL_FINDING_TOPICS = (
+    _RETINOPATHY_SCREENING_TOPIC,
+    "blood exosome detection for early pancreatic cancer screening",
+    "federated learning for multi-hospital medical image segmentation",
+    "Applications of large language models in clinical medicine, "
+    "including intelligent consultation and assisted diagnosis.",
+    "mammography screening with deep learning",
+)
+
+
 class _NullOpenAlex:
     """Stub that returns no results, forcing the Serper+Crossref fallback path."""
 
@@ -1066,6 +1079,12 @@ class WeightProfileDetectionTests(TestCase):
         self.assertEqual(_detect_weight_profile("CAR-T cell therapy manufacturing"), "biomedical")
         self.assertEqual(_detect_weight_profile("antibody drug conjugate"), "biomedical")
 
+    def test_medical_finding_topics_use_biomedical_weights(self):
+        """Medical screening, diagnosis and imaging can look industrial or like AI."""
+        for topic in _MEDICAL_FINDING_TOPICS:
+            with self.subTest(topic=topic):
+                self.assertEqual(_detect_weight_profile(topic), "biomedical")
+
     def test_blood_pressure_monitoring_is_biomedical(self):
         """The production canary's exact class must not fall through to industrial."""
         self.assertEqual(
@@ -1656,6 +1675,54 @@ class SectorAndEncyclopediaSourceTests(TestCase):
 class AuthorityQueryPlanningTests(TestCase):
     """Clinical-product searches must ask authority systems directly."""
 
+    def test_medical_finding_topics_require_regulators_only_with_biomedical_profile(self):
+        """Choosing biomedical by hand must also activate regulator retrieval."""
+        from academic_agent.source_pipeline import _authority_requirements
+
+        for topic in _MEDICAL_FINDING_TOPICS:
+            for profile, required in (("biomedical", ["regulatory"]), ("software_ai", [])):
+                with self.subTest(topic=topic, profile=profile):
+                    self.assertEqual(_authority_requirements(topic, profile), required)
+
+    def test_retinopathy_screening_queries_regulators_first_without_trial_registry(self):
+        from academic_agent.source_pipeline import _queries
+
+        market = _queries(_RETINOPATHY_SCREENING_TOPIC, weight_profile="biomedical")["market"]
+        self.assertIn("site:fda.gov", market[0])
+        self.assertIn("site:ema.europa.eu", market[1])
+        self.assertFalse(any("clinicaltrials.gov" in query for query in market))
+
+    def test_retinopathy_screening_as_software_skips_regulator_queries(self):
+        from academic_agent.source_pipeline import _queries
+
+        market = _queries(_RETINOPATHY_SCREENING_TOPIC, weight_profile="software_ai")["market"]
+        for domain in ("fda.gov", "ema.europa.eu", "clinicaltrials.gov"):
+            self.assertFalse(any(domain in query for query in market), domain)
+
+    def test_nonmedical_findings_and_monitoring_keep_profiles_and_skip_regulator_queries(self):
+        """Detection, imaging and medical context alone can describe other work."""
+        from academic_agent.source_pipeline import _queries
+
+        cases = (
+            ("Deepfake audio detection for fraud prevention in bank call centers", "industrial"),
+            ("large vision models for industrial surface defect detection", "industrial"),
+            ("Plant disease detection from leaf images", "industrial"),
+            ("Airport passenger security screening with millimetre-wave imaging", "industrial"),
+            ("unmanned aerial vehicle delivery of medical supplies", "industrial"),
+            ("Continuous glucose monitoring for diabetes management", "industrial"),
+            ("Early wildfire detection using satellite imagery and deep learning", "software_ai"),
+            ("Bearing fault diagnosis with deep learning", "software_ai"),
+            ("Infrared imaging of solar cells for defect detection", "material_science"),
+            ("High-throughput screening of catalysts", "material_science"),
+        )
+        for topic, expected_profile in cases:
+            with self.subTest(topic=topic):
+                profile = _detect_weight_profile(topic)
+                self.assertEqual(profile, expected_profile)
+                market = _queries(topic, weight_profile=profile)["market"]
+                for domain in ("fda.gov", "ema.europa.eu"):
+                    self.assertFalse(any(domain in query for query in market), domain)
+
     def test_gene_editing_queries_regulators_and_the_trial_registry_first(self):
         from academic_agent.source_pipeline import _queries
 
@@ -1891,6 +1958,16 @@ class AuthorityCoverageTests(TestCase):
             _detect_weight_profile(topic),
             [],
         )
+        self.assertEqual(coverage.status, "incomplete")
+        self.assertEqual(coverage.required_categories, ["regulatory"])
+        self.assertEqual(coverage.missing_categories, ["regulatory"])
+
+    def test_retinopathy_screening_without_official_record_is_incomplete(self):
+        """Automatic classification must carry the regulatory gap into coverage."""
+        from academic_agent.source_pipeline import _measure_authority_coverage
+
+        topic = _RETINOPATHY_SCREENING_TOPIC
+        coverage = _measure_authority_coverage(topic, _detect_weight_profile(topic), [])
         self.assertEqual(coverage.status, "incomplete")
         self.assertEqual(coverage.required_categories, ["regulatory"])
         self.assertEqual(coverage.missing_categories, ["regulatory"])
