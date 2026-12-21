@@ -613,6 +613,45 @@ class SourcePipelineTests(TestCase):
         self.assertEqual(reason, "")
         self.assertIsNone(source.published_date)
 
+    def test_fda_page_is_kept_when_the_checker_answers_404(self) -> None:
+        """Seen live: every www.fda.gov address was dropped as HTTP 404 (#1162).
+
+        The host refuses automated requests, so its 404 is the same refusal
+        the checker already counts as reachable for 401/403.  Other hosts and
+        other answers keep today's behaviour.
+        """
+        from academic_agent.credibility_notes_zh import note_in_chinese
+
+        result = {
+            "title": "FDA approves Breyanzi for relapsed lymphoma",
+            "link": "https://www.fda.gov/drugs/news-events-human-drugs/fda-grants-breyanzi",
+            "snippet": "The agency approval announcement for the CAR-T therapy.",
+        }
+        source, reason = _web_source(
+            result, "M1", "market", date(2026, 7, 2), lambda _url: (False, "HTTP status 404"),
+        )
+        self.assertEqual(reason, "")
+        self.assertIsNotNone(source)
+        self.assertTrue(source.credibility_reason.endswith(
+            "This site answers the automated address check with HTTP 404 for every page, "
+            "so the address was not confirmed."
+        ))
+        chinese = note_in_chinese(source.credibility_reason)
+        self.assertIsNotNone(chinese)
+        self.assertTrue(chinese.endswith("因此该网址未经确认。"))
+
+        for link, answer in (
+            ("https://www.accessdata.fda.gov/drugsatfda_docs/example.htm", "HTTP status 404"),
+            ("https://www.fda.gov/drugs/news-events-human-drugs/fda-grants-breyanzi", "HTTP status 500"),
+        ):
+            with self.subTest(link=link, answer=answer):
+                source, reason = _web_source(
+                    {**result, "link": link}, "M1", "market", date(2026, 7, 2),
+                    lambda _url, a=answer: (False, a),
+                )
+                self.assertIsNone(source)
+                self.assertIn("unreachable URL", reason)
+
     def test_academic_publishers_are_not_reused_as_market_sources(self) -> None:
         source, reason = _web_source(
             {

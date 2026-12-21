@@ -260,6 +260,13 @@ _OFFICIAL_PATENT_HOSTS = frozenset({
     "patentscope.wipo.int",
     "worldwide.espacenet.com",
 })
+# www.fda.gov refuses automated requests: from a maintainer's machine every
+# address gets a 401 saying so, and the live host gets a 404 for every page,
+# real or not.  check_public_url counts 401/403 as reachable but must count
+# 404 as a dead link, so _web_source makes this one host's 404 reachable and
+# says the address was not confirmed (#1162).  accessdata.fda.gov answers
+# the checker normally and stays out of the set.
+_HOSTS_REFUSING_WITH_404 = frozenset({"www.fda.gov"})
 # Publishers/journal-name fragments known to appear on Beall's predatory list or
 # widely flagged by the academic community.  Matched case-insensitively as
 # substrings of the publisher field returned by search APIs.  A generic
@@ -2980,6 +2987,12 @@ def _web_source(
         reachable, reason = True, ""
     else:
         reachable, reason = url_checker(canonical)
+    if not reachable and host in _HOSTS_REFUSING_WITH_404 and reason == "HTTP status 404":
+        reachable = True
+        credibility_reason += (
+            " This site answers the automated address check with HTTP 404 for every page, "
+            "so the address was not confirmed."
+        )
     if not reachable:
         return None, f"unreachable URL {canonical}: {reason}"
     published_date: date | None = None
