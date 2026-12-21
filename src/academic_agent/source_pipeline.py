@@ -2046,7 +2046,19 @@ def _site_label(host: str) -> tuple[str, bool]:
     return site_label, is_gov_or_regulator
 
 
+# Hosts whose publisher name is not their site label (#1072): the label of
+# market.us is "market", so its pages were published by "Market".
+_PUBLISHER_NAME_BY_HOST = {
+    "market.us": "Market.us",
+}
+
+
 def _publisher_for_host(host: str) -> str:
+    named = _PUBLISHER_NAME_BY_HOST.get(
+        host.strip().lower().rstrip(".").removeprefix("www.")
+    )
+    if named:
+        return named
     site_label, is_gov_or_regulator = _site_label(host)
     if not site_label:
         return host
@@ -2057,8 +2069,9 @@ def _publisher_for_host(host: str) -> str:
 
 def _title_matches_site_name(title: str, host: str) -> str | None:
     """If title ends with a site-name separator (' | ', ' - ', ' – ', ' — ')
-    and Name matches the host's site label (ignoring an optional leading 'The '),
-    return Name as written. Otherwise return None."""
+    and Name matches the host's site label (ignoring an optional leading 'The '
+    and a trailing '®' or '™'), return Name as written, without the mark.
+    Otherwise return None."""
     separators = (" | ", " - ", " – ", " — ")
     best_idx = -1
     best_sep = ""
@@ -2070,6 +2083,11 @@ def _title_matches_site_name(title: str, host: str) -> str | None:
     if best_idx < 0:
         return None
     name_part = title[best_idx + len(best_sep) :].strip()
+    # A site name written with its mark ("Market Research Reports®") is the
+    # same name without it (#1072); another site's marked name still has to
+    # match this host's label below.
+    if name_part.endswith(("®", "™")):
+        name_part = name_part[:-1].rstrip()
     if not name_part:
         return None
 
