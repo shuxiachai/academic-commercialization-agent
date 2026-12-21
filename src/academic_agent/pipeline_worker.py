@@ -680,6 +680,7 @@ def main() -> None:
         task_node,
     )
     from academic_agent.checkpoints import CheckpointStore, hash_text
+    from academic_agent.check_rejections import CheckRejectionRecorder
     from academic_agent import llm_parameter_fallback as parameter_fallback
     from academic_agent.llm_config import set_attempt_observer
     from academic_agent.evidence_gap import (
@@ -750,6 +751,7 @@ def main() -> None:
         checkpointing: dict | None = None,
         recovery: dict | None = None,
         quality_review: dict | None = None,
+        quality_check_failure: dict | None = None,
     ) -> None:
         status_lock.acquire()
         try:
@@ -805,6 +807,8 @@ def main() -> None:
                 data["report_audit"] = report_audit
             if quality_review is not None:
                 data["quality_review"] = quality_review
+            if quality_check_failure is not None:
+                data["quality_check_failure"] = quality_check_failure
             if checkpointing is not None:
                 data["checkpointing"] = checkpointing
             if recovery is not None:
@@ -889,6 +893,7 @@ def main() -> None:
     crew_obj = None
     checkpoint_runtime = None
     checkpoint_snapshot: dict[str, Any] = {}
+    check_rejections = CheckRejectionRecorder()
 
     def snapshot_usage(*, emit: bool = False) -> dict[str, Any] | None:
         nonlocal usage_snapshot
@@ -1257,6 +1262,7 @@ def main() -> None:
         reused_prefix = checkpoint_runtime.restore_contiguous_prefix()
         tracker.restore_completed_prefix(reused_prefix)
         checkpoint_runtime.install_task_callbacks()
+        check_rejections.instrument(crew_obj.tasks)
         checkpoint_snapshot = checkpoint_runtime.snapshot()
         write_status(
             # The stage of the first task that will really run: the evidence
@@ -1564,6 +1570,7 @@ def main() -> None:
             usage=error_usage,
             usage_accounting=error_accounting,
             observability=telemetry.snapshot(),
+            quality_check_failure=check_rejections.failure,
             **checkpoint_snapshot,
         )
         commit_worker_terminal(

@@ -1109,6 +1109,32 @@ class MainEndToEndTests(unittest.TestCase):
             status["checkpointing"]["committed_nodes"], ["retrieval"]
         )
         self.assertEqual(status["recovery"]["state"], "not_requested")
+        self.assertNotIn("quality_check_failure", status)
+
+    def test_crew_failure_on_a_rejected_check_saves_which_agent_and_check(self):
+        message = "Evidence validation failed:\n- Finding F2 references unknown sources: A9."
+        task = SimpleNamespace(guardrail_max_retries=2)
+        task.guardrail = task._guardrail = lambda output: (False, message)
+        crew = MagicMock()
+        crew.agents = []
+        crew.tasks = [task]
+
+        def kickoff(*_args, **_kwargs):
+            for _ in range(3):
+                task._guardrail(SimpleNamespace(raw="{}"))
+            raise RuntimeError(f"Task failed guardrail validation after 2 retries. Last error: {message}")
+
+        crew.kickoff.side_effect = kickoff
+        with patch("academic_agent.crew.AcademicAgent") as agent_cls:
+            agent_cls.return_value.crew.return_value = crew
+            run_dir = self._run()
+
+        status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["stage"], "Error")
+        self.assertEqual(
+            status["quality_check_failure"],
+            {"agent": "academic", "check": "unknown_source_ids", "attempts": 3},
+        )
 
     def test_partial_completion_still_saves_the_report(self):
         """Five tasks: the reviewer produced a report, the scorer never ran.

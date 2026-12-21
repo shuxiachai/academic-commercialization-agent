@@ -743,6 +743,21 @@ const HEADER_STRINGS = {
     resume_note_model_changed: "It will run on {model}, not on {ranOn}, which this run used.",
     resume_note_output_limit: "This run stopped at its model's output limit, and a resume is likely to stop there again: change the model under API keys first.",
     output_limit_writer_tokens: "This run's writer had written {tokens} tokens when it stopped.",
+    // quality_checks with the API's quality_check_failure (failureText).
+    quality_check_failed: "The {agent}'s answer did not pass the analysis's checks in {n} attempts: {check}.",
+    quality_check_failed_other: "The {agent}'s answer did not pass the analysis's checks in {n} attempts.",
+    quality_check_own_keys: "If it happens again, name another model under API keys.",
+    quality_agent_academic: "academic analyst",
+    quality_agent_patent: "patent analyst",
+    quality_agent_market: "market analyst",
+    quality_agent_writer: "report writer",
+    quality_agent_reviewer: "reviewer",
+    quality_agent_scorer: "scorer",
+    quality_check_analysis_format: "the answer was not one JSON object with the analysis's fields",
+    quality_check_finding_without_sources: "a finding cited no source",
+    quality_check_unknown_source_ids: "a finding cited a source ID that is not among the run's sources",
+    quality_check_duplicate_ids: "an ID was used twice",
+    quality_check_estimate_without_limitations: "an estimate or inference did not state its limitations",
     // topic_not_translated with every helper call failed (helperCallsFailed), #974.
     untranslated_call_failed: "The model did not answer the request to translate the topic, so nothing was searched. "
       + "Write the topic in English, or try again later.",
@@ -916,6 +931,20 @@ const HEADER_STRINGS = {
     resume_note_model_changed: "它会在 {model} 上运行，而不是这次运行所用的 {ranOn}。",
     resume_note_output_limit: "这次运行是撞上模型的输出上限停下的，续跑很可能再次停在这里：请先在“API Key”里换一个模型。",
     output_limit_writer_tokens: "这次运行的报告撰写步骤在停下时已写出 {tokens} 个 token。",
+    quality_check_failed: "{agent}的回答 {n} 次都没有通过分析的检查：{check}。",
+    quality_check_failed_other: "{agent}的回答 {n} 次都没有通过分析的检查。",
+    quality_check_own_keys: "如果再次出现，请在“API Key”里换一个模型。",
+    quality_agent_academic: "学术分析员",
+    quality_agent_patent: "专利分析员",
+    quality_agent_market: "市场分析员",
+    quality_agent_writer: "报告撰写员",
+    quality_agent_reviewer: "审查员",
+    quality_agent_scorer: "评分员",
+    quality_check_analysis_format: "回答不是一个带有分析所需字段的 JSON 对象",
+    quality_check_finding_without_sources: "有结论没有引用任何来源",
+    quality_check_unknown_source_ids: "有结论引用了本次来源里没有的编号",
+    quality_check_duplicate_ids: "有编号重复使用",
+    quality_check_estimate_without_limitations: "有估计或推断没有写明局限",
     untranslated_call_failed: "模型没有应答把题目译成英文的请求，所以没有进行任何检索。请用英文填写题目，或稍后再试。",
     untranslated_call_failed_own: "你的模型没有应答把题目译成英文的请求，所以没有进行任何检索。"
       + "请在“API Key”里检查模型密钥和名称，用英文填写题目，或稍后再试。",
@@ -1764,7 +1793,8 @@ const FAILURE_STRINGS = {
 
 /** The sentence to show for why a run stopped; "" when there is nothing to say. */
 export function failureText({
-  state, error, error_code, funded_by, retrieval_shortfall, artifacts, usage, auxiliary_usage,
+  state, error, error_code, funded_by, retrieval_shortfall, quality_check_failure, artifacts, usage,
+  auxiliary_usage,
 } = {}) {
   // A topic left untranslated because the model never answered: said as that,
   // not as a topic that could not be turned into English (#974).
@@ -1774,6 +1804,13 @@ export function failureText({
   const table = FAILURE_STRINGS[uiLanguage()];
   const localized = table?.[`${error_code}:${funded_by}`] ?? table?.[error_code];
   const reason = typeof localized === "string" ? localized : typeof error === "string" ? error : "";
+  if (state === "failed" && error_code === "quality_checks") {
+    const checked = qualityCheckText(quality_check_failure);
+    if (checked) {
+      if (funded_by !== "own_keys") return checked;
+      return `${checked}${uiLanguage() === "Simplified Chinese" ? "" : " "}${headerLabel("quality_check_own_keys")}`;
+    }
+  }
   if (state === "failed" && error_code === "provider_output_limit" && reason) {
     const written = writerCompletionTokens(usage);
     if (written !== null) {
@@ -1796,6 +1833,24 @@ export function failureText({
     sentences.push(headerLabel(hasCounts ? "shortage_before_report" : "shortage_no_report"));
   }
   return sentences.filter(Boolean).join(uiLanguage() === "Simplified Chinese" ? "" : " ");
+}
+
+const QUALITY_AGENTS = new Set(["academic", "patent", "market", "writer", "reviewer", "scorer"]);
+const QUALITY_CHECKS = new Set([
+  "analysis_format", "finding_without_sources", "unknown_source_ids", "duplicate_ids",
+  "estimate_without_limitations", "other",
+]);
+
+/* Which agent's answer failed which check, from the API's quality_check_failure; "" without one. */
+function qualityCheckText(failure) {
+  const { agent, check, attempts } = failure ?? {};
+  if (!QUALITY_AGENTS.has(agent) || !QUALITY_CHECKS.has(check)
+    || !Number.isSafeInteger(attempts) || attempts < 1) return "";
+  const other = check === "other";
+  return headerLabel(other ? "quality_check_failed_other" : "quality_check_failed")
+    .replace("{agent}", () => headerLabel(`quality_agent_${agent}`))
+    .replace("{n}", attempts)
+    .replace("{check}", () => (other ? "" : headerLabel(`quality_check_${check}`)));
 }
 
 /* Why the academic sources fell short, from the API's counts of the saved
