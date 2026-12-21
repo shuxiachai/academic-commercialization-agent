@@ -2537,6 +2537,40 @@ class AcademicTechnologyRelevanceTests(TestCase):
                 self.assertEqual(removed, [])
 
 
+class CanonicalUrlPathEncodingTests(TestCase):
+    """Canonical paths stay usable by the public URL check after decoding (#1163)."""
+
+    def test_encoded_path_spaces_are_encoded_again(self):
+        """Decoding an escaped space must not make a valid document URL unusable."""
+        from academic_agent.source_pipeline import _canonical_url
+
+        url = "https://www.energy.gov/files/Technology%20Strategy_0.pdf"
+        self.assertEqual(_canonical_url(url), url)
+
+    def test_plain_path_spaces_share_the_encoded_canonical_url(self):
+        """A plain space and its escaped spelling must identify the same document."""
+        from academic_agent.source_pipeline import _canonical_url
+
+        self.assertEqual(
+            _canonical_url("https://www.energy.gov/files/Technology Strategy_0.pdf"),
+            "https://www.energy.gov/files/Technology%20Strategy_0.pdf",
+        )
+
+    def test_encoded_non_ascii_path_stays_encoded(self):
+        """Decoded non-ASCII letters must not reach a URL check that rejects them."""
+        from academic_agent.source_pipeline import _canonical_url
+
+        url = "https://example.com/caf%C3%A9"
+        self.assertEqual(_canonical_url(url), url)
+
+    def test_legal_path_punctuation_is_unchanged(self):
+        """Re-encoding must preserve punctuation that already forms a legal path."""
+        from academic_agent.source_pipeline import _canonical_url
+
+        url = "https://example.com/a,b(c)/d:e"
+        self.assertEqual(_canonical_url(url), url)
+
+
 class CanonicalUrlSessionTests(TestCase):
     """Session tokens in a link say nothing about which document it is (#1031)."""
 

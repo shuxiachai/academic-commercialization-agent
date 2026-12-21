@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, Literal
 from collections.abc import Callable, Mapping, Sequence
 from urllib.error import URLError
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from pydantic import BaseModel, Field, ValidationError
@@ -978,6 +978,8 @@ def _canonical_url(value: str) -> str:
         clean_query = urlencode(kept) if kept else ""
     else:
         clean_query = ""
+    # Re-encode decoded spaces and non-ASCII characters so the public URL check accepts the path.
+    path = quote(path, safe="/:@!$&'()*+,;=")
     return urlunsplit(
         (parsed.scheme.lower(), parsed.netloc.lower(), path, clean_query, "")
     )
