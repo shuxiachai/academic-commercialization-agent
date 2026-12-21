@@ -436,6 +436,31 @@ def test_a_deferred_conclusion_reads_a_listed_first_gate():
         "1. **Gate 1: Technical Validation.**\n"
         "   * *Action:* Run the pilot.\n"
     )
+    phase_bare = (
+        _ROUTE + "\n\n"
+        "1. **Phase 1 (2026–2028)**\n"
+        "   * Run the pilot.\n"
+    )
+    de_list = (
+        _ROUTE + "\n\n"
+        "- **Stufe 1 – Evidenzprüfung vor jeder Pilotfreigabe**\n"
+        "- Herstellernachweise beschaffen [M7].\n"
+        "- **Messbare Freigabebedingung:** Beide Kriterien sind erfüllt.\n"
+        "- **Stufe 2 – Pilotdefinition**\n"
+    )
+    hi_report = (
+        "# Academic Commercialization Assessment: x\n\n"
+        "## Executive Summary\n\n"
+        "यह तकनीक अस्पताल में पायलट के लिए तैयार है [A1]।\n\n"
+        "## 5. व्यावसायीकरण के अवसर और सिफ़ारिशें\n\n"
+        "### एकमात्र प्राथमिक व्यावसायीकरण मार्ग\n\n"
+        "**प्राथमिक मार्ग:** प्रमाणित उत्पाद की खरीद।[M1]\n\n"
+        "### गेटेड कार्ययोजना\n\n"
+        "1. **गेट 1—उत्पाद की पहचान सत्यापित करें।**\n"
+        "   विक्रेता से अनुमोदन दस्तावेज़ प्राप्त करें।\n"
+        "2. **गेट 2—अध्ययन की समीक्षा करें।**\n\n"
+        "## References\n\n[A1] A paper. https://example.test/a1\n"
+    )
     phase_prose = (
         _ROUTE + "\n\n"
         "**Phase 3 trial data** show promising results. Evidence needed: confirmation.\n"
@@ -450,7 +475,13 @@ def test_a_deferred_conclusion_reads_a_listed_first_gate():
         (_report("该技术已有试点 [A1]。", zh_list), "defer", "Simplified Chinese",
          "第一阶段：技术核实：第三方测试报告。"),
         (_report("Pilot lines exist [A1].", en_no_evidence), "defer", "English",
+         "Gate 1: Technical Validation"),
+        (_report("Pilot lines exist [A1].", phase_bare), "defer", "English",
          "If the decision is to proceed, the preferred route is: Out-license to a module maker."),
+        (_report("Pilot lines exist [A1].", de_list), "defer", "English",
+         "Stufe 1 – Evidenzprüfung vor jeder Pilotfreigabe"),
+        (hi_report, None, "English", "प्रमाणित उत्पाद की खरीद।"),
+        (hi_report, "defer", "English", "गेट 1—उत्पाद की पहचान सत्यापित करें।"),
         (_report("Pilot lines exist [A1].", phase_prose), "defer", "English",
          "If the decision is to proceed, the preferred route is: Out-license to a module maker."),
         (_report("Pilot lines exist [A1].", en_list), None, "English",
