@@ -377,6 +377,15 @@ def test_conclusion_card_matches_localized_spanish_french_japanese_report(langua
     ("Portuguese", "Modo: decision_context_incomplete.", "Modo: contexto de decisão incompleto."),
     ("Portuguese", "Modo: `orientation`.", "Modo: orientação."),
     ("Portuguese", "Responsável: **not established**.", "Responsável: **não estabelecido**."),
+    ("Russian", "**Режим оценки: decision_support.**", "**Режим оценки: поддержка решения.**"),
+    ("Russian", "Режим: decision_context_incomplete.", "Режим: контекст решения неполон."),
+    ("Russian", "Режим: `orientation`.", "Режим: ориентировочный обзор."),
+    ("Russian", "патентная чистота проекта магнита 20 Тл по представленным материалам **not established**.",
+     "патентная чистота проекта магнита 20 Тл по представленным материалам **не установлено**."),
+    ("Arabic", "**مالك القرار المسؤول:** **not established**", "**مالك القرار المسؤول:** **غير محدد**"),
+    ("Arabic", "**التكلفة والوقت:** **not established**", "**التكلفة والوقت:** **غير محدد**"),
+    ("Arabic", "الوضع: decision_support.", "الوضع: دعم القرار."),
+    ("Arabic", "الوضع: `orientation`.", "الوضع: موجز توجيهي."),
 ])
 def test_korean_and_german_prose_uses_its_own_mode_and_contract_words(language, saved, shown):
     """#1077: both languages kept the writer's mode codes and English contract term."""

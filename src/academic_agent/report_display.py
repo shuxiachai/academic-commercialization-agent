@@ -5,9 +5,9 @@ Two code-written parts of it read badly as delivered:
 
 - The applicability paragraph states the gate as codes ("Mode `orientation`
   ... `not_established`"). Shown, it becomes the same facts as sentences, in
-  English, Chinese, Japanese, Korean, German, Spanish, French, Hindi or Portuguese. Other
-  languages keep the paragraph as saved, without its marker
-  (applicability_for_display).
+  English, Chinese, Japanese, Korean, German, Spanish, French, Hindi, Portuguese,
+  Russian or Arabic. Other languages keep the paragraph as saved, without its
+  marker (applicability_for_display).
 - The reference list is written by the pinned evidence.py: a title or reason
   that already ends in a full stop gets a second one, and a non-English report
   carries an English heading ("## References") and English labels and codes.
@@ -41,12 +41,14 @@ Two code-written parts of it read badly as delivered:
   plan", "analyst proposal"), and a report in another language can keep that
   English as a gloss after its translation. Shown, that gloss goes; others stay.
   In Chinese prose, a standalone "not established" reads "未确立".
-  Spanish, French, Japanese, Korean and German reports translate standalone
-  "not established" and drop a bracketed repeat.
+  Spanish, French, Japanese, Korean, German, Hindi, Portuguese, Russian and
+  Arabic reports translate standalone "not established" and drop a bracketed
+  repeat.
 - The writer is also told the gate's mode by its code, and a report can say
   "Assessment mode: decision_support." Shown, the code is a word: "decision
   support", "orientation" (with localized wording in Chinese, Spanish,
-  French, Japanese, Korean and German reports).
+  French, Japanese, Korean, German, Hindi, Portuguese, Russian and Arabic
+  reports).
 - Each reference entry states its source's type as evidence.py's code
   ("Type: company_disclosure"), and a patent's title as Google Patents served
   it, with " - Google Patents" on the end. Shown, the type is a phrase in the
@@ -58,7 +60,8 @@ it has one. A report made from the command line has none, and was taken for
 English whatever it was written in; it is now known by the legend evidence.py
 writes as the first line of every reference list. Korean scope and prose
 follow the headings' language: the saved gate is English, while the legend
-or recorded output language identifies Korean.
+or recorded output language identifies Korean. Hindi, Portuguese, Russian and
+Arabic scope and prose follow the recorded output language the same way.
 
 Nothing here changes what the gate allowed: the sentences are chosen from the
 codes in the saved paragraph, and an unknown code keeps the saved wording.
@@ -209,6 +212,38 @@ _SCOPE: dict[str, dict[str, str]] = {
                   "निर्णयकर्ता द्वारा स्वीकृत न बताया गया हो; उद्धृत मानक से यह स्वीकृति स्थापित "
                   "नहीं होती।",
     },
+    "Russian": {
+        "label": "Рамки этой оценки",
+        "orientation": "Ориентировочный обзор: контекст решения не указан, поэтому "
+                       f"{GO_NO_GO} для конкретного лица, принимающего решение, не даётся.",
+        "decision_context_incomplete": f"Контекст решения неполон, поэтому {GO_NO_GO} для "
+                                       "конкретного лица, принимающего решение, не даётся.",
+        "decision_support": f"Поддержка решения: указанный контекст позволяет дать {GO_NO_GO} для "
+                            "этого лица, принимающего решение; определяющими остаются процитированные данные.",
+        "not_allowed": f"{GO_NO_GO} для конкретного лица, принимающего решение, не даётся.",
+        "not_established": "Критерии успеха не указаны, поэтому все пороговые значения в отчёте — "
+                           "предложения аналитика.",
+        "user_supplied_unapproved": "Критерии успеха указаны, но лицо, принимающее решение, их не "
+                                    "подтвердило.",
+        "owner_approved": "Лицо, принимающее решение, утвердило критерии успеха.",
+        "caveat": "Любой дополнительный порог решения — предложение аналитика, если прямо не указано, "
+                  "что он утверждён лицом, принимающим решение; процитированный ориентир такого "
+                  "утверждения не означает.",
+    },
+    "Arabic": {
+        "label": "نطاق هذا التقييم",
+        "orientation": f"موجز توجيهي: لم يُقدَّم سياق للقرار، لذا لا يقدّم {GO_NO_GO} لصانع قرار بعينه.",
+        "decision_context_incomplete": f"سياق القرار غير مكتمل، لذا لا يُقدَّم {GO_NO_GO} لصانع قرار بعينه.",
+        "decision_support": f"دعم القرار: يتيح السياق المقدَّم إصدار {GO_NO_GO} لصانع القرار هذا، "
+                            "ويبقى الحكم للأدلة المستشهد بها.",
+        "not_allowed": f"لا يُقدَّم {GO_NO_GO} لصانع قرار بعينه.",
+        "not_established": "لم تُقدَّم معايير للنجاح، لذا فإن جميع العتبات الواردة في التقرير "
+                           "مقترحات من المحلل.",
+        "user_supplied_unapproved": "قُدِّمت معايير للنجاح، لكن صانع القرار لم يؤكدها.",
+        "owner_approved": "وافق صانع القرار على معايير النجاح.",
+        "caveat": "أي عتبة قرار إضافية هي اقتراح من المحلل ما لم يُذكر صراحةً أنها معتمدة من صانع "
+                  "القرار، والاستشهاد بمعيار مرجعي لا يعني موافقة صانع القرار.",
+    },
 }
 _MODES = ("orientation", "decision_context_incomplete", "decision_support")
 _PROVENANCE = ("not_established", "user_supplied_unapproved", "owner_approved")
@@ -310,6 +345,12 @@ _MODE_WORDS: dict[str, dict[str, str]] = {
     "Portuguese": {"decision_support": "apoio à decisão",
                    "decision_context_incomplete": "contexto de decisão incompleto",
                    "orientation": "orientação"},
+    "Russian": {"decision_support": "поддержка решения",
+                "decision_context_incomplete": "контекст решения неполон",
+                "orientation": "ориентировочный обзор"},
+    "Arabic": {"decision_support": "دعم القرار",
+               "decision_context_incomplete": "سياق القرار غير مكتمل",
+               "orientation": "موجز توجيهي"},
 }
 _MODE_CODE = re.compile(
     r"`(decision_support|decision_context_incomplete|orientation)`"
@@ -335,6 +376,8 @@ _NOT_ESTABLISHED_WORDS: dict[str, str] = {
     "German": "nicht festgestellt",
     "Hindi": "स्थापित नहीं",
     "Portuguese": "não estabelecido",
+    "Russian": "не установлено",
+    "Arabic": "غير محدد",
 }
 _NOT_ESTABLISHED_PROSE = re.compile(r"`not established`|(?<![A-Za-z])not established(?![A-Za-z])", re.IGNORECASE)
 # A Chinese character or full-width mark; a space between one and the word
