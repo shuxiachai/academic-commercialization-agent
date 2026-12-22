@@ -1484,7 +1484,7 @@ const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
 // The summary heading in English and in every language of HEADING_TRANSLATIONS
 // (report_display.py); report_brief.py reads the same ones.
 const SUMMARY_HEADINGS = /executive summary|执行摘要|執行摘要|エグゼクティブサマリー|요약|zusammenfassung|résumé exécutif|resumen ejecutivo|sintesi esecutiva|resumo executivo|Краткое резюме|الملخص التنفيذي|कार्यकारी सारांश/i;
-const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen/i;
+const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen|व्यावसायीकरण के अवसर/i;
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
@@ -1713,7 +1713,8 @@ const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:�
   + "|主(?:たる)?(?:事業化|商業化)?ルート"
   + "|ruta (?:primaria|principal)(?: de comercialización)?"
   + "|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
-  + "|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?";
+  + "|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?"
+  + "|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
   + LABEL_REMARK + "\\s*(?:[:：.。]|は、)\\s*", "iu");
@@ -1813,7 +1814,8 @@ function firstRecommendation(markdown) {
   return capitalized(recommendationIn(lines, true) ?? recommendationIn(lines, false));
 }
 
-/* Under DEFER or NO_GO, show the first gate and its evidence when available.
+/* Under DEFER or NO_GO, show the first gate, with its evidence when it
+ * states any, or its name alone when it does not.
  * The perovskite-silicon-tandem sample concluded DEFER and then put its route,
  * "Out-license to an established crystalline-silicon module manufacturer…",
  * first (live site, 2026-12-13, #977). Since then a route to go ahead is
@@ -1826,7 +1828,7 @@ const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|门控|关口|阶段|段階|
 const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|필요한 증거|benötigte evidenz)|所需证据|必要な証拠/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
-  "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|门控|关口|阶段|段階|ゲート)\\s*[\\d一二三四五六七八九十]+"
+  "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|段階|ゲート)\\s*[\\d一二三四五六七八九十]+"
   + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|ゲート))"
   + LABEL_REMARK + "\\s*(?:[:：.。\\-–—]|$)", "iu");
 const LISTED_EVIDENCE = new RegExp(
@@ -1841,9 +1843,13 @@ const formatGate = (name, needed) => (!needed ? name : name + (/[\u3400-\u9fff]/
 function listedGate(lines) {
   let inside = false;
   let name = null;
+  // A bare gate name ("Phase 1 (2026–2028)") states no step of its own, so
+  // it is no gated plan; a named gate that states no evidence still gives
+  // its name as the step.
+  let bare = false;
   for (const line of lines) {
     if (/^##\s/.test(line)) {
-      if (name !== null) return null;
+      if (name !== null) return bare ? null : name;
       inside = RECOMMENDATION_HEADINGS.test(line);
       continue;
     }
@@ -1854,8 +1860,10 @@ function listedGate(lines) {
       const hit = line.match(LISTED_GATE_LINE);
       if (!hit) continue;
       const cand = cleaned(hit[1]);
-      if (!LISTED_GATE_NAME.test(cand)) continue;
+      const gateName = cand.match(LISTED_GATE_NAME);
+      if (!gateName) continue;
       name = cand.replace(CLOSING_PUNCT, "");
+      bare = !cand.slice(gateName[0].length).trim();
       const ev = hit[2].replace(/\*+/g, "").match(LISTED_EVIDENCE);
       if (ev) {
         const needed = sentencesOf(ev[1])[0];
@@ -1863,9 +1871,9 @@ function listedGate(lines) {
       }
       continue;
     }
-    if (text.startsWith("#")) return null;
+    if (text.startsWith("#")) return bare ? null : name;
     const hit = line.match(LISTED_GATE_LINE);
-    if (hit && LISTED_GATE_NAME.test(cleaned(hit[1]))) return null;
+    if (hit && LISTED_GATE_NAME.test(cleaned(hit[1]))) return bare ? null : name;
     const plain = line.replace(LIST_MARKER, "").replace(/\*+/g, "");
     const ev = plain.match(LISTED_EVIDENCE);
     if (ev) {
@@ -1873,7 +1881,7 @@ function listedGate(lines) {
       if (needed) return formatGate(name, needed);
     }
   }
-  return null;
+  return bare || name === null ? null : name;
 }
 
 /** The first gate of the recommendations section's gated plan, or null. */
