@@ -35,8 +35,6 @@ HEAD = "4f1c2d9e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e"
 BACKUP = "/home/runner/work/_temp/claim-expiry-backup.json"
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 CLAIM = "I'd like to take this one."
-NOTE = ("Closing this: three days passed after the review without a push or a reply, so #12 goes back to the pool "
-        '(see "Where newcomers can work" in `CONTRIBUTING.md`).')
 
 
 def ago(hours):
@@ -364,8 +362,8 @@ def test_a_stalled_pull_request_is_due_at_exactly_72_hours():
     assert (item["pull"], item["author"], item["since"], item["head"], item["issue"]) == (PULL, "alice", ago(72), HEAD, ISSUE)
     assert [comment["id"] for comment in item["comments"]] == [101, 102]
     assert section(result["summary"], "Would do") == (
-        f"- Pull request #700 by @alice: `{WAITING}` since {ago(72)} with no push or reply, so post the closing "
-        "note, close it, remove the label, and delete the 2 comments on #12.")
+        f"- Pull request #700 by @alice: `{WAITING}` since {ago(72)} with no push or reply, so close it, "
+        "remove the label, and delete the 2 comments on #12.")
 
 
 def test_a_stalled_pull_request_at_71_hours_is_left_alone():
@@ -376,12 +374,12 @@ def test_a_stalled_pull_request_at_71_hours_is_left_alone():
         f"- Pull request #700 by @alice: `{WAITING}` since {ago(71)}, due {ago(-1)}"]
 
 
-def test_closing_posts_the_note_closes_and_clears_the_issue():
+def test_closing_clears_the_issue_and_posts_nothing():
+    """The maintainer asked for a plain close: the exact list of calls holds that no comment is written."""
     decided = decide(issues=[held_by("alice", assignees=["alice"])], pulls=[stalled(80)], mode="act")
     result = act(decided)
     assert result["error"] is None and result["failed"] is None
     assert result["calls"] == [
-        {"method": "issues.createComment", "issue_number": PULL, "body": NOTE},
         {"method": "pulls.update", "pull_number": PULL, "state": "closed"},
         {"method": "issues.removeLabel", "issue_number": PULL, "name": WAITING},
         {"method": "issues.deleteComment", "comment_id": 101},
@@ -404,8 +402,8 @@ def test_two_stalled_pull_requests_for_one_issue_close_one_run_apart():
     next_run = decide(issues=first_run["issues"], pulls=first_run["pulls"], mode="act")
     assert next_run["plan"][0]["comments"] == []
     closed = act(next_run)
-    assert closed["calls"][:2] == [{"method": "issues.createComment", "issue_number": 701, "body": NOTE},
-                                   {"method": "pulls.update", "pull_number": 701, "state": "closed"}]
+    assert closed["calls"] == [{"method": "pulls.update", "pull_number": 701, "state": "closed"},
+                               {"method": "issues.removeLabel", "issue_number": 701, "name": WAITING}]
 
 
 def test_the_label_counts_from_its_latest_addition():
