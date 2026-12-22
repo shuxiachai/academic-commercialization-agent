@@ -9,7 +9,7 @@ import warnings
 from datetime import date, datetime, UTC
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, Literal
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from urllib.error import URLError
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -289,6 +289,13 @@ _OFFICIAL_PATENT_HOSTS = frozenset({
     "patentscope.wipo.int",
     "worldwide.espacenet.com",
 })
+# www.fda.gov refuses automated requests: from a maintainer's machine every
+# address gets a 401 saying so, and the live host gets a 404 for every page,
+# real or not.  check_public_url counts 401/403 as reachable but must count
+# 404 as a dead link, so _web_source makes this one host's 404 reachable and
+# says the address was not confirmed (#1162).  accessdata.fda.gov answers
+# the checker normally and stays out of the set.
+_HOSTS_REFUSING_WITH_404 = frozenset({"www.fda.gov"})
 # Publishers/journal-name fragments known to appear on Beall's predatory list or
 # widely flagged by the academic community.  Matched case-insensitively as
 # substrings of the publisher field returned by search APIs.  A generic
@@ -3043,6 +3050,12 @@ def _web_source(
             " The site limited the rate of requests (HTTP 429) when the "
             "address was checked, so the address was not confirmed."
         )
+    elif not reachable and host in _HOSTS_REFUSING_WITH_404 and reason == "HTTP status 404":
+        reachable = True
+        credibility_reason += (
+            " This site answers the automated address check with HTTP 404 for every page, "
+            "so the address was not confirmed."
+        )
     elif not reachable:
         return None, f"unreachable URL {canonical}: {reason}"
     published_date: date | None = None
@@ -3128,6 +3141,40 @@ def _authority_requirements(topic: str, weight_profile: str) -> list[str]:
     if any(marker in lowered for marker in _CLINICAL_REGISTRY_MARKERS):
         required.append("clinical_registry")
     return required
+
+
+# The EMA authorises medicines, not medical devices or diagnostics, which get a
+# CE mark from a notified body. "Companion diagnostic" also matches the
+# clinical-registry markers, so these words keep the FDA first (#1167).
+_NOT_AN_EMA_MEDICINE = ("device", "diagnos", "implant", "surgical", "software")
+
+
+def _ema_first(topic: str, weight_profile: str, jurisdiction: str | None) -> bool:
+    """Whether the EMA is asked before the FDA: an EU decision about a medicine (#1167).
+
+    One regulator page is kept before commercial evidence, so the first
+    regulator query decides which one a run reads. The decision context
+    chooses the order only; it enters no query.
+    """
+    from academic_agent.eu_jurisdiction import is_eu_jurisdiction
+
+    lowered = topic.lower()
+    return (
+        is_eu_jurisdiction(jurisdiction)
+        and "clinical_registry" in _authority_requirements(topic, weight_profile)
+        and not any(word in lowered for word in _NOT_AN_EMA_MEDICINE)
+    )
+
+
+# An EMA page about one authorised medicine: /medicines/human/EPAR/breyanzi or
+# breyanzi-epar-product-information_en.pdf (#1167).
+_EMA_PRODUCT_PAGE = re.compile(r"/epar/|-epar-", re.IGNORECASE)
+
+
+def _product_pages_first(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """EMA product pages before the query's other results, each group in its own order."""
+    product = [item for item in results if _EMA_PRODUCT_PAGE.search(str(item.get("link", "")))]
+    return product + [item for item in results if item not in product]
 
 
 def _authority_category_for_url(url: str) -> str | None:
@@ -3270,6 +3317,7 @@ def _queries(
     patent_cc: str = "",
     weight_profile: str = "industrial",
     components: Sequence[str] = (),
+    ema_first: bool = False,
 ) -> dict[Domain, list[str]]:
     # Short-form topic for patent/market search: strip parenthetical qualifiers
     # and take the first N words so queries are search-engine-friendly.
@@ -3316,10 +3364,13 @@ def _queries(
         # Keep jurisdictional fallback bounded. _collect_domain admits only one
         # source per authority category before commercial evidence, so these
         # queries cannot consume all eight market slots with regulator pages.
-        market.extend((
+        regulators = [
             f"{topic} approval authorization site:fda.gov",
             f"{topic} approval authorization site:ema.europa.eu",
-        ))
+        ]
+        # An EU decision about a medicine asks the EMA first, with the FDA as
+        # the fallback (_ema_first, #1167).
+        market.extend(reversed(regulators) if ema_first else regulators)
     if "clinical_registry" in authority_requirements:
         market.append(
             f"{topic} trial results status site:clinicaltrials.gov"
@@ -3525,6 +3576,7 @@ def _collect_domain(
     query_limits: Mapping[str, int] | None = None,
     user_topic: str = "",
     market_kept: Sequence[EvidenceSource] = (),
+    product_pages_first: Collection[str] = (),
 ) -> tuple[list[EvidenceSource], list[SearchAudit]]:
     """Collect one domain's sources from web search.
 
@@ -3567,6 +3619,8 @@ def _collect_domain(
         response = searcher(query)
         organic = response.get("organic", [])
         results = [item for item in organic if isinstance(item, dict)]
+        if query in product_pages_first:
+            results = _product_pages_first(results)
         audit = SearchAudit(domain=domain, query=query, result_count=len(results))
         query_limit = (query_limits or {}).get(query)
         for result in results[:_SERPER_MAX_RESULTS_PER_QUERY]:
@@ -4443,6 +4497,7 @@ def collect_source_collection(
     extra_market_queries: list[str] | None = None,
     weight_profile: str | None = None,
     search_plan: "SearchPlan | None" = None,
+    jurisdiction: str | None = None,
 ) -> SourceCollection:
     # ── Language detection & search planning ─────────────────────────────────
     from academic_agent.language import (
@@ -4543,13 +4598,16 @@ def collect_source_collection(
     failed_domains: dict[str, str] = {}
 
     patent_cc  = lang_info.get("patent_cc", "")
+    ema_first = _ema_first(normalized_topic, weight_profile, jurisdiction)
     query_map = _queries(
         normalized_topic,
         native_topic=native_topic,
         patent_cc=patent_cc,
         weight_profile=weight_profile,
         components=plan.components,
+        ema_first=ema_first,
     )
+    ema_queries = [query for query in query_map["market"] if "site:ema.europa.eu" in query]
     if extra_market_queries:
         # Prepend broader domain queries so they run before the topic-specific ones.
         query_map["market"] = list(extra_market_queries) + query_map["market"]
@@ -4846,6 +4904,7 @@ def collect_source_collection(
             blocked_dois={src.doi for src in academic if src.doi is not None},
             blocked_titles={src.title for src in academic},
             query_limits=_market_query_limits(query_map["market"], plan.components),
+            product_pages_first=ema_queries if ema_first else (),
         )
     except SourceCollectionError as exc:
         # Losing the market domain used to lose the whole run, including the

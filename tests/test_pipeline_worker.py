@@ -906,6 +906,36 @@ class MainEndToEndTests(unittest.TestCase):
             list(context.provided_fields),
         )
 
+    def test_the_decision_jurisdiction_reaches_source_collection(self):
+        """#1167: the jurisdiction chooses which regulator is asked first."""
+
+        def collected_jurisdiction(run_id, spec):
+            argv = ["pipeline_worker.py", run_id, "a topic"]
+            if spec is not None:
+                run_dir = self.output_root / run_id
+                run_dir.mkdir(parents=True, exist_ok=True)
+                argv.extend(["--run-spec", str(spec.save(run_dir))])
+            with patch.object(sys, "argv", argv), \
+                 patch("academic_agent.run_output.DEFAULT_OUTPUT_ROOT", self.output_root), \
+                 patch("academic_agent.source_pipeline.collect_source_collection",
+                       side_effect=RuntimeError("offline stop")) as collect:
+                from academic_agent.pipeline_worker import main
+                with self.assertRaises(SystemExit):
+                    main()
+            collect.assert_called_once()
+            return collect.call_args.kwargs["jurisdiction"]
+
+        context = DecisionContext(
+            asset_description="An autologous CAR-T product",
+            target_application="Relapsed lymphoma in a French hospital",
+            decision_owner="Head of haematology",
+            decision_type="Whether to start a pilot",
+            jurisdiction="France",
+        )
+        spec = RunSpec(topic="a topic", decision_context=context)
+        self.assertEqual(collected_jurisdiction("20260101T000000Z-eujuris1", spec), "France")
+        self.assertIsNone(collected_jurisdiction("20260101T000000Z-nojuris1", None))
+
     def test_a_quick_pick_reaches_the_writer_in_the_report_s_language(self):
         """#1029: the Chinese quick picks of an English run reach the writer
         as their English labels; the saved spec keeps the reader's words."""

@@ -127,6 +127,8 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|本(?:报告|评估|分析|文)|本(?:報告|評価|分析)書?は|需要(?:明确|说明|指出)的是|评估模式|評価モード"
     + r"|본\s*(?:보고서는|평가는|분석은)|dieser\s+bericht\b|der\s+vorliegende\s+bericht\b"
     + r"|die\s+vorliegende\s+(?:bewertung|analyse)\b"
+    + r"|cette\s+(?:[éÉ]valuation|analyse)\b|(?:ce|le\s+pr[éÉ]sent)\s+rapport\b"
+    + r"|la\s+pr[éÉ]sente\s+(?:[éÉ]valuation|analyse)\b"
     + ")"), _AI)
 _REPORT_MODE = re.compile(_js(
     "本报告" + _DOT + "*(?:决策支持|导向)模式"
@@ -138,7 +140,8 @@ _TITLE_LIMIT = 60
 # approved success criteria, or names two or more context fields.
 _CONTEXT_NOTE = re.compile(
     r"上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified"
-    r"|已批准的成功标准为|\bapproved success criteria (?:are|is)\b", _AI)
+    r"|已批准的成功标准为|\bapproved success criteria (?:are|is)\b"
+    r"|\ble contexte d[éÉ]cisionnel (?:pr[éÉ]cise|indique)\b", _AI)
 _CONTEXT_FIELD = re.compile(r"决策(?:方|事项|期限)为", _A)
 
 
@@ -231,7 +234,8 @@ def _quoted_at_clause(sentence: str) -> str | None:
 
 _RECOMMENDATION_PREAMBLE = re.compile(
     r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード"
-    r"|평가 방식|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger)", _AI)
+    r"|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger"
+    r"|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable)", _AI)
 _BARE_LABEL = re.compile(
     r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z", _AI)
 _LABEL_LIMIT = 80
@@ -240,11 +244,11 @@ _SECTION_NOTE = re.compile(_js(
     r"|provenance legend|责任决策(?:者|人)|证据基础|推荐理由)\s*[:：.。]"), _AI)
 _ROUTE_LABEL = (
     r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:唯一)?(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
-    r"|(?:유일한\s*)?주요?\s*(?:상업화\s*)?경로|primärer kommerzialisierungsweg"
+    r"|(?:(?:유일한|단일)\s*)?주요?\s*(?:상업화\s*)?경로|primärer kommerzialisierungsweg"
     r"|主(?:たる)?(?:事業化|商業化)?ルート"
     r"|ruta (?:primaria|principal)(?: de comercialización)?"
     r"|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
-    r"|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?"
+    r"|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
     r"|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
 )
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")

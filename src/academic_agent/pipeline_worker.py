@@ -1068,6 +1068,10 @@ def main() -> None:
                 extra_market_queries=extra_market_queries,
                 weight_profile=requested_profile,
                 search_plan=spec.search_plan,
+                # Chooses which regulator is asked first; it enters no query (#1167).
+                jurisdiction=(
+                    spec.decision_context.jurisdiction if spec.decision_context else None
+                ),
             )
         if not retrieval_reused and args.language and args.language != "Auto (detect from topic)":
             # Map UI dropdown values to canonical API language names.
