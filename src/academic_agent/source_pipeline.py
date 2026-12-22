@@ -540,6 +540,12 @@ _MARKET_RESEARCH_DOMAINS = {
     "wiseguyreports.com",
     "datamintelligence.com",
     "marqstats.com",
+    # Their press-release, blog, pressroom and research pages were typed
+    # company disclosure too (#1079).
+    "htfmarketintelligence.com",
+    "24chemicalresearch.com",
+    "bccresearch.com",
+    "juniperresearch.com",
 }
 _ACADEMIC_PUBLISHER_DOMAINS = {
     "doi.org",

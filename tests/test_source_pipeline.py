@@ -1366,11 +1366,14 @@ class MarketEstimateReleaseTests(TestCase):
         self.assertNotIn("Company-style content candidate", source.credibility_reason)
 
     def test_market_research_and_trade_news_hosts_are_not_company_candidates(self):
-        """#987: a /reports/ or /news/ path made these hosts company disclosures.
+        """#987, #1079: a report-shaped path made these hosts company disclosures.
 
         Seen on the live site on 2026-12-13: a WiseGuyReports report page and
         CompositesWorld news were typed company disclosure, with the note that
-        their company attribution is unverified.
+        their company attribution is unverified. On 2026-12-15 the same
+        happened to HTF Market Intelligence and 24ChemicalResearch pages,
+        and BCC Research and Juniper Research pages were typed the same way
+        in saved runs.
         """
         market = "Commercial market estimate with potentially proprietary methodology."
         trade = "Specialist trade publication; useful but not an independent primary record."
@@ -1378,6 +1381,10 @@ class MarketEstimateReleaseTests(TestCase):
             ("https://www.wiseguyreports.com/reports/sodium-ion-battery", "market_report", market),
             ("https://www.datamintelligence.com/news/sodium-ion-battery", "market_report", market),
             ("https://www.marqstats.com/reports/sodium-ion-battery", "market_report", market),
+            ("https://www.htfmarketintelligence.com/press-release/global-anion-exchange-membrane-for-water-electrolysis-market", "market_report", market),
+            ("https://www.24chemicalresearch.com/blog/32471/top-leading-companies-in-the-wind-blade-protection-coating", "market_report", market),
+            ("https://www.bccresearch.com/pressroom/sodium-ion-battery", "market_report", market),
+            ("https://www.juniperresearch.com/research/sodium-ion-battery", "market_report", market),
             ("https://www.mysteel.com/news/sodium-ion-battery", "reputable_news", trade),
             ("https://www.mysteel.net/news/sodium-ion-battery", "reputable_news", trade),
             ("https://m.mysteel.net/news/sodium-ion-battery", "reputable_news", trade),
