@@ -1366,11 +1366,14 @@ class MarketEstimateReleaseTests(TestCase):
         self.assertNotIn("Company-style content candidate", source.credibility_reason)
 
     def test_market_research_and_trade_news_hosts_are_not_company_candidates(self):
-        """#987: a /reports/ or /news/ path made these hosts company disclosures.
+        """#987, #1079: a report-shaped path made these hosts company disclosures.
 
         Seen on the live site on 2026-12-13: a WiseGuyReports report page and
         CompositesWorld news were typed company disclosure, with the note that
-        their company attribution is unverified.
+        their company attribution is unverified. On 2026-12-15 the same
+        happened to HTF Market Intelligence and 24ChemicalResearch pages,
+        and BCC Research and Juniper Research pages were typed the same way
+        in saved runs.
         """
         market = "Commercial market estimate with potentially proprietary methodology."
         trade = "Specialist trade publication; useful but not an independent primary record."
@@ -1378,6 +1381,10 @@ class MarketEstimateReleaseTests(TestCase):
             ("https://www.wiseguyreports.com/reports/sodium-ion-battery", "market_report", market),
             ("https://www.datamintelligence.com/news/sodium-ion-battery", "market_report", market),
             ("https://www.marqstats.com/reports/sodium-ion-battery", "market_report", market),
+            ("https://www.htfmarketintelligence.com/press-release/global-anion-exchange-membrane-for-water-electrolysis-market", "market_report", market),
+            ("https://www.24chemicalresearch.com/blog/32471/top-leading-companies-in-the-wind-blade-protection-coating", "market_report", market),
+            ("https://www.bccresearch.com/pressroom/sodium-ion-battery", "market_report", market),
+            ("https://www.juniperresearch.com/research/sodium-ion-battery", "market_report", market),
             ("https://www.mysteel.com/news/sodium-ion-battery", "reputable_news", trade),
             ("https://www.mysteel.net/news/sodium-ion-battery", "reputable_news", trade),
             ("https://m.mysteel.net/news/sodium-ion-battery", "reputable_news", trade),
@@ -1608,6 +1615,25 @@ class SectorAndEncyclopediaSourceTests(TestCase):
     def test_title_ending_reuters_falls_back_to_publisher(self):
         source = self._source(
             "Sodium-ion Battery Anode Material Market Research Report 2035 | Reuters",
+            "https://www.wiseguyreports.com/reports/sodium-ion-battery-anode-material-market",
+        )
+        self.assertEqual(source.publisher, "Wiseguyreports")
+
+    def test_title_ends_with_marked_site_name(self):
+        # #1072: a trailing ® or ™ kept the site name from matching the host
+        # label, so the publisher fell back to "Marketresearchreports".
+        for mark in ("®", "™"):
+            with self.subTest(mark=mark):
+                source = self._source(
+                    f"Sodium-ion Battery Market | Market Research Reports{mark}",
+                    "https://www.marketresearchreports.com/reports/sodium-ion-battery",
+                )
+                self.assertEqual(source.publisher, "Market Research Reports")
+
+    def test_title_ending_marked_reuters_falls_back_to_publisher(self):
+        # #1072: stripping the mark must not make another site's name match.
+        source = self._source(
+            "Sodium-ion Battery Anode Material Market Research Report 2035 | Reuters®",
             "https://www.wiseguyreports.com/reports/sodium-ion-battery-anode-material-market",
         )
         self.assertEqual(source.publisher, "Wiseguyreports")
@@ -2204,6 +2230,9 @@ class PublisherAndCitationFormattingTests(TestCase):
             ("www.example.co.uk", "Example"),
             ("finance.yahoo.com", "Yahoo"),
             ("www.energy.gov", "Energy"),
+            # #1072: the firm's name is the whole host, not its first label.
+            ("market.us", "Market.us"),
+            ("www.market.us", "Market.us"),
         ]
         for host, expected in cases:
             with self.subTest(host=host):

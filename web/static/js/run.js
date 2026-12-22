@@ -2148,6 +2148,9 @@ export function terminalSummary(terminal, state = "", errorCode = "") {
     hard_timeout: "terminal_hard_timeout",
   };
   const key = known[terminal.reason_code];
+  if (terminal.reason_code === "worker_exception" && state === "failed" && errorCode && errorCode !== "unknown") {
+    return t("terminal_worker_stopped");
+  }
   if (key) return t(key);
   if (terminal.reason_code) {
     return t("terminal_other_reason").replace("{reason}", terminal.reason_code);
