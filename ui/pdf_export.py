@@ -79,7 +79,12 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: terms, including the decision card's quotes.
 #: v12: the first step can give a route that declines directly, and the
 #: summary skips restated approved success criteria.
-DISPLAY_MARK = "report-display:v12"
+#: v13: Portuguese, Hindi, Russian and Arabic scope sentences, mode words and
+#: "not established", with new French words for the last; the decision card
+#: reads conclusion lines in more languages and a GO limited to a small pilot
+#: as conditional; the summary finds the first step in French, Korean, Hindi
+#: and German plans.
+DISPLAY_MARK = "report-display:v13"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
