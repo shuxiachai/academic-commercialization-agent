@@ -325,6 +325,34 @@ def test_output_limit_failure_line_adds_writer_tokens_only_when_recorded(page):
     assert "4,096 tokens" in summary
 
 
+def test_a_quality_checks_failure_names_the_agent_and_the_check(page):
+    """#1181: the page said only that the answers did not pass the checks."""
+    code, sentence = runs._public_failure(
+        "Task failed guardrail validation after 2 retries. Last error: Evidence validation failed")
+    base = {"state": "failed", "error": sentence, "error_code": code, "funded_by": "deployment"}
+    unknown = {**base, "quality_check_failure": {"agent": "academic", "check": "unknown_source_ids", "attempts": 3}}
+    other = {**base, "quality_check_failure": {"agent": "writer", "check": "other", "attempts": 2}}
+    own = {**unknown, "funded_by": "own_keys"}
+    english = page(*([EN, "failureText", [facts]] for facts in (unknown, other, own, base)))
+    chinese = page(*([ZH, "failureText", [facts]] for facts in (unknown, other, own, base)))
+    assert english == [
+        "The academic analyst's answer did not pass the analysis's checks in 3 attempts: "
+        "a finding cited a source ID that is not among the run's sources.",
+        "The report writer's answer did not pass the analysis's checks in 2 attempts.",
+        "The academic analyst's answer did not pass the analysis's checks in 3 attempts: "
+        "a finding cited a source ID that is not among the run's sources. "
+        "If it happens again, name another model under API keys.",
+        sentence,
+    ]
+    assert chinese == [
+        "学术分析员的回答 3 次都没有通过分析的检查：有结论引用了本次来源里没有的编号。",
+        "报告撰写员的回答 2 次都没有通过分析的检查。",
+        "学术分析员的回答 3 次都没有通过分析的检查：有结论引用了本次来源里没有的编号。"
+        "如果再次出现，请在“API Key”里换一个模型。",
+        "模型的回答没有按要求的格式返回，因此没有通过分析的检查。",
+    ]
+
+
 def test_a_resume_that_would_stop_at_the_same_output_limit_says_so(page):
     """A run that stopped at provider_output_limit stopped there because of
     its model, not of the request: the same model, resumed, stops there

@@ -604,6 +604,23 @@ class UsageSummaryTests(unittest.TestCase):
                 )
                 self.assertEqual(out["terminalSummary"], summary)
 
+    def test_failed_run_with_a_named_reason_does_not_say_worker_failed(self):
+        """Beside a line that says why the run stopped, "worker failed" read as a crash."""
+        terminal = {"record_state": "committed", "reason_code": "worker_exception",
+                    "termination_method": "worker_exit"}
+        cases = (
+            ("insufficient_evidence", "the worker stopped, see the reason above", "工作进程已停止，原因见上方"),
+            ("quality_checks", "the worker stopped, see the reason above", "工作进程已停止，原因见上方"),
+            ("unknown", "worker failed", "工作进程失败"),
+            ("", "worker failed", "工作进程失败"),
+        )
+        for error_code, english, chinese in cases:
+            for language, expected in (("English", english), ("Simplified Chinese", chinese)):
+                with self.subTest(error_code=error_code, language=language):
+                    out = self._render(None, terminal=terminal, state="failed",
+                                       error_code=error_code, language=language)
+                    self.assertEqual(out["terminalSummary"], expected)
+
     def test_future_terminal_reason_is_preserved_verbatim(self):
         """Unknown codes are evidence, not a reason to fall back to silence."""
 

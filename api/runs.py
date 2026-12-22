@@ -51,7 +51,7 @@ from academic_agent.run_terminal import (
 from api import accounts
 from api.audit_projection import project_audit_metadata
 from api.cleanup import CleanupAudit
-from api.models import ResumePreview, RetrievalShortfall, StepEvent
+from api.models import QualityCheckFailure, ResumePreview, RetrievalShortfall, StepEvent
 from api.runtime_projection import project_runtime_metadata
 
 # A run is killed after this long. The bound belongs to the worker contract,
@@ -2373,6 +2373,18 @@ def read_retrieval_shortfall(run_id: str, state: dict) -> RetrievalShortfall | N
         gate = {key: data[key] for key in ("stage", "accepted_sources", "required_sources") if key in data}
         return RetrievalShortfall.model_validate({**gate, **_academic_tally(data.get("audit"))})
     except (OSError, UnicodeError, ValueError, RecursionError):
+        return None
+
+
+def read_quality_check_failure(run_id: str, state: dict) -> QualityCheckFailure | None:
+    """The saved agent, check and attempt count behind a quality_checks failure."""
+    if (not _is_valid_run_id(run_id) or state.get("state") != "failed"
+            or state.get("error_code") != "quality_checks"):
+        return None
+    try:
+        saved = _read_status(run_dir_for(run_id)).get("quality_check_failure")
+        return QualityCheckFailure.model_validate(saved) if isinstance(saved, dict) else None
+    except (StatusUnreadable, ValueError):
         return None
 
 

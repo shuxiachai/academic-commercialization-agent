@@ -579,6 +579,29 @@ class RetrievalShortfall(BaseModel):
         return self
 
 
+class QualityCheckFailure(BaseModel):
+    """The agent whose answer failed its check on every attempt, and which check."""
+
+    agent: Literal["academic", "patent", "market", "writer", "reviewer", "scorer"]
+    check: Literal[
+        "analysis_format",
+        "finding_without_sources",
+        "unknown_source_ids",
+        "duplicate_ids",
+        "estimate_without_limitations",
+        "other",
+    ]
+    attempts: int = Field(strict=True, ge=1, le=10)
+
+
+_QUALITY_CHECK_FAILURE_DESCRIPTION = (
+    "For a quality_checks failure, the agent whose answer the guardrail rejected on its "
+    "last attempt, a code for the check it failed, and how many attempts were made. Null "
+    "when the run saved none or has another outcome. The guardrail's message and the "
+    "model's answer are not returned."
+)
+
+
 _RETRIEVAL_SHORTFALL_DESCRIPTION = (
     "Saved academic-source counts for an insufficient_evidence failure. "
     "academic_validation is the earlier retrieval gate, before final relevance filtering; "
@@ -652,6 +675,9 @@ class RunProgress(BaseModel):
     error: str | None = None
     retrieval_shortfall: RetrievalShortfall | None = Field(
         default=None, description=_RETRIEVAL_SHORTFALL_DESCRIPTION,
+    )
+    quality_check_failure: QualityCheckFailure | None = Field(
+        default=None, description=_QUALITY_CHECK_FAILURE_DESCRIPTION,
     )
     error_code: str | None = Field(
         default=None,
@@ -887,6 +913,9 @@ class RunStatus(BaseModel):
     error: str | None = None
     retrieval_shortfall: RetrievalShortfall | None = Field(
         default=None, description=_RETRIEVAL_SHORTFALL_DESCRIPTION,
+    )
+    quality_check_failure: QualityCheckFailure | None = Field(
+        default=None, description=_QUALITY_CHECK_FAILURE_DESCRIPTION,
     )
     error_code: str | None = Field(
         default=None,

@@ -1,0 +1,70 @@
+"""Which agent's answer failed its guardrail on every attempt, and which check.
+
+CrewAI's final error names neither the task nor the agent, and the guardrail's
+message can quote the model's answer, so only the node, a fixed code for the
+check and the number of calls are kept.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import Any, Final
+
+from academic_agent.checkpoint_runtime import TASK_NODES
+
+_MARKERS: Final[tuple[tuple[str, str], ...]] = (
+    ("Return exactly one valid JSON object", "analysis_format"),
+    ("has no source_ids", "finding_without_sources"),
+    ("references unknown sources", "unknown_source_ids"),
+    ("duplicate source IDs", "duplicate_ids"),
+    ("is duplicated", "duplicate_ids"),
+    ("must state its limitations", "estimate_without_limitations"),
+)
+
+
+def check_code(message: str) -> str:
+    """The code of the marker found earliest in a guardrail's message, else "other"."""
+
+    found = [(message.find(marker), code) for marker, code in _MARKERS if marker in message]
+    return min(found)[1] if found else "other"
+
+
+class CheckRejectionRecorder:
+    """Count each task's guardrail calls and keep the rejection that ended its retries."""
+
+    def __init__(self) -> None:
+        self.calls: dict[str, int] = {}
+        self.failure: dict[str, Any] | None = None
+
+    def _wrap(
+        self,
+        node: str,
+        task: Any,
+        guardrail: Callable[[Any], tuple[bool, Any]],
+    ) -> Callable[[Any], tuple[bool, Any]]:
+        def recorded(output: Any) -> tuple[bool, Any]:
+            result = guardrail(output)
+            calls = self.calls[node] = self.calls.get(node, 0) + 1
+            passed, payload = result
+            if (
+                not passed
+                and self.failure is None
+                and calls == getattr(task, "guardrail_max_retries", 0) + 1
+            ):
+                self.failure = {"agent": node, "check": check_code(str(payload)), "attempts": calls}
+            return result
+
+        return recorded
+
+    def instrument(self, tasks: Sequence[Any]) -> None:
+        for node, task in zip(TASK_NODES, tasks, strict=False):
+            guardrail = getattr(task, "guardrail", None)
+            if not callable(guardrail):
+                continue
+            recorded = self._wrap(node, task, guardrail)
+            task.guardrail = recorded
+            # CrewAI 1.14.7 copies the public field into this private slot when
+            # the Task is built and runs the private one; assigning the public
+            # field later does not refresh it.
+            if hasattr(task, "_guardrail"):
+                task._guardrail = recorded
