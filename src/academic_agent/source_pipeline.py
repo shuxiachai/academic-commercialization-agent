@@ -90,6 +90,20 @@ _CLINICAL_REGISTRY_MARKERS: tuple[str, ...] = (
     "cancer treatment", "immunotherapy", "genetic disease",
     "drug candidate", "drug treatment", "patient treatment",
 )
+_DISEASE_PATTERN = re.compile(
+    r"\b(?:cancers?|tumou?rs?|carcinomas?|melanomas?|lymphomas?|leuka?emias?"
+    r"|diabet(?:es|ic)|retinopathy|glaucoma|tuberculosis|pneumonia|sepsis|dementia"
+    r"|alzheimer\S*|parkinson\S*|epilep\w+|atrial fibrillation"
+    r"|(?:heart|cardiac|kidney|renal|liver|lung|eye|cardiovascular|coronary"
+    r"|infectious|neurodegenerative)[ -](?:diseases?|failure))\b"
+)
+_FINDING_PATTERN = re.compile(r"\b(?:screening|detect(?:ion|ing)|diagnos\w+|imag(?:ing|es?))\b")
+_MEDICAL_CONTEXT_PATTERN = re.compile(r"\b(?:medical|clinical|patients?)\b")
+_MEDICAL_FINDING_PATTERN = re.compile(r"\b(?:screening|diagnos\w+)\b")
+_MEDICAL_IMAGING_PATTERN = re.compile(
+    r"\b(?:medical imag(?:ing|es?)|radiology|mammogra\w+|chest x-rays?|retinal imag(?:ing|es?)"
+    r"|fundus (?:imag(?:ing|es?)|photogra\w+)|histopatholog\w+|digital pathology)\b"
+)
 _BROAD_CLINICAL_SCOPE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bfor (?:genetic|rare|chronic|infectious|human) diseases?\b", re.I),
     re.compile(r"\bfor diseases?\b", re.I),
@@ -130,10 +144,25 @@ _SOFTWARE_AI_MARKERS: tuple[str, ...] = (
 )
 
 
+def _is_medical_finding(lowered_topic: str) -> bool:
+    """Identify human disease screening, diagnosis or imaging in a lower-cased topic."""
+    # Finding words also describe industrial inspections, such as defect
+    # detection or catalyst screening. Require a disease or medical context
+    # unless the phrase itself identifies medical imaging.
+    return bool(
+        _MEDICAL_IMAGING_PATTERN.search(lowered_topic)
+        or (_DISEASE_PATTERN.search(lowered_topic) and _FINDING_PATTERN.search(lowered_topic))
+        or (
+            _MEDICAL_CONTEXT_PATTERN.search(lowered_topic)
+            and _MEDICAL_FINDING_PATTERN.search(lowered_topic)
+        )
+    )
+
+
 def _detect_weight_profile(topic: str) -> str:
     """Return the scoring weight profile name for an English topic string."""
     t = topic.lower()
-    if any(m in t for m in _BIOMEDICAL_MARKERS):
+    if any(m in t for m in _BIOMEDICAL_MARKERS) or _is_medical_finding(t):
         return "biomedical"
     if any(m in t for m in _MATERIAL_MARKERS):
         return "material_science"
@@ -3081,7 +3110,10 @@ def _authority_requirements(topic: str, weight_profile: str) -> list[str]:
         return []
     lowered = topic.lower()
     required: list[str] = []
-    if any(marker in lowered for marker in _REGULATED_BIOMEDICAL_MARKERS):
+    if (
+        any(marker in lowered for marker in _REGULATED_BIOMEDICAL_MARKERS)
+        or _is_medical_finding(lowered)
+    ):
         required.append("regulatory")
     if any(marker in lowered for marker in _CLINICAL_REGISTRY_MARKERS):
         required.append("clinical_registry")
