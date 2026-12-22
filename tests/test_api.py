@@ -754,6 +754,44 @@ class RetrievalShortfallTests(_ApiTestCase):
         self.assertNotIn("retrieval_shortfall", listed)
 
 
+class QualityCheckFailureTests(_ApiTestCase):
+    """The saved agent and check behind a quality_checks failure reach both endpoints."""
+
+    _GUARDRAIL_ERROR = ("Task failed guardrail validation after 2 retries. Last error: Evidence validation "
+                        "failed:\n- Finding F2 references unknown sources: A9.")
+    _RECORD = {"agent": "academic", "check": "unknown_source_ids", "attempts": 3}
+
+    def _bodies(self, record: object, error: str = _GUARDRAIL_ERROR):
+        rid = self._make_run(status={"done": True, "stage": "Error", "error": error,
+                                     "quality_check_failure": record})
+        for suffix in ("", "/progress"):
+            response = self.client.get(f"/api/runs/{rid}{suffix}")
+            self.assertEqual(response.status_code, 200, response.text)
+            yield response.json()
+
+    def test_a_saved_record_reaches_both_endpoints_without_the_message(self):
+        for body in self._bodies(self._RECORD):
+            self.assertEqual(body["error_code"], "quality_checks")
+            self.assertEqual(body["quality_check_failure"], self._RECORD)
+            self.assertNotIn("A9", json.dumps(body))
+
+    def test_another_error_code_or_an_invalid_record_gives_null(self):
+        cases = [
+            (self._RECORD, "authentication failed"),
+            ({**self._RECORD, "agent": "retrieval"}, self._GUARDRAIL_ERROR),
+            ({**self._RECORD, "check": "too_short"}, self._GUARDRAIL_ERROR),
+            ({**self._RECORD, "attempts": "3"}, self._GUARDRAIL_ERROR),
+            ({**self._RECORD, "attempts": 0}, self._GUARDRAIL_ERROR),
+            ("academic", self._GUARDRAIL_ERROR),
+            (None, self._GUARDRAIL_ERROR),
+        ]
+        for record, error in cases:
+            with self.subTest(record=record, error=error[:20]):
+                for body in self._bodies(record, error):
+                    self.assertEqual(body["state"], "failed")
+                    self.assertIsNone(body["quality_check_failure"])
+
+
 class ArtifactTests(_ApiTestCase):
 
     def test_report_returned_as_markdown(self):
