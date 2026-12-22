@@ -628,6 +628,28 @@ _LOCAL_SCOPE = {
         "owner_approved": "निर्णयकर्ता ने सफलता मानदंडों को स्वीकृति दी है।",
         "caveat": "कोई भी अतिरिक्त निर्णय सीमा-मान विश्लेषक का प्रस्ताव है, जब तक उसे स्पष्ट रूप से निर्णयकर्ता द्वारा स्वीकृत न बताया गया हो; उद्धृत मानक से यह स्वीकृति स्थापित नहीं होती।",
     },
+    "Russian": {
+        "label": "Рамки этой оценки",
+        "orientation": "Ориентировочный обзор: контекст решения не указан, поэтому GO / NO-GO для конкретного лица, принимающего решение, не даётся.",
+        "decision_context_incomplete": "Контекст решения неполон, поэтому GO / NO-GO для конкретного лица, принимающего решение, не даётся.",
+        "decision_support": "Поддержка решения: указанный контекст позволяет дать GO / NO-GO для этого лица, принимающего решение; определяющими остаются процитированные данные.",
+        "not_allowed": "GO / NO-GO для конкретного лица, принимающего решение, не даётся.",
+        "not_established": "Критерии успеха не указаны, поэтому все пороговые значения в отчёте — предложения аналитика.",
+        "user_supplied_unapproved": "Критерии успеха указаны, но лицо, принимающее решение, их не подтвердило.",
+        "owner_approved": "Лицо, принимающее решение, утвердило критерии успеха.",
+        "caveat": "Любой дополнительный порог решения — предложение аналитика, если прямо не указано, что он утверждён лицом, принимающим решение; процитированный ориентир такого утверждения не означает.",
+    },
+    "Arabic": {
+        "label": "نطاق هذا التقييم",
+        "orientation": "موجز توجيهي: لم يُقدَّم سياق للقرار، لذا لا يقدّم GO / NO-GO لصانع قرار بعينه.",
+        "decision_context_incomplete": "سياق القرار غير مكتمل، لذا لا يُقدَّم GO / NO-GO لصانع قرار بعينه.",
+        "decision_support": "دعم القرار: يتيح السياق المقدَّم إصدار GO / NO-GO لصانع القرار هذا، ويبقى الحكم للأدلة المستشهد بها.",
+        "not_allowed": "لا يُقدَّم GO / NO-GO لصانع قرار بعينه.",
+        "not_established": "لم تُقدَّم معايير للنجاح، لذا فإن جميع العتبات الواردة في التقرير مقترحات من المحلل.",
+        "user_supplied_unapproved": "قُدِّمت معايير للنجاح، لكن صانع القرار لم يؤكدها.",
+        "owner_approved": "وافق صانع القرار على معايير النجاح.",
+        "caveat": "أي عتبة قرار إضافية هي اقتراح من المحلل ما لم يُذكر صراحةً أنها معتمدة من صانع القرار، والاستشهاد بمعيار مرجعي لا يعني موافقة صانع القرار.",
+    },
 }
 
 
@@ -717,6 +739,30 @@ def test_hindi_scope_uses_the_recorded_output_language():
     shown = report_for_display(saved, "Hindi")
     assert shown.startswith("# Report\n\n**इस आकलन का दायरा:** " + " ".join(
         [copy["decision_support"], copy["owner_approved"], copy["caveat"]]) + "\n\n")
+    assert "Scope of this assessment" not in shown
+    assert "**Scope of this assessment:**" in report_for_display(saved)
+
+
+def test_arabic_orientation_scope_uses_the_recorded_output_language():
+    """#1132: an Arabic report with no decision context showed its scope paragraph in English."""
+    saved = _delivered("Arabic")
+    shown = report_for_display(saved, "Arabic")
+    assert shown.startswith(
+        "# Report\n\n**نطاق هذا التقييم:** موجز توجيهي: لم يُقدَّم سياق للقرار، لذا لا يقدّم GO / NO-GO "
+        "لصانع قرار بعينه. لم تُقدَّم معايير للنجاح، لذا فإن جميع العتبات الواردة في التقرير مقترحات من المحلل.\n\n"
+    ), shown
+    assert "Scope of this assessment" not in shown
+    assert "**Scope of this assessment:**" in report_for_display(saved)
+
+
+def test_russian_owner_approved_scope_uses_the_recorded_output_language():
+    """#1132: a Russian decision-support report showed its scope paragraph in English."""
+    saved = _delivered("Russian", **SUPPORT, success_criteria="Nitrate below 10 mg/L",
+                       success_criteria_authority="owner_approved")
+    copy = _LOCAL_SCOPE["Russian"]
+    shown = report_for_display(saved, "Russian")
+    assert shown.startswith("# Report\n\n**Рамки этой оценки:** " + " ".join(
+        [copy["decision_support"], copy["owner_approved"], copy["caveat"]]) + "\n\n"), shown
     assert "Scope of this assessment" not in shown
     assert "**Scope of this assessment:**" in report_for_display(saved)
 

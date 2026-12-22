@@ -1,0 +1,18 @@
+/* Loaded only from a <noscript> in each page's <head>, so nothing here can
+ * affect a visitor with JavaScript on. A file, not an inline <style>: the
+ * pages' Content-Security-Policy is style-src 'self'.
+ *
+ * Without scripts the notices explain themselves, but what only scripts fill
+ * in or operate would still render under them: the workbench on the main
+ * page, and on the sample page the placeholder cards, the loading skeleton,
+ * the language menu and the theme button. Hide those; the notices, the
+ * sample page's brand and "Back to the app" links, and its heading stay.
+ */
+
+#workbench,
+.sample-card--placeholder,
+#sample-reader .skeleton,
+#ui-lang,
+#theme-toggle {
+  display: none;
+}

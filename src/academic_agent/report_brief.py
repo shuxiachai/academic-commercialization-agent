@@ -110,7 +110,7 @@ _SUMMARY_HEADINGS = re.compile(
 _RECOMMENDATION_HEADINGS = re.compile(
     r"commercialization opportunities|商业化机遇|商业化机会|商業化の機会"
     r"|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation"
-    r"|상업화 기회|kommerzialisierungschancen",
+    r"|상업화 기회|kommerzialisierungschancen|व्यावसायीकरण के अवसर",
     _AI,
 )
 BRIEF_SENTENCE_LIMIT = 240
@@ -245,6 +245,7 @@ _ROUTE_LABEL = (
     r"|ruta (?:primaria|principal)(?: de comercialización)?"
     r"|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
     r"|voie (?:de commercialisation principale|principale(?: de commercialisation)?)(?: recommandée)?"
+    r"|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
 )
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
 _LEADING_LABEL = re.compile(_js(
@@ -380,7 +381,7 @@ _EVIDENCE_COLUMN = re.compile(
     r"|所需证据|必要な証拠", _AI)
 _LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
 _LISTED_GATE_NAME = re.compile(_js(
-    r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|门控|关口|阶段|段階|ゲート)\s*[\d一二三四五六七八九十]+"
+    r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|段階|ゲート)\s*[\d一二三四五六七八九十]+"
     r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|ゲート))"
     + _LABEL_REMARK + r"\s*(?:[:：.。\-–—]|\Z)"), _AI)
 _LISTED_EVIDENCE = re.compile(_js(
@@ -392,7 +393,8 @@ _CLOSING_PUNCT = re.compile(_js(r"[:：.。\s]+\Z"), _A)
 _TABLE_RULE = re.compile(_js(r"^\|?\s*:?-{3,}"), _A)
 _LINE_BREAK = re.compile(r"<br\s*/?>", _AI)
 _HAN = re.compile("[\u3400-\u9fff]")
-#: The conclusions under which the gated plan takes priority over the route.
+#: The conclusions under which a listed gate, with its evidence or its name
+#: alone, takes priority over the route.
 NOT_YET = frozenset({"defer", "no_go"})
 
 
@@ -409,10 +411,14 @@ def _format_gate(name: str, needed: str) -> str:
 def _listed_gate(lines: list[str]) -> str | None:
     inside = False
     name: str | None = None
+    # A bare gate name ("Phase 1 (2026–2028)") states no step of its own, so
+    # it is no gated plan; a named gate that states no evidence still gives
+    # its name as the step.
+    bare = False
     for line in lines:
         if _H2.search(line):
             if name is not None:
-                return None
+                return None if bare else name
             inside = bool(_RECOMMENDATION_HEADINGS.search(line))
             continue
         if not inside:
@@ -425,9 +431,11 @@ def _listed_gate(lines: list[str]) -> str | None:
             if not hit:
                 continue
             cand = _cleaned(hit.group(1))
-            if not _LISTED_GATE_NAME.search(cand):
+            match = _LISTED_GATE_NAME.search(cand)
+            if not match:
                 continue
             name = _CLOSING_PUNCT.sub("", cand)
+            bare = not _trim(cand[match.end():])
             rest = re.sub(r"\*+", "", hit.group(2))
             ev = _LISTED_EVIDENCE.search(rest)
             if ev:
@@ -436,17 +444,17 @@ def _listed_gate(lines: list[str]) -> str | None:
                     return _format_gate(name, needed)
             continue
         if text.startswith("#"):
-            return None
+            return None if bare else name
         hit = _LISTED_GATE_LINE.search(line)
         if hit and _LISTED_GATE_NAME.search(_cleaned(hit.group(1))):
-            return None
+            return None if bare else name
         plain = re.sub(r"\*+", "", _LIST_MARKER.sub("", line, count=1))
         ev = _LISTED_EVIDENCE.search(plain)
         if ev:
             needed = (sentences_of(ev.group(1)) or [None])[0]
             if needed:
                 return _format_gate(name, needed)
-    return None
+    return None if bare or name is None else name
 
 
 def _first_gate(markdown: str) -> str | None:

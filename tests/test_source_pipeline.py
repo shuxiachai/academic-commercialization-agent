@@ -490,6 +490,62 @@ class SourcePipelineTests(TestCase):
                 self.assertIsNone(source)
                 self.assertIn("blocked or not approved", reason)
 
+    def test_a_rate_limited_market_page_is_kept_with_a_note(self) -> None:
+        # EMA answered the link check with HTTP 429 after several requests
+        # in a row; a temporary refusal is not a dead link (#1127).
+        source, reason = _web_source(
+            {
+                "title": "Comirnaty EPAR medicine overview",
+                "link": "https://www.ema.europa.eu/en/medicines/human/EPAR/comirnaty",
+                "snippet": (
+                    "European public assessment report for a centrally authorised "
+                    "medicine, with its product information and assessment history."
+                ),
+            },
+            "M1",
+            "market",
+            date(2026, 12, 19),
+            lambda url: (False, "HTTP status 429"),
+        )
+
+        self.assertEqual(reason, "")
+        self.assertIsNotNone(source)
+        self.assertTrue(
+            source.credibility_reason.endswith(
+                "The site limited the rate of requests (HTTP 429) when the "
+                "address was checked, so the address was not confirmed."
+            ),
+            source.credibility_reason,
+        )
+        chinese = note_in_chinese(source.credibility_reason)
+        self.assertIsNotNone(chinese)
+        self.assertTrue(chinese.endswith("因此该网址未经确认。"), chinese)
+
+    def test_a_missing_market_page_is_still_dropped(self) -> None:
+        source, reason = _web_source(
+            {
+                "title": "Comirnaty EPAR medicine overview",
+                "link": "https://www.ema.europa.eu/en/medicines/human/EPAR/comirnaty",
+                "snippet": (
+                    "European public assessment report for a centrally authorised "
+                    "medicine, with its product information and assessment history."
+                ),
+            },
+            "M1",
+            "market",
+            date(2026, 12, 19),
+            lambda url: (False, "HTTP status 404"),
+        )
+
+        self.assertIsNone(source)
+        self.assertEqual(
+            reason,
+            "unreachable URL "
+            "https://www.ema.europa.eu/en/medicines/human/EPAR/comirnaty: "
+            "HTTP status 404",
+        )
+
+
     def test_market_sources_receive_type_and_credibility_grades(self) -> None:
         cases = (
             (
@@ -2694,6 +2750,40 @@ class AcademicTechnologyRelevanceTests(TestCase):
                 )
                 self.assertEqual(kept, candidates)
                 self.assertEqual(removed, [])
+
+
+class CanonicalUrlPathEncodingTests(TestCase):
+    """Canonical paths stay usable by the public URL check after decoding (#1163)."""
+
+    def test_encoded_path_spaces_are_encoded_again(self):
+        """Decoding an escaped space must not make a valid document URL unusable."""
+        from academic_agent.source_pipeline import _canonical_url
+
+        url = "https://www.energy.gov/files/Technology%20Strategy_0.pdf"
+        self.assertEqual(_canonical_url(url), url)
+
+    def test_plain_path_spaces_share_the_encoded_canonical_url(self):
+        """A plain space and its escaped spelling must identify the same document."""
+        from academic_agent.source_pipeline import _canonical_url
+
+        self.assertEqual(
+            _canonical_url("https://www.energy.gov/files/Technology Strategy_0.pdf"),
+            "https://www.energy.gov/files/Technology%20Strategy_0.pdf",
+        )
+
+    def test_encoded_non_ascii_path_stays_encoded(self):
+        """Decoded non-ASCII letters must not reach a URL check that rejects them."""
+        from academic_agent.source_pipeline import _canonical_url
+
+        url = "https://example.com/caf%C3%A9"
+        self.assertEqual(_canonical_url(url), url)
+
+    def test_legal_path_punctuation_is_unchanged(self):
+        """Re-encoding must preserve punctuation that already forms a legal path."""
+        from academic_agent.source_pipeline import _canonical_url
+
+        url = "https://example.com/a,b(c)/d:e"
+        self.assertEqual(_canonical_url(url), url)
 
 
 class CanonicalUrlSessionTests(TestCase):

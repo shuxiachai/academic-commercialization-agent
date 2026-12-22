@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -115,3 +116,45 @@ def test_noscript_notices_keep_their_required_location_languages_and_examples_li
         element.tag == "a" and element.attrs.get("href") == EXAMPLES_URL
         for element in notice.descendants()
     )
+
+
+HIDDEN_WITHOUT_JAVASCRIPT = (
+    "#workbench",
+    ".sample-card--placeholder",
+    "#sample-reader .skeleton",
+    "#ui-lang",
+    "#theme-toggle",
+)
+
+
+def test_pages_load_the_noscript_stylesheet_after_their_other_stylesheets():
+    """#783: the hiding rules must win over the sheets that lay the pages out."""
+    for page in ("web/index.html", "web/samples.html"):
+        head = _find(_parse(ROOT / page), tag="head")
+        stylesheets = [
+            element
+            for element in head.descendants()
+            if element.tag == "link" and element.attrs.get("rel") == "stylesheet"
+        ]
+        assert stylesheets, page
+        noscript_sheet = stylesheets[-1]
+        assert noscript_sheet.attrs.get("href") == "/static/css/noscript.css", page
+        noscripts = [element for element in head.children if element.tag == "noscript"]
+        assert len(noscripts) == 1, page
+        assert noscript_sheet in noscripts[0].children, page
+
+
+def test_noscript_stylesheet_hides_what_only_scripts_fill_in_or_operate():
+    """#783: placeholders and script-only controls stay out of the no-JS page."""
+    stylesheet = ROOT / "web/static/css/noscript.css"
+    assert stylesheet.is_file(), f"missing stylesheet: {stylesheet}"
+    css = re.sub(r"/\*.*?\*/", "", stylesheet.read_text(encoding="utf-8"), flags=re.DOTALL)
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+    hidden = {
+        selector.strip()
+        for selectors, declarations in rules
+        if re.search(r"display\s*:\s*none\b", declarations)
+        for selector in selectors.split(",")
+    }
+    for selector in HIDDEN_WITHOUT_JAVASCRIPT:
+        assert selector in hidden, selector
