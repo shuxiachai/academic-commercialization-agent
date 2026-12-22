@@ -621,6 +621,27 @@ def _supported(number: str, unit: str, present: list[tuple[str, str]],
     return False
 
 
+def _stated_with_unknown_unit(number: str, haystack: str) -> bool:
+    """Whether a cited source states this value with a unit the screen cannot read.
+
+    Reads every figure in the source, not only the ones `checkable_figures()`
+    keeps. That function drops small numbers without a recognised unit because
+    they are noise as claims, but here the claim has already named the value:
+    "4 C", left by an abstract that lost its degree sign, is a reason not to
+    report a claim of "4 °C" as absent from its source.
+    """
+    for match in _FIGURE_RE.finditer(haystack):
+        if not _figure_unit(match, haystack).startswith(_UNKNOWN_UNIT):
+            continue
+        try:
+            observed = _normalize_number(match.group("num"))
+        except (ValueError, InvalidOperation):
+            continue
+        if _same_numeric_value(number, observed):
+            return True
+    return False
+
+
 def check_report(report: Any, sources: Any = None) -> GroundingReport:
     """Screen every finding in `report` against the sources it cites.
 
@@ -700,16 +721,9 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
             if _supported(number, unit, present, haystack):
                 hit.append(_render(number, unit))
             elif "–" in number or any(
-                "–" in source_number
-                or (
-                    source_unit.startswith(_UNKNOWN_UNIT)
-                    and (
-                        source_unit == _UNKNOWN_UNIT + "numeric notation"
-                        or _same_figure_value(number, source_number)
-                    )
-                )
+                "–" in source_number or source_unit == _UNKNOWN_UNIT + "numeric notation"
                 for source_number, source_unit in present
-            ):
+            ) or _stated_with_unknown_unit(number, haystack):
                 source_unknown_collision = True
             else:
                 miss.append(_render(number, unit))
