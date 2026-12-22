@@ -22,8 +22,8 @@ name: Claim expiry
 # - A stalled pull request. The maintainer adds `awaiting-contributor` with
 #   a change request; the author's own comment removes it (the `unlabel`
 #   job), and a scheduled run removes it after the author's push or review.
-#   Still on 72 hours after it was added, the pull request gets a closing
-#   note and is closed, and its issue is cleared as above.
+#   Still on 72 hours after it was added, the pull request is closed, with
+#   nothing posted on it, and its issue is cleared as above.
 # `claim-extended` on the issue or the pull request exempts it. Anything
 # ambiguous is skipped and named in the run summary for the maintainer.
 #
@@ -317,7 +317,7 @@ jobs:
               }
               if (item.kind === 'stalled') {
                 return `Pull request #${item.pull} by @${item.author}: \`${WAITING}\` since ${item.since} with no push or reply, `
-                  + `so post the closing note, close it, remove the label, and delete the ${item.comments.length} comments on #${item.issue}${unassigning(item)}.`;
+                  + `so close it, remove the label, and delete the ${item.comments.length} comments on #${item.issue}${unassigning(item)}.`;
               }
               return `Pull request #${item.pull} by @${item.author}: ${item.reply}, after \`${WAITING}\` was added at ${item.since}, so remove the label.`;
             }
@@ -377,8 +377,6 @@ jobs:
               (label) => same(typeof label === 'string' ? label : label.name, name));
             const mention = (logins) => logins.map((login) => '@' + login).join(', ');
             const list = (method, params) => github.paginate(method, { owner, repo, per_page: 100, ...params });
-            const NOTE = (issue) => `Closing this: three days passed after the review without a push or a reply, `
-              + `so #${issue} goes back to the pool (see "Where newcomers can work" in \`CONTRIBUTING.md\`).`;
             if (String(process.env.CLAIM_EXPIRY_MODE || '').toLowerCase() !== 'act') {
               throw new Error('CLAIM_EXPIRY_MODE is not act, so this step changed nothing.');
             }
@@ -445,11 +443,10 @@ jobs:
                   await removeLabel(item.pull);
                   done.push(`${where}: removed \`${WAITING}\`, because ${item.reply}`);
                 } else if (item.kind === 'stalled') {
-                  await github.rest.issues.createComment({ owner, repo, issue_number: item.pull, body: NOTE(item.issue) });
                   await github.rest.pulls.update({ owner, repo, pull_number: item.pull, state: 'closed' });
                   // Off, so that reopening it does not close it again within the hour.
                   await removeLabel(item.pull);
-                  done.push(`${where}: posted the closing note, closed it, removed \`${WAITING}\`, ${await clear(item)}`);
+                  done.push(`${where}: closed it, removed \`${WAITING}\`, ${await clear(item)}`);
                 } else {
                   done.push(`${where}: released @${item.claimant}'s claim; ${await clear(item)}`);
                 }
