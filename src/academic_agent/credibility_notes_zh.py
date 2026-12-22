@@ -146,6 +146,9 @@ _PARTS: tuple[tuple[str, str], ...] = (
     (r"The site limited the rate of requests \(HTTP 429\) when the address was checked, so the "
      r"address was not confirmed\.",
      "检查该网址时，网站限制了请求频率（HTTP 429），因此该网址未经确认。"),
+    (r"This site answers the automated address check with HTTP 404 for every page, so the "
+     r"address was not confirmed\.",
+     "该网站对自动网址检查一律返回 HTTP 404，因此该网址未经确认。"),
     # The full stop closing a part that ends without one, such as "(... verified)."
     (r"\.", "。"),
 )
