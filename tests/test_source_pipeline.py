@@ -2405,6 +2405,8 @@ class PublisherAndCitationFormattingTests(TestCase):
             # #1072: the firm's name is the whole host, not its first label.
             ("market.us", "Market.us"),
             ("www.market.us", "Market.us"),
+            # #997: patents.google.com is Google Patents, not Google.
+            ("patents.google.com", "Google Patents"),
         ]
         for host, expected in cases:
             with self.subTest(host=host):

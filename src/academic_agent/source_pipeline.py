@@ -2090,10 +2090,11 @@ def _site_label(host: str) -> tuple[str, bool]:
     return site_label, is_gov_or_regulator
 
 
-# Hosts whose publisher name is not their site label (#1072): the label of
-# market.us is "market", so its pages were published by "Market".
+# Hosts whose publisher name is not their site label: the label of market.us is
+# "market" (#1072), and the label of patents.google.com is "google" (#997).
 _PUBLISHER_NAME_BY_HOST = {
     "market.us": "Market.us",
+    "patents.google.com": "Google Patents",
 }
 
 
@@ -5086,7 +5087,7 @@ def collect_source_collection(
 
     # Extract unique competitor/assignee names from patent sources.
     _GENERIC_ASSIGNEES = frozenset({
-        "uspto", "lens.org", "serper", "google", "wipo", "epo",
+        "uspto", "lens.org", "serper", "google", "google patents", "wipo", "epo",
         "patentsview", "justia", "espacenet", "unknown", "",
         "patent applicant",  # Lens fallback when no applicant extracted
     })
