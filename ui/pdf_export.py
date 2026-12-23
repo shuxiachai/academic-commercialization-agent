@@ -86,7 +86,10 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: and German plans.
 #: v14: the summary reads Russian and Arabic plans: the route, the first gate
 #: of a Russian gate table, and past the assessment-mode line.
-DISPLAY_MARK = "report-display:v14"
+#: v15: an exponent is written with "^" ("10⁻³" as "10^-3", which was "103" in
+#: Chinese, Japanese and Korean PDFs), in the page header too; list items
+#: there, and the decision card's, have a mark, "·".
+DISPLAY_MARK = "report-display:v15"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
@@ -220,6 +223,20 @@ _UNICODE_FIX = str.maketrans(
     "01234567890123456789-------",
 )
 
+# An exponent keeps its meaning only while it stands apart from its number:
+# digit for digit, "10⁻³ S/cm" became "10■3" in Helvetica and "103" in
+# WenQuanYi Zen Hei, which draws nothing for the superscript minus, and "10⁶"
+# became "106". After a digit, or a subscript one ("SO₄²⁻"), the run is written
+# with "^"; after a letter it reads as before ("m³" → "m3", "cm⁻²" → "cm-2").
+_EXPONENT = re.compile(r"(?<=[0-9₀-₉])[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+")
+_SUPERSCRIPT_SIGNS = str.maketrans("⁺⁻", "+-")
+
+
+def _drawable(text: str) -> str:
+    """`text` in characters every face of an export can draw, numbers unchanged in value."""
+    marked = _EXPONENT.sub(lambda run: "^" + run.group(), text)
+    return marked.translate(_SUPERSCRIPT_SIGNS).translate(_UNICODE_FIX)
+
 
 def _resolve_font(output_language: str) -> str:
     """Register and return the best available font name for this language.
@@ -249,6 +266,21 @@ def _resolve_font(output_language: str) -> str:
             pass
 
     return _FALLBACK_FONT
+
+
+def _bullet(font_name: str) -> str:
+    """The mark of an unordered list item: "•", or "·" in an embedded face without it.
+
+    WenQuanYi Zen Hei, the container's CJK face, has no U+2022 and draws
+    nothing for it. Every CJK face has U+00B7. The built-in and CID fonts
+    list no glyphs to ask about and keep "•"."""
+    from reportlab.pdfbase import pdfmetrics
+
+    try:
+        glyphs = pdfmetrics.getFont(font_name).face.charToGlyph
+    except (AttributeError, KeyError):
+        return "•"
+    return "•" if ord("•") in glyphs else "·"
 
 
 def _build_styles(font_name: str, cjk_wrap: bool = False) -> dict:
@@ -404,6 +436,7 @@ def _make_story_parser(
     def link(url: str, shown: str) -> str:
         return f'<a href="{_html.escape(url, quote=True)}" color="{styles["LINK"]}">{shown}</a>'
 
+    bullet = _bullet(styles["font"])
     reference_codes = frozenset(reference_codes)
     anchored_references = anchored_references if anchored_references is not None else set()
 
@@ -477,7 +510,7 @@ def _make_story_parser(
             return ""
 
         def _write(self, text: str) -> None:
-            text = text.translate(_UNICODE_FIX)
+            text = _drawable(text)
             ctx = self._ctx()
             if ctx == "li":
                 if self._li_stk:
@@ -559,7 +592,7 @@ def _make_story_parser(
                     prefix = f"{self._list_stk[-1][1]}. "
                     self._list_stk[-1][1] += 1
                 else:
-                    prefix = "• "
+                    prefix = f"{bullet} "
                 self._li_stk.append([prefix, "", depth])
             elif tag == "table":
                 self._tbl = []
@@ -855,7 +888,7 @@ def decision_card_story(card: dict, styles: dict) -> list:
     from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
     def text(value: str) -> str:
-        return _html.escape(str(value).translate(_UNICODE_FIX))
+        return _html.escape(_drawable(str(value)))
 
     base = styles["Body"]
     label = ParagraphStyle("CardLabel", parent=base, fontSize=8.5, leading=12, textColor=styles["H3"].textColor, spaceAfter=2)
@@ -880,6 +913,8 @@ def decision_card_story(card: dict, styles: dict) -> list:
     # The list a passage ending with a colon introduces, as the report has it.
     entry = ParagraphStyle("CardEntry", parent=body, leftIndent=14, firstLineIndent=-10)
     for mark, item in card.get("items", []):
+        # card_text() marks an unordered list "•", which not every face has; "1." stays.
+        mark = _bullet(base.fontName) if mark == "•" else mark
         cell.append(Paragraph(f"{text(mark)} {text(item)}", entry))
     if card.get("listed_note"):
         cell.append(Paragraph(text(card["listed_note"]), body))
@@ -906,7 +941,7 @@ _BAND_TONES = {"strong": "#15803d", "moderate": "#1d4ed8", "early": "#a16207", "
 
 def _text(value) -> str:
     """Words from the report or the code's copy, as paragraph text: escaped, never markup."""
-    return _html.escape(str(value).translate(_UNICODE_FIX))
+    return _html.escape(_drawable(str(value)))
 
 
 def _labelled(label: str, chinese: bool) -> str:
@@ -1076,7 +1111,7 @@ def _page_canvas(page: dict, font_name: str):
             self.setLineWidth(0.5)
             self.setFillColor(grey)
             self.setFont(font_name, 8)
-            self.drawString(left, height - 1.25 * cm, _fit(page["header"], font_name, 8, right - left))
+            self.drawString(left, height - 1.25 * cm, _fit(_drawable(page["header"]), font_name, 8, right - left))
             self.line(left, height - 1.45 * cm, right, height - 1.45 * cm)
             self.line(left, 1.55 * cm, right, 1.55 * cm)
             number = page["page"].format(page=self._pageNumber, pages=total)

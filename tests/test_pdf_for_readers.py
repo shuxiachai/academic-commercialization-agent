@@ -31,7 +31,7 @@ from academic_agent.run_spec import DecisionContext, RunSpec
 from academic_agent.run_terminal import TerminalRecord, UsageAccounting, commit_terminal_record
 from api import crawlers, runs, samples
 from api.main import app
-from ui.pdf_export import _UNICODE_FIX, DECISION_CARD_MARK, DISPLAY_MARK, FAILED_STATUS_MARK, wrap_url
+from ui.pdf_export import DECISION_CARD_MARK, DISPLAY_MARK, FAILED_STATUS_MARK, _drawable, wrap_url
 
 _ROOT = Path(__file__).resolve().parents[1]
 _ORIGIN = crawlers.origin_of((_ROOT / "web" / "index.html").read_text(encoding="utf-8"))
@@ -128,10 +128,10 @@ def _outline(pdf: bytes) -> list[tuple[str, int]]:
 
 def _flat(text: str) -> str:
     """Text as one line: a PDF breaks lines where the page ran out. The PDF
-    writes "cm²" as "cm2" and every dash as "-" (pdf_export._UNICODE_FIX:
+    writes "cm²" as "cm2" and every dash as "-" (pdf_export._drawable:
     the CJK faces have no glyph for them), so an expected sentence is
     flattened the same way."""
-    return re.sub(r"\s+", " ", text.translate(_UNICODE_FIX)).strip()
+    return re.sub(r"\s+", " ", _drawable(text)).strip()
 
 
 def _page_lines(text: str) -> set[str]:
