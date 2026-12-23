@@ -840,6 +840,82 @@ Conductivity reached 25 mS/cm [A1], a 3x gain over prior work [A2].
 """
 
 
+class HeadingKeepWithNextTests(unittest.TestCase):
+    """A heading was the last thing on a page, with its text on the next.
+
+    The number of one-line paragraphs before the heading moves it down the
+    page a line at a time, so some of these layouts put it at the page's foot.
+    """
+
+    _LINES = range(28, 48)
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.run_dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _pages(self, md: str) -> list[str]:
+        document = pdfium.PdfDocument(str(_generate_pdf(md, self.run_dir)))
+        try:
+            return [page.get_textpage().get_text_bounded() for page in document]
+        finally:
+            document.close()
+
+    def _assert_kept(self, block: str, *together: str) -> None:
+        """Every string of `together` is on one page, wherever `block` starts."""
+        moved = 0
+        for count in self._LINES:
+            before = "\n\n".join(f"Line {number}." for number in range(count))
+            pages = self._pages(f"{before}\n\n{block}\n")
+            with self.subTest(lines=count):
+                page = next(number for number, text in enumerate(pages) if together[0] in text)
+                for text in together[1:]:
+                    self.assertIn(text, pages[page])
+            moved += page > 0
+        # The layouts cover both sides of the page's end, or they show nothing.
+        self.assertGreater(moved, 0)
+        self.assertLess(moved, len(self._LINES))
+
+    def test_every_level_stays_with_its_paragraph(self):
+        for level in range(1, 5):
+            with self.subTest(level=level):
+                self._assert_kept(f"{'#' * level} Market\n\nFirst words.", "Market", "First words.")
+
+    def test_a_heading_stays_with_the_table_under_it(self):
+        table = "| Item | Value |\n|---|---|\n| Alpha | 1 |\n| Beta | 2 |"
+        for level in (2, 3):
+            with self.subTest(level=level):
+                self._assert_kept(f"{'#' * level} Market\n\n{table}", "Market", "Item", "Alpha")
+
+    def test_a_heading_stays_with_the_heading_under_it_and_its_text(self):
+        self._assert_kept("## Market\n\n### Rivals\n\nFirst words.", "Market", "Rivals", "First words.")
+
+    def test_a_long_table_under_a_heading_is_still_split_over_pages(self):
+        rows = "\n".join(f"| Row {number} | {number} |" for number in range(120))
+        pages = self._pages(f"Before.\n\n## Market\n\n| Item | Value |\n|---|---|\n{rows}\n")
+        # It starts under its heading, on the page that has room for both.
+        self.assertIn("Market", pages[0])
+        self.assertIn("Row 0", pages[0])
+        self.assertGreater(len([text for text in pages if "Row " in text]), 1)
+        self.assertIn("Row 119", pages[-1])
+
+    def test_a_long_paragraph_under_a_heading_starts_on_its_page(self):
+        lines = "\n\n".join(f"Line {number}." for number in range(20))
+        pages = self._pages(f"{lines}\n\n## Market\n\nFirst words, {'and many more words ' * 300}.\n")
+        self.assertIn("Market", pages[0])
+        self.assertIn("First words", pages[0])
+        self.assertGreater(len(pages), 1)
+
+    def test_a_table_under_a_paragraph_may_still_start_where_the_paragraph_ends(self):
+        """Only a heading takes the table with it: any other table is split where it stands."""
+        rows = "\n".join(f"| Row {number} | {number} |" for number in range(120))
+        pages = self._pages(f"Before.\n\n| Item | Value |\n|---|---|\n{rows}\n")
+        self.assertIn("Before.", pages[0])
+        self.assertIn("Row 0", pages[0])
+
+
 class GeneratePdfTests(unittest.TestCase):
 
     def setUp(self):
