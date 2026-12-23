@@ -195,7 +195,7 @@ def test_the_collector_lists_applicants_as_competitors_with_their_commas_intact(
     publishers = {str(s.url).rsplit("/", 1)[-1]: s.publisher for s in collection.patent_sources}
     assert publishers["US10000001"] == "University of California, San Diego"
     assert publishers["US10000002"] == "Individual inventor: Edouard Petrounevitch"
-    assert publishers["US10000003"] == "Google"
+    assert publishers["US10000003"] == "Google Patents"
     [row] = [r for r in collection.audit if r.query.startswith("[Patent-Applicants]")]
     assert row.result_count == 3 and len(row.accepted_source_ids) == 2
     assert "Patent-Applicants" not in run_lanes(collection.model_dump(mode="json"))

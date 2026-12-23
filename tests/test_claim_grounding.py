@@ -785,6 +785,31 @@ class ScreenEdgeTests(TestCase):
         self.assertEqual(all_readable_found.checks[0].status, "unverifiable")
         self.assertIn("1.5 ppm", all_readable_found.checks[0].unverifiable_reason)
 
+    def test_a_small_source_figure_with_an_unreadable_unit_abstains_instead_of_accusing(self):
+        """A Semantic Scholar abstract dropped the degree sign, so "4 °C" was
+        reported ungrounded against a source that says "4 C" (#1085)."""
+        source = _Source("A1", _abstract(
+            "The lyophilised particles were stored at ambient temperature for 12 weeks "
+            "and at 4 C for at least 24 weeks."))
+        for claim, status, ungrounded in (
+            ("The formulation remained stable for 24 weeks at 4 °C.", "unverifiable", ()),
+            ("The formulation remained stable for 24 weeks at 5 °C.", "ungrounded", ("5 °c",)),
+        ):
+            with self.subTest(claim=claim):
+                check = check_report(_Report([_Finding("F1", claim, ["A1"])], [source])).checks[0]
+                self.assertEqual((check.status, check.ungrounded), (status, ungrounded))
+
+    def test_a_readable_unit_or_a_year_range_in_the_source_is_not_a_unit_collision(self):
+        """Only the same value with an unreadable unit is a reason to abstain:
+        4 kg is readably not 4 °C, and a year range is not a figure at all."""
+        for text in ("A batch of 4 kg was freeze-dried.", "Funded by the 2020-2024 programme."):
+            with self.subTest(text=text):
+                check = check_report(_Report(
+                    [_Finding("F1", "The vials were stored at 4 °C.", ["A1"])],
+                    [_Source("A1", _abstract(text))],
+                )).checks[0]
+                self.assertEqual((check.status, check.ungrounded), ("ungrounded", ("4 °c",)))
+
     def test_greek_mu_and_micro_sign_match_for_si_units(self):
         self.assertEqual(checkable_figures("5 μm"), [("5", "µm")])
         self.assertEqual(checkable_figures("5 μm"), checkable_figures("5 µm"))

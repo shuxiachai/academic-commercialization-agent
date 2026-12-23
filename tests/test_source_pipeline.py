@@ -246,6 +246,80 @@ class SourcePipelineTests(TestCase):
         self.assertIn(plan.search_topic, openalex.queries)
         self.assertIn(plan.aliases[0], openalex.queries)
 
+    def test_market_relevance_filter_receives_aliases_while_patents_do_not(self) -> None:
+        """#1126: market scoring receives plan aliases; patent scoring stays unchanged."""
+        from academic_agent import source_pipeline
+
+        raw_topic = "我们在做剧本创作相关的大模型，帮我看看价值如何"
+        plan = TopicSearchPlan(
+            search_topic="large language models for screenplay creation",
+            aliases=("LLM assisted screenwriting", "generative AI scriptwriting"),
+        )
+        abstract = (
+            "This study evaluates language-model assistance for screenplay writing, "
+            "including author control, narrative coherence, creative workflow design, "
+            "and repeated human evaluation of generated scripts in professional practice."
+        )
+        titles = [
+            "LLM Assisted Screenwriting for Narrative Production",
+            "Professional Writer Evaluation of LLM Assisted Screenwriting",
+            "Narrative Coherence and Author Control in LLM Assisted Screenwriting",
+        ]
+
+        def work(index: int) -> dict:
+            inverted: dict[str, list[int]] = {}
+            for position, word in enumerate(abstract.split()):
+                inverted.setdefault(word, []).append(position)
+            return {
+                "title": titles[index - 1],
+                "doi": f"https://doi.org/10.1234/screenwriting-mkt-{index}",
+                "abstract_inverted_index": inverted,
+                "primary_location": {"source": {"display_name": "Creative AI Journal"}},
+                "publication_date": "2024-01-01",
+                "cited_by_count": 10 + index,
+                "topics": [],
+            }
+
+        class AliasOnlyOpenAlex(_NullOpenAlex):
+            def search(self, query: str, *args, **kwargs) -> list:  # type: ignore[override]
+                if query == "LLM assisted screenwriting":
+                    return [work(index) for index in range(1, 4)]
+                return []
+
+        with (
+            patch("academic_agent.language.plan_topic_search", return_value=plan),
+            patch.object(
+                source_pipeline,
+                "_filter_by_relevance",
+                wraps=source_pipeline._filter_by_relevance,
+            ) as filter_mock,
+        ):
+            collect_source_collection(
+                raw_topic,
+                searcher=lambda _query: {"organic": []},
+                crossref=MatchingCrossref(),
+                openalex=AliasOnlyOpenAlex(),
+                s2=_NullS2(),
+                pubmed=_NullPubMed(),
+                arxiv=_NullArXiv(),
+                lens=_NullLens(),
+                url_checker=lambda url: (True, ""),
+                minimum_sources=3,
+                maximum_sources=3,
+                accessed_date=date(2026, 8, 19),
+            )
+
+        market_calls = [
+            c for c in filter_mock.call_args_list if c.kwargs.get("min_score") == 2
+        ]
+        patent_calls = [
+            c for c in filter_mock.call_args_list if c.kwargs.get("min_score") == 1
+        ]
+        self.assertEqual(len(market_calls), 1)
+        self.assertEqual(market_calls[0].kwargs.get("aliases"), list(plan.aliases))
+        self.assertEqual(len(patent_calls), 1)
+        self.assertFalse(patent_calls[0].kwargs.get("aliases"))
+
     def test_relevance_filter_shortage_triggers_strict_web_recovery(self) -> None:
         """Recover at the seam where the production screenwriting run failed.
 
@@ -2405,6 +2479,8 @@ class PublisherAndCitationFormattingTests(TestCase):
             # #1072: the firm's name is the whole host, not its first label.
             ("market.us", "Market.us"),
             ("www.market.us", "Market.us"),
+            # #997: patents.google.com is Google Patents, not Google.
+            ("patents.google.com", "Google Patents"),
         ]
         for host, expected in cases:
             with self.subTest(host=host):
@@ -2789,6 +2865,124 @@ class AcademicTechnologyRelevanceTests(TestCase):
                 )
                 self.assertEqual(kept, candidates)
                 self.assertEqual(removed, [])
+
+
+class GenericWordRelevanceTests(TestCase):
+    """A paper sharing only generic method words with the topic is not relevant (#1095).
+
+    Seen live: a report on detecting wildfires from satellite images listed
+    "Deep learning in neural networks: An overview", which names neither fire
+    nor satellites, on "deep", "learning", "neural" and their phrases.
+    """
+
+    TOPIC = "Early wildfire detection using satellite imagery and deep learning"
+    ALIASES = (
+        "Early forest fire detection with satellite remote sensing and deep neural networks",
+        "Deep learning-based active fire detection from Earth observation imagery",
+    )
+    OVERVIEW = (
+        "A1", "Deep learning in neural networks: An overview",
+        "This historical survey summarises work on deep learning in artificial neural "
+        "networks, supervised and unsupervised.",
+    )
+    WILDFIRE_PAPERS = (
+        ("A2", "Early wildfire detection from satellite imagery with deep learning",
+         "We detect wildfire smoke in satellite imagery with a deep learning model."),
+        ("A3", "Active fire detection in Sentinel-2 images using neural networks",
+         "Deep neural networks find active fire pixels in Earth observation imagery."),
+        # One specific word is enough: title-only results are common (#1105).
+        ("A4", "Wildfire mapping with deep learning"),
+    )
+
+    @staticmethod
+    def _papers(*rows):
+        return [AcademicTechnologyRelevanceTests._source(*row) for row in rows]
+
+    def _filter(self, rows, *, topic=TOPIC, aliases=ALIASES, min_keep=3):
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        kept, removed = _filter_by_relevance(
+            self._papers(*rows), topic, min_score=3, min_keep=min_keep, aliases=aliases,
+        )
+        return {s.source_id for s in kept}, [(s.source_id, score) for s, score in removed]
+
+    def test_a_paper_with_only_generic_words_scores_zero(self):
+        self.assertEqual(
+            self._filter((self.OVERVIEW, *self.WILDFIRE_PAPERS)), ({"A2", "A3", "A4"}, [("A1", 0)]),
+        )
+
+    def test_the_fallback_still_keeps_it_when_too_few_papers_pass(self):
+        """The score is 0 and not -1, so a sparse topic loses nothing."""
+        self.assertEqual(self._filter((self.OVERVIEW, self.WILDFIRE_PAPERS[0])), ({"A1", "A2"}, []))
+
+    def test_an_alias_with_too_few_specific_words_uses_the_topics(self):
+        """The best score wins, so an alias without the check would let the overview back in."""
+        from academic_agent.source_pipeline import _topic_specific_words
+
+        alias = "Wildfire detection with deep learning"
+        self.assertEqual(_topic_specific_words(alias), frozenset())
+        self.assertEqual(
+            self._filter((self.OVERVIEW, *self.WILDFIRE_PAPERS), aliases=(*self.ALIASES, alias)),
+            ({"A2", "A3", "A4"}, [("A1", 0)]),
+        )
+
+    def test_a_topic_of_method_words_only_is_scored_as_before(self):
+        from academic_agent.source_pipeline import (
+            _relevance_score, _topic_bigrams, _topic_keywords, _topic_specific_words,
+        )
+
+        topic = "large language models"
+        words = _topic_specific_words(topic)
+        self.assertEqual(words, frozenset())
+        for source, expected in zip(self._papers(
+            self.OVERVIEW, ("A5", "Large language models in medicine"),
+        ), (0, 7), strict=True):
+            with self.subTest(title=source.title):
+                self.assertEqual(_relevance_score(
+                    source, _topic_keywords(topic), _topic_bigrams(topic), specific_words=words,
+                ), expected)
+
+    def test_specific_words_leave_out_generic_plurals(self):
+        from academic_agent.source_pipeline import _topic_specific_words
+
+        self.assertEqual(
+            _topic_specific_words(self.ALIASES[0]),
+            frozenset({"early", "fire", "forest", "remote", "satellite", "sensing"}),
+        )
+        self.assertEqual(
+            _topic_specific_words("Deep learning approaches for wildfire smoke"),
+            frozenset({"wildfire", "smoke"}),
+        )
+
+    def test_a_singular_or_word_family_form_counts_as_the_topic_word(self):
+        """The topic's "drones" is in "drone", and "lyophilization" in "lyophilized"."""
+        for topic, title in (
+            ("Crop drones with deep learning and neural networks", "Deep learning for a drone"),
+            ("Vaccine lyophilization with deep learning", "Deep learning for lyophilized proteins"),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(
+                    self._filter([("A1", title)], topic=topic, aliases=(), min_keep=0), ({"A1"}, []),
+                )
+
+    def test_a_title_without_latin_words_is_scored_as_before(self):
+        rows = [("A1", "深度学习综述", self.OVERVIEW[2])]
+        self.assertEqual(self._filter(rows, min_keep=0), ({"A1"}, []))
+
+    def test_a_specific_word_in_the_abstract_alone_is_enough(self):
+        rows = [(
+            "A1", "Deep learning in Earth sciences",
+            "We train deep neural networks that map wildfire smoke plumes over whole continents.",
+        )]
+        self.assertEqual(self._filter(rows, aliases=(), min_keep=0), ({"A1"}, []))
+
+    def test_patent_and_market_sources_bypass_the_check(self):
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        sources = self._papers(self.OVERVIEW)
+        self.assertEqual(_filter_by_relevance(
+            sources, self.TOPIC, min_score=3, min_keep=0, skip_domain_filter=True, aliases=self.ALIASES,
+        ), (sources, []))
 
 
 class CanonicalUrlPathEncodingTests(TestCase):

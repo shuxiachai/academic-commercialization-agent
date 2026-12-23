@@ -2090,10 +2090,11 @@ def _site_label(host: str) -> tuple[str, bool]:
     return site_label, is_gov_or_regulator
 
 
-# Hosts whose publisher name is not their site label (#1072): the label of
-# market.us is "market", so its pages were published by "Market".
+# Hosts whose publisher name is not their site label: the label of market.us is
+# "market" (#1072), and the label of patents.google.com is "google" (#997).
 _PUBLISHER_NAME_BY_HOST = {
     "market.us": "Market.us",
+    "patents.google.com": "Google Patents",
 }
 
 
@@ -2556,6 +2557,22 @@ def _topic_technology_words(topic: str) -> frozenset[str]:
     return frozenset()
 
 
+def _topic_specific_words(topic: str) -> frozenset[str]:
+    """The topic's words that name its subject, not a method any field uses.
+
+    "Deep", "learning", "neural" and the phrases built on them gave a general
+    survey 4 or 5 points for a topic about detecting wildfires from satellite
+    images (#1095). With fewer than two specific words the topic is mostly
+    about the method ("large language models"), so the set is empty and the
+    topic is scored without this check.
+    """
+    words = frozenset(
+        word for word in _topic_keywords(topic)
+        if word not in _GENERIC_TECH_TERMS and _singular(word) not in _GENERIC_TECH_TERMS
+    )
+    return words if len(words) >= 2 else frozenset()
+
+
 def _normalise_text(text: str) -> str:
     """Lowercase and replace hyphens/underscores with spaces for consistent matching."""
     return re.sub(r"[-_]", " ", text.lower())
@@ -2730,6 +2747,7 @@ def _relevance_score(
     bigrams: frozenset[str],
     domain_keywords: frozenset[str] = frozenset(),
     technology_words: frozenset[str] = frozenset(),
+    specific_words: frozenset[str] = frozenset(),
 ) -> int:
     """Score relevance: 1 pt per keyword hit + 2 pts per bigram hit.
 
@@ -2746,6 +2764,10 @@ def _relevance_score(
     require a word-start match in the title or summary of a Latin-titled source.
     A missing match scores zero rather than -1, preserving the min_keep fallback.
     Non-Latin titles keep their existing scoring without an English-word gate.
+
+    specific_words asks the same of the topic's non-generic words: a source with
+    none of them, nor their singulars, shares only method words with the topic,
+    so it scores zero (#1095).
     """
     if not keywords:
         return 1
@@ -2759,6 +2781,12 @@ def _relevance_score(
 
     if technology_words and _topic_keywords(source.title) and not any(
         _starts_a_word(word, body_text) for word in technology_words
+    ):
+        return 0
+
+    # The score below counts "lyophilized" for "lyophilization", so this does too.
+    if specific_words and _topic_keywords(source.title) and not any(
+        _term_matches_in(word, body_text, include_singular=True) for word in specific_words
     ):
         return 0
 
@@ -2799,12 +2827,18 @@ def _filter_by_relevance(
     sources without any technology word score zero, remaining eligible for the
     fallback. Each topic or alias supplies its own profile; the best score wins.
 
-    skip_domain_filter: when True, bypass both the hard domain-keyword exclusion
-    (score=-1) and the technology check (score=0). Patent titles name inventions
-    rather than their setting; market sources commonly use industry shorthand
-    such as "PV" instead of "photovoltaic". Neither should acquire this gate.
+    A Latin-titled source without any of a reading's specific words scores zero
+    too. An alias with too few of its own is judged on the topic's: the best
+    score wins, so one alias without the check would turn it off for every source.
+
+    skip_domain_filter: when True, bypass the hard domain-keyword exclusion
+    (score=-1) and the technology and specific-word checks (score=0). Patent
+    titles name inventions rather than their setting; market sources commonly
+    use industry shorthand such as "PV" instead of "photovoltaic". Neither
+    should acquire these gates.
     """
     topic_variants = tuple(dict.fromkeys((topic, *aliases)))
+    topic_specific_words = _topic_specific_words(topic)
     scoring_profiles = [
         (
             _topic_keywords(candidate),
@@ -2815,6 +2849,9 @@ def _filter_by_relevance(
             frozenset()
             if skip_domain_filter
             else _topic_technology_words(candidate),
+            frozenset()
+            if skip_domain_filter
+            else _topic_specific_words(candidate) or topic_specific_words,
         )
         for candidate in topic_variants
     ]
@@ -2827,8 +2864,7 @@ def _filter_by_relevance(
             (
                 source,
                 max(
-                    _relevance_score(source, keywords, bigrams, domain_keywords, technology_words)
-                    for keywords, bigrams, domain_keywords, technology_words in scoring_profiles
+                    _relevance_score(source, *profile) for profile in scoring_profiles
                 ),
             )
             for source in sources
@@ -5062,8 +5098,12 @@ def collect_source_collection(
                                                  skip_domain_filter=True)
     _record_relevance_filter(_pat_removed, "patent", all_audits, min_score=1)
 
-    market, _mkt_removed = _filter_by_relevance(market, normalized_topic, min_score=2, min_keep=2,
-                                                 skip_domain_filter=True)
+    # An alias is the same topic in other words, and market queries use only
+    # the main phrase, so the scoring is the only place the alias is used.
+    market, _mkt_removed = _filter_by_relevance(
+        market, normalized_topic, min_score=2, min_keep=2,
+        skip_domain_filter=True, aliases=topic_synonyms,
+    )
     _record_relevance_filter(_mkt_removed, "market", all_audits, min_score=2)
     if paper_seed is not None:
         academic = [paper_seed] + academic
@@ -5086,7 +5126,7 @@ def collect_source_collection(
 
     # Extract unique competitor/assignee names from patent sources.
     _GENERIC_ASSIGNEES = frozenset({
-        "uspto", "lens.org", "serper", "google", "wipo", "epo",
+        "uspto", "lens.org", "serper", "google", "google patents", "wipo", "epo",
         "patentsview", "justia", "espacenet", "unknown", "",
         "patent applicant",  # Lens fallback when no applicant extracted
     })
