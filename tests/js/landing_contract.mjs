@@ -1627,6 +1627,37 @@ const scenarios = {
     assert.ok(f.get("#run-help-contact").children.some((node) => node.textContent === "operator@example.test"),
       "...with the contact the reading published while the run went");
   },
+  // The header says why a run stopped. A toast repeats it only on a page that
+  // saw the run going (#1231): there it is news, on a later visit it is not.
+  async a_run_that_ended_earlier_opens_with_its_reason_in_the_header_and_no_toast() {
+    for (const state of ["failed", "timeout", "completed"]) {
+      const error = state === "completed" ? null : "The run stopped.";
+      const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, replies: {
+        [`${RUN_API}/progress?since=0`]: { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state, stage: "Writing",
+          error, error_code: null, steps: [], artifacts: [], elapsed_seconds: 60, viewer_can_modify: true } } });
+      await settle();
+      assert.equal(f.get("#run-pill").textContent, runView.stateLabel(state), `${state}: the page drew the run`);
+      if (error) assert.ok(f.get("#run-outcome").textContent.includes(error), `${state}: the header says why it stopped`);
+      assert.deepEqual(f.get("#toasts").children.map((node) => node.textContent), [], `${state}: no toast`);
+    }
+  },
+  async a_run_that_fails_while_its_page_is_open_says_why_in_the_header_and_once_in_a_toast() {
+    const progress = `${RUN_API}/progress?since=0`;
+    for (const state of ["failed", "timeout"]) {
+      const running = { run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "running", stage: "Writing",
+        steps: [], artifacts: [], elapsed_seconds: 600, viewer_can_modify: true };
+      const replies = { [progress]: running };
+      const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true } }, clock: true, replies });
+      await settle();
+      assert.equal(f.get("#toasts").children.length, 0, `${state}: nothing to say while it goes`);
+      replies[progress] = { ...running, state, error: "The run stopped.", error_code: null };
+      f.run("follower.poll()");
+      await settle();
+      assert.ok(f.get("#run-outcome").textContent.includes("The run stopped."), `${state}: in the header`);
+      assert.deepEqual(f.get("#toasts").children.map((node) => node.textContent), ["The run stopped."],
+        `${state}: and once in a toast`);
+    }
+  },
   // A running run's page says its new stage to a screen reader (#769): one
   // polite line, set when a read shows a stage further on than any this page
   // has seen of the run, and nothing on a read of the same stage or on the

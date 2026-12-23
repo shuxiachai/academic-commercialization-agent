@@ -2841,7 +2841,8 @@ const scenarios = {
   },
   async terminal_toasts() {
     // Call the shipped openRun follower callbacks, with display-only painters
-    // stubbed. A saved cancellation is history; failure/timeout still warn.
+    // stubbed. A cancellation was acknowledged already; a failure or timeout
+    // is news only to a page that saw the run going (#1231).
     for (const state of ['cancelled', 'failed', 'timeout']) {
       for (const watched of [false, true]) {
         const f = fixture();
@@ -2856,7 +2857,7 @@ const scenarios = {
         if (watched) f.run(`callbacks.onUpdate(${JSON.stringify({...progress, state:'running'})})`);
         f.run(`callbacks.onDone(${JSON.stringify(progress)})`);
         const toasts = f.get('#toasts').children;
-        assert.equal(toasts.length, state === 'cancelled' ? 0 : 1, `${state}, watched=${watched}`);
+        assert.equal(toasts.length, watched && state !== 'cancelled' ? 1 : 0, `${state}, watched=${watched}`);
         if (toasts.length) assert.equal(toasts[0].className, 'toast toast--error');
       }
     }

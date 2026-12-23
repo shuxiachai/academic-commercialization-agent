@@ -1634,8 +1634,8 @@ async function openRun(runId, { known, push = true, scroll, tab, focusTitle = fa
     }
   }
 
-  // A run first seen already finished is history, not news: announce only a
-  // completion this page watched happen. (Failures are still always shown.)
+  // A run first seen already finished is history, not news: announce only an
+  // end this page watched happen.
   let watchedActive = false;
   let lastProgress = null;
   // The furthest stage (in pipeline order) any read of this run has shown, for
@@ -1712,10 +1712,11 @@ async function openRun(runId, { known, push = true, scroll, tab, focusTitle = fa
 
       if (progress.state === "completed") {
         if (watchedActive) toast(t("msg_complete"), "success");
-      } else if (progress.state !== "cancelled" && progress.error) {
+      } else if (watchedActive && progress.state !== "cancelled" && progress.error) {
         // Cancel already acknowledged the request; the header keeps its
         // cancellation reason for everyone, including a later reader.
-        // Failed and timed-out runs still say why they stopped.
+        // Why a failed or timed-out run stopped is in the header too, so a
+        // page opened on one later does not say it a second time here.
         toast(runView.failureText(progress), "error");
       }
       if (watchedActive) announceFinish(progress);
