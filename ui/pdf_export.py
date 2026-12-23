@@ -84,7 +84,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: reads conclusion lines in more languages and a GO limited to a small pilot
 #: as conditional; the summary finds the first step in French, Korean, Hindi
 #: and German plans.
-DISPLAY_MARK = "report-display:v13"
+#: v14: the summary reads Russian and Arabic plans: the route, the first gate
+#: of a Russian gate table, and past the assessment-mode line.
+DISPLAY_MARK = "report-display:v14"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
