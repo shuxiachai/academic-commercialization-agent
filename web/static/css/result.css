@@ -977,6 +977,10 @@
    before the tabs. Same card as the reliability block, so the two read as
    one layer above the detail. */
 .brief {
+  /* Holds .brief__verdict, which is absolute. Placed against body instead, it
+     lay outside the pane that scrolls and made the page as tall as its own
+     place in the report, with the rest of the window blank (#1211). */
+  position: relative;
   border: 1px solid var(--border-subtle);
   border-left-width: 3px;
   border-radius: var(--radius-lg);

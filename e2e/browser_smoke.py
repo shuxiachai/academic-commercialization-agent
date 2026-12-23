@@ -2043,6 +2043,85 @@ def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: st
     return {"run_contents_journeys": 1, "run_contents_report_reads": len(report_reads)}
 
 
+def _write_sample_decision_run(output_root: Path, owner: str) -> str:
+    """The decision-support sample as a run: its report, its scorecard and its request.
+
+    _write_decision_run has no scorecard and a one-line conclusion. Here the
+    brief is drawn, and the conclusion card pushes it down the page.
+    """
+    slug = "perovskite-silicon-tandem"
+    summary = samples.sample_summary(slug)
+    assert summary is not None and summary["decision"], "The decision sample has no decision context."
+    run_id = _write_completed_run(
+        output_root, owner, topic=summary["title"], report_text=samples.read_sample(slug),
+    )
+    save_scores(json.dumps(samples.read_sample_scores(slug)), run_id, output_root)
+    context = DecisionContext(**summary["decision"])
+    RunSpec(topic=summary["title"], decision_context=context).save(output_root / run_id)
+    status_path = output_root / run_id / "status.json"
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    status["decision_gate"] = context.gate_snapshot()
+    status_path.write_text(json.dumps(status, indent=2), encoding="utf-8")
+    return run_id
+
+
+def _exercise_run_page_height(browser, base_url: str, run_id: str) -> dict[str, int]:
+    """A run's page is as high as the window: its own pane scrolls, not the document (#1211).
+
+    The brief's sentence for screen readers is absolute and was placed against
+    body, so the page could be scrolled on into a blank screen.
+    """
+    refused: list[str] = []
+    errors: list[str] = []
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 390, "height": 844})
+
+    def guard(route: Route) -> None:
+        request = route.request
+        if urlsplit(request.url).hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    sizes = ((390, 844), (1366, 650))
+    try:
+        for width, height in sizes:
+            page.set_viewport_size({"width": width, "height": height})
+            page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+            expect(page.locator(".verdict-card")).to_have_attribute("data-state", "stated")
+            sentence = page.locator(".brief .brief__verdict")
+            expect(sentence).to_have_count(1)
+            measured = sentence.evaluate("""node => {
+              const box = node.getBoundingClientRect();
+              const style = getComputedStyle(node);
+              return {
+                page: document.documentElement.scrollHeight, window: innerHeight,
+                text: node.textContent.trim(), hidden: Boolean(node.closest('[aria-hidden="true"], [hidden]')),
+                display: style.display, visibility: style.visibility,
+                width: box.width, height: box.height, clip: style.clip,
+              };
+            }""")
+            assert measured["page"] == measured["window"], (
+                f"The run page can be scrolled past its end at {width} x {height}: {measured}"
+            )
+            # Read by a screen reader and not drawn, as before.
+            assert measured["text"] and not measured["hidden"], measured
+            assert measured["display"] != "none" and measured["visibility"] == "visible", measured
+            assert measured["width"] <= 1 and measured["height"] <= 1, measured
+            assert measured["clip"] == "rect(0px, 0px, 0px, 0px)", measured
+        assert not refused, "The page-height journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the page-height journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"refused": refused, "page_errors": errors})
+        raise
+    finally:
+        context.close()
+    return {"run_page_heights": len(sizes)}
+
+
 def _exercise_run_history(browser, base_url: str, saved: tuple[tuple[str, str, str], tuple[str, str, str]]) -> dict[str, int]:
     """Back and Forward must select saved reports without rewriting their history."""
     refused: list[str] = []
@@ -4484,6 +4563,9 @@ def main() -> None:
             save_source_collection(
                 json.dumps(_browser_source_fixture(), ensure_ascii=False), reading_run_id, output_root,
             )
+            sample_decision_id = _write_sample_decision_run(
+                output_root, access.owner_id("another-visitors-code"),
+            )
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
 
@@ -4493,6 +4575,7 @@ def main() -> None:
 
                 try:
                     late(_exercise_run_contents, contents_run_id, other_contents_run_id)
+                    late(_exercise_run_page_height, sample_decision_id)
                     late(_exercise_run_history, history_saved)
                     late(_exercise_run_reading_position, contents_run_id, reading_run_id)
                     late(_exercise_resume_before_scoring, time_limit_id, access.owner_id(ACCESS_CODE))
