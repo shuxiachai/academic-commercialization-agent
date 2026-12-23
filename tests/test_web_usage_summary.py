@@ -830,7 +830,10 @@ class UsageSummaryTests(unittest.TestCase):
         source = _APP_JS.read_text(encoding="utf-8")
         markup = _INDEX_HTML.read_text(encoding="utf-8")
         # Whether the run spent a daily run is said to its owner; a reader of a shared link is told the reason only.
-        self.assertIn("outcomeSummary({ ...progress, daily_charge: reader ? null : daily_charge })", source)
+        # Whether they can resume it decides what a time limit's sentence says (#1219).
+        call = source[source.index("runView.outcomeSummary({"):]
+        call = " ".join(call[:call.index("});")].split())
+        self.assertIn("...progress, ...resumeOffer(progress), daily_charge: reader ? null : daily_charge", call)
         self.assertIn('id="run-outcome"', markup)
 
 

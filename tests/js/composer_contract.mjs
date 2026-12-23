@@ -771,6 +771,60 @@ const scenarios = {
     }
     actualI18n.setLanguage("English");
   },
+  async time_limit_without_a_checkpoint() {
+    // The run page as a poll that ends the run draws it: the line under the
+    // header, the toast and the buttons, from one reply.
+    const drawn = (language, body) => {
+      const f = fixture(new Map(), { language });
+      f.run('runView.follow = (_id, handlers) => { globalThis.handlers = handlers; return { stop() {}, poll() {} }; }');
+      f.run('runView.renderStages = () => {}');
+      f.run('originalOpenRun("parent")');
+      f.run(`handlers.onDone(${JSON.stringify({ topic: "Fixture", artifacts: [], error: API_SENTENCE,
+        viewer_can_modify: true, ...body })})`);
+      const buttons = f.get("#run-actions").children;
+      return {
+        said: f.get("#run-outcome").textContent, toast: f.get("#toasts").children.at(-1).textContent,
+        page: ["#run-outcome", "#run-advice", "#run-resume-note"].map((id) => f.get(id).textContent).join(" "),
+        resume: buttons.some((node) => node.dataset?.resumeRun === "parent"),
+        labels: buttons.map((node) => node.textContent).join(" "),
+      };
+    };
+    const API_SENTENCE = "The API's sentence, which names the checkpoint.";
+    const FIRST = {
+      English: "The analysis reached its time limit. Nothing in your topic or keys caused this.",
+      "Simplified Chinese": "分析超出了时间限制。这不是你的题目或 Key 的问题。",
+    };
+    const NEXT = {
+      English: " Nothing was saved to resume from, so start a new run.",
+      "Simplified Chinese": "没有保存下可以续跑的进度，请重新开始一次运行。",
+    };
+    for (const [state, error_code] of [["timeout", "timeout_resumable"], ["failed", "run_time_limit"]]) {
+      for (const language of ["English", "Simplified Chinese"]) {
+        const what = `${error_code} in ${language}`;
+        const saved = { state: "complete", committed_nodes: ["retrieval"] };
+        for (const checkpointing of [null, { state: "partial", committed_nodes: [] }]) {
+          const cold = drawn(language, { state, error_code, checkpointing });
+          assert.equal(cold.said, FIRST[language] + NEXT[language], what);
+          assert.equal(cold.toast, cold.said, what);
+          assert.equal(cold.resume, false, what);
+          assert.doesNotMatch(`${cold.page} ${cold.labels} ${cold.toast}`, /checkpoint|检查点/i, what);
+        }
+        const warm = drawn(language, { state, error_code, checkpointing: saved });
+        assert.equal(warm.resume, true, what);
+        assert.equal(warm.toast, warm.said, what);
+        if (language === "English") assert.equal(warm.said, API_SENTENCE, what);
+        else assert.match(warm.said, /检查点/, what);
+        // Someone it was shared with has no Resume, whatever the run saved, and no advice.
+        const shared = drawn(language, { state, error_code, checkpointing: saved, viewer_can_modify: false });
+        assert.equal(shared.said, FIRST[language], what);
+        assert.equal(shared.toast, FIRST[language], what);
+        assert.equal(shared.resume, false, what);
+      }
+    }
+    // Any other cause keeps its sentence without a checkpoint.
+    assert.equal(drawn("English", { state: "failed", error_code: "unknown", checkpointing: null }).said, API_SENTENCE);
+    actualI18n.setLanguage("English");
+  },
   async resume_rerender() {
     const f = fixture();
     const first = paintResume(f).listeners.click();

@@ -433,6 +433,51 @@ def test_the_outcome_line_no_longer_carries_the_resume_sentence(page):
     assert "outcome_charged_resume" not in RUN_JS
 
 
+# ── A time limit with nothing saved ────────────────────────────────────────
+
+TIME_LIMIT = {
+    EN: ("The analysis reached its time limit. Nothing in your topic or keys caused this.",
+         " Nothing was saved to resume from, so start a new run."),
+    ZH: ("分析超出了时间限制。这不是你的题目或 Key 的问题。", "没有保存下可以续跑的进度，请重新开始一次运行。"),
+}
+
+
+@pytest.mark.parametrize(("state", "code"), [("timeout", "timeout_resumable"), ("failed", "run_time_limit")])
+def test_a_time_limit_names_the_checkpoint_only_where_there_is_one(page, state, code):
+    """The API gives every timed-out run the same code and sentence. A run
+    that saved nothing said "Resume from the last validated checkpoint" over
+    buttons with no Resume among them (#1219)."""
+    facts = {"state": state, "error_code": code, "error": "The API's sentence."}
+    for language, (happened, advice) in TIME_LIMIT.items():
+        cold, shared, warm, today = page(
+            [language, "failureText", [{**facts, "resumable": False}]],
+            [language, "failureText", [{**facts, "resumable": False, "canModify": False}]],
+            [language, "failureText", [{**facts, "resumable": True}]],
+            [language, "failureText", [facts]],
+        )
+        assert cold == happened + advice
+        assert shared == happened
+        # With a checkpoint, the sentence it had: the API's in English, the table's in Chinese.
+        assert warm == today
+        assert warm == "The API's sentence." if language == EN else "检查点" in warm
+    # No other cause reads the argument.
+    for other in sorted(set(EXPECTED) - {"timeout_resumable", "run_time_limit"}):
+        for language in (EN, ZH):
+            with_one, without = page(*([language, "failureText", [{**facts, "error_code": other, "resumable": resumable}]]
+                                       for resumable in (True, False)))
+            assert with_one == without, other
+
+
+def test_the_page_draws_the_sentence_and_the_buttons_from_one_rule():
+    """app.js's own openRun, on the reply that ends a run: the line, the toast and the actions."""
+    node = shutil.which("node")
+    assert node, "Node must execute the page's own module; skipping loses the seam"
+    done = subprocess.run([node, str(ROOT / "tests/js/composer_contract.mjs"), "time_limit_without_a_checkpoint"],
+                          capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "PASS time_limit_without_a_checkpoint" in done.stdout
+
+
 # ── The page ───────────────────────────────────────────────────────────────
 
 def test_the_lines_under_a_stopped_run_are_in_the_page_and_start_hidden():

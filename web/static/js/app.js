@@ -539,7 +539,9 @@ function paintHeader(progress) {
   // rather than in a toast that is gone before the page is read again.
   const outcomeEl = $("#run-outcome");
   // Whether it spent a daily run is said to the owner whose run it was.
-  const outcome = runView.outcomeSummary({ ...progress, daily_charge: reader ? null : daily_charge });
+  const outcome = runView.outcomeSummary({
+    ...progress, ...resumeOffer(progress), daily_charge: reader ? null : daily_charge,
+  });
   outcomeEl.textContent = outcome;
   outcomeEl.hidden = !outcome;
   paintRunHelp({ state, error_code, funded_by, run_id });
@@ -938,6 +940,21 @@ function behindMore(actions, items) {
   actions.append(more, ...items);
 }
 
+/* Whether a stopped run can be offered Resume: it saved its retrieval, and
+ * the reader may change it. Resuming restarts paid work on the owner's
+ * account or keys. */
+function offersResume(state, checkpointing, canModify) {
+  return Boolean(canModify && new Set(["failed", "cancelled", "timeout"]).has(state)
+    && checkpointing?.committed_nodes?.includes("retrieval"));
+}
+
+/* The same rule for the sentence that says why the run stopped (run.js
+ * failureText), so that it names no checkpoint where there is no button. */
+function resumeOffer(progress) {
+  const canModify = !viewerMode && mayModify(progress);
+  return { canModify, resumable: offersResume(progress.state, progress.checkpointing, canModify) };
+}
+
 function paintActions(state, checkpointing = null, canModify = true, facts = null) {
   const actions = $("#run-actions");
   // A poll replaces this button even while Cancel is awaiting its reply.
@@ -1028,11 +1045,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     rare.push(markdown);
   }
 
-  // Resuming restarts paid work on the owner's account or keys: the owner's.
-  const canResume = canModify && (
-    new Set(["failed", "cancelled", "timeout"]).has(state)
-    && checkpointing?.committed_nodes?.includes("retrieval")
-  );
+  const canResume = offersResume(state, checkpointing, canModify);
   // Which action is the main one depends on why the run stopped and on whose
   // keys paid (run.js failureGuide, and the table it reads). Resuming a run whose model cannot do
   // the step repeats the failure for another of the day's runs.
@@ -1716,7 +1729,7 @@ async function openRun(runId, { known, push = true, scroll, tab, focusTitle = fa
         // Cancel already acknowledged the request; the header keeps its
         // cancellation reason for everyone, including a later reader.
         // Failed and timed-out runs still say why they stopped.
-        toast(runView.failureText(progress), "error");
+        toast(runView.failureText({ ...progress, ...resumeOffer(progress) }), "error");
       }
       if (watchedActive) announceFinish(progress);
       // Ended: the page keeps the reading it has from here on. One that saw

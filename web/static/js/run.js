@@ -713,6 +713,9 @@ const HEADER_STRINGS = {
     // Beside a failed run's reason: a code holder has three runs a day and
     // should not have to guess whether a failure spent one of them.
     outcome_charged: "This run counted toward today's quota.",
+    // A time limit on a run its reader cannot resume (failureText).
+    time_limit_reached: "The analysis reached its time limit. Nothing in your topic or keys caused this.",
+    time_limit_start_new: "Nothing was saved to resume from, so start a new run.",
     shortage_validation: "Academic sources fell short after validation ({accepted} passed, minimum {required}).",
     shortage_relevance: "Academic sources fell short after final filtering ({accepted} retained, minimum {required}).",
     shortage_before_report: "The assessment stopped before a report was written.",
@@ -905,6 +908,8 @@ const HEADER_STRINGS = {
     source_locator_title: "实验功能：针对报告中的问题，找出对应的已保存来源并显示其原文",
     identity_title: "本次运行各阶段请求的模型，以及产出它的流水线代码版本。本站会不定期更换模型；两者都不是质量指标。",
     outcome_charged: "本次运行已计入今日额度。",
+    time_limit_reached: "分析超出了时间限制。这不是你的题目或 Key 的问题。",
+    time_limit_start_new: "没有保存下可以续跑的进度，请重新开始一次运行。",
     shortage_validation: "有 {accepted} 条学术来源通过验证，至少需要 {required} 条。",
     shortage_relevance: "最终筛选后保留了 {accepted} 条学术来源，至少需要 {required} 条。",
     shortage_before_report: "评估在写报告前停止。",
@@ -1791,11 +1796,25 @@ const FAILURE_STRINGS = {
   },
 };
 
-/** The sentence to show for why a run stopped; "" when there is nothing to say. */
+// The causes whose sentence sends the reader to the checkpoint. The API gives
+// them to every run its time limit stopped, whatever that run had saved.
+const TIME_LIMIT_CAUSES = new Set(["timeout_resumable", "run_time_limit"]);
+
+/** The sentence to show for why a run stopped; "" when there is nothing to say.
+ *
+ * `resumable` is whether the page offers this reader Resume (app.js
+ * resumeOffer). Without it a time limit is not said to have left a
+ * checkpoint. `canModify` is whether the run is theirs to change; someone
+ * it was shared with is told what happened and not what to do about it. */
 export function failureText({
   state, error, error_code, funded_by, retrieval_shortfall, quality_check_failure, artifacts, usage,
-  auxiliary_usage,
+  auxiliary_usage, resumable = true, canModify = true,
 } = {}) {
+  if (!resumable && TIME_LIMIT_CAUSES.has(error_code)) {
+    const said = headerLabel("time_limit_reached");
+    if (!canModify) return said;
+    return `${said}${uiLanguage() === "Simplified Chinese" ? "" : " "}${headerLabel("time_limit_start_new")}`;
+  }
   // A topic left untranslated because the model never answered: said as that,
   // not as a topic that could not be turned into English (#974).
   if (state === "failed" && error_code === "topic_not_translated" && helperCallsFailed(auxiliary_usage)) {

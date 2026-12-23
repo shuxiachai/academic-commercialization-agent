@@ -1648,7 +1648,9 @@ that nothing in the request caused them. A run nobody owns keeps the wording
 written for whoever configured the deployment. A cause that is the server's
 alone (an unreachable provider, the run's time limit, a watchdog timeout with
 a checkpoint) says to every reader that nothing in their topic or keys caused
-it, and leads to the resume. The sentence is always one of a fixed list; provider text, keys and prompts never reach it, and the raw
+it, and leads to the resume. Where a time limit left nothing to resume from,
+the page says so in place of the API's sentence and asks for a new run; to
+someone the run was shared with it says only what happened. The sentence is always one of a fixed list; provider text, keys and prompts never reach it, and the raw
 reason stays in the run's `error.log`. The page shows the API's English
 sentence as sent and words the same code in Simplified Chinese;
 `tests/test_failure_reasons.py` keeps the two lists complete.
