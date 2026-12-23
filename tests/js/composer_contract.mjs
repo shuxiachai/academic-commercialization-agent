@@ -82,7 +82,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     button.dataset.topic = starterTopic;
     return button;
   });
-  const requests = [], opened = [], reloads = [], windowEvents = {};
+  const requests = [], opened = [], reloads = [], windowEvents = {}, documentEvents = {};
   globalThis.fetch = (url, options) => {
     // Access boot deliberately waits; it cannot start history/capacity timers.
     if (url === "/api/access/check") return new Promise(() => {});
@@ -113,7 +113,8 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
   fixtureDocument = { querySelector: get, querySelectorAll: (selector) => selector === '[data-resume-run]'
     ? get("#run-actions").children.filter((el) => el.dataset?.resumeRun)
     : selector === '.starter' ? starters : [], createElement: () => new Element(),
-    addEventListener: () => {}, hidden: false, body: new Element(), activeElement: null };
+    addEventListener: (type, handler) => { (documentEvents[type] ??= []).push(handler); },
+    hidden: false, body: new Element(), activeElement: null };
   const context = vm.createContext({
     createPaidReceipts: () => createPaidReceipts(() => ({
       getItem: key => receiptStore.get(key) ?? null,
@@ -168,7 +169,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     }
     now = until;
   };
-  return { get, run, topic, submit, upload, respond, requests, opened, reloads, windowEvents, advance,
+  return { get, run, topic, submit, upload, respond, requests, opened, reloads, windowEvents, documentEvents, advance,
     document: fixtureDocument, intervals: () => intervals.size };
 }
 
@@ -1296,6 +1297,125 @@ const scenarios = {
       assert.equal(f.requests.length, 2);
       assert.equal(api.getByok()?.llmKey, 'fixture-B');
     }
+  },
+  async key_form_dialog() {
+    // The key form as a dialog: what marks it, what Escape does, and where
+    // focus goes when it closes. In a browser: e2e/keyboard_smoke.py.
+    const f = fixture(new Map(), { clock: true });
+    const gate = f.get('#gate');
+    const turn = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+    const marks = () => ['role', 'aria-modal', 'aria-labelledby'].map((name) => gate.getAttribute(name));
+    const DIALOG = ['dialog', 'true', 'byok-title'], NONE = [null, null, null];
+    const press = (fields = {}) => {
+      const event = { key: 'Escape', target: {}, preventDefault() {}, stopImmediatePropagation() {}, ...fields };
+      for (const handler of f.documentEvents.keydown) handler(event);
+    };
+    const summary = { saved: true, llm_provider: 'qwen', llm_model: 'qwen3.8-27b', llm_key_hint: '…re-A',
+      search: 'tavily', search_key_hint: '…arch', saved_at: '2026-11-15T10:00:00Z' };
+    gate.hidden = true;
+    press();
+    assert.deepEqual(marks(), NONE);
+
+    // The gate's other forms are not marked, and Escape is not theirs.
+    f.run('authConfig = { enabled: true, access_codes: true }');
+    f.run('showGate()');
+    assert.equal(gate.hidden, false);
+    assert.deepEqual(marks(), NONE, 'The sign-in form is not this dialog');
+    press();
+    assert.equal(gate.hidden, false);
+    // A visitor's key form is one, with no "Add keys later" for Escape to press.
+    f.run('authConfig = { enabled: false, access_codes: true }');
+    f.run('showGate()');
+    f.get('#gate-to-byok').onclick();
+    assert.deepEqual(marks(), DIALOG);
+    assert.equal(f.get('#byok-skip').hidden, true);
+    press();
+    assert.equal(gate.hidden, false);
+    f.get('#byok-to-gate').onclick();
+    assert.deepEqual(marks(), NONE, 'Back at the code form');
+    gate.hidden = true;
+
+    // An account's, opened from the account menu.
+    f.run(`applyAccountMode({ email: 'a@example.com', keys_saved: false }); accountVerified = true;
+      authConfig = { enabled: true, key_check: true }`);
+    const item = f.get('#account-keys'), button = f.get('#account-menu-button');
+    item.parentNode = f.get('#account-menu');
+    const openForm = () => { item.listeners.click({ type: 'click', currentTarget: item }); return turn(); };
+    // A browser takes focus from what the closed form hides.
+    const closed = async () => {
+      assert.equal(gate.hidden, true);
+      assert.deepEqual(marks(), NONE, 'Closed');
+      f.document.activeElement = f.document.body;
+      await turn(); await f.advance(0);
+      return f.document.activeElement;
+    };
+    await openForm();
+    assert.deepEqual(marks(), DIALOG);
+    for (const other of [{ key: 'Enter' }, { isComposing: true }, { keyCode: 229 }]) press(other);
+    assert.equal(gate.hidden, false, 'Another key, or an Escape that belongs to an input method');
+    press();
+    assert.equal(await closed(), button, 'The menu has closed over its item: focus is on its button');
+
+    // While keys are checked, and then saved, Escape does nothing.
+    await openForm();
+    for (const [id, value] of [['provider', 'qwen'], ['model', 'qwen3.8-27b'], ['llm-key', 'fixture-A'],
+      ['search', 'tavily'], ['search-key', 'fixture-search']]) f.get(`#byok-${id}`).value = value;
+    f.get('#byok-save').checked = true;
+    const sending = f.get('#byok-form').onsubmit({ preventDefault() {} });
+    await turn();
+    assert.equal(f.requests.at(-1).url, '/api/keys/check');
+    press();
+    assert.equal(gate.hidden, false, 'A check is running');
+    f.respond(f.requests.length - 1, { checked: true, llm: 'accepted', model: 'listed', search: 'accepted' });
+    await turn();
+    assert.equal(f.requests.at(-1).options.method, 'PUT');
+    press();
+    assert.equal(gate.hidden, false, 'A save is running');
+    assert.deepEqual(marks(), DIALOG);
+    f.respond(f.requests.length - 1, summary);
+    await sending;
+    assert.equal(await closed(), button, 'A save that closes the form gives focus back too');
+
+    // With saved keys: the check and the change of model hold it as well.
+    await openForm();
+    f.respond(f.requests.length - 1, summary); await turn();
+    assert.equal(f.get('#byok-submit').hidden, true, 'Nothing to save while the fields are folded away');
+    f.get('#byok-saved-model').value = 'qwen3.8-max';
+    const changing = f.get('#byok-saved-model-save').onclick();
+    await turn(); press();
+    assert.equal(gate.hidden, false, 'The model is being saved');
+    f.respond(f.requests.length - 1, { ...summary, llm_model: 'qwen3.8-max' }); await turn();
+    assert.equal(f.requests.at(-1).url, '/api/auth/keys/check');
+    press();
+    assert.equal(gate.hidden, false, 'The saved keys are being checked');
+    f.respond(f.requests.length - 1, { checked: true, llm: 'accepted', model: 'listed', search: 'accepted' });
+    await changing;
+    press();
+    assert.equal(await closed(), button);
+
+    // Opened by itself: to the page's content, unless the page has put focus somewhere.
+    f.run('accountKeysSaved = false; showGate(null, { keysOnly: true })');
+    press();
+    assert.equal(await closed(), f.get('#main'));
+    f.run('showGate(null, { keysOnly: true })');
+    press();
+    f.get('#topic').focus();
+    await f.advance(0);
+    assert.equal(f.document.activeElement, f.get('#topic'));
+
+    // Opened by a run that needs keys: to what was pressed, though the composer was locked meanwhile.
+    f.get('#run-btn').focus();
+    f.topic('A topic to assess');
+    const refused = f.submit();
+    await turn();
+    assert.deepEqual(marks(), DIALOG);
+    press(); await refused;
+    assert.equal(await closed(), f.get('#run-btn'));
+
+    // The account's settings use the same layer and are not the key form.
+    await openForm();
+    f.run('showAccountSettings()');
+    assert.deepEqual(marks(), NONE);
   },
   async saved_keys() {
     // An account's keys are saved with the account: sent once, kept on the

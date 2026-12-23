@@ -1087,13 +1087,12 @@
           <button type="button" class="gate__switch" id="byok-tab-clear" data-i18n="byok_tab_clear">Clear keys from this tab</button>
         </div>
       </div>
-      <!-- Everything a new set of keys is typed into and submitted with, as
-           one block. An account that has saved keys opens this form to check
-           them, change their model or remove them far more often than to type
-           a new set, and until 2026-11-18 these fields stood open under the
-           saved ones, on the first provider in the list whatever was saved.
-           app.js hides the block while keys are saved and "Replace keys"
-           shows it. It adds no box of its own (display: contents). -->
+      <!-- Everything a new set of keys is typed into, as one block. An
+           account that has saved keys opens this form to check them, change
+           their model or remove them far more often than to type a new set,
+           and until 2026-11-18 these fields stood open under the saved ones,
+           on the first provider in the list whatever was saved. app.js hides
+           the block while keys are saved and "Replace keys" shows it. It adds no box of its own (display: contents). -->
       <div id="byok-new">
       <select class="gate__input" id="byok-provider" aria-label="LLM provider" data-i18n-aria-label="aria_llm_provider">
         <option value="deepseek">DeepSeek</option>
@@ -1184,10 +1183,15 @@
       <!-- What a provider said about the keys, for a signed-in account
            saving them. Never a dead end: the same keys can be saved anyway. -->
       <p class="gate__error" id="byok-error" role="alert" hidden></p>
-      <button type="submit" class="btn btn--primary" id="byok-submit" data-i18n="byok_submit">Start</button>
       </div>
-      <button type="button" class="gate__switch" id="byok-to-gate" data-i18n="byok_have_code">I have an access code</button>
-      <button type="button" class="gate__switch" id="byok-skip" data-i18n="byok_skip" hidden>Add keys later</button>
+      <!-- What the form can be left with, at the foot of the card while the
+           rest scrolls (workbench.css, .gate__foot). The save button belongs
+           to the fields above and is hidden with them (app.js fold). -->
+      <div class="gate__foot">
+        <button type="submit" class="btn btn--primary" id="byok-submit" data-i18n="byok_submit">Start</button>
+        <button type="button" class="gate__switch" id="byok-to-gate" data-i18n="byok_have_code">I have an access code</button>
+        <button type="button" class="gate__switch" id="byok-skip" data-i18n="byok_skip" hidden>Add keys later</button>
+      </div>
     </form>
 
     <!-- Account self-service, opened from the account menu. Three parts,

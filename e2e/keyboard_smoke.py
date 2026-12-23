@@ -1,8 +1,8 @@
 """Keyboard-only journeys in real Chromium: no mouse, no element.click().
 
 Every move between controls and every activation is a key press from
-``KEYS`` (Tab, Shift+Tab, Enter, Space, Escape, and Right and Left along a
-run's tabs, which are one Tab stop); text goes into fields with
+``KEYS`` (Tab, Shift+Tab, Enter, Space, Escape, Right and Left along a
+run's tabs, which are one Tab stop, and Down in the account menu); text goes into fields with
 ``keyboard.type``. tests/test_keyboard_smoke.py rejects any other way of
 driving the page from this file. As in composer_smoke, the server has static
 files only and the browser answers every API request, so no paid work can run.
@@ -13,6 +13,11 @@ journeys also run in each scheme with forced colours active:
 - Desktop: the access gate keeps focus inside itself, "No code? Use your own
   API keys instead" opens BYOK, the keys are typed in, and a run is submitted
   (the POST is fulfilled in the browser).
+- An account's key form, at three window sizes: its save button and "Add keys
+  later" are in view at every stop and cover no control that has focus; Escape
+  closes the form that opened by itself (the topic is focused) and the one
+  opened from the account menu (the menu's button is), and does nothing while
+  a save is running. The layer is a dialog only while the form is shown.
 - Phone width: signed in with a code, the closed menu's controls are out of the
   Tab order; opening the menu moves focus into it and keeps it there; Escape
   closes it and focus returns to the menu button, and "New analysis" in it
@@ -68,7 +73,7 @@ from e2e.browser_smoke import PROJECT_ROOT, _serve
 from e2e.landing_reads import answer_landing_read
 from e2e.smoke_report import capture_failure
 
-KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowRight", "ArrowLeft", "n", "Alt+n"})
+KEYS = frozenset({"Tab", "Shift+Tab", "Enter", "Space", "Escape", "ArrowRight", "ArrowLeft", "ArrowDown", "n", "Alt+n"})
 RING_MINIMUM = 0.75
 WIDE = {"width": 1280, "height": 900}
 # A citation card is appended to the end of the page, so the audit's
@@ -78,6 +83,8 @@ WIDE = {"width": 1280, "height": 900}
 # page, so nothing scrolls.
 TALL = {"width": 1280, "height": 1800}
 PHONE = {"width": 390, "height": 844}
+# The sizes at which the key form's buttons were cut off or out of sight (#1224).
+KEY_FORM_SIZES = ({"width": 1440, "height": 900}, {"width": 1366, "height": 650}, PHONE)
 NARROW_RESIZE = {"width": 480, "height": 844}
 CODE = "fixture-keyboard-code"
 RUN_ID = "20261104T000000Z-ffffffffffffffffffffffffffffffff"
@@ -119,6 +126,29 @@ _VISIBLE = """() => {
   const top = document.elementFromPoint(x, y);
   if (top && top !== el && !el.contains(top)) return `is covered by ${top.id ? '#' + top.id : top.className || top.tagName}`;
   return '';
+}"""
+
+# What is wrong with the foot of the key form: a button not wholly inside the
+# card or with something over it, or the foot lying over the focused control.
+_KEY_FORM_FOOT = """() => {
+  const card = document.querySelector('.gate__card').getBoundingClientRect();
+  for (const id of ['byok-submit', 'byok-skip']) {
+    const button = document.getElementById(id);
+    if (button.hidden) continue;
+    const r = button.getBoundingClientRect();
+    if (r.height < 4 || r.top < card.top || r.bottom > Math.min(card.bottom, innerHeight)) {
+      return `#${id} is out of view (${Math.round(r.top)} to ${Math.round(r.bottom)} px)`;
+    }
+    for (const y of [r.top + 2, r.bottom - 2]) {
+      const top = document.elementFromPoint(r.left + r.width / 2, y);
+      if (!button.contains(top)) return `#${id} is covered`;
+    }
+  }
+  const foot = document.querySelector('.gate__foot');
+  const el = document.activeElement;
+  if (foot.contains(el) || !el.closest('#byok-form')) return '';
+  const [a, b] = [el.getBoundingClientRect(), foot.getBoundingClientRect()];
+  return a.bottom > b.top + 0.5 && a.top < b.bottom ? 'the foot covers the focused control' : '';
 }"""
 
 # The page's first control (the workbench skip link). A Tab that wraps past the
@@ -382,11 +412,12 @@ class Audit:
 
 def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
              runs: dict[str, dict] | None = None, sample: str | None = None,
-             forced_colors: str | None = None):
+             forced_colors: str | None = None, account: dict | None = None):
     """A fresh browser, optionally emulating the `forced_colors` media feature.
 
     `runs` are finished runs its history lists; `sample` is a sample its reader
-    may open.
+    may open. `account` signs it in with an account whose saved keys are
+    `account["keys"]`; a save waits in `account["saving"]` to be answered.
 
     The sample reader scrolls the window, and base.css makes that scroll smooth
     unless the reader asks for reduced motion. A citation far down the report
@@ -399,12 +430,22 @@ def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
                                   reduced_motion="reduce" if sample else "no-preference",
                                   forced_colors=forced_colors)
 
+    if account is not None:
+        context.add_init_script("localStorage.setItem('session-token', 'fixture-session')")
+
     def intercept(route: Route) -> None:
         request = route.request
         url = urlsplit(request.url)
         if url.netloc != urlsplit(base).netloc:
             log["unexpected"].append(f"external {request.method} {request.url}")
             route.abort()
+        elif account is not None and url.path == "/api/access/check":
+            _json(route, {"ok": True, "accounts": {"enabled": True}, "account": {
+                "email": "reader@example.org", "verified": True, "keys_saved": bool(account["keys"])}})
+        elif account is not None and url.path == "/api/auth/keys" and request.method == "GET":
+            _json(route, account["keys"] or {"saved": False})
+        elif account is not None and url.path == "/api/auth/keys" and request.method == "PUT":
+            account["saving"].append(route)
         elif request.method == "POST" and url.path == "/api/runs":
             log["posts"].append(request.post_data_json)
             _json(route, {"run_id": RUN_ID, "topic": TOPIC, "state": "running"}, status=202)
@@ -470,10 +511,19 @@ def _byok_journey(browser, scratch: Page, base: str, scheme: str, log: dict, *,
         expect(page.locator("#gate-input")).to_be_focused()
         gate_stops = audit.cycle(inside="#gate")
 
+        # The code form is not a dialog; the key form is, and is named by its heading.
+        dialog = page.get_by_role("dialog", name="Use your own API keys")
+        expect(page.locator("#gate[role]")).to_have_count(0)
         audit.tab_to("#gate-to-byok")
         keys.press("Space")
         expect(page.locator("#byok-form")).to_be_visible()
         expect(page.locator("#byok-llm-key")).to_be_focused()
+        expect(dialog).to_have_count(1)
+        # A visitor with no account has no "Add keys later", so Escape does nothing.
+        keys.press("Escape")
+        _settle(page)
+        expect(page.locator("#byok-llm-key")).to_be_focused()
+        expect(dialog).to_have_count(1)
         # Nothing arrives after the form opens to move the fields down: the
         # retention sentence that used to, from /health, is the landing's now.
         byok_stops = audit.cycle(inside="#gate")
@@ -530,6 +580,108 @@ def _byok_journey(browser, scratch: Page, base: str, scheme: str, log: dict, *,
                 "rings": audit.rings, "presses": dict(keys.presses)}
     except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
         capture_failure(page, {"journey": audit.label})
+        raise
+    finally:
+        context.close()
+
+
+def _key_form_stops(page: Page, keys: Keyboard, label: str, *, limit: int = 60) -> int:
+    """Tab once round the open key form; its buttons stay in view and off the focused control."""
+    def check() -> None:
+        problem = page.evaluate(_KEY_FORM_FOOT) or page.evaluate(_VISIBLE)
+        assert not problem, f"{label}: at {_focused(page)}: {problem}"
+
+    start = _focused(page)
+    check()
+    for stop in range(1, limit):
+        keys.press("Tab")
+        _settle(page)
+        name = _focused(page)
+        if name is None:  # the browser's own toolbar
+            continue
+        if name == start:
+            return stop
+        check()
+    raise AssertionError(f"{label}: Tab never came back to {start}")
+
+
+def _key_form_journey(browser, scratch: Page, base: str, scheme: str, log: dict, *, size: dict) -> dict:
+    """An account's key form: its buttons in view, and Escape as "Add keys later"."""
+    account = {"keys": None, "saving": []}
+    context, page = _context(browser, base, scheme, size, log, account=account)
+    keys = Keyboard(page)
+    label = f"key form/{scheme}/{size['width']}x{size['height']}"
+    audit = Audit(page, scratch, keys, label)
+    gate, menu = page.locator("#gate"), page.locator("#account-menu-button")
+    dialog = page.get_by_role("dialog", name="Use your own API keys")
+
+    def open_from_menu() -> None:
+        """Down opens the account menu on its first item; API keys is the next."""
+        audit.tab_to("#account-menu-button")
+        keys.press("ArrowDown")
+        keys.press("ArrowDown")
+        expect(page.locator("#account-keys")).to_be_focused()
+        keys.press("Enter")
+        expect(dialog).to_have_count(1)
+
+    try:
+        # An account with no keys: the form opens by itself.
+        page.goto(base)
+        expect(page.locator("#byok-llm-key")).to_be_focused()
+        expect(dialog).to_have_count(1)
+        stops = _key_form_stops(page, keys, label)
+        keys.press("Escape")
+        expect(gate).to_be_hidden()
+        expect(page.locator("#gate[role], #gate[aria-modal], #gate[aria-labelledby]")).to_have_count(0)
+        expect(page.locator("#topic")).to_be_focused()
+
+        if size is PHONE:
+            audit.tab_to("#mobile-menu")
+            keys.press("Enter")
+            _slid(page)
+        open_from_menu()
+        keys.press("Escape")
+        expect(gate).to_be_hidden()
+        expect(menu).to_be_focused()
+
+        # Escape does not leave a save that is running.
+        open_from_menu()
+        expect(page.locator("#byok-llm-key")).to_be_focused()
+        keys.type("fixture-llm-key")
+        keys.press("Tab")
+        keys.type("deepseek-chat")
+        audit.tab_to("#byok-search-key")
+        keys.type("fixture-search-key")
+        keys.press("Enter")
+        expect(page.locator("#byok-submit")).to_be_disabled()
+        keys.press("Escape")
+        _settle(page)
+        expect(dialog).to_have_count(1)
+        deadline = time.monotonic() + 5
+        while not account["saving"] and time.monotonic() < deadline:
+            page.wait_for_timeout(20)
+        assert len(account["saving"]) == 1, account["saving"]
+        account["keys"] = {"saved": True, "llm_provider": "deepseek", "llm_model": "deepseek-chat",
+                           "llm_key_hint": "…-key", "search": "tavily", "search_key_hint": "…-key",
+                           "saved_at": "2026-12-23T00:00:00Z"}
+        _json(account["saving"].pop(), account["keys"])
+        expect(gate).to_be_hidden()
+        expect(menu).to_be_focused()
+
+        # With keys saved the fields are folded away, and the save button with them.
+        open_from_menu()
+        expect(page.locator("#byok-saved")).to_be_visible()
+        expect(page.locator("#byok-submit")).to_be_hidden()
+        expect(page.locator("#byok-title")).to_be_focused()
+        keys.press("Tab")  # the heading is not a Tab stop
+        saved_stops = _key_form_stops(page, keys, label)
+        keys.press("Escape")
+        expect(gate).to_be_hidden()
+        expect(menu).to_be_focused()
+        return {"form_stops": stops, "saved_form_stops": saved_stops, "rings": audit.rings,
+                "presses": dict(keys.presses)}
+    except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
+        capture_failure(page, {"journey": label})
         raise
     finally:
         context.close()
@@ -1090,6 +1242,9 @@ def main() -> None:
         try:
             for scheme in ("light", "dark"):
                 results[f"desktop_{scheme}"] = _byok_journey(browser, scratch, base, scheme, log)
+                for size in KEY_FORM_SIZES:
+                    results[f"key_form_{size['width']}_{scheme}"] = _key_form_journey(
+                        browser, scratch, base, scheme, log, size=size)
                 results[f"phone_{scheme}"] = _phone_menu_journey(browser, scratch, base, scheme, log)
                 results[f"resize_{scheme}"] = _collapsed_rail_resize_journey(
                     browser, scratch, base, scheme, log)
