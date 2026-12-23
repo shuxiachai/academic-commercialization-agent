@@ -3459,6 +3459,12 @@ async function showLanding() {
   if (typeof window !== "undefined") {
     window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", paintLandingShot);
   }
+  // So may the reader's own choice, with the theme button in the menu above,
+  // which writes it to <html data-theme>: the capture follows that too.
+  if (typeof MutationObserver !== "undefined") {
+    new MutationObserver(paintLandingShot).observe(document.documentElement,
+      { attributes: true, attributeFilter: ["data-theme"] });
+  }
   // Without sign-up the button would only ever fail; sign-in stands alone.
   $("#landing-create").hidden = !authConfig?.signup_open;
   // Said only where the deployment pays for a newcomer's first assessment.

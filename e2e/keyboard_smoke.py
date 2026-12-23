@@ -2,7 +2,8 @@
 
 Every move between controls and every activation is a key press from
 ``KEYS`` (Tab, Shift+Tab, Enter, Space, Escape, and Right and Left along a
-run's tabs, which are one Tab stop); text goes into fields with
+run's tabs, which are one Tab stop, and on the landing's language choice);
+text goes into fields with
 ``keyboard.type``. tests/test_keyboard_smoke.py rejects any other way of
 driving the page from this file. As in composer_smoke, the server has static
 files only and the browser answers every API request, so no paid work can run.
@@ -36,6 +37,12 @@ journeys also run in each scheme with forced colours active:
 - The sample reader at /samples/<slug>, a committed sample's own files: Tab
   goes through the sample list, the contents list, the report and every
   citation, and Enter on "Skip to the report" moves focus into the report.
+- The landing page's theme button, on a deployment with accounts: Enter on it
+  switches the theme, repaints the sidebar's hidden button with it and changes
+  the landing's capture; Right on the landing's language choice puts the
+  button's name in Chinese; the menu stays on one row at 390 and 320 px in
+  both languages; and the choice holds after a reload, on /samples (Enter on
+  "Sample reports") and in the workbench after signing in.
 
 At every stop the focused control must be on screen and not covered, and its
 focus indicator must be visible: between the unfocused and the focused state,
@@ -80,6 +87,20 @@ TALL = {"width": 1280, "height": 1800}
 PHONE = {"width": 390, "height": 844}
 NARROW_RESIZE = {"width": 480, "height": 844}
 CODE = "fixture-keyboard-code"
+# A deployment with accounts, as /api/auth/config describes it: the landing
+# stays up for a visitor with nothing stored, and its Sign in opens the card.
+ACCOUNTS = {"enabled": True, "signup_open": True, "signup": "open", "access_codes": True, "key_check": False,
+            "contact": None, "plan_preview": False, "daily_quota": False, "password_reset": True,
+            "notices": True, "admin_funded": False, "trial_runs": 0}
+EMAIL = "reader@example.test"
+PASSWORD = "fixture-keyboard-password"
+SESSION = {"token": "fixture-session-token", "email": EMAIL, "admin": False, "verified": True,
+           "trial_runs_left": 0, "keys_saved": True}
+# The theme button's two names in each interface language, as theme.js has them.
+THEME_NAMES = {
+    "English": {"light": "Switch to dark theme", "dark": "Switch to light theme"},
+    "Simplified Chinese": {"light": "切换到深色主题", "dark": "切换到浅色主题"},
+}
 RUN_ID = "20261104T000000Z-ffffffffffffffffffffffffffffffff"
 TOPIC = "keyboard-only fixture topic"
 # Two finished runs of one topic, newest first as the list gives them, and the
@@ -139,6 +160,25 @@ _FIRST_CONTROL = """() => {
 _HREF = """() => {
   const el = document.activeElement;
   return el && el.matches('a[href]') ? el.getAttribute('href') : null;
+}"""
+
+# The landing's header: the brand and what the menu shows, on one row, inside
+# the window, none over another, and a page no wider than the window.
+_MENU_FITS = """() => {
+  const shown = [document.querySelector('.landing .brand'), ...document.querySelectorAll('.landing__nav > *')]
+    .filter((node) => node.getClientRects().length > 0);
+  const boxes = shown.map((node) => node.getBoundingClientRect());
+  const name = (node) => node.id ? '#' + node.id : node.className;
+  if (!shown.some((node) => node.id === 'landing-theme-toggle')) return 'the menu has no theme button';
+  for (let i = 0; i < boxes.length; i++) {
+    const middle = boxes[i].top + boxes[i].height / 2;
+    if (Math.abs(middle - (boxes[0].top + boxes[0].height / 2)) > 1) return `${name(shown[i])} is on another row`;
+    if (boxes[i].left < 0 || boxes[i].right > innerWidth) return `${name(shown[i])} is cut off`;
+    if (i > 0 && boxes[i].left < boxes[i - 1].right) return `${name(shown[i])} overlaps ${name(shown[i - 1])}`;
+  }
+  const page = document.documentElement;
+  if (page.scrollWidth > page.clientWidth || document.body.scrollWidth > page.clientWidth) return 'the page scrolls sideways';
+  return '';
 }"""
 
 # Decodes two PNG screenshots in a blank page (no CSP) and counts the pixels
@@ -382,11 +422,13 @@ class Audit:
 
 def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
              runs: dict[str, dict] | None = None, sample: str | None = None,
-             forced_colors: str | None = None):
+             forced_colors: str | None = None, accounts: bool = False):
     """A fresh browser, optionally emulating the `forced_colors` media feature.
 
     `runs` are finished runs its history lists; `sample` is a sample its reader
-    may open.
+    may open. With `accounts` the deployment has accounts: the access check
+    refuses a visitor without a session and says so, the landing stays, the
+    fixture's email and password sign in, and /samples opens.
 
     The sample reader scrolls the window, and base.css makes that scroll smooth
     unless the reader asks for reduced motion. A citation far down the report
@@ -405,6 +447,11 @@ def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
         if url.netloc != urlsplit(base).netloc:
             log["unexpected"].append(f"external {request.method} {request.url}")
             route.abort()
+        elif accounts and request.method == "POST" and url.path == "/api/auth/login":
+            log["logins"].append(request.post_data_json)
+            accepted = request.post_data_json == {"email": EMAIL, "password": PASSWORD}
+            _json(route, SESSION if accepted else {"detail": "That email and password were not accepted."},
+                  status=200 if accepted else 401)
         elif request.method == "POST" and url.path == "/api/runs":
             log["posts"].append(request.post_data_json)
             _json(route, {"run_id": RUN_ID, "topic": TOPIC, "state": "running"}, status=202)
@@ -423,6 +470,13 @@ def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
             route.fulfill(status=429, content_type="application/json",
                           headers={"Retry-After": "10", "X-Error-Code": "rate_limited"},
                           body=json.dumps({"detail": "Too many requests. Slow down and retry shortly."}))
+        elif accounts and url.path == "/api/access/check":
+            # As api/main.py refuses a visitor without a session where accounts are on.
+            _json(route, {"detail": "Sign in, or provide a valid access code.", "accounts": ACCOUNTS}, status=401)
+        elif accounts and url.path == "/api/auth/config":
+            _json(route, ACCOUNTS)
+        elif accounts and url.path == "/api/site":  # the sample page's read of the deployment's public facts
+            _json(route, {"retention_days": 30, "contact": None, "mail": True, "account_backup_days": 14})
         elif url.path == "/api/access/check":
             accepted = request.headers.get("x-access-code") == CODE
             _json(route, {"ok": True} if accepted else {"detail": "Fixture code required"},
@@ -445,7 +499,7 @@ def _context(browser, base: str, scheme: str, viewport: dict, log: dict, *,
             pass  # the landing, shown before the access check answered (e2e/landing_reads.py)
         elif sample and url.path == f"/samples/{sample}":
             route.continue_()
-        elif url.path == "/" or url.path.startswith("/static/"):
+        elif url.path == "/" or url.path.startswith("/static/") or (accounts and url.path == "/samples"):
             route.continue_()
         else:
             log["unexpected"].append(f"GET {url.path}")
@@ -1060,6 +1114,120 @@ def _sample_reader_journey(browser, scratch: Page, base: str, scheme: str, log: 
         context.close()
 
 
+def _expect_theme(page: Page, theme: str, language: str, *buttons: str) -> None:
+    """The page is in `theme`, and each of `buttons` says so and offers the other one."""
+    expect(page.locator("html")).to_have_attribute("data-theme", theme)
+    for button in buttons:
+        expect(page.locator(button)).to_have_attribute("data-theme-now", theme)
+        expect(page.locator(button)).to_have_attribute("aria-label", THEME_NAMES[language][theme])
+        expect(page.locator(button)).to_have_attribute("title", THEME_NAMES[language][theme])
+
+
+def _landing_theme_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
+    """The landing page's theme button: pressed, renamed with the language, and the choice kept (#1240)."""
+    context, page = _context(browser, base, scheme, WIDE, log, accounts=True)
+    keys = Keyboard(page)
+    audit = Audit(page, scratch, keys, f"landing-theme/{scheme}")
+    chosen = "light" if scheme == "dark" else "dark"
+    landing_button, sidebar_button = "#landing-theme-toggle", "#theme-toggle"
+    shot = page.locator("#landing-shot")
+    try:
+        page.goto(base)
+        expect(page.locator("#landing")).to_be_visible()
+        # The access check has answered and the landing stays: its capture is named.
+        expect(shot).to_have_attribute("data-file", re.compile(rf"-desktop-{scheme}-en\.png$"))
+        # Nothing is chosen yet, so the page follows the system and both buttons say so.
+        assert page.evaluate("() => document.documentElement.dataset.theme") is None
+        assert page.evaluate("() => localStorage.getItem('aca-theme')") is None
+        for button in (landing_button, sidebar_button):
+            expect(page.locator(button)).to_have_attribute("data-theme-now", scheme)
+            expect(page.locator(button)).to_have_attribute("aria-label", THEME_NAMES["English"][scheme])
+
+        # The menu's order: the samples, the language, the theme, then Sign in.
+        audit.tab_to("#landing-lang")
+        keys.press("Tab")
+        expect(page.locator(landing_button)).to_be_focused()
+        audit.inspect()
+        keys.press("Enter")
+        # One press: the page, the button pressed, the sidebar's button behind
+        # the landing and the landing's capture all change.
+        _expect_theme(page, chosen, "English", landing_button, sidebar_button)
+        expect(shot).to_have_attribute("data-file", re.compile(rf"-desktop-{chosen}-en\.png$"))
+        assert page.evaluate("() => localStorage.getItem('aca-theme')") == chosen
+        expect(page.locator(landing_button)).to_be_focused()
+        # Its focus ring shows in the theme just chosen too. The button has a
+        # new name there, so the audit measures it again.
+        audit.inspect()
+        assert len(audit.rings) == 2, audit.rings
+
+        # The button's name follows the landing's own language choice. Right
+        # and Left change a closed select in Chromium on Linux and Windows,
+        # where CI runs this; on macOS they open its list instead.
+        keys.press("Shift+Tab")
+        expect(page.locator("#landing-lang")).to_be_focused()
+        keys.press("ArrowRight")
+        expect(page.locator("#landing-lang")).to_have_value("Simplified Chinese")
+        _expect_theme(page, chosen, "Simplified Chinese", landing_button, sidebar_button)
+        keys.press("ArrowLeft")
+        expect(page.locator("#landing-lang")).to_have_value("English")
+        _expect_theme(page, chosen, "English", landing_button, sidebar_button)
+
+        # With the button in it the menu is still one row beside the brand on a
+        # phone, and nothing scrolls sideways, in either language.
+        def menu_fits(width: int, language: str) -> None:
+            expect(page.locator("#landing-lang")).to_have_value(language)
+            _settle(page)
+            problem = page.evaluate(_MENU_FITS)
+            assert not problem, f"{audit.label}: at {width} px in {language} {problem}"
+
+        for width in (390, 320):
+            page.set_viewport_size({"width": width, "height": 844})
+            menu_fits(width, "English")
+            keys.press("ArrowRight")
+            menu_fits(width, "Simplified Chinese")
+            keys.press("ArrowLeft")
+        page.set_viewport_size(WIDE)
+        expect(page.locator("#landing-lang")).to_have_value("English")
+
+        # The choice holds after a reload...
+        page.reload()
+        expect(page.locator("#landing")).to_be_visible()
+        _expect_theme(page, chosen, "English", landing_button, sidebar_button)
+        expect(shot).to_have_attribute("data-file", re.compile(rf"-desktop-{chosen}-en\.png$"))
+
+        # ...on the sample page, reached from the menu...
+        audit.tab_to(".landing__nav > a")
+        keys.press("Enter")
+        page.wait_for_url(f"{base}/samples")
+        _expect_theme(page, chosen, "English", sidebar_button)
+
+        # ...and in the workbench after signing in from the landing.
+        page.goto(base)
+        expect(page.locator("#landing")).to_be_visible()
+        audit.tab_to("#landing-sign-in-top")
+        keys.press("Enter")
+        expect(page.locator("#account-email-input")).to_be_focused()
+        keys.type(EMAIL)
+        keys.press("Tab")
+        expect(page.locator("#account-password")).to_be_focused()
+        keys.type(PASSWORD)
+        keys.press("Enter")
+        expect(page.locator("#gate")).to_be_hidden()
+        expect(page.locator("#landing")).to_be_hidden()
+        expect(page.locator("#account-badge")).to_be_visible()
+        expect(page.locator(sidebar_button)).to_be_visible()
+        _expect_theme(page, chosen, "English", sidebar_button, landing_button)
+        assert log["logins"] and log["logins"].pop() == {"email": EMAIL, "password": PASSWORD}, log["logins"]
+        # Let the signed-in page send its follow-up reads before the audit is read.
+        page.wait_for_load_state("networkidle")
+        return {"rings": audit.rings, "presses": dict(keys.presses)}
+    except Exception:  # noqa: BLE001 - keep one inspectable artifact, then propagate the real assertion
+        capture_failure(page, {"journey": audit.label})
+        raise
+    finally:
+        context.close()
+
+
 def main() -> None:
     app = FastAPI()
     reached_server: list[str] = []
@@ -1077,11 +1245,12 @@ def main() -> None:
     def index():
         return FileResponse(PROJECT_ROOT / "web/index.html")
 
+    @app.get("/samples")
     @app.get("/samples/{slug}")
-    def sample_reader(slug: str):
+    def sample_reader(slug: str | None = None):
         return FileResponse(PROJECT_ROOT / "web/samples.html")
 
-    log = {"posts": [], "submitted": 0, "deletes": [], "unexpected": [], "errors": []}
+    log = {"posts": [], "submitted": 0, "deletes": [], "logins": [], "unexpected": [], "errors": []}
     results = {}
     with _serve(app) as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -1100,6 +1269,7 @@ def main() -> None:
                 results[f"delete_filtered_{scheme}"] = _delete_while_filtered_journey(
                     browser, scratch, base, scheme, log)
                 results[f"sample_{scheme}"] = _sample_reader_journey(browser, scratch, base, scheme, log)
+                results[f"landing_theme_{scheme}"] = _landing_theme_journey(browser, scratch, base, scheme, log)
                 results[f"desktop_forced_colors_{scheme}"] = _byok_journey(
                     browser, scratch, base, scheme, log, forced_colors="active")
                 results[f"delete_filtered_forced_colors_{scheme}"] = _delete_while_filtered_journey(

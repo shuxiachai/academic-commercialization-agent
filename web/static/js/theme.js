@@ -10,6 +10,11 @@
  * saved choice from <head> before the first paint (#687); the read below
  * repeats it, so a page without that script still gets the choice.
  *
+ * A page may carry more than one toggle: index.html is the landing page and
+ * the workbench in one document, with a button in the landing's menu and one
+ * in the sidebar (#1240). Every button marked data-theme-toggle is painted,
+ * and a press on one repaints them all.
+ *
  * Kept out of app.js and i18n.js on purpose: app.js's browser contracts strip
  * and inject its imports, and its strings live in the hash-locked i18n.js. The
  * language still comes from i18n.js; the two labels live here, as the phone
@@ -28,7 +33,7 @@ const STRINGS = {
 };
 
 const root = document.documentElement;
-const button = document.querySelector("#theme-toggle");
+const buttons = [...document.querySelectorAll("[data-theme-toggle]")];
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
 function stored() {
@@ -54,26 +59,30 @@ function effective() {
 }
 
 function paint() {
-  if (!button) return;
   const now = effective();
   const labels = STRINGS[language()] ?? STRINGS.English;
   const label = now === "dark" ? labels.toLight : labels.toDark;
-  button.dataset.themeNow = now;
-  button.setAttribute("aria-label", label);
-  button.title = label;
+  for (const button of buttons) {
+    button.dataset.themeNow = now;
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
 }
 
 const saved = stored();
 if (saved) root.dataset.theme = saved;
 
-button?.addEventListener("click", () => {
+function toggle() {
   const next = effective() === "dark" ? "light" : "dark";
   root.dataset.theme = next;
   remember(next);
   paint();
-});
+}
+
+for (const button of buttons) button.addEventListener("click", toggle);
 // The label follows a language switch, and the icon follows the system while
-// the reader has not chosen.
+// the reader has not chosen. The landing's own language choice (#landing-lang)
+// passes its change on to #ui-lang (app.js), so one listener hears both.
 document.querySelector("#ui-lang")?.addEventListener("change", paint);
 systemDark.addEventListener?.("change", paint);
 paint();

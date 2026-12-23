@@ -343,7 +343,10 @@ also reads what a run leaves: a finished run's tabs, its Report tab and a
 citation card; a comparison opened from More and Compare; and a sample report
 in the reader, with every citation in it. It deletes runs from the list, in
 full and filtered by the search box, and focus must land on the next row's
-Delete button, the row above's, or New analysis when none is left. Focus must
+Delete button, the row above's, or New analysis when none is left. On the
+landing page it presses the theme button, changes the language beside it, and
+looks for the chosen theme after a reload, on `/samples` and in the workbench
+after signing in. Focus must
 stay inside the gate and the open menu, never land on a control that is off
 screen or covered, and every focused control must show a ring that changes at
 3:1 contrast. When you
