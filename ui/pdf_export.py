@@ -92,7 +92,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: there, and the decision card's, have a mark, "·".
 #: v16: a table's columns take the width their text needs, at least that of
 #: their longest word, where all had the same width.
-DISPLAY_MARK = "report-display:v16"
+#: v17: a Chinese or Japanese line no longer starts with "，", "；", "：" or
+#: another closing mark that reportlab does not know (_CJK_LINE_END_MARKS).
+DISPLAY_MARK = "report-display:v17"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
@@ -286,6 +288,26 @@ def _bullet(font_name: str) -> str:
     return "•" if ord("•") in glyphs else "·"
 
 
+#: Marks that never start a line of Chinese or Japanese, beside those reportlab knows.
+_CJK_LINE_END_MARKS = "，；：！？》”’％"
+
+
+def _keep_marks_at_line_ends() -> None:
+    """Have reportlab end a Chinese or Japanese line with these marks, not start the next.
+
+    Its cjkFragSplit() lets one mark hang past the end of a full line when the
+    mark is in ALL_CANNOT_START, a module value with no parameter or style to
+    set it by. Read in reportlab 4.5.1, the list has "、", "。" and "）" but not
+    the full-width comma, so a line could start with one. Only paragraphs with
+    `wordWrap="CJK"` are broken by it. Marks already there are not added again,
+    so any number of PDFs extends it once.
+    """
+    from reportlab.platypus import paragraph
+
+    paragraph.ALL_CANNOT_START += "".join(
+        mark for mark in _CJK_LINE_END_MARKS if mark not in paragraph.ALL_CANNOT_START)
+
+
 def _build_styles(font_name: str, cjk_wrap: bool = False) -> dict:
     """Build the paragraph styles and palette used by the story builder.
 
@@ -295,6 +317,9 @@ def _build_styles(font_name: str, cjk_wrap: bool = False) -> dict:
     """
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib import colors
+
+    if cjk_wrap:
+        _keep_marks_at_line_ends()
 
     BLUE  = colors.HexColor("#2563eb")
     DARK  = colors.HexColor("#1a1a1a")

@@ -18,11 +18,13 @@ from unittest.mock import patch
 import pypdfium2 as pdfium
 from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import HRFlowable, Paragraph, Spacer, Table
+from reportlab.platypus import HRFlowable, Paragraph, Spacer, Table, paragraph
 
 from ui.pdf_export import (
     _CID_FONT_MAP,
+    _CJK_LINE_END_MARKS,
     _CJK_TTF_CANDIDATES,
     _EMBEDDED_FONT_NAME,
     _FALLBACK_FONT,
@@ -838,6 +840,65 @@ Conductivity reached 25 mS/cm [A1], a 3x gain over prior work [A2].
 
 - [A1] Kim et al. https://doi.org/10.1234/test
 """
+
+
+class LineStartTests(unittest.TestCase):
+    """A Chinese or Japanese line does not start with a closing mark (#1226)."""
+
+    #: reportlab's own font and list, so no test here needs a font file or
+    #: depends on whether another has made a Chinese PDF before it.
+    FONT = "STSong-Light"
+    SHIPPED = "".join(mark for mark in paragraph.ALL_CANNOT_START if mark not in "，；：！？》”’")
+
+    def setUp(self):
+        pdfmetrics.registerFont(UnicodeCIDFont(self.FONT))
+        shipped = patch.object(paragraph, "ALL_CANNOT_START", self.SHIPPED)
+        shipped.start()
+        self.addCleanup(shipped.stop)
+
+    def _pages(self, name: str, language: str, font: str) -> list:
+        report = (Path(__file__).parents[1] / "examples" / name).read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("ui.pdf_export._resolve_font", return_value=font):
+            document = pdfium.PdfDocument(_generate_pdf(report, Path(directory), language).read_bytes())
+        self.addCleanup(document.close)
+        return list(document)
+
+    def _lines(self, pages: list) -> list[str]:
+        return [line for page in pages for line in page.get_textpage().get_text_range().splitlines() if line]
+
+    def test_no_line_of_a_chinese_report_starts_with_a_closing_mark(self):
+        pages = self._pages("uhvdc-transmission-zh.md", "Simplified Chinese", self.FONT)
+        lines = self._lines(pages)
+        self.assertGreater(sum("，" in line for line in lines), 50, "The report was read back")
+        self.assertEqual([line for line in lines if line[0] in _CJK_LINE_END_MARKS], [])
+
+    def test_a_mark_kept_at_a_line_end_stays_inside_the_page(self):
+        kept = 0
+        for page in self._pages("uhvdc-transmission-zh.md", "Simplified Chinese", self.FONT):
+            text = page.get_textpage()
+            margin = page.get_width() - 2 * cm
+            for index in range(text.count_chars()):
+                if text.get_text_range(index, 1) in _CJK_LINE_END_MARKS:
+                    right = text.get_charbox(index, loose=True)[2]
+                    kept += right > margin
+                    self.assertLess(right, page.get_width() - 1 * cm)
+        self.assertGreater(kept, 0, "At least one mark hangs past the text's own edge")
+
+    def test_an_english_report_breaks_its_lines_as_before(self):
+        name = "perovskite-solar-cells-bipv.md"
+        before = self._lines(self._pages(name, "English", _FALLBACK_FONT))
+        _build_styles(self.FONT, cjk_wrap=True)
+        self.assertIn("，", paragraph.ALL_CANNOT_START)
+        self.assertEqual(self._lines(self._pages(name, "English", _FALLBACK_FONT)), before)
+
+    def test_the_list_is_extended_once_however_many_pdfs_are_made(self):
+        _build_styles(_FALLBACK_FONT)
+        self.assertEqual(paragraph.ALL_CANNOT_START, self.SHIPPED, "Not for a report set with spaces")
+        for _ in range(3):
+            _build_styles(self.FONT, cjk_wrap=True)
+        for mark in _CJK_LINE_END_MARKS:
+            self.assertEqual(paragraph.ALL_CANNOT_START.count(mark), 1, mark)
 
 
 class GeneratePdfTests(unittest.TestCase):
