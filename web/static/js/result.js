@@ -1484,7 +1484,9 @@ const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
 // The summary heading in English and in every language of HEADING_TRANSLATIONS
 // (report_display.py); report_brief.py reads the same ones.
 const SUMMARY_HEADINGS = /executive summary|执行摘要|執行摘要|エグゼクティブサマリー|요약|zusammenfassung|résumé exécutif|resumen ejecutivo|sintesi esecutiva|resumo executivo|Краткое резюме|الملخص التنفيذي|कार्यकारी सारांश/i;
-const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen|व्यावसायीकरण के अवसर/i;
+// Section 5's heading in English, Chinese, Japanese, Spanish, Portuguese,
+// French, Korean, German, Hindi, Russian and Arabic (#1134).
+const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen|व्यावसायीकरण के अवसर|[Вв]озможности коммерциализации|فرص التسويق التجاري/i;
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
@@ -1683,7 +1685,7 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable)/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|نمط التقييم)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -1716,7 +1718,9 @@ const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:�
   + "|ruta (?:primaria|principal)(?: de comercialización)?"
   + "|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
   + "|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
-  + "|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग";
+  + "|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
+  + "|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
+  + "|المسار(?: التجاري)? الرئيسي(?: المقترح)?";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
   + LABEL_REMARK + "\\s*(?:[:：.。]|は、)\\s*", "iu");
@@ -1826,8 +1830,8 @@ function firstRecommendation(markdown) {
  * without one, use the recommendation directly. report_brief._first_step
  * is the same rule. */
 const NOT_YET = new Set(["defer", "no_go"]);
-const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|门控|关口|阶段|段階|단계)$/i;
-const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|필요한 증거|benötigte evidenz)|所需证据|必要な証拠/i;
+const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|段階|단계)$/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|必要な証拠/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
   "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|段階|ゲート)\\s*[\\d一二三四五六七八九十]+"

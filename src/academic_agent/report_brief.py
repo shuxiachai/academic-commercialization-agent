@@ -107,10 +107,13 @@ _SUMMARY_HEADINGS = re.compile(
     r"|resumen ejecutivo|sintesi esecutiva|resumo executivo|Краткое резюме|الملخص التنفيذي|कार्यकारी सारांश",
     _AI,
 )
+# Section 5's heading in English, Chinese, Japanese, Spanish, Portuguese, French, Korean, German,
+# Hindi, Russian and Arabic (#1134). re.ASCII does not fold Cyrillic case, which the page's `i` flag
+# does, so the Russian words of the rules below write their first letter in both cases ("[Ээ]тап").
 _RECOMMENDATION_HEADINGS = re.compile(
     r"commercialization opportunities|商业化机遇|商业化机会|商業化の機会"
     r"|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation"
-    r"|상업화 기회|kommerzialisierungschancen|व्यावसायीकरण के अवसर",
+    r"|상업화 기회|kommerzialisierungschancen|व्यावसायीकरण के अवसर|[Вв]озможности коммерциализации|فرص التسويق التجاري",
     _AI,
 )
 BRIEF_SENTENCE_LIMIT = 240
@@ -235,7 +238,8 @@ def _quoted_at_clause(sentence: str) -> str | None:
 _RECOMMENDATION_PREAMBLE = re.compile(
     r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード"
     r"|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger"
-    r"|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable)", _AI)
+    r"|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable"
+    r"|[Рр]ежим оценки|نمط التقييم)", _AI)
 _BARE_LABEL = re.compile(
     r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z", _AI)
 _LABEL_LIMIT = 80
@@ -250,6 +254,8 @@ _ROUTE_LABEL = (
     r"|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
     r"|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
     r"|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
+    r"|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
+    r"|المسار(?: التجاري)? الرئيسي(?: المقترح)?"
 )
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
 _LEADING_LABEL = re.compile(_js(
@@ -379,10 +385,10 @@ def _first_recommendation(markdown: str) -> str | None:
     return _capitalized(_recommendation_in(lines, True) or _recommendation_in(lines, False))
 
 
-_GATE_COLUMN = re.compile(r"^(?:gates?|stages?|phase|etapa|门控|关口|阶段|段階|단계)\Z", _AI)
+_GATE_COLUMN = re.compile(r"^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|段階|단계)\Z", _AI)
 _EVIDENCE_COLUMN = re.compile(
-    r"^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|필요한 증거|benötigte evidenz)"
-    r"|所需证据|必要な証拠", _AI)
+    r"^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|필요한 증거|benötigte evidenz"
+    r"|[Нн]еобходимые доказательства)|所需证据|必要な証拠", _AI)
 _LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
 _LISTED_GATE_NAME = re.compile(_js(
     r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|段階|ゲート)\s*[\d一二三四五六七八九十]+"
