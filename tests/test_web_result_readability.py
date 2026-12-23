@@ -783,7 +783,7 @@ class ResultReadabilityTests(unittest.TestCase):
             sources_for_scorecard={"weight_profile": "biomedical"},
             language="Simplified Chinese",
         )
-        self.assertEqual(chinese["profile"], "评分规则：生物医药")
+        self.assertEqual(chinese["profile"], "评分所用的领域：生物医药")
         unknown = self._run(
             scores=scores, sources_for_scorecard={"weight_profile": "nautical"}
         )
