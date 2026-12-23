@@ -777,7 +777,7 @@ class ResultReadabilityTests(unittest.TestCase):
         english = self._run(
             scores=scores, sources_for_scorecard={"weight_profile": "industrial"}
         )
-        self.assertEqual(english["profile"], "Profile: Industrial")
+        self.assertEqual(english["profile"], "Scoring profile: Industrial")
         chinese = self._run(
             scores=scores,
             sources_for_scorecard={"weight_profile": "biomedical"},
