@@ -826,3 +826,60 @@ def test_a_portuguese_report_gives_its_route_and_first_gate():
         assert ours["next"] == step and page["next"] == step, (ours["next"], page["next"])
         assert ours["summary"] == summary and page["summary"] == summary, ours["summary"]
     _same(cases)
+
+
+# #1134: a Russian and an Arabic report under HEADING_TRANSLATIONS' headings,
+# with the mode lines, route labels and gate table the issue quotes.
+_RU_REPORT = """# Оценка коммерциализации академических исследований: токамак
+## Краткое резюме
+**Режим оценки: decision support.** Предмет решения — инвестировать или нет.
+
+Доказательная база характеризует технологию как предкоммерческую.
+## 5. Возможности коммерциализации и рекомендации
+**Режим оценки:** поддержка решения.
+### 5.2. Единственный основной маршрут коммерциализации
+**Основной маршрут: поэтапная демонстрация собственной установки.**
+### 5.3. План действий
+| Этап | Необходимые доказательства | Критерий перехода |
+|---|---|---|
+| 0. Проверка актива | Полный пакет конструкции магнита | Пакет получен |
+## Ограничения доказательной базы
+- Нет рыночных данных.
+"""
+_AR_REPORT = """# تقييم تسويق البحث الأكاديمي: أنظمة التحكم
+## الملخص التنفيذي
+تُظهر الأدلة الحالية أداءً مخبريًا دون بيانات إنتاج.
+## 5. فرص التسويق التجاري والتوصيات
+**نمط التقييم:** هذا التقييم موجّه.
+
+**المسار التجاري الرئيسي المقترح:** يُقترح ترخيص أنظمة التحكم الذكية.
+## حدود الأدلة
+- لا توجد بيانات سوقية.
+"""
+
+
+def test_russian_and_arabic_reports_give_their_summary_route_and_first_gate():
+    """#1134: Russian and Arabic section 5 headings, route labels, gate
+    columns and mode lines were not read, so the mode line was the summary and
+    the scorecard's first opportunity stood in for the first step."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    summary_ru = "Доказательная база характеризует технологию как предкоммерческую."
+    expected = [
+        (_RU_REPORT, None, "Russian", summary_ru, "Поэтапная демонстрация собственной установки."),
+        (_RU_REPORT, "defer", "Russian", summary_ru, "0. Проверка актива: Полный пакет конструкции магнита"),
+        # The heading alone names the route; the text under it is the step.
+        (_RU_REPORT.replace("**Основной маршрут: поэтапная", "Поэтапная").replace("установки.**", "установки."),
+         None, "Russian", summary_ru, "Поэтапная демонстрация собственной установки."),
+        (_AR_REPORT, None, "Arabic", "تُظهر الأدلة الحالية أداءً مخبريًا دون بيانات إنتاج.",
+         "يُقترح ترخيص أنظمة التحكم الذكية."),
+        (_AR_REPORT.replace("المسار التجاري الرئيسي المقترح", "المسار الرئيسي"), None, "Arabic", None,
+         "يُقترح ترخيص أنظمة التحكم الذكية."),
+    ]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict, "lang": lang}
+             for markdown, verdict, lang, _, _ in expected]
+    for case, page, (_, verdict, _, summary, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict=verdict, language=case["lang"])
+        assert ours["next"] == step and page["next"] == step, (ours["next"], page["next"])
+        if summary:
+            assert ours["summary"] == summary and page["summary"] == summary, (ours["summary"], page["summary"])
+    _same(cases)
