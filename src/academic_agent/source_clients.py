@@ -5,10 +5,17 @@ source_pipeline re-exports these symbols for backwards compatibility.
 """
 
 import json
+import math
 import os
 import re
+import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC
+from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, quote
@@ -49,21 +56,121 @@ _REQUEST_FAILED_NETWORK = "request failed (network error, timeout or unreadable 
 
 # Semantic Scholar's introductory limit is one request per second across all
 # endpoints, with or without a key, and the key application commits to
-# staying under it. Every Semantic Scholar call in this process takes a turn.
+# staying under it. Every run is a process of its own, so the time of the next
+# request is kept in a file that all processes on this host share.
 _S2_MIN_INTERVAL_SECONDS = 1.05
+_S2_MAX_HOLD_BACK_SECONDS = 60.0
+_S2_TURN_FILE = Path(tempfile.gettempdir()) / "academic-agent-s2-turn"
+_S2_TURN_BYTES = 20  # fixed width, so a write never has to shorten the file
 _s2_turn_lock = threading.Lock()
-_s2_next_turn = 0.0
+_s2_next_turn = 0.0  # wall clock: time.monotonic() is only defined within one process
+
+
+def _lock_s2_turn_file(fd: int, *, lock: bool) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_LOCK if lock else msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX if lock else fcntl.LOCK_UN)
+
+
+@contextmanager
+def _s2_turn_file() -> Iterator[int | None]:
+    """The locked turn file, or None when this host does not let us use it."""
+    try:
+        # The temporary directory can be shared with other users: never follow
+        # a link that somebody else put there.
+        fd = os.open(_S2_TURN_FILE, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except OSError:
+        yield None
+        return
+    try:
+        try:
+            _lock_s2_turn_file(fd, lock=True)
+        except OSError:
+            yield None
+            return
+        try:
+            yield fd
+        finally:
+            _lock_s2_turn_file(fd, lock=False)
+    finally:
+        os.close(fd)
+
+
+def _s2_advance_turn(*, hold_back: float | None = None) -> float:
+    """Take the turn if it is free, or push it back by `hold_back` seconds.
+
+    Returns the seconds until the next request may go out: 0 when the caller
+    has just taken the turn. The locks are held only while the time is read
+    and written, never during a wait, so a process that is already waiting
+    still sees a hold-back that another one adds.
+    """
+    global _s2_next_turn
+    with _s2_turn_lock, _s2_turn_file() as fd:
+        next_turn = _s2_next_turn
+        if fd is not None:
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                next_turn = max(next_turn, float(os.read(fd, _S2_TURN_BYTES) or 0))
+            except (OSError, ValueError):
+                pass
+        now = time.time()
+        wait = next_turn - now
+        # No wait is ever longer than a hold-back. A later time comes from a
+        # damaged file or a clock that was set back, and must not stop a run.
+        if not 0 < wait <= _S2_MAX_HOLD_BACK_SECONDS + _S2_MIN_INTERVAL_SECONDS:
+            wait = 0.0
+        if hold_back is not None:
+            wait = max(wait, min(hold_back, _S2_MAX_HOLD_BACK_SECONDS))
+            _s2_next_turn = now + wait
+        elif wait == 0:
+            _s2_next_turn = now + _S2_MIN_INTERVAL_SECONDS
+        else:
+            return wait
+        if fd is not None:
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.write(fd, f"{_s2_next_turn:0{_S2_TURN_BYTES}.6f}".encode("ascii"))
+            except OSError:
+                pass
+        return wait
 
 
 def s2_wait_turn() -> None:
-    """Block until this process may send its next Semantic Scholar request."""
-    global _s2_next_turn
-    with _s2_turn_lock:
-        now = time.monotonic()
-        if _s2_next_turn > now:
-            time.sleep(_s2_next_turn - now)
-            now = time.monotonic()
-        _s2_next_turn = now + _S2_MIN_INTERVAL_SECONDS
+    """Block until this host may send its next Semantic Scholar request."""
+    while wait := _s2_advance_turn():
+        time.sleep(wait)
+
+
+def s2_hold_back(seconds: float) -> None:
+    """Let no Semantic Scholar request leave this host for `seconds`, at most 60."""
+    _s2_advance_turn(hold_back=seconds)
+
+
+def _retry_after_seconds(value: str | None) -> float | None:
+    """The wait a Retry-After header asks for, or None without a readable one.
+
+    RFC 9110 allows a number of seconds or an HTTP date. A time that has
+    passed is no wait.
+    """
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=UTC)
+            seconds = when.timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return max(seconds, 0.0) if math.isfinite(seconds) else None
 
 
 def _abstract_retry_wait(retry_after: str | None) -> float:
@@ -86,8 +193,8 @@ class SemanticScholarClient:
     """Client for the Semantic Scholar Academic Graph API.
 
     Anonymous use shares a public pool that answered 429 on every run checked
-    on 2026-10-21; set SEMANTIC_SCHOLAR_API_KEY to use a key. Calls are spaced
-    at least one second apart (s2_wait_turn).
+    on 2026-10-21; set SEMANTIC_SCHOLAR_API_KEY to use a key. Calls from all
+    processes on one host are spaced at least one second apart (s2_wait_turn).
     """
 
     _BASE_URL = "https://api.semanticscholar.org/graph/v1/paper"
@@ -180,12 +287,16 @@ class SemanticScholarClient:
                 return payload.get("data") or []
             except HTTPError as exc:
                 if exc.code == 429:
-                    if attempt >= self.retries:
+                    wait = _retry_after_seconds(exc.headers.get("Retry-After") if exc.headers else None)
+                    if wait is None:
+                        wait = 5 * 2 ** attempt
+                    # A retry before the time the server named would only be
+                    # refused again, and source collection has no deadline of
+                    # its own, so a longer wait than this ends the search.
+                    if attempt >= self.retries or wait > _S2_MAX_HOLD_BACK_SECONDS:
                         self.last_error = S2_RATE_LIMITED
                         return []
-                    retry_after = exc.headers.get("Retry-After") if exc.headers else None
-                    wait = float(retry_after) if retry_after else (5 * 2 ** attempt)
-                    time.sleep(min(wait, 60))
+                    s2_hold_back(wait)
                     continue
                 self.last_error = f"Semantic Scholar request failed (HTTP {exc.code})"
                 return []
