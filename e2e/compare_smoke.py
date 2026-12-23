@@ -17,8 +17,13 @@ Swap and Back to run A pressed, with Enter, in English and in Chinese: focus
 must go to the comparison's heading, stay on Swap, and go to the run's title
 once the run is read, unless the reader has moved it by then. The same address
 opened in a fresh page, as a shared link is, must draw the same comparison;
-and at 390 px, in English and in Chinese, neither the page, the comparison
-nor its table wrapper may scroll sideways.
+and at 390 and 320 px, in English and in Chinese, the page may not scroll
+sideways, the headings of A, B and B minus A must end where their numbers
+end, each on one line, and the words on Swap and Back to run A must stand in
+the middle of their buttons. The comparison and its table wrapper may not
+scroll sideways either, except in English at 320 px, where the row names are
+too long for the wrapper. All of this holds as well against a fourth run that
+scores as A does, where every difference is "0".
 
 The browser may only send GET, HEAD and OPTIONS requests to the loopback
 server, as in browser_smoke: nothing here can start a run or reach a provider.
@@ -27,6 +32,7 @@ server, as in browser_smoke: nothing here can start a run or reach a provider.
 from __future__ import annotations
 
 import json
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -47,7 +53,12 @@ TOPICS = (
 # Overall scores whose differences cannot be read the wrong way round:
 # B minus A is +12.5, A minus B would be -12.5.
 OVERALL = (60.0, 72.5, 48.0)
+# A run that scores as A does, written once the picker has been walked. Against
+# A every difference is a bare "0", narrower than the heading "B − A", and that
+# is when the heading broke in two.
+LEVEL_TOPIC = "Compare smoke fixture D: sodium batteries, scored as A"
 PHONE = {"width": 390, "height": 844}
+SMALL_PHONE = {"width": 320, "height": 568}
 WIDE = {"width": 1280, "height": 900}
 
 _NO_SIDEWAYS_SCROLL = """() => {
@@ -59,6 +70,30 @@ _NO_SIDEWAYS_SCROLL = """() => {
            wrappers: boxes.length - 1,
            inner: boxes.map(box => ({ id: box.id || box.className,
                                       scroll: box.scrollWidth, client: box.clientWidth })) };
+}"""
+
+# Where the text itself is, not its cell or its button: a range around the
+# contents is as wide as the words, whatever the padding and the alignment.
+_PHONE_ALIGNMENT = """() => {
+  const text = node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const lines = new Set(Array.from(range.getClientRects(), rect => Math.round(rect.top)));
+    const box = range.getBoundingClientRect();
+    return { left: box.left, right: box.right, lines: lines.size };
+  };
+  const table = document.querySelector("#compare-body .compare__table");
+  const rows = Array.from(table.querySelectorAll("tbody tr"));
+  const headings = Array.from(table.querySelectorAll("thead th"), (th, index) => ({
+    name: th.textContent, ...text(th),
+    rows: rows.map(row => text(row.children[index])),
+  }));
+  const buttons = Array.from(document.querySelectorAll("#pane-compare .pane__actions .btn"), button => {
+    const box = button.getBoundingClientRect();
+    const words = text(button);
+    return { name: button.id, before: words.left - box.left, after: box.right - words.right };
+  });
+  return { headings, buttons };
 }"""
 
 
@@ -294,33 +329,72 @@ def _exercise_focus_in_chinese(browser, base_url: str, a: tuple[str, str, float]
         context.close()
 
 
-def _exercise_narrow(browser, base_url: str, a: tuple[str, str, float], b: tuple[str, str, float]) -> list[str]:
-    """The view at phone width, in English and in Chinese, with no sideways scroll."""
+def _expect_phone_alignment(page: Page, where: str) -> None:
+    """Headings over the end their numbers keep to, on one line; buttons' words centred."""
+    drawn = page.evaluate(_PHONE_ALIGNMENT)
+    label, *columns = drawn["headings"]
+    assert [column["name"] for column in columns] == ["A", "B", "B − A"], (
+        f"The comparison's columns are not A, B and B − A {where}: {drawn['headings']}")
+    assert label["rows"] and all(abs(label["left"] - row["left"]) <= 1 for row in label["rows"]), (
+        f"The first column's heading does not start where its rows start {where}: {label}")
+    for column in columns:
+        assert column["lines"] == 1, f"The heading {column['name']!r} is on {column['lines']} lines {where}."
+        assert column["rows"], f"The column {column['name']!r} has no numbers {where}."
+        off = max(abs(column["right"] - number["right"]) for number in column["rows"])
+        assert off <= 1, (
+            f"The heading {column['name']!r} ends {off:.1f} px from its numbers {where}: {column}")
+    assert [button["name"] for button in drawn["buttons"]] == ["compare-swap", "compare-back"], (
+        f"The comparison's buttons are not Swap and Back to run A {where}: {drawn['buttons']}")
+    for button in drawn["buttons"]:
+        assert abs(button["before"] - button["after"]) <= 2, (
+            f"The words on #{button['name']} are not centred {where}: {button}")
+
+
+def _expect_no_sideways_scroll(page: Page, where: str, *, inside: bool) -> None:
+    """The page does not scroll sideways, nor, when asked, the comparison and its table wrapper."""
+    width = page.evaluate(_NO_SIDEWAYS_SCROLL)
+    assert width["scroll"] <= width["client"] and width["body"] <= width["client"], (
+        f"The page scrolls sideways {where}: {width}")
+    assert width["wrappers"] >= 1, f"The comparison has no table wrapper {where}."
+    assert not inside or all(box["scroll"] <= box["client"] for box in width["inner"]), (
+        f"The comparison scrolls sideways inside {where}: {width}")
+
+
+def _exercise_narrow(browser, base_url: str, a: tuple[str, str, float], b: tuple[str, str, float],
+                     level: tuple[str, str, float]) -> list[str]:
+    """The view at two phone widths, in English and in Chinese: no sideways scroll, and all lined up."""
     checked = []
-    for language in ("English", "Simplified Chinese"):
+    for viewport, language in product((PHONE, SMALL_PHONE), ("English", "Simplified Chinese")):
+        where = f"at {viewport['width']} px in {language}"
+        # In English at 320 px the row names' longest words, the numbers and
+        # the padding are wider than the wrapper, which scrolls its table
+        # there, as it is made to. Everywhere else the table must fit.
+        fits = (viewport, language) != (SMALL_PHONE, "English")
         refused: list[str] = []
         errors: list[str] = []
-        context = _context(browser, refused, viewport=PHONE, language=language)
+        context = _context(browser, refused, viewport=viewport, language=language)
         page = context.new_page()
         page.on("pageerror", lambda error, errors=errors: errors.append(str(error)))
         try:
             response = page.goto(f"{base_url}/compare/{a[0]}/{b[0]}", wait_until="domcontentloaded")
             assert response is not None and response.ok, "The comparison did not load at phone width."
             _expect_comparison(page, base_url, a, b, chinese=language != "English")
-            width = page.evaluate(_NO_SIDEWAYS_SCROLL)
-            assert width["scroll"] <= width["client"] and width["body"] <= width["client"], (
-                f"The page scrolls sideways at {PHONE['width']} px in {language}: {width}")
-            assert width["wrappers"] >= 1, f"The comparison has no table wrapper in {language}."
-            assert all(box["scroll"] <= box["client"] for box in width["inner"]), (
-                f"The comparison scrolls sideways inside at {PHONE['width']} px in {language}: {width}")
+            _expect_no_sideways_scroll(page, where, inside=fits)
+            _expect_phone_alignment(page, where)
+            response = page.goto(f"{base_url}/compare/{a[0]}/{level[0]}", wait_until="domcontentloaded")
+            assert response is not None and response.ok, "The level comparison did not load at phone width."
+            expect(page.locator("#compare-body .compare__row--overall .compare__delta")).to_have_text("0")
+            _expect_no_sideways_scroll(page, f"{where}, with no differences", inside=fits)
+            _expect_phone_alignment(page, f"{where}, with no differences")
             assert not refused, "The narrow compare view attempted a refused request: " + ", ".join(refused)
             assert not errors, "Uncaught page errors in the narrow compare view: " + "; ".join(errors)
         except Exception:  # noqa: BLE001 - preserve the browser's visible failure
-            capture_failure(page, {"language": language, "refused": refused, "page_errors": errors})
+            capture_failure(page, {"width": viewport["width"], "language": language,
+                                   "refused": refused, "page_errors": errors})
             raise
         finally:
             context.close()
-        checked.append(language)
+        checked.append(f"{language} at {viewport['width']} px")
     return checked
 
 
@@ -339,12 +413,14 @@ def main() -> None:
             try:
                 audit = _exercise_compare(browser, base_url, runs)
                 _exercise_focus_in_chinese(browser, base_url, runs[0], runs[1])
-                narrow = _exercise_narrow(browser, base_url, runs[0], runs[1])
+                level_id = _write_completed_run(output_root, owner, topic=LEVEL_TOPIC)
+                save_scores(_scores(OVERALL[0]), level_id, output_root)
+                narrow = _exercise_narrow(browser, base_url, runs[0], runs[1], (level_id, LEVEL_TOPIC, OVERALL[0]))
             finally:
                 browser.close()
     print(json.dumps({
         "status": "passed", "browser": "chromium", "paid_provider_requests": 0,
-        "finished_runs": len(runs), "narrow_languages": narrow, **audit,
+        "finished_runs": len(runs) + 1, "narrow_views": narrow, **audit,
     }, sort_keys=True))
 
 

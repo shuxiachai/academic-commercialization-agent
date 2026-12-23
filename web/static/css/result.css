@@ -1387,6 +1387,9 @@
   .compare__col--label, .compare__col--run, .compare__col--delta { width: auto; }
   .compare__table th, .compare__table td { padding-inline: var(--space-3); }
   .compare__table td { text-align: right; }
+  /* The figures keep to the right of their column here, so their headings do
+     too, each on one line; the first column's stays on the left. */
+  .compare__table thead th:not(:first-child) { text-align: right; white-space: nowrap; }
   .compare__brief-row { grid-template-columns: 1fr 1fr; column-gap: var(--space-4); }
   .compare__brief-label { grid-column: 1 / -1; padding: 0; }
   .compare__brief-cell { padding: 0; }

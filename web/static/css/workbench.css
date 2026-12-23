@@ -2052,6 +2052,8 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   #pane-run .pane__actions #run-again.btn--primary { grid-column: 1 / -1; }
   #pane-compare .pane__head { flex-direction: column; align-items: stretch; }
   #pane-compare .pane__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: none; }
+  /* Each fills half the row, as the run's do, so its words go in the middle. */
+  #pane-compare .pane__actions .btn { justify-content: center; }
   .pane__body--centered { padding-top: var(--space-8); }
   /* Compact and low on a phone, where the visible report is short. */
   .toasts {
