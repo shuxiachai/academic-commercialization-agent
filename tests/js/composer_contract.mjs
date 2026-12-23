@@ -2115,10 +2115,20 @@ const scenarios = {
       } else if (kind === "disabled") {
         f.respond(0, { detail: "Plan previews are turned off." }, 404);
         reason = "Plan previews are turned off";
+      } else if (kind === "html_502") {
+        f.requests[0].resolve(new Response("<html><body>Bad Gateway</body></html>", {
+          status: 502,
+          headers: { "Content-Type": "text/html" },
+        }));
+        reason = language === "English"
+          ? "The server did not answer properly, HTTP 502. Try again later"
+          : "服务器没有正常响应，HTTP 502，请稍后再试";
       } else {
         assert.equal(kind, "server_error");
         f.respond(0, {}, 500);
-        reason = "Request failed (500)";
+        reason = language === "English"
+          ? "The server did not answer properly, HTTP 500. Try again later"
+          : "服务器没有正常响应，HTTP 500，请稍后再试";
       }
       await submitted;
       assert.equal(f.get("#plan-panel").children[1].textContent,

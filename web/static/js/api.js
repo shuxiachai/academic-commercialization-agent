@@ -10,6 +10,7 @@ export class ApiError extends Error {
     super(detail || `Request failed (${status})`);
     this.name = "ApiError";
     this.status = status;
+    this.fallback = !detail;
     this.code = code;
     this.auxiliary_usage = auxiliary_usage;
     // The parsed JSON refusal, when there was one: a 401 from the access
