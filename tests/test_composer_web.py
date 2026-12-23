@@ -152,9 +152,9 @@ def test_the_waiting_preview_does_not_outlive_its_question(kind):
     assert "PASS preview_waiting" in result.stdout
 
 
-@pytest.mark.parametrize("kind", ["network", "rate_limit", "disabled", "server_error"])
+@pytest.mark.parametrize("kind", ["network", "rate_limit", "disabled", "server_error", "html_502"])
 def test_preview_failure_reason_uses_interface_language_and_punctuation(kind):
-    """Known preview errors are localized and the surrounding sentence owns the final stop."""
+    """Client fallbacks are localized, server reasons stay intact, and the sentence owns the final stop."""
     node = shutil.which("node")
     assert node, "Node is required for the preview-error seam"
     result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),

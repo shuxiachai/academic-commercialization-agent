@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from email.utils import formatdate
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
@@ -13,6 +17,7 @@ import pytest
 
 from academic_agent.source_clients import (
     OPENALEX_RATE_LIMITED,
+    S2_RATE_LIMITED,
     ArxivClient,
     OpenAlexClient,
     PubMedClient,
@@ -96,9 +101,10 @@ class SemanticScholarAbstractLookupTests(unittest.TestCase):
                 mock_urlopen.return_value = _FakeResponse(payload)
                 self.assertEqual(self._client().lookup_abstract("10.1/x"), (expected, None))
 
+    @patch("academic_agent.source_clients.s2_wait_turn")
     @patch("academic_agent.source_clients.time.sleep")
     @patch("academic_agent.source_clients.urlopen")
-    def test_no_answer_says_why(self, mock_urlopen, _sleep):
+    def test_no_answer_says_why(self, mock_urlopen, _sleep, _turn):
         for error, expected in (
             (HTTPError("u", 429, "Too Many Requests", {}, None), "HTTP 429"),
             (HTTPError("u", 500, "Server Error", {}, None), "HTTP 500"),
@@ -112,9 +118,10 @@ class SemanticScholarAbstractLookupTests(unittest.TestCase):
         mock_urlopen.return_value = _FakeResponse("not json {{")
         self.assertEqual(self._client().lookup_abstract("10.1/x"), ("", "unreadable reply"))
 
+    @patch("academic_agent.source_clients.s2_wait_turn")
     @patch("academic_agent.source_clients.time.sleep")
     @patch("academic_agent.source_clients.urlopen")
-    def test_the_old_string_method_still_answers_with_text_only(self, mock_urlopen, _sleep):
+    def test_the_old_string_method_still_answers_with_text_only(self, mock_urlopen, _sleep, _turn):
         mock_urlopen.side_effect = HTTPError("u", 429, "Too Many Requests", {}, None)
         self.assertEqual(self._client().get_abstract_by_doi("10.1/x"), "")
 
@@ -217,9 +224,9 @@ class SemanticScholarSearchTests(unittest.TestCase):
         mock_urlopen.side_effect = URLError("network down")
         self.assertEqual(self._client().search("topic"), [])
 
-    @patch("academic_agent.source_clients.time.sleep")
+    @patch("academic_agent.source_clients.s2_hold_back")
     @patch("academic_agent.source_clients.urlopen")
-    def test_retries_on_429_then_succeeds(self, mock_urlopen, mock_sleep):
+    def test_retries_on_429_then_succeeds(self, mock_urlopen, hold_back):
         rate_err = HTTPError(
             url="", code=429, msg="Too Many Requests", hdrs=None, fp=None
         )
@@ -227,7 +234,7 @@ class SemanticScholarSearchTests(unittest.TestCase):
         mock_urlopen.side_effect = [rate_err, ok_resp]
         result = SemanticScholarClient(timeout=5, retries=1).search("topic")
         self.assertEqual(result, [{"title": "Paper B"}])
-        self.assertTrue(mock_sleep.called)
+        hold_back.assert_called_once_with(5)
 
     @patch("academic_agent.source_clients.urlopen")
     def test_returns_empty_list_when_data_key_absent(self, mock_urlopen):
@@ -443,10 +450,11 @@ class ArxivParseFeedTests(unittest.TestCase):
 
 
 @pytest.fixture(autouse=True)
-def _fresh_semantic_scholar_turn():
-    """Each test starts with no pending Semantic Scholar wait."""
+def _fresh_semantic_scholar_turn(tmp_path, monkeypatch):
+    """Each test starts with no pending Semantic Scholar wait, in a file of its own."""
     import academic_agent.source_clients as clients
-    clients._s2_next_turn = 0.0
+    monkeypatch.setattr(clients, "_S2_TURN_FILE", tmp_path / "s2-turn")
+    monkeypatch.setattr(clients, "_s2_next_turn", 0.0)
 
 
 class OpenAlexKeyAndRefusalTests(unittest.TestCase):
@@ -479,26 +487,169 @@ class OpenAlexKeyAndRefusalTests(unittest.TestCase):
         self.assertEqual(query["sort"], ["cited_by_count:desc"])
 
 
+class _Clock:
+    """Wall-clock time that only moves when somebody sleeps."""
+
+    def __init__(self, now: float = 1_800_000_000.0):
+        self.now = now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def patched(self):
+        return patch.multiple("academic_agent.source_clients.time", time=lambda: self.now, sleep=self.sleep)
+
+
+def _take_turns(turn_file, interval, ready, start, times):
+    """Three turns in a process of its own; spawn needs this at module level."""
+    import academic_agent.source_clients as clients
+    clients._S2_TURN_FILE = Path(turn_file)
+    clients._S2_MIN_INTERVAL_SECONDS = interval
+    ready.release()
+    start.wait()
+    for _ in range(3):
+        clients.s2_wait_turn()
+        # When the turn was taken, not when this line got to run on a busy host.
+        times.put(clients._s2_next_turn - interval)
+
+
 class SemanticScholarPacingTests(unittest.TestCase):
     """The key application commits to one request per second on every endpoint."""
 
     def setUp(self):
         import academic_agent.source_clients as clients
         self.clients = clients
-        clients._s2_next_turn = 0.0
+
+    def _in_another_process(self):
+        """What this process remembers is gone; only the turn file is shared."""
+        return patch.object(self.clients, "_s2_next_turn", 0.0)
 
     def test_consecutive_turns_are_at_least_one_second_apart(self):
-        clock = [100.0]
+        clock = _Clock()
+        started = clock.now
+        with clock.patched():
+            self.clients.s2_wait_turn()
+            self.assertEqual(clock.now, started)
+            self.clients.s2_wait_turn()
+        self.assertAlmostEqual(clock.now - started, 1.05, places=5)
+
+    def test_two_processes_share_one_turn(self):
+        interval = 0.2
+        context = multiprocessing.get_context("spawn")
+        ready, start, times = context.Semaphore(0), context.Event(), context.Queue()
+        with tempfile.TemporaryDirectory() as folder:
+            workers = [
+                context.Process(target=_take_turns, args=(f"{folder}/turn", interval, ready, start, times))
+                for _ in range(2)
+            ]
+            for worker in workers:
+                worker.start()
+            try:
+                for _ in workers:
+                    self.assertTrue(ready.acquire(timeout=60))
+                start.set()
+                taken = sorted(times.get(timeout=60) for _ in range(6))
+            finally:
+                for worker in workers:
+                    worker.join(timeout=60)
+                    worker.kill()
+        gaps = [later - earlier for earlier, later in zip(taken, taken[1:], strict=False)]
+        self.assertGreaterEqual(min(gaps), interval - 0.001, gaps)
+
+    def test_a_hold_back_reaches_a_process_that_is_already_waiting(self):
+        clock = _Clock()
+        started = clock.now
+        slept = []
 
         def sleep(seconds):
-            clock[0] += seconds
+            slept.append(seconds)
+            clock.sleep(seconds)
+            if len(slept) == 1:  # refused elsewhere while this one waited
+                with self._in_another_process():
+                    self.clients.s2_hold_back(10)
 
-        with patch.object(self.clients.time, "monotonic", side_effect=lambda: clock[0]), \
-                patch.object(self.clients.time, "sleep", side_effect=sleep) as slept:
+        with clock.patched(), patch.object(self.clients.time, "sleep", side_effect=sleep):
             self.clients.s2_wait_turn()
             self.clients.s2_wait_turn()
-        slept.assert_called_once()
-        self.assertGreaterEqual(slept.call_args.args[0], 1.0)
+        self.assertAlmostEqual(clock.now - started, 11.05, places=5)
+
+    def test_a_hold_back_never_shortens_a_longer_one(self):
+        clock = _Clock()
+        started = clock.now
+        with clock.patched():
+            self.clients.s2_hold_back(10)
+            self.clients.s2_hold_back(3)
+            self.clients.s2_wait_turn()
+        self.assertAlmostEqual(clock.now - started, 10, places=5)
+
+    def test_without_a_usable_file_the_turn_still_holds_in_this_process(self):
+        clock = _Clock()
+        started = clock.now
+        with tempfile.TemporaryDirectory() as folder, clock.patched(), \
+                patch.object(self.clients, "_S2_TURN_FILE", Path(folder) / "missing" / "turn"):
+            self.clients.s2_wait_turn()
+            self.clients.s2_wait_turn()
+        self.assertAlmostEqual(clock.now - started, 1.05, places=5)
+
+    def test_an_unusable_time_in_the_file_does_not_stop_a_run(self):
+        clock = _Clock()
+        for content in ("", "not a time", "nan", "inf", f"{clock.now + 86_400:.6f}"):
+            with self.subTest(content=content), clock.patched(), self._in_another_process():
+                self.clients._S2_TURN_FILE.write_text(content, encoding="ascii")
+                started = clock.now
+                self.clients.s2_wait_turn()
+                self.assertEqual(clock.now, started)
+                self.clients.s2_wait_turn()
+                self.assertAlmostEqual(clock.now - started, 1.05, places=5)
+
+    def _search(self, *retry_after):
+        """Refuse a search with these headers, then answer: request times, results, last_error."""
+        clock = _Clock()
+        started = clock.now
+        sent = []
+        headers = list(retry_after)
+
+        def urlopen(*_args, **_kwargs):
+            sent.append(round(clock.now - started, 2))
+            if headers:
+                value = headers.pop(0)
+                value = value(clock.now) if callable(value) else value
+                raise HTTPError("u", 429, "Too Many Requests", {} if value is None else {"Retry-After": value}, None)
+            return _FakeResponse({"data": [{"title": "Paper"}]})
+
+        client = SemanticScholarClient(timeout=5, retries=2)
+        with clock.patched(), patch("academic_agent.source_clients.urlopen", side_effect=urlopen):
+            found = client.search("hyperloop")
+        return sent, found, client.last_error
+
+    def test_a_refused_search_waits_as_long_as_retry_after_asks(self):
+        papers = [{"title": "Paper"}]
+        for header, second_request in (
+            ("3", 3.0),
+            ("60", 60.0),
+            (lambda now: formatdate(now + 7, usegmt=True), 7.0),
+            # No wait left: only the usual second between two requests.
+            (lambda now: formatdate(now - 60, usegmt=True), 1.05),
+            ("-5", 1.05),
+            # Unreadable: the usual back-off.
+            ("soon", 5.0),
+            ("nan", 5.0),
+            (None, 5.0),
+        ):
+            with self.subTest(second_request=second_request):
+                self.clients._S2_TURN_FILE.unlink(missing_ok=True)
+                with self._in_another_process():
+                    self.assertEqual(self._search(header), ([0.0, second_request], papers, None))
+
+    def test_a_longer_wait_than_a_minute_ends_the_search(self):
+        for header in ("120", lambda now: formatdate(now + 3600, usegmt=True)):
+            with self.subTest(header=header):
+                self.clients._S2_TURN_FILE.unlink(missing_ok=True)
+                with self._in_another_process():
+                    self.assertEqual(self._search(header), ([0.0], [], S2_RATE_LIMITED))
+
+    def test_three_plain_refusals_are_five_and_ten_seconds_apart(self):
+        self.assertEqual(self._search(None, None, None), ([0.0, 5.0, 15.0], [], S2_RATE_LIMITED))
 
     @patch("academic_agent.source_clients.urlopen")
     def test_every_semantic_scholar_request_waits_its_turn(self, mock_urlopen):
