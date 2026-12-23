@@ -276,7 +276,8 @@
   border-radius: var(--radius-sm);
   background: var(--bg-overlay);
   color: var(--text-primary);
-  font-size: 0.82em;
+  /* At least 12px in a table, whose text is smaller than the report's. */
+  font-size: max(.75rem, .82em);
 }
 
 /* The reviewer's notes are a record for whoever audits the run, so the page
@@ -307,7 +308,9 @@
   background: var(--accent-subtle);
   color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 0.72em;
+  /* Smaller than the sentence it sits in, and never too small to read: in
+     the scorecard's small text .72em alone came to 8 or 9px. */
+  font-size: max(.6875rem, .72em);
   font-weight: 500;
   line-height: 1.6;
   vertical-align: 0.12em;

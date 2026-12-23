@@ -80,7 +80,7 @@
                 "Source Han Serif SC", "PingFang SC", "Microsoft YaHei", serif;
   --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", "Fira Code", Consolas, monospace;
 
-  --text-xs:   .6875rem;
+  --text-xs:   .75rem;
   --text-sm:   .78125rem;
   --text-base: .875rem;
   --text-md:   .9375rem;

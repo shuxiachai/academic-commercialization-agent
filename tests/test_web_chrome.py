@@ -173,7 +173,8 @@ def test_text_sizes_follow_the_reader_browser_default_without_changing_the_defau
             assert pixel_floors and max(pixel_floors) >= 16, (token, name, value)
 
     expected_pixels = {
-        "--text-xs": 11,
+        # 11 until #1236: Chinese characters were hard to read at that size.
+        "--text-xs": 12,
         "--text-sm": 12.5,
         "--text-base": 14,
         "--text-md": 15,
@@ -188,6 +189,23 @@ def test_text_sizes_follow_the_reader_browser_default_without_changing_the_defau
         value = size_tokens[token]
         assert value.endswith("rem"), (token, value)
         assert float(value.removesuffix("rem")) * 16 == expected
+
+    # Text sized outside the scale is not smaller than its smallest step, but for two marks
+    # with a floor of their own (#1236). An em size alone has no floor: citation marks came to
+    # 7.9 to 10px in the scorecard, and code in a report's table to 10.25px.
+    outside_the_scale = {
+        ".kbd": ("workbench.css", ".6875rem"),
+        ".cite": ("result.css", "max(.6875rem, .72em)"),
+        ".prose code": ("result.css", "max(.75rem, .82em)"),
+    }
+    for selector, (name, expected) in outside_the_scale.items():
+        sizes = [size.strip() for found, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", without_comments[name])
+                 if found.strip() == selector
+                 for size in re.findall(r"(?<![-\w])font-size\s*:\s*([^;}]+)", declarations)]
+        assert sizes == [expected], (selector, sizes)
+    for name, source in without_comments.items():
+        for size in re.findall(r"(?<![-\w])font-size\s*:\s*([\d.]+)rem\s*[;}]", source):
+            assert float(size) >= 0.75 or (name, f"{size}rem") == outside_the_scale[".kbd"], (name, size)
 
     sample_title = re.search(r"\.sample-card__title\s*\{([^{}]*)\}", without_comments["samples.css"], re.S)
     assert sample_title
