@@ -11,6 +11,7 @@ below covers Windows, Linux and macOS font locations.
 """
 
 import html as _html
+import math
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -89,7 +90,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v15: an exponent is written with "^" ("10⁻³" as "10^-3", which was "103" in
 #: Chinese, Japanese and Korean PDFs), in the page header too; list items
 #: there, and the decision card's, have a mark, "·".
-DISPLAY_MARK = "report-display:v15"
+#: v16: a table's columns take the width their text needs, at least that of
+#: their longest word, where all had the same width.
+DISPLAY_MARK = "report-display:v16"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
@@ -349,6 +352,13 @@ _REFERENCE_ENTRY_START = re.compile(r"^\[([APM]\d+)\]\s+")
 _URL_PIECES = re.compile(r"[^/?-]*[/?-]+|[^/?-]+")
 
 
+# Where a table cell's line may end, by the rules reportlab breaks lines with:
+# at a space other than a no-break one, and in Chinese and Japanese (its
+# wordWrap="CJK") at any space and before and after each character from U+3000 on.
+_PIECES = re.compile(r"(?P<space>[^\S\xa0]+)|(?P<word>(?:\S|\xa0)+)")
+_CJK_PIECES = re.compile(r"(?P<space>\s+)|(?P<wide>[\u3000-\U0010ffff])|(?P<word>[^\s\u3000-\U0010ffff]+)")
+
+
 def _split_url(text: str) -> tuple[str, str]:
     """An address as matched, less what follows it in a sentence."""
     url = text.rstrip(_URL_TAIL)
@@ -386,6 +396,60 @@ def wrap_url(url: str, font_name: str, font_size: float, width: float) -> list[s
     if line:
         lines.append(line)
     return lines
+
+
+def _cell_widths(paragraph) -> tuple[float, float]:
+    """The widths of a table cell's longest unbreakable piece and of all its text.
+
+    Both are measured in the font and size each part is drawn in: a heading or
+    code inside a cell has its own. A piece ends where reportlab may end a
+    line: at a space, and under `wordWrap="CJK"` also around every character
+    from U+3000 on, so a Chinese or Japanese piece is one character or a run
+    of Latin text between them.
+    """
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    pieces = _CJK_PIECES if paragraph.style.wordWrap == "CJK" else _PIECES
+    longest = piece = total = 0.0
+    for frag in paragraph.frags:
+        if hasattr(frag, "lineBreak"):
+            piece = 0.0
+        for found in pieces.finditer(frag.text):
+            width = stringWidth(found.group(), frag.fontName, frag.fontSize)
+            total += width
+            if found.lastgroup == "space":
+                piece = 0.0
+                continue
+            # A piece may run on through several frags: "[", a link and "]".
+            piece = width if found.lastgroup == "wide" else piece + width
+            longest = max(longest, piece)
+            if found.lastgroup == "wide":
+                piece = 0.0
+    return longest, total
+
+
+def _column_widths(needed: list[float], text: list[float], width: float) -> list[float]:
+    """`width` divided over a table's columns, all of it.
+
+    `needed` is what each column takes to keep its longest word whole, `text`
+    how much text its cells hold beyond that word. The width the longest words
+    leave is shared by the square root of `text`, so one long cell does not
+    take everything, and equally when every cell already fits on one line.
+    When the longest words alone do not fit, the columns that need least are
+    served first and none gets more than an equal share of what is left.
+    """
+    left = width - sum(needed)
+    if left < 0:
+        widths = [0.0] * len(needed)
+        left = width
+        for served, column in enumerate(sorted(range(len(needed)), key=needed.__getitem__)):
+            widths[column] = min(needed[column], left / (len(needed) - served))
+            left -= widths[column]
+        return widths
+    weights = [math.sqrt(amount) for amount in text]
+    if not any(weights):
+        weights = [1.0] * len(needed)
+    return [least + left * weight / sum(weights) for least, weight in zip(needed, weights, strict=True)]
 
 
 def _make_story_parser(
@@ -713,7 +777,7 @@ def _make_story_parser(
                 return
             n_cols = max(len(row) for row, _ in self._tbl)
             avail = 16.5 * cm
-            col_w = [avail / n_cols] * n_cols
+            padding = 6
 
             cells = []
             style_cmds = [
@@ -721,8 +785,8 @@ def _make_story_parser(
                 ("VALIGN",         (0, 0), (-1, -1), "TOP"),
                 ("TOPPADDING",     (0, 0), (-1, -1), 4),
                 ("BOTTOMPADDING",  (0, 0), (-1, -1), 3),
-                ("LEFTPADDING",    (0, 0), (-1, -1), 6),
-                ("RIGHTPADDING",   (0, 0), (-1, -1), 6),
+                ("LEFTPADDING",    (0, 0), (-1, -1), padding),
+                ("RIGHTPADDING",   (0, 0), (-1, -1), padding),
                 ("FONTNAME",       (0, 0), (-1, -1), styles["font"]),
                 ("FONTSIZE",       (0, 0), (-1, -1), 8.5),
             ]
@@ -745,6 +809,17 @@ def _make_story_parser(
                     style_cmds.append(
                         ("BACKGROUND", (0, r_idx), (-1, r_idx), styles["TH_BG"]))
 
+            needed, text_left = [], []
+            for column in zip(*cells, strict=True):
+                measured = [_cell_widths(cell) for cell in column]
+                longest = max(piece for piece, _ in measured)
+                # Never less than one letter: reportlab cannot set even an
+                # empty cell in no width at all and gives up on the document.
+                # The hundredth of a point is for its exact comparison, which
+                # breaks "Source" when rounding makes the column a hair less.
+                needed.append(max(longest, styles["TD"].fontSize) + 0.01 + 2 * padding)
+                text_left.append(sum(max(0.0, total - longest) for _, total in measured))
+            col_w = _column_widths(needed, text_left, avail)
             tbl = Table(cells, colWidths=col_w, repeatRows=1)
             tbl.setStyle(TableStyle(style_cmds))
             self.story.append(Spacer(1, 4))

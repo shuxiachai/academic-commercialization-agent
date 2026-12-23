@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pypdfium2 as pdfium
+from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import HRFlowable, Paragraph, Spacer, Table
@@ -27,6 +28,7 @@ from ui.pdf_export import (
     _FALLBACK_FONT,
     _UNICODE_FIX,
     _build_styles,
+    _cell_widths,
     _drawable,
     _generate_pdf,
     _make_story_parser,
@@ -536,6 +538,155 @@ class StoryTableTests(unittest.TestCase):
         story = _story(self._MD)
         idx = next(i for i, f in enumerate(story) if isinstance(f, Table))
         self.assertTrue(any(isinstance(f, Spacer) for f in story[idx:]))
+
+
+class TableColumnWidthTests(unittest.TestCase):
+    """A column gets the width its text needs, not an equal share (#1225)."""
+
+    FULL = 16.5 * cm
+    DISCLOSURE = (
+        "Three-terminal tandem with a middle contact; low-cost Cz or metallurgical-grade silicon bottom cells; "
+        "a modified silicon surface carries the electrons"
+    )
+
+    def _table(self, md: str, *, cjk_wrap: bool = False) -> Table:
+        story = markdown_to_story(md, _build_styles(_FALLBACK_FONT, cjk_wrap=cjk_wrap))
+        return next(f for f in story if isinstance(f, Table))
+
+    def _widths(self, md: str, **kwargs) -> list[float]:
+        widths = self._table(md, **kwargs)._colWidths
+        self.assertAlmostEqual(sum(widths), self.FULL, places=6)
+        return widths
+
+    def _lines(self, md: str, language: str = "English") -> list[list[str]]:
+        """The PDF's text read back: for each page, its lines."""
+        with tempfile.TemporaryDirectory() as tmp:
+            document = pdfium.PdfDocument(str(_generate_pdf(md, Path(tmp), language)))
+            pages = [page.get_textpage().get_text_range().splitlines() for page in document]
+            document.close()
+        return pages
+
+    def test_a_column_of_codes_is_narrower_than_a_third_of_a_sentence(self):
+        short_words = (
+            "The top cell of the tandem is laid on a cell of silicon, and the light that it lets by is used there; "
+            "the two are read out at once and give 29% in air"
+        )
+        for sentence in (self.DISCLOSURE, short_words):
+            self.assertEqual(len(sentence), 150)
+            for record in ("R1", "US11756744B1"):
+                for rows in (1, 8):
+                    with self.subTest(sentence=sentence, record=record, rows=rows):
+                        _, disclosure, source = self._widths(
+                            "| Record | Disclosure | Source |\n|---|---|---|\n"
+                            + f"| {record} | {sentence} | [P6] |\n" * rows
+                        )
+                        self.assertLess(source, disclosure / 3)
+
+    def test_no_word_of_the_sample_tables_is_broken(self):
+        sample = Path(__file__).parent.parent / "examples" / "perovskite-silicon-tandem.md"
+        report = sample.read_text(encoding="utf-8")
+        words, cells = set(), 0
+        for table in (f for f in _story(report) if isinstance(f, Table)):
+            for row in table._cellvalues:
+                for cell in row:
+                    cells += 1
+                    words.update(cell.getPlainText().split())
+        self.assertGreater(cells, 150)
+        self.assertIn("metallurgical-grade", words)
+        drawn = {word for page in self._lines(report) for line in page for word in line.split()}
+        self.assertEqual(words - drawn, set())
+
+    def test_eight_columns_fit_the_page(self):
+        names = ["Record", "Applicant", "Type", "Published", "Jurisdiction", "Classification", "Focus", "Source"]
+        row = ["US11756744B1", "King Fahd University", "Patent", "2023-09-12", "US", "H10K 39/15",
+               self.DISCLOSURE, "[P6]"]
+        md = "".join("| " + " | ".join(cells) + " |\n" for cells in (names, ["---"] * 8, row))
+        widths = self._widths(md)
+        self.assertGreater(min(widths), 12)
+        drawn = {word for page in self._lines(md) for line in page for word in line.split()}
+        self.assertEqual({*" ".join(names + row).split()} - drawn, set())
+
+    def test_an_empty_column_is_one_letter_wide_and_still_drawn(self):
+        # With only its padding, reportlab raises LayoutError for the whole PDF.
+        md = f"| Record | | Disclosure |\n|---|---|---|\n| R1 | | {self.DISCLOSURE} |\n"
+        record, empty, disclosure = self._widths(md)
+        self.assertAlmostEqual(empty, 8.5 + 12, places=1)
+        self.assertLess(record, disclosure)
+        drawn = {word for page in self._lines(md) for line in page for word in line.split()}
+        self.assertEqual({"Record", "R1", *self.DISCLOSURE.split()} - drawn, set())
+
+    def test_a_table_without_text_keeps_equal_columns(self):
+        for width in self._widths("| | |\n|---|---|\n| | |\n"):
+            self.assertAlmostEqual(width, self.FULL / 2)
+
+    def test_cells_on_one_line_share_the_rest_equally(self):
+        metric, value = self._widths("| Metric | Value |\n|---|---|\n| TRL | 6 |\n")
+        longest = [pdfmetrics.stringWidth(word, _FALLBACK_FONT, 8.5) for word in ("Metric", "Value")]
+        self.assertAlmostEqual(metric - value, longest[0] - longest[1])
+
+    def test_longest_words_that_do_not_fit_leave_the_others_theirs(self):
+        code = "X" * 60
+        source, first, second = self._widths(f"| Source | A | B |\n|---|---|---|\n| [P6] | {code} | {code}{code} |\n")
+        self.assertAlmostEqual(source, pdfmetrics.stringWidth("Source", _FALLBACK_FONT, 8.5) + 12, places=1)
+        self.assertAlmostEqual(first, second)
+        # Wherever the long ones stand.
+        first, source, second = self._widths(f"| A | Source | B |\n|---|---|---|\n| {code} | [P6] | {code}{code} |\n")
+        self.assertAlmostEqual(source, pdfmetrics.stringWidth("Source", _FALLBACK_FONT, 8.5) + 12, places=1)
+        self.assertAlmostEqual(first, second)
+
+    def test_one_long_cell_does_not_take_everything(self):
+        long, short = self._widths(
+            f"| Long | Short |\n|---|---|\n| {'one two ' * 200} | {'one two ' * 8} |\n"
+        )
+        # 25 times the text gets about 5 times the shared width, not 25 times.
+        self.assertGreater(short, self.FULL / 8)
+        self.assertGreater(long, 3 * short)
+
+    def test_words_are_measured_in_the_face_and_size_they_are_drawn_in(self):
+        for markup, font, size in (
+            ("MMMMMMMMMMMM", "Helvetica", 8.5),
+            ("**MMMMMMMMMMMM**", "Helvetica-Bold", 8.5),
+            ("`MMMMMMMMMMMM`", "Courier", 8),
+            ("MMMM**MMMM**`MMMM`", None, None),
+        ):
+            with self.subTest(markup=markup):
+                paragraph = self._table(f"| A | B |\n|---|---|\n| {markup} | x |\n")._cellvalues[1][0]
+                if font is None:
+                    expected = sum(
+                        pdfmetrics.stringWidth("MMMM", face, points)
+                        for face, points in (("Helvetica", 8.5), ("Helvetica-Bold", 8.5), ("Courier", 8))
+                    )
+                else:
+                    expected = pdfmetrics.stringWidth("MMMMMMMMMMMM", font, size)
+                self.assertAlmostEqual(_cell_widths(paragraph)[0], expected)
+
+    def test_a_piece_ends_where_a_line_may_end(self):
+        def longest(markup: str, cjk_wrap: bool) -> float:
+            styles = _build_styles(_FALLBACK_FONT, cjk_wrap=cjk_wrap)
+            return _cell_widths(Paragraph(markup, styles["TD"]))[0]
+
+        def width(text: str) -> float:
+            return pdfmetrics.stringWidth(text, _FALLBACK_FONT, 8.5)
+
+        for cjk_wrap in (False, True):
+            with self.subTest(cjk_wrap=cjk_wrap):
+                self.assertAlmostEqual(longest("ab abcdef abc", cjk_wrap), width("abcdef"))
+                self.assertAlmostEqual(longest("abc<br/>abcd", cjk_wrap), width("abcd"))
+                self.assertAlmostEqual(longest("[<b></b><a href='#x'>P6</a>]", cjk_wrap), width("[P6]"))
+        # A no-break space holds a Western line together; reportlab's Chinese
+        # and Japanese wrapping ends a line at it.
+        self.assertAlmostEqual(longest("25\xa0kV", False), width("25\xa0kV"))
+        self.assertAlmostEqual(longest("25\xa0kV", True), width("kV"))
+        # Between Chinese characters a line may end anywhere, around Latin text too.
+        self.assertAlmostEqual(longest("钙钛矿TOPCon电池", True), max(width("TOPCon"), width("钙")))
+        self.assertAlmostEqual(longest("钙钛矿电池", False), width("钙钛矿电池"))
+
+    def test_a_chinese_column_can_be_as_narrow_as_its_latin_word(self):
+        md = "| 记录 | 披露内容 | 来源 |\n|---|---|---|\n| US11756744B1 | " + "三端叠层电池的中间接触结构" * 10 + " | [P6] |\n"
+        record, disclosure, source = self._widths(md, cjk_wrap=True)
+        self.assertGreaterEqual(record, pdfmetrics.stringWidth("US11756744B1", _FALLBACK_FONT, 8.5) + 12 - 1e-9)
+        self.assertLess(source, disclosure / 3)
+        self.assertGreater(disclosure, record)
 
 
 class StoryUnicodeTests(unittest.TestCase):

@@ -79,11 +79,9 @@ function toast(message, variant = "") {
   showToast($("#toasts"), message, variant);
 }
 
-/** An error in words for the reader. What the server said is the server's;
- * the client's own "cannot reach the server" is said in the interface
- * language (it used to be English everywhere, and ended "Is it still
- * running?", a question for someone running the server themselves). */
+/** Localize client-generated errors without rewriting the server's words. */
 function errorText(err) {
+  if (err?.fallback && err.code !== "network_unreachable") return t("msg_http_fallback").replace("{status}", String(err.status));
   return err?.code === "network_unreachable" ? t("msg_network") : err.message;
 }
 

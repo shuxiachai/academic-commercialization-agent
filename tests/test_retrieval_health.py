@@ -47,9 +47,10 @@ class _Ok:
 
 
 @pytest.fixture(autouse=True)
-def _fresh_semantic_scholar_turn():
+def _fresh_semantic_scholar_turn(tmp_path, monkeypatch):
     import academic_agent.source_clients as clients
-    clients._s2_next_turn = 0.0
+    monkeypatch.setattr(clients, "_S2_TURN_FILE", tmp_path / "s2-turn")
+    monkeypatch.setattr(clients, "_s2_next_turn", 0.0)
 
 
 @patch("academic_agent.source_clients.time.sleep")
@@ -58,19 +59,22 @@ class ClientGiveUpNoteTests(unittest.TestCase):
     def test_semantic_scholar_records_a_refusal_it_cannot_retry_past(self, mock_urlopen, _sleep):
         mock_urlopen.side_effect = _http(429)
         client = SemanticScholarClient(timeout=5, retries=1)
-        self.assertEqual(client.search("hyperloop"), [])
+        with patch("academic_agent.source_clients.s2_wait_turn"):  # the clock does not move here
+            self.assertEqual(client.search("hyperloop"), [])
         self.assertEqual(client.last_error, S2_RATE_LIMITED)
 
-    def test_the_last_429_is_not_followed_by_a_pointless_wait(self, mock_urlopen, mock_sleep):
+    def test_the_last_429_is_not_followed_by_a_pointless_wait(self, mock_urlopen, _sleep):
         mock_urlopen.side_effect = _http(429)
-        with patch("academic_agent.source_clients.s2_wait_turn"):  # pacing sleeps too
+        with patch("academic_agent.source_clients.s2_wait_turn"), \
+                patch("academic_agent.source_clients.s2_hold_back") as hold_back:
             SemanticScholarClient(timeout=5, retries=1).search("hyperloop")
-        self.assertEqual(mock_sleep.call_count, 1)
+        hold_back.assert_called_once_with(5)
 
     def test_a_refusal_that_a_retry_recovers_from_is_not_recorded(self, mock_urlopen, _sleep):
         mock_urlopen.side_effect = [_http(429), _Ok(b'{"data": [{"title": "Paper"}]}')]
         client = SemanticScholarClient(timeout=5, retries=1)
-        self.assertEqual(client.search("hyperloop"), [{"title": "Paper"}])
+        with patch("academic_agent.source_clients.s2_wait_turn"):
+            self.assertEqual(client.search("hyperloop"), [{"title": "Paper"}])
         self.assertIsNone(client.last_error)
 
     def test_openalex_records_only_the_refusal_it_gives_up_on(self, mock_urlopen, _sleep):
