@@ -15,6 +15,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pypdfium2 as pdfium
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import HRFlowable, Paragraph, Spacer, Table
 
 from ui.pdf_export import (
@@ -24,9 +27,11 @@ from ui.pdf_export import (
     _FALLBACK_FONT,
     _UNICODE_FIX,
     _build_styles,
+    _drawable,
     _generate_pdf,
     _make_story_parser,
     _resolve_font,
+    decision_card_story,
     markdown_to_story,
 )
 
@@ -552,6 +557,110 @@ class StoryUnicodeTests(unittest.TestCase):
     def test_normalisation_applies_inside_list_items(self):
         texts = _texts(_story("- CO₂ at 5–10 bar\n"))
         self.assertTrue(any("CO2" in t and "5-10" in t for t in texts))
+
+
+class ExponentTests(unittest.TestCase):
+    """Digit for digit, "10⁻³ S/cm" was printed as "103 S/cm" in Chinese PDFs
+    and "10■3 S/cm" in English ones, and "10⁶" as "106" in all of them."""
+
+    def test_an_exponent_stands_apart_from_its_number(self):
+        for text, shown in (("10⁻³ S/cm", "10^-3 S/cm"), ("10⁶", "10^6"), ("10⁺⁵", "10^+5"),
+                            ("1.5×10⁻³–10⁻²", "1.5×10^-3-10^-2"), ("SO₄²⁻", "SO4^2-")):
+            with self.subTest(text=text):
+                self.assertEqual(_drawable(text), shown)
+
+    def test_a_superscript_that_is_no_exponent_of_a_number_reads_as_before(self):
+        for text, shown in (("m³", "m3"), ("mA/cm²", "mA/cm2"), ("cm⁻²", "cm-2"), ("Na⁺", "Na+"),
+                            ("¹⁴C", "14C"), ("CO₂", "CO2"), ("5 cm² 10", "5 cm2 10"), ("−40", "-40")):
+            with self.subTest(text=text):
+                self.assertEqual(_drawable(text), shown)
+
+    def test_a_paragraph_a_list_item_and_a_table_cell_keep_it(self):
+        story = _story("Above 10⁻³ S/cm.\n\n- Up to 10⁶ cycles\n\n| Value |\n|---|\n| 10⁻⁴ |\n")
+        self.assertEqual(_texts(story), ["Above 10^-3 S/cm.", "• Up to 10^6 cycles"])
+        table = next(f for f in story if isinstance(f, Table))
+        self.assertIn("10^-4", [cell.text for row in table._cellvalues for cell in row])
+
+    def test_the_first_page_s_summary_and_decision_card_keep_it(self):
+        summary = {
+            "title": "At a glance", "score": "50.0", "unit": "/ 100", "band": "Early", "band_key": "early",
+            "readiness": "commercialization readiness", "rows": [("Patent position", "2 / 5", "")],
+            "sources": ("Sources", "3 in all"), "context": ("Decision context", "None given", []),
+            "brief": [("The report's own summary:", "Conductivity is 10⁻³ S/cm.", True)],
+        }
+        card = {
+            "title": "Decision conclusion", "asked": [], "tone": "defer", "headline": "DEFER", "detail": None,
+            "quotes": [("The report says:", "Wait for 10⁶ cycles.")], "items": [], "listed_note": None,
+            "where": None, "note": "Quoted.",
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = _generate_pdf("# R\n\nBody.\n", Path(folder), summary=summary, decision_card=card)
+            document = pdfium.PdfDocument(pdf.read_bytes())
+            try:
+                text = document[0].get_textpage().get_text_range()
+            finally:
+                document.close()
+        self.assertIn("Conductivity is 10^-3 S/cm.", text)
+        self.assertIn("Wait for 10^6 cycles.", text)
+
+    def test_the_topic_in_every_page_s_header_keeps_it(self):
+        page = {"header": "ACA · Electrolytes above 10⁻³ S/cm, 10⁶ cycles", "page": "Page {page} of {pages}",
+                "link_text": "Run", "link": None, "footer": None, "title": "T", "author": "A", "subject": "S"}
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = _generate_pdf("# R\n\n" + "Body text.\n\n" * 80, Path(folder), page=page)
+            document = pdfium.PdfDocument(pdf.read_bytes())
+            try:
+                texts = [document[i].get_textpage().get_text_range() for i in range(len(document))]
+            finally:
+                document.close()
+        self.assertGreater(len(texts), 1)
+        for text in texts:
+            self.assertIn("ACA · Electrolytes above 10^-3 S/cm, 10^6 cycles", text)
+
+
+class BulletTests(unittest.TestCase):
+    """WenQuanYi Zen Hei has no "•" and draws nothing for it, so the lists of
+    Chinese, Japanese and Korean PDFs had no marks at all."""
+
+    @staticmethod
+    def _face(name: str, *, bullet: bool) -> str:
+        """ReportLab's own Vera, on every host, with or without its "•"."""
+        font = TTFont(name, "Vera.ttf")
+        # ReportLab keeps one font per face name, whatever name it is registered under.
+        font.face.name = name.encode()
+        if not bullet:
+            font.face.charToGlyph = {code: glyph for code, glyph in font.face.charToGlyph.items() if code != ord("•")}
+        pdfmetrics.registerFont(font)
+        return name
+
+    def test_a_face_without_the_bullet_gets_one_it_can_draw(self):
+        styles = _build_styles(self._face("TestVeraNoBullet", bullet=False))
+        self.assertEqual(_texts(markdown_to_story("- first\n- second\n", styles)), ["· first", "· second"])
+
+    def test_a_face_with_the_bullet_keeps_it(self):
+        styles = _build_styles(self._face("TestVera", bullet=True))
+        self.assertEqual(_texts(markdown_to_story("- first\n", styles)), ["• first"])
+
+    def test_the_decision_card_s_list_has_a_mark_and_its_numbers_stay(self):
+        """The card's "•" comes from decision_verdict.card_text(), not from the report's list."""
+        card = {"title": "Decision conclusion", "headline": "DEFER", "tone": "defer", "note": "Quoted.",
+                "items": [("•", "Gate: 10⁻⁴ S/cm"), ("1.", "Patent search")]}
+        for bullet, mark in ((False, "·"), (True, "•")):
+            with self.subTest(face_has_bullet=bullet):
+                box = decision_card_story(card, _build_styles(self._face(f"TestVeraCard{bullet}", bullet=bullet)))[1]
+                texts = [part.text for part in box._cellvalues[0][0]]
+                self.assertIn(f"{mark} Gate: 10^-4 S/cm", texts)
+                self.assertIn("1. Patent search", texts)
+
+    def test_the_mark_of_each_language_is_in_its_embedded_face(self):
+        for language in ("English", *_CJK_TTF_CANDIDATES):
+            with self.subTest(language=language):
+                font = _resolve_font(language)
+                mark = _texts(markdown_to_story("- item\n", _build_styles(font)))[0][0]
+                if font == _EMBEDDED_FONT_NAME:
+                    self.assertIn(ord(mark), pdfmetrics.getFont(font).face.charToGlyph)
+                else:
+                    self.assertEqual(mark, "•")
 
 
 # ---------------------------------------------------------------------------
