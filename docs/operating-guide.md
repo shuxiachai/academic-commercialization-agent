@@ -772,7 +772,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v15`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v16`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -798,6 +798,9 @@ In v15, an exponent is written with "^": "10⁻³" is printed as "10^-3" and "10
 as "10^6", where Chinese, Japanese and Korean PDFs had "103" and "106". The
 topic in the page header is written the same way. List items, and those the
 decision card quotes, have "·" when the embedded font has no "•".
+In v16, a table's columns take the width their text needs: a column of source
+codes is narrow, and a word is broken only when the longest words of all
+columns do not fit side by side.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
