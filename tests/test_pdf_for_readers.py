@@ -226,6 +226,48 @@ def test_the_english_pdf_retains_the_four_numbered_evidence_conditions(root):
     assert positions == sorted(positions)
 
 
+_CHECKED = {
+    "source_counts": {"academic": 8, "patents": 8, "market": 8},
+    "consistency": {"status": "completed", "blockers": 0, "warnings": 0},
+    "quality_review": {"status": "passed"},
+    "claim_grounding": {"status": "completed", "checked": 12, "ungrounded": 2, "unverifiable": 3},
+    "report_audit": {"status": "completed", "findings": 0},
+    "authority_coverage": {"status": "not_applicable"},
+}
+
+
+def _record(run_dir: Path, **fields) -> None:
+    path = run_dir / "status.json"
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **fields}, ensure_ascii=False),
+                    encoding="utf-8")
+
+
+def test_the_first_page_says_what_the_automated_checks_found(root):
+    """The PDF is passed on to people who never open the page, where a check
+    that found figures missing from the sources stands above the score."""
+    _record(_english(root), **_CHECKED)
+    first = _flat(_read(_get(_EN_RUN).content)[0][0])
+    assert ("Automated checks: 1 of 5 checks flagged something to read before relying on this report "
+            "(Citation check)") in first
+    assert first.index("Sources: 24 in all") < first.index("Automated checks:") < first.index("Decision context:")
+
+    # A check that could not run, and a damaged record of one: neither is counted as passed.
+    _record(_chinese(root), **{**_CHECKED, "claim_grounding": {"status": "failed"}, "report_audit": "damaged"})
+    first = _flat(_read(_get(_ZH_RUN).content)[0][0]).replace(" ", "")
+    assert "自动检查：5项检查中3项未发现问题，2项无法给出结论" in first
+    assert first.index("来源：共24个") < first.index("自动检查：") < first.index("决策场景：")
+
+
+def test_a_draft_says_nothing_of_the_checks(root):
+    """The page shows no checks for a draft either, whatever its record holds."""
+    run_dir = _draft(root)
+    _record(run_dir, **_CHECKED)
+    (run_dir / "commercialization_scores.json").write_text(
+        json.dumps(samples.read_sample_scores("perovskite-silicon-tandem")), encoding="utf-8")
+    everything = _flat(" ".join(_read(_get(_DRAFT_RUN).content)[0]))
+    assert "This is a reviewed draft" in everything and "Automated checks" not in everything
+
+
 def test_the_chinese_pdf_is_in_chinese(root):
     _chinese(root)
     reply = _get(_ZH_RUN)

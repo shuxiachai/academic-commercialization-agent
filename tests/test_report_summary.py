@@ -108,6 +108,12 @@ def test_the_summary_of_a_scored_run():
     ]
 
 
+def test_what_the_checks_found_is_passed_through_and_a_draft_has_none():
+    line = ("Automated checks", "All 7 checks found no problem")
+    assert _summary(checks=line)["checks"] == line
+    assert _summary()["checks"] is None
+
+
 def test_the_summary_in_chinese():
     shown = _summary(language="Simplified Chinese")
     assert shown["band"] == "中等" and shown["title"] == "评估概要"
