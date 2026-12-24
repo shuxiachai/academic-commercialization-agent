@@ -57,6 +57,11 @@ what CI will say.
   failures as transient. Use the exact command in `CONTRIBUTING.md`.
 - **Commit messages carry the reasoning.** They are long on purpose and are a
   primary record — see below. **Do not add `Co-Authored-By` lines.**
+- **Keep open `help wanted` and `good first issue` counts close.** Before
+  writing issues, count the open ones under each label and choose topics so the
+  totals after the batch differ by about three at most. Label by real
+  difficulty, never to even the counts; if suitable topics run short, say how
+  far short and why rather than forcing it.
 - **Reply to the user in Chinese.** The code, comments, and commit messages
   stay in English.
 

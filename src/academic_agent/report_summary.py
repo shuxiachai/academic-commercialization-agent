@@ -263,7 +263,8 @@ def _context_line(mode: Any, copy: dict[str, str]) -> str:
 
 
 def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[str, Any] | None,
-            markdown: str, language: str | None, verdict: str | None = None) -> dict[str, Any]:
+            markdown: str, language: str | None, verdict: str | None = None,
+            checks: tuple[str, str] | None = None) -> dict[str, Any]:
     """The first page's summary block, as lines of text.
 
     `scores` and `sources` are the run's scorecard and source registry as
@@ -271,7 +272,9 @@ def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[
     the gate's mode from the run's record; `question` the decision owner
     and the decision from its saved request; `markdown` the report as
     displayed; `verdict` the conclusion it states, for a run that was asked
-    for one, which the brief's first step depends on. Without a readable
+    for one, which the brief's first step depends on; `checks` what the
+    automated checks found (report_checks.checks_line), or None for a draft,
+    which the page shows no checks for either. Without a readable
     overall score there is no block, only a sentence saying why (`note`): a
     run that stopped before scoring, or a scorecard that cannot be read.
     """
@@ -318,6 +321,7 @@ def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[
         "sources": None if counts is None else (
             copy["sources"], copy["sources_line"].format(total=sum(counts.values()), **counts),
         ),
+        "checks": checks,
         "context": context,
         "brief": brief,
     }

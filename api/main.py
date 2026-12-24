@@ -50,7 +50,7 @@ from academic_agent.checkpoint_runtime import pipeline_revision  # noqa: E402
 # report can read it without importing the API.
 from academic_agent import report_feedback as feedback  # noqa: E402
 from academic_agent.decision_verdict import card_text, find_verdict  # noqa: E402
-from academic_agent import report_summary  # noqa: E402
+from academic_agent import report_checks, report_summary  # noqa: E402
 from academic_agent.report_display import (  # noqa: E402
     conclusion_for_display, display_parts, report_for_display,
 )
@@ -3816,7 +3816,7 @@ def get_report_pdf(run_id: str) -> FileResponse:
                     card_at=len(head),
                     notice=report_summary.draft_note(draft.stage, language) if draft is not None else None,
                     status_notice=report_summary.failed_status_note(language) if failed_report else None,
-                    summary=_pdf_summary(run_id, run_dir, state, shown, language, decision),
+                    summary=_pdf_summary(run_id, run_dir, state, shown, language, decision, draft=draft is not None),
                     page=report_summary.page_text(
                         topic=topic, run_id=run_id, run_link=f"{origin}/run/{run_id}" if origin else None,
                         date=date, model=state.get("llm_model"), language=language, draft=draft is not None,
@@ -3844,11 +3844,12 @@ def get_report_pdf(run_id: str) -> FileResponse:
 
 
 def _pdf_summary(run_id: str, run_dir: Path, state: dict, shown: str, language: str,
-                 decision: RunDecision) -> dict:
+                 decision: RunDecision, *, draft: bool) -> dict:
     """The first page's summary, from the files /scores and /sources serve and
     the run's record (report_summary.summary), and the conclusion the card
     quotes, as the page's brief takes it from /decision. A file that is
-    missing or cannot be read is None there, and costs the summary what it holds."""
+    missing or cannot be read is None there, and costs the summary what it holds.
+    What the checks found is the record's too, and is not said of a draft."""
 
     def read(name: str) -> object:
         path = runs.artifact_path(run_id, name)
@@ -3873,6 +3874,7 @@ def _pdf_summary(run_id: str, run_dir: Path, state: dict, shown: str, language: 
         markdown=shown, language=language,
         verdict=decision.conclusion.verdict
         if decision.asked and decision.conclusion and decision.conclusion.status == "stated" else None,
+        checks=None if draft else report_checks.checks_line(state, language),
     )
 
 

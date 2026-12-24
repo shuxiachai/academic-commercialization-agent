@@ -967,7 +967,7 @@ const STRINGS = {
     // "cannot be billed" (api/runs.py provider_billing).
     key_guide_balance: "Some model providers let a new key make calls only once the account has a balance. If your first assessment stops because the account cannot be billed, top it up with that provider. Each provider's current terms apply.",
     key_guide_trial: "Your free first assessment needs neither key. For the assessments after it:",
-    key_guide_step1: "Model key: create an API key at DeepSeek, the cheapest provider measured here.",
+    key_guide_step1: "Model key: create an API key at DeepSeek. It cost the least of the providers measured here; its report quality has not been checked. For a model that has been checked, choose Qwen (Alibaba Model Studio).",
     key_guide_step2: "Search key: create an API key at Tavily. Its free plan includes 1,000 searches a month.",
     key_guide_step3_landing: "Create an account here, paste both keys, enter deepseek-chat as the model, and start.",
     key_guide_step3_form: "Paste both keys into this form, choose DeepSeek and Tavily, enter deepseek-chat as the model, and start.",
@@ -997,7 +997,7 @@ const STRINGS = {
     landing_create: "Create account",
     landing_eyebrow: "For technology transfer offices, founders and investors",
     landing_title: "Paper in, cited commercialization triage out.",
-    landing_lede: "Give it a research topic or a paper. Six AI agents assess how close the technology is to market and write a report scored for readiness, manufacturing, patents and market, with every claim cited and the risks spelled out.",
+    landing_lede: "Give it a research topic or a paper. Six AI agents assess how close the technology is to market and write a report scored for readiness, manufacturing, patents and market, with sources cited for its main conclusions, automated checks that flag figures the sources do not state, and the risks spelled out.",
     landing_read_sample: "Read a finished report first, no account needed",
     landing_trial: "Your first assessment is free: no API keys needed.",
     account_sub_trial: "A new account's first assessment is free and needs no API keys. After that, runs are paid for with API keys you add: they are saved with your account, encrypted, so you add them once, and are used only for the operations you start.",
@@ -1928,7 +1928,7 @@ const STRINGS = {
     key_guide_title: "3 步拿到两个 Key",
     key_guide_balance: "有的模型服务商要先充值、账户有余额后，新 Key 才能调用。如果第一次评估因账户无法扣费而停下，请到该服务商处充值。具体以各服务商当前的规则为准。",
     key_guide_trial: "免费的首次评估不需要这两个 Key。之后的评估需要：",
-    key_guide_step1: "模型 Key：在 DeepSeek 创建一个 API Key，它是本项目实测里最便宜的服务商。",
+    key_guide_step1: "模型 Key：在 DeepSeek 创建一个 API Key。它是本项目实测里费用最低的服务商，但报告质量还没有抽检过；想用抽检过的模型，请选 Qwen（阿里云百炼）。",
     key_guide_step2: "检索 Key：在 Tavily 创建一个 API Key，免费套餐每月含 1,000 次检索。",
     key_guide_step3_landing: "在这里创建账号，粘贴两个 Key，模型填 deepseek-chat，然后开始。",
     key_guide_step3_form: "把两个 Key 粘贴到这个表单里，服务商选 DeepSeek 和 Tavily，模型填 deepseek-chat，然后开始。",
@@ -1960,7 +1960,7 @@ const STRINGS = {
     // a Chinese interface. Without them a line could end anywhere, and at
     // 1280 px it ended inside "带引用的" (2026-11-21).
     landing_title: "输入一篇论文，\u200b得到一份\u200b带引用的\u200b商业化初筛报告。",
-    landing_lede: "给它一个研究主题或一篇论文。六个 AI 智能体评估这项技术离市场还有多远，写出一份就技术成熟度、制造、专利和市场打分的报告，每条结论都有引用，风险逐条说明。",
+    landing_lede: "给它一个研究主题或一篇论文。六个 AI 智能体评估这项技术离市场还有多远，写出一份就技术成熟度、制造、专利和市场打分的报告，主要结论注明来源，自动检查会标出来源里找不到的数字，风险逐条说明。",
     landing_read_sample: "先读一份完整报告，无需账号",
     landing_trial: "首次评估免费，无需 API Key。",
     account_sub_trial: "新账号的首次评估免费，无需 API Key。之后的运行费用由你自行添加的 API Key 承担：密钥会加密保存到你的账号里，只需添加一次，只用于你发起的操作。",

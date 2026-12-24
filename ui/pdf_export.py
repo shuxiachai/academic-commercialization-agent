@@ -99,7 +99,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v19: the brief's step row is labelled by what it holds: the first gate
 #: ("First thing to settle" / "先要确认的事"), the preferred route
 #: ("Preferred route" / "首选路线"), or a first step.
-DISPLAY_MARK = "report-display:v19"
+#: v20: the summary says what the automated checks found ("Automated checks" /
+#: "自动检查"), after the source counts.
+DISPLAY_MARK = "report-display:v20"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
@@ -1083,8 +1085,8 @@ def summary_story(summary: dict, styles: dict, *, chinese: bool = False) -> list
     """The first page's summary (report_summary.summary) as flowables.
 
     One bordered box: the score and its grade, the five dimensions with the
-    readiness level, the source counts, the decision context and the brief's
-    three lines. Without a score, one sentence saying why, and nothing else.
+    readiness level, the source counts, what the automated checks found, the
+    decision context and the brief's three lines. Without a score, one sentence saying why, and nothing else.
     """
     from reportlab.lib import colors
     from reportlab.lib.styles import ParagraphStyle
@@ -1122,6 +1124,9 @@ def summary_story(summary: dict, styles: dict, *, chinese: bool = False) -> list
     parts += [table, Spacer(1, 5)]
     if summary.get("sources"):
         label, line = summary["sources"]
+        parts.append(Paragraph(_lead(label, chinese) + _text(line), body))
+    if summary.get("checks"):
+        label, line = summary["checks"]
         parts.append(Paragraph(_lead(label, chinese) + _text(line), body))
     label, line, asked = summary["context"]
     parts.append(Paragraph(_lead(label, chinese) + _text(line)

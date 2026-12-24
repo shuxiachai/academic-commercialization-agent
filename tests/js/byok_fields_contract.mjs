@@ -130,7 +130,8 @@ if (scenario === "measured") {
   expectChips(plain("deepseek"));
   // Said of the provider, not of its models: deepseek-v4-pro has figures,
   // measured through Model Studio.
-  assert.equal(note(), "No quality check by this project has gone through DeepSeek yet. " +
+  assert.equal(note(), "This project has not checked report quality through DeepSeek yet. You can still use it. " +
+    "For a model that has been checked, choose Qwen (Alibaba Model Studio). " +
     "The models below are places to start; any other model name can be entered too.");
   assert.doesNotMatch(note(), JARGON);
   assert.deepEqual(options(), suggestions.deepseek);
@@ -145,7 +146,7 @@ if (scenario === "measured") {
   await settle();
   await choose("anthropic");
   expectChips(plain("anthropic"));
-  assert.match(note(), /gone through Anthropic yet\./);
+  assert.match(note(), /report quality through Anthropic yet\./);
   // A name this page offers for another provider is wrong for this one, and
   // would otherwise ride along into a key check or a paid run.
   assert.equal(field.value, "", "Another provider's model does not follow the visitor");
@@ -175,11 +176,11 @@ if (scenario === "measured") {
     `填入 ${qwen[0].model}：${qwen[0].runs} 次测试运行中 ${qwen[0].inRange} 次落在区间内，${qwen[0].date}`);
   for (const chip of chips()) assert.doesNotMatch(chip.getAttribute("aria-label"), JARGON);
   await choose("openai");
-  assert.equal(note(), "本项目还没有经 OpenAI 做过质量抽检。下面是可以先试的型号，也可以填写其他型号。");
+  assert.equal(note(), "本项目还没有抽检过经 OpenAI 生成的报告质量，但可以正常使用；想用抽检过的模型，请选 Qwen（阿里云百炼）。下面是可以先试的型号，也可以填写其他型号。");
   assert.doesNotMatch(note(), JARGON);
   assert.equal(chips()[0].getAttribute("aria-label"), `填入 ${suggestions.openai[0]}`);
   await language("English");
-  assert.match(note(), /gone through OpenAI yet\./);
+  assert.match(note(), /report quality through OpenAI yet\./);
 } else if (scenario === "reset") {
   await start("qwen");
   chips()[0].fire("click");
