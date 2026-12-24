@@ -1414,8 +1414,11 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null, rep
     for (const item of view.statements) {
       const li = el("li", "verdict-card__statement");
       li.dataset.verdict = item.verdict;
-      li.append(el("span", "verdict-card__label", fillText("verdict_in_section", {
-        verdict: verdictName(item.verdict), section: item.section ?? "" }) + " "));
+      const verdict = verdictName(item.verdict);
+      // A conclusion above the report's first heading stands in no section.
+      li.append(el("span", "verdict-card__label", item.section
+        ? fillText("verdict_in_section", { verdict, section: item.section }) + " "
+        : verdict + t("verdict_label_colon")));
       const quote = el("q", "verdict-card__quote");
       quote.append(citedText(item.statement, "verdict-card__text", reportLang));
       li.append(quote);

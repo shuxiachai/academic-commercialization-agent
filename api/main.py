@@ -52,7 +52,7 @@ from academic_agent import report_feedback as feedback  # noqa: E402
 from academic_agent.decision_verdict import card_text, find_verdict  # noqa: E402
 from academic_agent import report_checks, report_summary  # noqa: E402
 from academic_agent.report_display import (  # noqa: E402
-    conclusion_for_display, display_parts, report_for_display,
+    conclusion_for_display, display_parts, report_for_display, without_writer_notes,
 )
 from academic_agent.llm_config import (  # noqa: E402
     _detect_provider,
@@ -3186,7 +3186,9 @@ def get_report(
         default="saved",
         description="'display' is the report as the page shows it: the code-owned applicability paragraph "
                     "as sentences, a cleaned reference list, the required headings in the report's "
-                    "language and 'GO / NO-GO' for 'GO/NO_GO'; 'saved' is every byte as saved",
+                    "language and 'GO / NO-GO' for 'GO/NO_GO'; 'saved' is every byte as saved, line endings "
+                    "included. Some older reports were saved with the writer's notes above the title: both "
+                    "views leave those out",
     ),
 ) -> PlainTextResponse:
     """The final Markdown report, as saved unless view=display."""
@@ -3201,18 +3203,21 @@ def get_report(
             status_code=409,
             detail=f"No report available; run state is '{state['state']}'.",
         )
+    language = state.get("output_language")
     if view == "display":
-        text = path.read_text(encoding="utf-8")
+        text = without_writer_notes(path.read_text(encoding="utf-8"), language)
         return PlainTextResponse(
             # The run's recorded language names the headings of a report that
             # names its language nowhere itself (report_display._heading_language).
-            report_for_display(text, state.get("output_language")),
+            report_for_display(text, language),
             media_type="text/markdown; charset=utf-8",
         )
-    # The saved view is every byte as saved: serve the file's bytes untouched
-    # so CRLF line endings survive (a text read would normalise them to LF).
+    # The saved view is every byte as saved, less those notes: read the file's
+    # bytes so CRLF line endings survive (a text read would normalise them to
+    # LF), and so does a byte that is not UTF-8.
+    saved = path.read_bytes().decode("utf-8", "surrogateescape")
     return Response(
-        content=path.read_bytes(),
+        content=without_writer_notes(saved, language).encode("utf-8", "surrogateescape"),
         media_type="text/markdown; charset=utf-8",
     )
 
@@ -3243,11 +3248,12 @@ def _run_decision(run_id: str, state: dict, report_path: Path) -> RunDecision:
         context = None
     if context is not None:
         question = {"decision_owner": context.decision_owner, "decision_type": context.decision_type}
-    report = report_path.read_text(encoding="utf-8")
+    language = state.get("output_language")
+    report = without_writer_notes(report_path.read_text(encoding="utf-8"), language)
     # Read from the saved report, then put in the words the page and the PDF
     # show it in: the card names a section and quotes a sentence, and the
     # page looks for both in the report it drew.
-    conclusion = conclusion_for_display(find_verdict(report), report, state.get("output_language"))
+    conclusion = conclusion_for_display(find_verdict(report), report, language)
     return RunDecision(run_id=run_id, asked=True, question=question, conclusion=conclusion)
 
 
@@ -3803,7 +3809,8 @@ def get_report_pdf(run_id: str) -> FileResponse:
             current = current and pdf_carries_failed_status(pdf_path) == failed_report
             if not current:
                 # The PDF is read like the page, not like the audit file.
-                text = markdown_path.read_text(encoding="utf-8") if draft is None else draft.text
+                text = (without_writer_notes(markdown_path.read_text(encoding="utf-8"), language)
+                        if draft is None else draft.text)
                 head, rest = display_parts(text, language)
                 shown = head + rest
                 origin = _public_origin()

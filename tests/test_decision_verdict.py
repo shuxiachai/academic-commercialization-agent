@@ -986,6 +986,90 @@ def test_a_chinese_report_gets_the_card_in_chinese_and_other_languages_in_englis
     assert [lead for lead, _ in both["quotes"]] == ["DEFER, in “Executive Summary”:", "GO, in “Executive Summary”:"]
 
 
+def test_the_pdf_card_names_no_section_for_a_conclusion_above_the_first_heading():
+    """The page's card has the same words (tests/test_web_result_readability.py)."""
+    found = find_verdict("I think the conclusion is GO for a pilot.\n\n" + _report(_DEFER))
+    for language, leads in (("English", ["GO:", "DEFER, in “Executive Summary”:"]),
+                            ("Simplified Chinese", ["GO：", "暂缓，出自“Executive Summary”："])):
+        assert [lead for lead, _ in card_text(None, found, language)["quotes"]] == leads
+
+
+# ── Notes a writer left above the title ───────────────────────────────────
+
+_NOTED = {
+    "English": ("# Academic Commercialization Assessment: Solar paint\n\n"
+                "## Executive Summary\n\nA pilot coating reached 5 percent efficiency [A1].\n\n"
+                "## 5. Commercialization Opportunities & Recommendations\n\n**Conclusion: DEFER.**\n",
+                "**Scope of this assessment:** ", "5. Commercialization Opportunities & Recommendations"),
+    "Simplified Chinese": ("# 学术成果商业化评估：光伏涂料\n\n"
+                           "## 执行摘要\n\n中试涂层的效率达到 5% [A1]。\n\n"
+                           "## 5. 商业化机遇与建议\n\n**结论：DEFER。**\n",
+                           "**评估范围：**", "5. 商业化机遇与建议"),
+}
+
+
+@pytest.mark.parametrize("language, quotes_title, newline", [
+    ("English", False, "\n"), ("English", True, "\r\n"),
+    ("Simplified Chinese", False, "\r\n"), ("Simplified Chinese", True, "\n"),
+])
+def test_notes_saved_before_the_title_reach_no_reader(run, language, quotes_title, newline):
+    """The worker cuts them since #1151. A report saved earlier has them under
+    the scope paragraph, and its card said GO, from the notes, and DEFER."""
+    report, scope_label, section = _NOTED[language]
+    title = report.split("\n", 1)[0]
+    lines = ["Let me plan the report.", "I think the conclusion is GO for a pilot.", "Now I start."]
+    if quotes_title:
+        lines.insert(2, f'The title must read "{title}" exactly.')
+    notes = "\n\n".join(lines)
+    run_id, directory = run(notes + report, language=language)
+    path = directory / "commercialization_report.md"
+    saved = path.read_text(encoding="utf-8")
+    assert saved.index(notes) > 0 and find_verdict(saved)["status"] == "conflicting"
+    path.write_bytes(saved.replace("\n", newline).encode("utf-8"))
+    before = path.read_bytes()
+    # An export made before the notes were left out, which the cache would keep.
+    pdf = directory / "commercialization_report.pdf"
+    pdf.write_bytes(b"%PDF-1.4 /Keywords (report-display:v21 decision-card:v1) old pages\n%%EOF")
+
+    client = TestClient(main.app)
+    clean = saved.replace(notes, "", 1)
+    for view in ({}, {"view": "saved"}):
+        assert client.get(f"/api/runs/{run_id}/report", params=view).content == (
+            clean.replace("\n", newline).encode("utf-8"))
+    shown = client.get(f"/api/runs/{run_id}/report", params={"view": "display"}).text
+    assert shown == report_for_display(clean, language)
+    scope, rest = shown.split("\n\n", 1)
+    assert scope.startswith(scope_label) and rest.startswith(title + "\n")
+    conclusion = client.get(f"/api/runs/{run_id}/decision").json()["conclusion"]
+    assert (conclusion["status"], conclusion["verdict"], conclusion["section"]) == ("stated", "defer", section)
+    assert client.get(f"/api/runs/{run_id}/report.pdf").status_code == 200
+    text = _pdf_text(pdf)
+    assert title.lstrip("# ") in text and section in text
+    for line in ("Let me plan", "GO for a pilot", "The title must read", "Now I start"):
+        assert line not in text
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("opening", ["", "## Introduction\n\nNotes of a kind.\n\n"])
+def test_a_report_with_nothing_to_leave_out_is_read_as_before(run, opening, newline):
+    """No notes, or a heading before the title, which could be the report's own."""
+    run_id, directory = run(opening + _NOTED["English"][0])
+    path = directory / "commercialization_report.md"
+    saved = path.read_text(encoding="utf-8")
+    path.write_bytes(saved.replace("\n", newline).encode("utf-8"))
+    before = path.read_bytes()
+    client = TestClient(main.app)
+    assert client.get(f"/api/runs/{run_id}/report", params={"view": "saved"}).content == before
+    shown = client.get(f"/api/runs/{run_id}/report", params={"view": "display"}).text
+    assert shown == report_for_display(saved, "English")
+    assert client.get(f"/api/runs/{run_id}/decision").json()["conclusion"] == find_verdict(saved)
+    assert client.get(f"/api/runs/{run_id}/report.pdf").status_code == 200
+    text = _pdf_text(directory / "commercialization_report.pdf")
+    assert ("Notes of a kind." in text) is bool(opening) and "Solar paint" in text
+    assert path.read_bytes() == before
+
+
 # ── The words ─────────────────────────────────────────────────────────────
 
 _SHARED = {  # the PDF's key -> the page's
