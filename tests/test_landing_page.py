@@ -259,6 +259,15 @@ def test_the_landing_does_not_say_every_claim_is_cited():
     assert "主要结论注明来源" in chinese and "自动检查" in chinese
 
 
+def test_only_english_gets_the_taller_scorecard_frame_on_a_phone():
+    """On a narrow screen the English verdict wraps under its figure and the
+    Chinese one doesn't. With one height for both, the Chinese card had 70 px
+    of nothing under its last row (#1233)."""
+    assert re.search(r"^\.landing__preview \{\s*min-height: 275px;", _CSS, re.M)
+    narrow = re.findall(r"@media \(max-width: 440px\) \{\s*([^{}]*\.landing__preview) \{ min-height: (\d+)px;", _CSS)
+    assert narrow == [(":root:not(:lang(zh)) .landing__preview", "329")]
+
+
 def test_the_scorecard_on_the_landing_is_the_run_its_caption_dates():
     """The caption says "A real run from November 2026". The scorecard above
     it is one named sample's, so the two are held together here: a different

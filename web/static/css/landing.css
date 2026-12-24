@@ -186,9 +186,11 @@
   min-height: 275px;   /* the drawn card, measured at 1440 px */
   padding: var(--space-6) var(--space-6) var(--space-4);
 }
-/* Where the verdict's words wrap under its figure, the card is a line taller. */
+/* Where the verdict's words wrap under its figure, the card is a line taller.
+   In English they wrap, measured at 375 px. In Chinese they don't, and the
+   card measures 275 px at 375, 390 and 440 px as well. */
 @media (max-width: 440px) {
-  .landing__preview { min-height: 329px; }   /* measured at 375 px */
+  :root:not(:lang(zh)) .landing__preview { min-height: 329px; }
 }
 .landing__preview[data-state="missing"] { display: none; }
 .landing__preview .scorecard__head {
