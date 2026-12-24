@@ -38,7 +38,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "accepted_history_failure", "resume_rerender", "lost_acknowledgement", "malformed_history",
     "gate_pending", "gate_finished", "cross_tab_exit", "receipt_handoff", "receipt_storage_failure",
     "receipt_navigation_failure", "session_ended_on_start", "session_ended_on_plan_preview", "coded_401_not_session_ended",
-    "topic_field_limit", "decision_context_field_limit",
+    "topic_field_limit", "decision_context_field_limit", "topic_too_short",
 ])
 def test_composer_delivers_one_intended_operation(scenario):
     """Input events and delayed extraction cannot duplicate or change paid intent."""
@@ -51,6 +51,12 @@ def test_composer_delivers_one_intended_operation(scenario):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"PASS {scenario}" in result.stdout
+
+
+def test_the_page_has_a_status_line_for_a_topic_too_short_to_start():
+    """"电池" left the start button grey with nothing on the page saying why (#1220)."""
+    index = (Path(__file__).parents[1] / "web/index.html").read_text(encoding="utf-8")
+    assert re.search(r'<p class="[^"]+" id="topic-short" role="status" hidden></p>', index)
 
 
 def test_capacity_poll_asks_again_after_a_read_runs_out():

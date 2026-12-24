@@ -2197,7 +2197,8 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   cursor: pointer;
 }
 /* Why the run button is off: read as a statement, not as fine print. */
-.composer__privacy.composer__busy { color: var(--text-primary); }
+.composer__privacy.composer__busy,
+.composer__privacy.composer__short { color: var(--text-primary); }
 @media (max-width: 640px) {
   .active-run { padding-inline: var(--space-5); }
 }

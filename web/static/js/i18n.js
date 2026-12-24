@@ -278,6 +278,8 @@ const STRINGS = {
     brief_risk: "Biggest risk",
     brief_risk_none: "The scorecard lists no risk.",
     brief_next: "First recommended step",
+    brief_next_gate: "First thing to settle",
+    brief_next_route: "Preferred route",
     brief_next_none: "The report gives no numbered recommendation.",
     // Before the route when the report defers or says no and gives no gated plan.
     brief_next_if_proceeding: "If the decision is to proceed, the preferred route is:",
@@ -765,6 +767,7 @@ const STRINGS = {
     msg_reading: "Reading",
     msg_wait_extract: "Waiting for the paper to finish extracting",
     run_hint: "Run analysis  (Enter)",
+    topic_too_short: "Write at least 3 characters, and be specific: for example, “solid-state batteries for electric vehicles”.",
 
     // Access gate
     gate_title: "Access code required",
@@ -1305,6 +1308,8 @@ const STRINGS = {
     brief_risk: "最大风险",
     brief_risk_none: "评分卡没有列出风险。",
     brief_next: "建议的第一步",
+    brief_next_gate: "先要确认的事",
+    brief_next_route: "首选路线",
     brief_next_none: "报告没有给出编号的建议。",
     brief_next_if_proceeding: "如果决定推进，首选路线是：",
     brief_changers: "什么会改变这个判断",
@@ -1742,6 +1747,7 @@ const STRINGS = {
     msg_reading: "正在读取",
     msg_wait_extract: "等待论文提取完成",
     run_hint: "开始分析（回车）",
+    topic_too_short: "请至少输入 3 个字符，并写得具体一点，例如“固态电池用于电动车”。",
 
     gate_title: "需要访问口令",
     gate_intro: "评估一项技术离商业化还有多远：系统检索论文、专利和市场资料，写出带引用的评估报告和就绪度评分。",

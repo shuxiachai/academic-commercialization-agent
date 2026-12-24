@@ -380,9 +380,13 @@ def _capitalized(sentence: str | None) -> str | None:
     return sentence[0].upper() + sentence[1:]
 
 
-def _first_recommendation(markdown: str) -> str | None:
+def _first_recommendation(markdown: str) -> tuple[str | None, str]:
     lines = _lines(markdown)
-    return _capitalized(_recommendation_in(lines, True) or _recommendation_in(lines, False))
+    route = _capitalized(_recommendation_in(lines, True))
+    if route:
+        return route, "route"
+    item = _capitalized(_recommendation_in(lines, False))
+    return (item, "step") if item else (None, "step")
 
 
 _GATE_COLUMN = re.compile(r"^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|段階|단계)\Z", _AI)
@@ -497,17 +501,17 @@ _DECLINING_ROUTE = re.compile(
     r"|(?:do not|don't|decline|halt|stop|no investment|no entry|not (?:to )?(?:invest|proceed|enter|pursue))\b)", _AI)
 
 
-def _first_step(markdown: str, verdict: str | None, proceed: str) -> str | None:
+def _first_step(markdown: str, verdict: str | None, proceed: str) -> tuple[str | None, str]:
     """result.js firstStep."""
-    route = _first_recommendation(markdown)
+    route, kind = _first_recommendation(markdown)
     if verdict not in NOT_YET:
-        return route
+        return route, kind
     gate = _first_gate(markdown)
     if gate:
-        return gate
+        return gate, "gate"
     if not route or _DECLINING_ROUTE.match(route):
-        return route
-    return (proceed if proceed.endswith("：") else proceed + " ") + route
+        return route, kind
+    return (proceed if proceed.endswith("：") else proceed + " ") + route, "step"
 
 
 def _strings(value: Any) -> bool:
@@ -542,11 +546,12 @@ def brief_lines(scores: dict[str, Any], markdown: str, *, verdict: str | None = 
     risk = _trim(risks[0]) if _strings(risks) and risks and _trim(risks[0]) else None
     opportunity = (_trim(opportunities[0])
                    if _strings(opportunities) and opportunities and _trim(opportunities[0]) else None)
-    step = _first_step(text, verdict, PROCEED.get(language or "", PROCEED["English"]))
+    step, next_kind = _first_step(text, verdict, PROCEED.get(language or "", PROCEED["English"]))
     return {
         "summary": _quoted_at_clause(lead) if lead else None,
         "summary_whole": lead if lead and _length(lead) > BRIEF_SENTENCE_LIMIT else None,
         "risk": risk,
         "next": _quoted(step) if step else opportunity,
         "next_whole": step if step and _length(step) > BRIEF_SENTENCE_LIMIT else None,
+        "next_kind": next_kind if step else "step",
     }

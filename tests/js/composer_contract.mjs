@@ -3912,6 +3912,44 @@ const scenarios = {
     assert.equal(live.textContent, "Limit of 300 characters reached; pasted text was cut and the rest was not added.");
     assert.match(count.textContent, /^300 \/ 300 · .*300/);
   },
+  async topic_too_short() {
+    const f = fixture(new Map(), { language: "English" });
+    const topicEl = f.get("#topic");
+    const note = f.get("#topic-short");
+    const run = f.get("#run-btn");
+    const english = "Write at least 3 characters, and be specific: for example, “solid-state batteries for electric vehicles”.";
+    const chinese = "请至少输入 3 个字符，并写得具体一点，例如“固态电池用于电动车”。";
+    const line = () => (note.hidden ? null : note.textContent);
+
+    for (const text of ["电池", "ab", " ab "]) {
+      f.topic(text);
+      assert.equal(line(), english, `${JSON.stringify(text)} is told why it cannot start`);
+      assert.equal(run.title, english);
+      assert.equal(run.disabled, true);
+      assert.equal(topicEl.getAttribute("aria-describedby"), "topic-count topic-short");
+    }
+    for (const text of ["", "   ", "abc", "电动车"]) {
+      f.topic(text);
+      assert.equal(line(), null, `${JSON.stringify(text)} shows no line`);
+      assert.equal(run.title, "Run analysis  (Enter)");
+      assert.equal(topicEl.getAttribute("aria-describedby"), "topic-count");
+    }
+
+    // An input method's letters are not a topic yet; what it leaves behind is.
+    f.topic("");
+    topicEl.listeners.compositionstart();
+    f.topic("di");
+    assert.equal(line(), null, "nothing appears while a word is being composed");
+    f.topic("电池");
+    topicEl.listeners.compositionend();
+    assert.equal(line(), english);
+
+    // The language switch repaints the receipt notice, and with it the composer.
+    actualI18n.setLanguage("Simplified Chinese");
+    f.run("paintPaidReceipt()");
+    assert.equal(line(), chinese);
+    assert.equal(run.title, chinese);
+  },
   async decision_context_field_limit() {
     const makeEl = (id = "", attrs = {}) => {
       const listeners = {};

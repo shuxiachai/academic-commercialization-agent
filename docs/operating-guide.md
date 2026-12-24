@@ -772,7 +772,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v18`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v19`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -807,6 +807,10 @@ as "、", "。" and "）" did already. Of two marks together, such as "），", 
 second can still start a line.
 In v18, a heading is on the page where the text or table under it starts, and
 moves to the next page when none of that fits below it.
+In v19, the brief's step row is labelled by what it holds: "First thing to
+settle" (先要确认的事) for a gated plan's first gate, "Preferred route"
+(首选路线) for a labelled route without a conditional lead, and "First
+recommended step" (建议的第一步) for anything else.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
