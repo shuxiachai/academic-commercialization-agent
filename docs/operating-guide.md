@@ -2133,13 +2133,14 @@ each:
 
 If the test message is refused, the command says which of these it was.
 
-It reports four things and nothing else:
+It reports five things and nothing else:
 
 | What | When |
 |---|---|
 | A maintenance stage failed (`maintenance.checks.<name>: failed`) | When it first fails, again every `ALERT_REPEAT_HOURS` (default 6) while it stays failed, and once when it is back |
 | The maintenance loop ended | Once. The timeout watchdog is gone with it and `/health/ready` reports not ready; the service needs a restart |
 | Helper calls on the deployment's key kept failing | After five failures in a row, again every `ALERT_REPEAT_HOURS` while it lasts, and once when a call succeeds again |
+| Runs on the deployment's keys kept failing because the model's answers did not have the required form (`quality_checks` with the check `analysis_format`) | After three such failures in a row on the same model, again every `ALERT_REPEAT_HOURS` while it lasts, and once when a run on that model completes. Changing the model is what helps. The count is kept in memory only: a restart, such as the one that changes the model, forgets it |
 | A run on the deployment's keys failed for an operator's reason | Per failure code, at most once every `ALERT_REPEAT_HOURS`, with the number of runs since the last message |
 
 The operator's reasons are the codes `provider_auth`, `provider_free_quota`,
@@ -2148,10 +2149,11 @@ and `provider_output_limit`: the ones an access-code visitor is told were
 not caused by their request. A run on an account's own keys is never
 reported; the page tells its owner what to change.
 
-A message names stages, failure codes, counts and the revision. It carries
-no run ID, topic, email address, path or provider text, because a run ID
-opens the run and the group is not a party to any assessment. The run IDs
-are in the service log (`run <id> on the deployment's keys failed: <code>`).
+A message names stages, failure codes, the deployment's model, counts and
+the revision. It carries no run ID, topic, email address, path or provider
+text, because a run ID opens the run and the group is not a party to any
+assessment. The run IDs are in the service log
+(`run <id> on the deployment's keys failed: <code>`).
 
 The webhook address is a secret: whoever holds it can post to the group. It
 is never logged or echoed, and neither is the signing secret. The request

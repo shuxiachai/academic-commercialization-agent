@@ -358,16 +358,19 @@ def _source_locator_status() -> SourceLocatorStatus | None:
     return SourceLocatorStatus(**_source_locator.feature_status(), deferred_maintenance=deferred)
 
 
-def _failed_stages() -> list[str]:
+def _standing_problems() -> list[str]:
+    """All that is wrong now. What a review is not given, it reports as over."""
     with _maintenance_lock:
-        return [f"maintenance:{name}" for name, result in _maintenance_checks.items() if result == "failed"]
+        problems = [f"maintenance:{name}" for name, result in _maintenance_checks.items() if result == "failed"]
+    if helper_calls_failing():
+        problems.append(alerts.HELPER_CALLS)
+    return problems + [alerts.MODEL_FORMAT + model for model in runs.models_failing_the_format()]
 
 
 def _send_alerts() -> None:
-    problems = _failed_stages()
-    if helper_calls_failing():
-        problems.append(alerts.HELPER_CALLS)
-    alerts.review(problems, runs.drain_operator_failures(), revision=_PIPELINE_REVISION)
+    # First, because reading the runs that ended also brings the models' counts up to date.
+    failures = runs.drain_operator_failures()
+    alerts.review(_standing_problems(), failures, revision=_PIPELINE_REVISION)
 
 
 async def _review_alerts() -> None:
@@ -411,7 +414,7 @@ def _maintenance_ended(task: asyncio.Task) -> None:
     if task.cancelled() or alerts.configured() != "ready":
         return
     threading.Thread(
-        target=alerts.review, args=([*_failed_stages(), alerts.LOOP_STOPPED],),
+        target=alerts.review, args=([*_standing_problems(), alerts.LOOP_STOPPED],),
         kwargs={"revision": _PIPELINE_REVISION}, name="alert-maintenance-ended", daemon=True,
     ).start()
 

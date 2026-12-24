@@ -14,11 +14,16 @@ import os
 import re
 import threading
 import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.testclient import TestClient
 
 from academic_agent import auxiliary_usage
+from academic_agent.run_output import create_run_id
+from academic_agent.run_terminal import TerminalRecord, UsageAccounting, commit_terminal_record
 from api import alerts, main, runs
 
 KEY = "693a91f6-7c3e-4bc4-97a0-0ec2a1b5c9d7"
@@ -544,6 +549,118 @@ class WhichRunsCountTests(_Case):
         self.assertEqual(len(runs._settled), 256)
 
 
+class AnswersInTheWrongFormTests(_Case):
+    """One run whose answer had the wrong form is silent. Three in a row on one model are the operator's to end."""
+
+    FORMAT_ERROR = ("Task failed guardrail validation after 2 retries. Last error: Return exactly one valid JSON "
+                    "object matching the analysis schema.")
+
+    def setUp(self):
+        super().setUp()
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for replaced in (patch.object(runs, "DEFAULT_OUTPUT_ROOT", Path(folder.name)),
+                         patch.dict(runs._registry, clear=True), patch.dict(runs._format_failures, clear=True),
+                         patch.object(main, "_maintenance_checks", {}), patch.object(alerts, "send", self.said.append)):
+            replaced.start()
+            self.addCleanup(replaced.stop)
+        runs._settled.clear()
+        self.addCleanup(runs._settled.clear)
+        self._on()
+
+    def _ends(self, *, model: str | None = "model-a", check: str | None = "analysis_format",
+              error: str | None = FORMAT_ERROR, byok: bool = False, minute: int = 0) -> str:
+        """A worker that has exited, with what it saved. The next cycle reads it."""
+        run_id = create_run_id()
+        status = {"topic": "a private topic", "done": True, "llm_model": model}
+        if error is not None:
+            status |= {"error": error, "quality_check_failure":
+                       check and {"agent": "academic", "check": check, "attempts": 3}}
+        started = datetime(2026, 12, 24, 9, tzinfo=UTC)
+        ended = started + timedelta(minutes=minute)
+        (runs.run_dir_for(run_id)).mkdir()
+        (runs.run_dir_for(run_id) / "status.json").write_text(json.dumps(status), encoding="utf-8")
+        commit_terminal_record(runs.run_dir_for(run_id), TerminalRecord(
+            state="failed" if error else "completed", reason_code="worker_exception" if error else "worker_completed",
+            termination_method="worker_exit", started_at=started, ended_at=ended, elapsed_seconds=minute * 60,
+            last_stage="Error" if error else "Done", timeout_seconds=1800, usage=None,
+            usage_accounting=UsageAccounting(
+                state="unavailable", snapshot_at=ended, through_stage="", run_complete=not error,
+                in_flight_request_may_have_spent=bool(error))))
+        runs._registry[run_id] = _exited(run_id, byok=byok)
+        return run_id
+
+    def _cycle(self) -> str:
+        """One cycle's alert review. Returns what went to the service log."""
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            main._send_alerts()
+        return log.getvalue()
+
+    def test_the_third_in_a_row_is_said_once(self):
+        ended, logged = [], ""
+        for expected in (0, 0, 1, 1):
+            ended.append(self._ends())
+            logged += self._cycle()
+            self.assertEqual(len(self.said), expected, f"after {len(ended)} runs in a row")
+        text = self.said[0]
+        self.assertIn("新出现的问题：\n· 由部署方付费的评估连续失败：模型 model-a 的回答不符合分析要求的格式", text)
+        self.assertIn("需要更换", text)
+        for run_id in ended:
+            self.assertIn(f"run {run_id} on the deployment's keys failed: quality_checks", logged)
+            self.assertNotIn(run_id, text)
+        self.assertNotIn("a private topic", text + logged)
+
+    def test_a_completed_run_starts_the_count_again_and_ends_the_alert(self):
+        for error in (self.FORMAT_ERROR, self.FORMAT_ERROR, None, self.FORMAT_ERROR, self.FORMAT_ERROR):
+            self._ends(error=error)
+            self._cycle()
+        self.assertEqual(self.said, [], "never three in a row")
+        self._ends()
+        self._cycle()
+        self.assertEqual(len(self.said), 1)
+        self._ends(error=None)
+        self._cycle()
+        self.assertEqual(len(self.said), 2)
+        self.assertIn("已恢复：\n· 模型 model-a 的回答格式", self.said[1])
+        self._ends()
+        self._cycle()
+        self.assertEqual(len(self.said), 2)
+
+    def test_only_this_failure_on_this_model_on_the_deployments_keys_counts(self):
+        for _ in range(2):
+            self._ends()
+        for other in ({"byok": True}, {"check": "finding_without_sources"}, {"model": "model-b"},
+                      {"model": None}, {"check": None}, {"error": "connection refused"},
+                      # Neither ends the count: another model's run, and one on someone's own keys.
+                      {"error": None, "model": "model-b"}, {"error": None, "byok": True}):
+            with self.subTest(other=other):
+                self._ends(**other)
+                self._cycle()
+                self.assertEqual(self.said, [])
+        self._ends()
+        self._cycle()
+        self.assertEqual(len(self.said), 1)
+
+    def test_runs_found_in_one_cycle_are_counted_in_the_order_they_ended(self):
+        # Started first, it ended last, so the three before it are over.
+        self._ends(error=None, minute=9)
+        for minute in (6, 7, 8):
+            self._ends(minute=minute)
+        self._cycle()
+        self.assertEqual(self.said, [])
+
+    def test_the_other_failures_are_said_beside_it_as_before(self):
+        for _ in range(3):
+            self._ends()
+        self._ends(error="authentication failed")
+        self._cycle()
+        self.assertEqual(len(self.said), 1)
+        self.assertIn("模型 model-a 的回答不符合分析要求的格式", self.said[0])
+        self.assertIn("· provider_auth ×1：", self.said[0])
+        self.assertNotIn("quality_checks", self.said[0])
+
+
 class InTheServiceTests(_Case):
     def setUp(self):
         super().setUp()
@@ -640,13 +757,17 @@ class InTheServiceTests(_Case):
         async def lifetime(reaper):
             with patch.object(main, "_reaper", reaper), patch.object(runs, "shutdown_all"):
                 async with main._lifespan(main.app):
-                    # A stage is failing and the operator has already been told.
+                    # A stage, the helper calls and a model are failing, and the operator has already been told.
                     main._maintenance_checks["papers"] = "failed"
-                    alerts.review(["maintenance:papers"], deliver=lambda _text: None)
+                    alerts.review(["maintenance:papers", alerts.HELPER_CALLS, alerts.MODEL_FORMAT + "model-a"],
+                                  deliver=lambda _text: None)
                     await asyncio.sleep(0.01)
 
         self._on()
-        with patch.object(alerts, "send", take):
+        for _ in range(auxiliary_usage.HELPER_FAILURE_STREAK):
+            auxiliary_usage.record_helper_call("call_failed", 401)
+        with patch.object(alerts, "send", take), \
+                patch.dict(runs._format_failures, {"model-a": runs.FORMAT_FAILURE_STREAK}):
             with self.assertLogs("api.main", level="ERROR"):
                 asyncio.run(lifetime(broken))
             self.assertTrue(delivered.wait(5))
