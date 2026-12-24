@@ -2120,6 +2120,14 @@ _PUBLIC_FAILURE_CATEGORIES: tuple[_FailureCategory, ...] = (
 OPERATOR_FAILURE_CODES = frozenset(
     category.code for category in _PUBLIC_FAILURE_CATEGORIES if category.deployment)
 
+# One quality_checks failure can come from the topic or from one bad answer,
+# so its code is not among those above. This many in a row on one model whose
+# answers did not have the required form are the model's, and only the
+# operator can change it.
+FORMAT_FAILURE_STREAK = 3
+# Model -> such failures in a row on the deployment's keys. A restart forgets it.
+_format_failures: dict[str, int] = {}
+
 
 def drain_operator_failures() -> dict[str, int]:
     """Runs on the deployment's keys that failed for an operator's reason, since the last call.
@@ -2128,24 +2136,42 @@ def drain_operator_failures() -> dict[str, int]:
     own keys is never counted: its failure is theirs to act on and the page
     tells them. The count carries no run ID; each one is written to the
     service log here, where only the operator reads it.
+
+    What has ended can be read once, so the same reading keeps the count
+    behind `models_failing_the_format`.
     """
     active_count()
     with _registry_lock:
         settled = list(_settled)
         _settled.clear()
-    failures: dict[str, int] = {}
+    ended = []
     for run_id, byok in settled:
         if byok:
             continue
         try:
-            state = get_state(run_id)
+            ended.append((run_id, get_state(run_id)))
         except RunNotFound:
             continue
-        code = state.get("error_code")
-        if state.get("state") == "failed" and code in OPERATOR_FAILURE_CODES:
+    # Exits found together are listed in the order the runs started.
+    ended.sort(key=lambda run: (run[1].get("terminal") or {}).get("ended_at") or "")
+    failures: dict[str, int] = {}
+    for run_id, state in ended:
+        code, model = state.get("error_code"), state.get("llm_model")
+        rejected = read_quality_check_failure(run_id, state)
+        if state.get("state") == "completed":
+            _format_failures.pop(model, None)
+        elif state.get("state") == "failed" and code in OPERATOR_FAILURE_CODES:
             failures[code] = failures.get(code, 0) + 1
             print(f"[api] run {run_id} on the deployment's keys failed: {code}", file=sys.stderr)
+        elif model and rejected is not None and rejected.check == "analysis_format":
+            _format_failures[model] = _format_failures.get(model, 0) + 1
+            print(f"[api] run {run_id} on the deployment's keys failed: {code} ({rejected.check})", file=sys.stderr)
     return failures
+
+
+def models_failing_the_format() -> list[str]:
+    """Models with FORMAT_FAILURE_STREAK such failures or more, and no completed run since."""
+    return [model for model, count in _format_failures.items() if count >= FORMAT_FAILURE_STREAK]
 
 
 def _is_timeout_failure(raw_reason: object) -> bool:
