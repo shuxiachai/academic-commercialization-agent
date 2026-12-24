@@ -1387,10 +1387,10 @@ def main() -> None:
             }""")
             page.goto(base)
             expect(page.locator("#gate")).to_be_visible()
-            expect(page.locator("#gate-error")).to_contain_text("Saved BYOK credentials are invalid")
+            expect(page.locator("#gate-error")).to_contain_text("The API keys saved in this browser can't be read")
             page.locator("#topic").evaluate("el => { el.value = 'Corrupt identity fixture'; el.dispatchEvent(new Event('input')); }")
             page.locator("#compose-form").evaluate("form => form.requestSubmit()")
-            expect(page.locator("#toasts")).to_contain_text("no paid request was sent")
+            expect(page.locator("#toasts")).to_contain_text("Nothing was started or charged")
             assert len(requests) == 10
             page.locator("#gate-input").fill("storage-fixture-code")
             page.locator("#gate-submit").click()

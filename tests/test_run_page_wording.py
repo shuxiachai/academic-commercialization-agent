@@ -215,6 +215,44 @@ def test_the_sentences_the_rehearsal_validates_are_read_from_live_i18n():
     assert " _title_only_row(" not in rehearsal
 
 
+# ── Plain words ───────────────────────────────────────────────────────────
+
+def test_messages_say_api_keys_and_source_list_not_the_codes_words():
+    """Three messages spoke the code's language: "No saved sources artifact
+    is listed for this run", "Saved BYOK credentials are invalid" and, after
+    a lost confirmation, "BYOK history may not contain this run". BYOK is
+    explained nowhere on the page. They now say what a reader would: the API
+    keys saved in this browser, and the run's source list (#1237)."""
+    keys = {
+        "English": "The API keys saved in this browser can't be read. Enter them again, or use an access code. "
+                   "Nothing was started or charged.",
+        "Chinese": "这个浏览器里保存的 API Key 无法读取。请重新填写，或改用访问口令。没有开始任何评估，也没有产生费用。",
+    }
+    for table, language in ((_ENGLISH, "English"), (_CHINESE, "Chinese")):
+        assert _string(table, "invalid_byok") == keys[language]
+    assert _string(_ENGLISH, "sources_missing_artifact") == "This run has no saved source list."
+    assert _string(_CHINESE, "sources_missing_artifact") == "这次运行没有保存来源列表。"
+    assert _string(_ENGLISH, "msg_paid_ack_unknown").endswith(
+        " If you use your own API keys, the history may not list this run.")
+    assert _string(_CHINESE, "msg_paid_ack_unknown").endswith("；如果使用自己的 API Key，历史记录里可能没有这一次。")
+
+    # api.js raises the same error with its own English sentence; it now
+    # says what the English table does.
+    api = (_JS / "api.js").read_text(encoding="utf-8")
+    assert f'"{keys["English"]}", "invalid_byok"' in api
+
+
+def test_no_interface_string_says_byok_or_sources_artifact():
+    """The rule behind the test above, for every string: the keys in i18n.js
+    may say byok, but no sentence a reader sees may. The frozen copy under
+    evals/ keeps its words and is not read here."""
+    values = re.findall(r'^\s+\w+: "((?:[^"\\]|\\.)*)",?\s*$', _I18N, re.M)
+    assert len(values) > 1000
+    for phrase in ("BYOK", "sources artifact"):
+        assert not [value for value in values if phrase in value], phrase
+        assert phrase not in _I18N, phrase
+
+
 # ── GO / NO-GO ────────────────────────────────────────────────────────────
 
 def test_the_interface_writes_go_no_go_as_words_not_as_an_identifier():

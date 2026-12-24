@@ -141,7 +141,7 @@ function validateByok(creds) {
   if (!creds || typeof creds !== "object" || Array.isArray(creds)
     || !BYOK_PROVIDERS.includes(creds.provider) || !filled(creds.llmKey)
     || !(current || legacy) || !model) {
-    throw new ApiError(0, "Saved BYOK credentials are invalid. Choose your credentials again before a paid operation.", "invalid_byok");
+    throw new ApiError(0, "The API keys saved in this browser can't be read. Enter them again, or use an access code. Nothing was started or charged.", "invalid_byok");
   }
   return creds;
 }
