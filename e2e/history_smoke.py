@@ -24,7 +24,7 @@ from e2e.smoke_report import capture_failure
 ACCESS_CODE = "fixture-history-code"
 TOTAL_RUNS = 460
 PHONE = {"width": 390, "height": 844}
-WIDE = {"width": 1280, "height": 800}
+WIDE = {"width": 1440, "height": 900}
 
 HYPERLOOP_PRIMARY_INDEX = 250
 HYPERLOOP_OLDER_INDEX = 420
@@ -142,6 +142,17 @@ def _open_mobile_sidebar_if_needed(page: Page) -> None:
         expect(mobile_menu).to_have_attribute("aria-expanded", "true")
 
 
+def _expect_only_the_list_to_scroll(page: Page) -> None:
+    """The page is as high as the window however many runs are listed, and
+    turning the wheel past the end of the list doesn't move it (#1267)."""
+    page.locator("#runlist").hover()
+    page.locator("#runlist").evaluate("list => { list.scrollTop = list.scrollHeight; }")
+    page.mouse.wheel(0, 2000)
+    page.wait_for_timeout(300)
+    seen = page.evaluate("() => [document.documentElement.scrollHeight - innerHeight, scrollY]")
+    assert seen == [0, 0], f"The page is {seen[0]} px higher than the window and has moved by {seen[1]} px"
+
+
 def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
     copy = COPY[locale]
     runs = _build_runs()
@@ -171,6 +182,7 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(run_items).to_have_count(50)
         expect(more_btn).to_have_text(copy["show_more"].format(left=410))
         assert audit["runs_requests"][-1] == (50, 0), audit["runs_requests"]
+        _expect_only_the_list_to_scroll(page)
 
         # 1st Show more: 100 rows, button updates to 360 older, focus moves to first new row (run-050).
         audit["runs_requests"].clear()
@@ -179,6 +191,7 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(more_btn).to_have_text(copy["show_more"].format(left=360))
         assert audit["runs_requests"] == [(100, 0)], audit["runs_requests"]
         expect(page.locator('#runlist .runitem[data-run-id="run-050"]')).to_be_focused()
+        _expect_only_the_list_to_scroll(page)
 
         # 2nd Show more: 150 rows, button updates to 310 older, focus moves to first new row (run-100).
         audit["runs_requests"].clear()

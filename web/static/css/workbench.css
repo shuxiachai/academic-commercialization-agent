@@ -229,6 +229,7 @@
 }
 
 .runitem {
+  position: relative;   /* holds the hidden word for the run's state, or a long list makes the page taller */
   display: flex;
   align-items: center;
   gap: var(--space-3);
