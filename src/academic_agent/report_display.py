@@ -1,7 +1,9 @@
 """How a saved report reads on screen and in its PDF; the saved file is not touched.
 
-The saved Markdown is the audit record, and its download keeps every byte.
-Two code-written parts of it read badly as delivered:
+The saved Markdown is the audit record, and its download keeps every byte,
+less the notes a writer left above the title of a report saved before the
+worker cut them (without_writer_notes). Two code-written parts of it read
+badly as delivered:
 
 - The applicability paragraph states the gate as codes ("Mode `orientation`
   ... `not_established`"). Shown, it becomes the same facts as sentences, in
@@ -71,6 +73,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from typing import Any
 
 from academic_agent.credibility_notes_zh import note_in_chinese
@@ -685,6 +688,52 @@ def _delivered_block(report: str) -> re.Match[str] | None:
     if prefix.strip() and (title is None or prefix[title.end():].strip()):
         return None
     return match
+
+
+def _strip_report_preamble(report: str, headings: Sequence[str]) -> str:
+    """Drop writer notes when the report's title and summary mark a clear start.
+
+    The notes may quote the title and then run straight into the real one.
+    An earlier Markdown heading could belong to the report, so preserve it.
+    The worker applies this before it saves a report; without_writer_notes
+    applies it to a report saved before the worker did.
+    """
+    headings = headings or REPORT_HEADINGS
+    if len(headings) < 2 or not all(headings[:2]):
+        return report
+    title_heading, summary_heading = headings[:2]
+
+    summary_start = 0
+    for line in report.splitlines(keepends=True):
+        if line.startswith(summary_heading):
+            break
+        summary_start += len(line)
+    else:
+        return report
+
+    title_start = report.rfind(title_heading, 0, summary_start)
+    if title_start <= 0:
+        return report
+    preamble = report[:title_start]
+    if not preamble.strip() or any(line.startswith("#") for line in preamble.splitlines()):
+        return report
+    return report[title_start:]
+
+
+def without_writer_notes(report: str, language: str | None = None) -> str:
+    """A saved report less the notes its writer left above the title.
+
+    The worker has cut them before saving since #1151. A report saved earlier
+    has them under the scope paragraph, which delivery puts first where no
+    title opens the report: the paragraph stays, and the rule reads what
+    follows it. `language` is the run's recorded output language.
+    """
+    block = _delivered_block(report)
+    if block is not None and report[:block.start()].strip():
+        return report  # A heading opens the report, above the paragraph.
+    body = (report if block is None else report[block.end():]).lstrip("\r\n")
+    trimmed = _strip_report_preamble(body, fixed_headings(language) or REPORT_HEADINGS)
+    return report[:len(report) - len(body)] + trimmed
 
 
 def _block_language(block: str) -> str | None:

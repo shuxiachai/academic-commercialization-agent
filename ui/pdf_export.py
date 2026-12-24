@@ -103,7 +103,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: "自动检查"), after the source counts.
 #: v21: the Chinese dash "——" stays when the embedded face has "—", in the
 #: body, the decision card, the summary and the page header.
-DISPLAY_MARK = "report-display:v21"
+#: v22: the notes a writer left above the title of a report saved before the
+#: worker cut them are left out, here and in the decision card's reading.
+DISPLAY_MARK = "report-display:v22"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

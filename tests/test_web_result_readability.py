@@ -3473,6 +3473,25 @@ class DecisionConclusionTests(unittest.TestCase):
         self.assertEqual(len(card["opened"]), 2)
         self.assertEqual(shown["line"], {"text": "The report states conclusions that disagree: DEFER / Conditional GO", "tone": "danger"})
 
+    def test_a_conclusion_above_the_first_heading_has_no_empty_quotation_marks(self):
+        """It stands in no section, and the card named its place as in “”."""
+        statements = [
+            {"verdict": "go", "statement": "I think the conclusion is GO for a pilot.", "section": "",
+             "follows": [], "needle": "I think the conclusion is GO"},
+            {"verdict": "defer", "statement": "Conclusion: DEFER.", "section": "5. Recommendations",
+             "follows": [], "needle": "Conclusion: DEFER"},
+        ]
+        reply = _reply(status="conflicting", verdict=None, statement=None, section=None, needle=None, statements=statements)
+        for language, go, defer in (
+            ("English", "GO: I think the conclusion", "DEFER, in “5. Recommendations”: Conclusion: DEFER."),
+            ("Simplified Chinese", "GO：I think the conclusion", "暂缓，出自“5. Recommendations”： Conclusion: DEFER."),
+        ):
+            with self.subTest(language=language):
+                shown = [text for _, text in self._card(reply, language)["card"]["statements"]]
+                self.assertTrue(shown[0].startswith(go), shown[0])
+                self.assertNotIn("“”", shown[0])
+                self.assertTrue(shown[1].startswith(defer), shown[1])
+
     def test_a_read_that_failed_is_said_to_have_failed_not_shown_as_no_conclusion(self):
         card = self._card("unread")["card"]
         self.assertEqual((card["state"], card["headline"]), ("unread", "The report's conclusion could not be read"))
