@@ -502,6 +502,35 @@ if (input.run_article) {
     classes: article.className, lang: article.lang ?? null, dir: article.dir ?? null,
   } : null;
 }
+if (input.run_brief) {
+  // The brief as the run page puts it in, once its reads have settled.
+  // `report: null` is a read of the report that fails.
+  const { scores, report, decision, progress } = input.run_brief;
+  globalThis.__stubApi = {
+    getArtifact: async (_runId, kind) => {
+      if (kind === "scores") return scores;
+      throw new Error(`unexpected artifact ${kind}`);
+    },
+    getReport: async () => {
+      if (report === null) throw new Error("HTTP 500");
+      return report;
+    },
+    getDecision: async () => decision,
+    getFeedback: async () => { throw new Error("not asked"); },
+  };
+  Node.prototype.replaceWith = function (node) { this.replacement = node; };
+  const root = new Node("div");
+  await mod.render(root, "fixture", progress);
+  await new Promise(r => setTimeout(r, 20));
+  const brief = flat(root).find(n => n.className === "brief-slot")?.replacement;
+  const text = (node) => flat(node).map(n => n.textContent || n.text || "").join("");
+  const nodes = brief ? flat(brief) : [];
+  const card = nodes.find(n => n.className === "brief__card" && n.dataset.card === "next");
+  out.run_brief = brief ? {
+    lines: nodes.filter(n => (n.className ?? "").startsWith("brief__line ")).map(text),
+    next_label: card.children[0].textContent, next: text(card.children[1]), whole: text(brief),
+  } : null;
+}
 if (input.nested_article_language) {
   const summary = {};
   const article = { querySelectorAll: selector => selector === "details.reviewer-notes > summary" ? [summary] : [] };
@@ -1838,6 +1867,46 @@ class DecisionBriefTests(unittest.TestCase):
         self.assertEqual(listed["next"], "Build a pilot line.")
         fallback = self._brief(markdown="## Executive Summary\n\nShort.\n")["brief"]
         self.assertEqual(fallback["next"], "Patent white space in manufacturing scalability [P4].")
+
+    def _run_brief(self, report, *, language=None, decision=None):
+        mode = "decision_support" if decision else "orientation"
+        payload = {"scores": _SCORES, "report": report, "decision": decision,
+                   "progress": {**_PROGRESS, "artifacts": ["scores", "report"], "viewer_can_modify": False,
+                                "decision_gate": {"mode": mode, "go_no_go_allowed": bool(decision)}}}
+        return self._run(run_brief=payload, **({"language": language} if language else {}))["run_brief"]
+
+    _DEFER = {"asked": True, "question": {"decision_owner": "TTO", "decision_type": "Licence"},
+              "conclusion": {"status": "stated", "verdict": "DEFER", "statement": "The conclusion is DEFER.",
+                             "follows": [], "items": []}}
+
+    def test_a_report_that_could_not_be_read_is_not_answered_with_an_opportunity(self):
+        """Under DEFER the first step is a gate. With the report's read failing
+        the brief gave the scorecard's first opportunity as the first step, a
+        market to enter, and dropped the summary without a word."""
+        opportunity = "Patent white space in manufacturing scalability"
+        for language, step, summary in (
+            (None, "The report could not be read just now, so its first step is not shown.",
+             "The report could not be read just now, so its summary is not shown."),
+            ("Simplified Chinese", "暂时读不到报告，所以这里没有给出第一步。", "暂时读不到报告，所以这里没有给出摘要。"),
+        ):
+            for decision in (self._DEFER, None):
+                with self.subTest(language=language, concluded=bool(decision)):
+                    shown = self._run_brief(None, language=language, decision=decision)
+                    self.assertEqual(shown["next"], step)
+                    self.assertIn(summary, shown["lines"])
+                    self.assertNotIn(opportunity, shown["whole"])
+                    # What the scorecard says is still there.
+                    self.assertIn("No named commercial actors in the market registry", shown["whole"])
+
+    def test_a_report_that_was_read_and_names_no_step_still_gets_the_first_opportunity(self):
+        opportunity = "Patent white space in manufacturing scalability"
+        for report in ("", "## Executive Summary\n\nShort.\n"):
+            for decision in (self._DEFER, None):
+                with self.subTest(report=report, concluded=bool(decision)):
+                    shown = self._run_brief(report, decision=decision)
+                    self.assertTrue(shown["next"].startswith(opportunity), shown["next"])
+                    self.assertEqual(shown["next_label"], "First recommended step")
+                    self.assertNotIn("could not be read", shown["whole"])
 
     def _next(self, section):
         report = ("## Executive Summary\n\nShort.\n\n## 5. Commercialization Opportunities & Recommendations\n\n"

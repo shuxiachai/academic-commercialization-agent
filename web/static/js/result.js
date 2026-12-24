@@ -2158,7 +2158,11 @@ export function sampleTitle(sample) {
 }
 
 /** `conclusion` is the report's stated conclusion as decisionVerdict reads
- * it, where the run was asked for one: the first step depends on it. */
+ * it, where the run was asked for one: the first step depends on it.
+ * `markdown` is null when the report could not be read, which is not a report
+ * that names no step: the scorecard's first opportunity stood in for the step
+ * under a DEFER, whose own first step was a gate. Neither the step nor the
+ * summary is known then, and the brief says so. */
 export function decisionBrief({ scores, markdown = "", sources = null, progress = null, references = null,
   conclusion = null }) {
   if (!detailRecord(scores) || !scoreNumber(scores.overall_score, 100)) return null;
@@ -2190,6 +2194,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     overall, band: band(overall), trl,
     mrl: scoreNumber(scores.mrl_score, 10) && scores.mrl_score >= 1 ? scores.mrl_score : null,
     strongest, weakest, strongestTied: level(strongest), weakestTied: level(weakest),
+    reportRead: markdown !== null,
     // Cut for the brief where it is long; the whole sentence travels with it.
     summary: lead ? quotedAtClause(lead) : null,
     summaryWhole: lead && lead.length > BRIEF_SENTENCE_LIMIT ? lead : null,
@@ -2198,7 +2203,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     // Cut like the summary, and like it the whole sentence travels along: the
     // run that prompted this showed a first step ending "may be the…" and no
     // way to read on (2026-11-18).
-    next: step.text ? quoted(step.text) : opportunity,
+    next: step.text ? quoted(step.text) : markdown !== null ? opportunity : null,
     nextWhole: step.text && step.text.length > BRIEF_SENTENCE_LIMIT ? step.text : null,
     nextKind: step.text ? step.kind : "step",
     changers: whatWouldChange(scores, progress, text),
@@ -2326,6 +2331,8 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
       line.append(" ", whole);
     }
     lines.append(line);
+  } else if (!data.reportRead) {
+    lines.append(el("p", "brief__line brief__empty", t("brief_summary_unread")));
   }
   wrap.append(lines);
 
@@ -2358,6 +2365,8 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
   const next = data.next ? citedText(data.next, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_next_none"));
   const nextLabel = { gate: "brief_next_gate", route: "brief_next_route", step: "brief_next" }[data.nextKind] ?? "brief_next";
   card("next", t(nextLabel), next, ...(data.nextWhole ? [" ", expandButton(next, data.nextWhole)] : []));
+  // A report that was not read is not one that names no next step.
+  if (!data.next && !data.reportRead) next.textContent = t("brief_next_unread");
   wrap.append(cards);
 
   const changers = el("div", "brief__changers");
@@ -2846,9 +2855,9 @@ export async function render(container, runId, progress, { tab = null, onTab = n
   }
 
   if (briefSlot) {
-    // A failed report or sources read costs the brief a line, never the brief;
-    // a failed scorecard read removes the slot, since there is nothing to say.
-    Promise.all([scoresOnce(), reportOnce().catch(() => ""), hasSources ? sourcesOnce().catch(() => null) : null,
+    // A failed report or sources read costs the brief a line, never the brief
+    // (null is a report that was not read, "" one that is empty); a failed scorecard read removes the slot, since there is nothing to say.
+    Promise.all([scoresOnce(), reportOnce().catch(() => null), hasSources ? sourcesOnce().catch(() => null) : null,
       decisionRead])
       .then(([scores, markdown, sources, decision]) => {
         const data = decisionBrief({
