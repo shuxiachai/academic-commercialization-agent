@@ -1570,10 +1570,12 @@ function runUnreadNote() {
  * then change the pane and scroll it in one go (Show in Sources, a Sources
  * page), or when a run is opened again; until then the entry keeps the
  * position it has. */
-// workbench.css: on a phone the whole pane scrolls, above that width only its body.
+// workbench.css: on a phone or a low window the whole pane scrolls, otherwise only its body.
 const PHONE = window.matchMedia("(max-width: 640px)");
-const runScroller = () => $(PHONE.matches ? "#pane-run" : "#run-body");
+const WHOLE_RUN_SCROLL = window.matchMedia("(max-width: 640px), (max-height: 500px)");
+const runScroller = () => $(WHOLE_RUN_SCROLL.matches ? "#pane-run" : "#run-body");
 let scrollNote = 0;
+let lastRunScroll = 0;
 // While a position is being put back: what watches the run being drawn, and
 // where the pane was last put.
 let returning = null;
@@ -1609,6 +1611,7 @@ function returnTo(top) {
     pane.scrollTop = top;
     // As far as the pane goes yet: a run half drawn is shorter than `top`.
     returning.at = pane.scrollTop;
+    lastRunScroll = pane.scrollTop;
   };
   returning = { watch: new MutationObserver(put), at: runScroller().scrollTop };
   // The whole pane: on a phone the run's header scrolls with it.
@@ -1616,11 +1619,36 @@ function returnTo(top) {
 }
 
 for (const pane of ["#pane-run", "#run-body"]) {
-  $(pane).addEventListener("scroll", () => {
+  $(pane).addEventListener("scroll", (event) => {
+    if (event.currentTarget !== runScroller()) return;
     if (returning && runScroller().scrollTop !== returning.at) stopReturning();
+    lastRunScroll = runScroller().scrollTop;
     scrollNote ||= setTimeout(rememberScroll, 200);
   }, { passive: true });
 }
+
+WHOLE_RUN_SCROLL.addEventListener?.("change", () => {
+  const pane = $("#pane-run");
+  const body = $("#run-body");
+  if (!activeRunId || pane.hidden) return;
+  const prev = lastRunScroll;
+  const target = runScroller();
+  if (!(prev > 0)) {
+    target.scrollTop = 0;
+    lastRunScroll = 0;
+    rememberScroll();
+    return;
+  }
+  const offset = Math.max(0, body.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop);
+  const next = WHOLE_RUN_SCROLL.matches ? prev + offset : Math.max(0, prev - offset);
+  target.scrollTop = next;
+  lastRunScroll = target.scrollTop;
+  if (returning) {
+    returning.at = target.scrollTop;
+  } else {
+    rememberScroll();
+  }
+});
 // In capture, before the page acts on it: what the action changes in the pane
 // must not be put back.
 for (const type of ["click", "keydown"]) {
@@ -1656,6 +1684,7 @@ async function openRun(runId, { known, push = true, scroll, tab, focusTitle = fa
   const body = $("#run-body");
   body.innerHTML = "";
   body.hidden = false;
+  lastRunScroll = 0;
   if (!known) body.append(runLoadingView());
   returnTo(scroll);
   // The tab this entry was left on, when Back, Forward, a reload or a change

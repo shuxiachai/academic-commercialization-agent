@@ -2565,11 +2565,43 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
         for viewport, scroller_selector in (
             ({"width": 1280, "height": 720}, "#run-body"),
             ({"width": 390, "height": 844}, "#pane-run"),
+            ({"width": 844, "height": 390}, "#pane-run"),
         ):
             width = viewport["width"]
+            height = viewport["height"]
             page.set_viewport_size(viewport)
             scroller = page.locator(scroller_selector)
             open_from_rail(run_id)
+            if width == 844 and height == 390:
+                # Turning from 390x844 to 844x390 leaves no sideways overflow,
+                # scrolling 400px moves the run header off-screen, and a contents
+                # link brings its heading into view (#1271).
+                no_sideways = page.evaluate("""() => {
+                    const pane = document.querySelector('#pane-run');
+                    return document.documentElement.scrollWidth <= window.innerWidth + 1
+                        && pane.scrollWidth <= pane.clientWidth + 1;
+                }""")
+                assert no_sideways, "Rotating from 390x844 to 844x390 introduced sideways scrolling."
+                scroller.evaluate("node => { node.scrollTop = 400; }")
+                head_bottom = page.locator("#pane-run .pane__head").evaluate(
+                    "el => el.getBoundingClientRect().bottom"
+                )
+                assert head_bottom <= 0, (
+                    f"Run header stayed on screen at 844x390 after scrolling 400px (bottom={head_bottom})."
+                )
+                toc_details = page.locator("#pane-run .report-toc details")
+                assert toc_details.count() > 0, "Expected report contents list at 844x390."
+                scroller.evaluate("node => { node.scrollTop = 0; }")
+                toc_details.locator("summary").click()
+                toc_link = page.locator("#pane-run .report-toc a").last
+                target_id = toc_link.get_attribute("href").lstrip("#")
+                toc_link.click()
+                heading_box = page.locator(f"#{target_id}").evaluate(
+                    "el => el.getBoundingClientRect()"
+                )
+                assert 0 <= heading_box["top"] < height, (
+                    f"Contents link did not show heading at 844x390: {heading_box!r}"
+                )
             open_from_rail(other_run_id)
             sources_tab.click()
             expect(sources).to_be_visible()
@@ -2594,6 +2626,71 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
             assert scroller.evaluate("node => node.scrollTop") == 0, (
                 f"A tab the run no longer has did not open the run at its top, at {width} px."
             )
+
+        # Crossing the 500 px height boundary (e.g. zooming in on a laptop)
+        # preserves the reader's place in both directions, and keeps a reader
+        # at the top at the top (#1271).
+        page.set_viewport_size({"width": 1366, "height": 650})
+        open_from_rail(run_id)
+        body_scroller = page.locator("#run-body")
+        pane_scroller = page.locator("#pane-run")
+        body_scroller.evaluate(
+            "node => { node.scrollTop = Math.min(1500, Math.max(400, Math.floor((node.scrollHeight - node.clientHeight) * 0.5))); }"
+        )
+        page.evaluate(_READER_PAUSE)
+        assert body_scroller.evaluate("node => node.scrollTop") > 0, (
+            "Report did not scroll at 1366x650."
+        )
+        passage_idx = page.evaluate("""() => {
+            const body = document.querySelector('#run-body');
+            const box = body.getBoundingClientRect();
+            const blocks = [...body.querySelectorAll('article p, article li, article h2, article h3')];
+            const idx = blocks.findIndex(el => {
+                const r = el.getBoundingClientRect();
+                return r.height > 0 && r.top >= box.top && r.top < box.bottom - 20;
+            });
+            return idx;
+        }""")
+        assert passage_idx >= 0, "No visible report passage found after scrolling at 1366x650."
+
+        def passage_on_screen(container_selector: str) -> bool:
+            return page.evaluate(
+                """([selector, idx]) => {
+                    const container = document.querySelector(selector);
+                    const box = container.getBoundingClientRect();
+                    const blocks = [...document.querySelectorAll('#run-body article p, #run-body article li, #run-body article h2, #run-body article h3')];
+                    const r = blocks[idx].getBoundingClientRect();
+                    return r.bottom > box.top && r.top < box.bottom;
+                }""",
+                [container_selector, passage_idx],
+            )
+
+        page.set_viewport_size({"width": 1366, "height": 450})
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        assert pane_scroller.evaluate("node => node.scrollTop") > 0, (
+            "Crossing 1366x650 -> 1366x450 reset scroll to the top."
+        )
+        assert passage_on_screen("#pane-run"), (
+            "Crossing 1366x650 -> 1366x450 moved the visible passage off screen."
+        )
+
+        page.set_viewport_size({"width": 1366, "height": 650})
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        assert body_scroller.evaluate("node => node.scrollTop") > 0, (
+            "Crossing 1366x450 -> 1366x650 reset scroll to the top."
+        )
+        assert passage_on_screen("#run-body"), (
+            "Crossing 1366x450 -> 1366x650 moved the visible passage off screen."
+        )
+
+        # A reader at the top stays at the top across the boundary.
+        body_scroller.evaluate("node => { node.scrollTop = 0; }")
+        page.evaluate(_READER_PAUSE)
+        page.set_viewport_size({"width": 1366, "height": 450})
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        assert pane_scroller.evaluate("node => node.scrollTop") == 0, (
+            "Reader at the top was moved away from the top at 1366x450."
+        )
 
         assert not refused, "The reading-position journey attempted an external or mutating request: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the reading-position journey: " + "; ".join(errors)

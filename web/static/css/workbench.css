@@ -2125,6 +2125,13 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   .toast { padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
 }
 
+/* On a low window (such as a phone held sideways), let the run's header
+   scroll away with the report just as it does on narrow screens (#1271). */
+@media (max-height: 500px) {
+  #pane-run { overflow-y: auto; }
+  #pane-run .pane__body { flex: none; overflow-y: visible; min-height: auto; }
+}
+
 /* ── "Get both keys in 3 steps" ────────────────────────────────────────
    On the landing's pay card and under the keys form: folded, three numbered
    steps, each one sentence and a link. */
