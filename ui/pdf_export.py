@@ -101,7 +101,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: ("Preferred route" / "首选路线"), or a first step.
 #: v20: the summary says what the automated checks found ("Automated checks" /
 #: "自动检查"), after the source counts.
-DISPLAY_MARK = "report-display:v20"
+#: v21: the Chinese dash "——" stays when the embedded face has "—", in the
+#: body, the decision card, the summary and the page header.
+DISPLAY_MARK = "report-display:v21"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
@@ -235,6 +237,13 @@ _UNICODE_FIX = str.maketrans(
     "01234567890123456789-------",
 )
 
+# The same, keeping the em dash: WenQuanYi Zen Hei has it, and a Chinese
+# "——" is that character twice, not two hyphens. _drawable asks the face.
+_UNICODE_FIX_KEEP_EM_DASH = str.maketrans(
+    "₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹‐‑‒―−–",
+    "01234567890123456789------",
+)
+
 # An exponent keeps its meaning only while it stands apart from its number:
 # digit for digit, "10⁻³ S/cm" became "10■3" in Helvetica and "103" in
 # WenQuanYi Zen Hei, which draws nothing for the superscript minus, and "10⁶"
@@ -244,10 +253,31 @@ _EXPONENT = re.compile(r"(?<=[0-9₀-₉])[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+")
 _SUPERSCRIPT_SIGNS = str.maketrans("⁺⁻", "+-")
 
 
-def _drawable(text: str) -> str:
-    """`text` in characters every face of an export can draw, numbers unchanged in value."""
+def _font_glyphs(font_name: str):
+    """An embedded face's character map, or None for a built-in or CID face."""
+    from reportlab.pdfbase import pdfmetrics
+
+    try:
+        return pdfmetrics.getFont(font_name).face.charToGlyph
+    except (AttributeError, KeyError):
+        return None
+
+
+def _font_has(font_name: str, character: str) -> bool:
+    """Whether an embedded face lists `character`; built-in and CID faces list none."""
+    glyphs = _font_glyphs(font_name)
+    return glyphs is not None and ord(character) in glyphs
+
+
+def _drawable(text: str, font_name: str = "") -> str:
+    """`text` in characters the export's face can draw, numbers unchanged in value.
+
+    The em dash stays when the embedded face has it, so a Chinese "——" prints
+    as written; a face without it, and the built-in and CID faces that list no
+    characters to ask about, keep the hyphen, so English PDFs do not change."""
     marked = _EXPONENT.sub(lambda run: "^" + run.group(), text)
-    return marked.translate(_SUPERSCRIPT_SIGNS).translate(_UNICODE_FIX)
+    table = _UNICODE_FIX_KEEP_EM_DASH if _font_has(font_name, "—") else _UNICODE_FIX
+    return marked.translate(_SUPERSCRIPT_SIGNS).translate(table)
 
 
 def _resolve_font(output_language: str) -> str:
@@ -286,11 +316,8 @@ def _bullet(font_name: str) -> str:
     WenQuanYi Zen Hei, the container's CJK face, has no U+2022 and draws
     nothing for it. Every CJK face has U+00B7. The built-in and CID fonts
     list no glyphs to ask about and keep "•"."""
-    from reportlab.pdfbase import pdfmetrics
-
-    try:
-        glyphs = pdfmetrics.getFont(font_name).face.charToGlyph
-    except (AttributeError, KeyError):
+    glyphs = _font_glyphs(font_name)
+    if glyphs is None:
         return "•"
     return "•" if ord("•") in glyphs else "·"
 
@@ -608,7 +635,7 @@ def _make_story_parser(
             return ""
 
         def _write(self, text: str) -> None:
-            text = _drawable(text)
+            text = _drawable(text, styles["font"])
             ctx = self._ctx()
             if ctx == "li":
                 if self._li_stk:
@@ -1009,7 +1036,7 @@ def decision_card_story(card: dict, styles: dict) -> list:
     from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
     def text(value: str) -> str:
-        return _html.escape(_drawable(str(value)))
+        return _html.escape(_drawable(str(value), styles["font"]))
 
     base = styles["Body"]
     label = ParagraphStyle("CardLabel", parent=base, fontSize=8.5, leading=12, textColor=styles["H3"].textColor, spaceAfter=2)
@@ -1060,9 +1087,9 @@ def decision_card_story(card: dict, styles: dict) -> list:
 _BAND_TONES = {"strong": "#15803d", "moderate": "#1d4ed8", "early": "#a16207", "nascent": "#475569"}
 
 
-def _text(value) -> str:
+def _text(value, font_name: str = "") -> str:
     """Words from the report or the code's copy, as paragraph text: escaped, never markup."""
-    return _html.escape(_drawable(str(value)))
+    return _html.escape(_drawable(str(value), font_name))
 
 
 def _labelled(label: str, chinese: bool) -> str:
@@ -1072,9 +1099,9 @@ def _labelled(label: str, chinese: bool) -> str:
     return label + ("：" if chinese else ":")
 
 
-def _lead(label: str, chinese: bool) -> str:
+def _lead(label: str, chinese: bool, font_name: str = "") -> str:
     """A bold label leading a line; a full-width colon needs no space after it."""
-    return f"<b>{_text(_labelled(label, chinese))}</b>" + ("" if chinese else " ")
+    return f"<b>{_text(_labelled(label, chinese), font_name)}</b>" + ("" if chinese else " ")
 
 
 #: The languages set without spaces between words, broken between characters.
@@ -1093,24 +1120,32 @@ def summary_story(summary: dict, styles: dict, *, chinese: bool = False) -> list
     from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
     base = styles["Body"]
+    font = styles["font"]
+
+    def text(value) -> str:
+        return _text(value, font)
+
+    def lead(label: str) -> str:
+        return _lead(label, chinese, font)
+
     muted = styles["H3"].textColor
     small = ParagraphStyle("SumSmall", parent=base, fontSize=8.5, leading=12, textColor=muted, spaceAfter=2)
     body = ParagraphStyle("SumBody", parent=base, fontSize=9, leading=13, spaceAfter=3)
     if "note" in summary:
-        return [Spacer(1, 2), Paragraph(_text(summary["note"]), body), Spacer(1, 6)]
+        return [Spacer(1, 2), Paragraph(text(summary["note"]), body), Spacer(1, 6)]
 
     tone = colors.HexColor(_BAND_TONES.get(summary["band_key"], _BAND_TONES["nascent"]))
     figure = ParagraphStyle("SumFigure", parent=base, fontSize=18, leading=22, textColor=tone, spaceAfter=4)
     cell = ParagraphStyle("SumCell", parent=base, fontSize=8.5, leading=11, spaceAfter=0)
     value = ParagraphStyle("SumValue", parent=cell, alignment=2)
 
-    parts: list = [Paragraph(f"<b>{_text(summary['title'])}</b>", small)]
+    parts: list = [Paragraph(f"<b>{text(summary['title'])}</b>", small)]
     parts.append(Paragraph(
-        f"<b>{_text(summary['score'])}</b> <font size='10' color='#475569'>{_text(summary['unit'])}</font>"
-        f"<font size='11'>  <b>{_text(summary['band'])}</b></font>"
-        f"<font size='9' color='#475569'> · {_text(summary['readiness'])}</font>", figure))
+        f"<b>{text(summary['score'])}</b> <font size='10' color='#475569'>{text(summary['unit'])}</font>"
+        f"<font size='11'>  <b>{text(summary['band'])}</b></font>"
+        f"<font size='9' color='#475569'> · {text(summary['readiness'])}</font>", figure))
 
-    rows = [[Paragraph(_text(label), cell), Paragraph(_text(shown), value), Paragraph(_text(note), cell)]
+    rows = [[Paragraph(text(label), cell), Paragraph(text(shown), value), Paragraph(text(note), cell)]
             for label, shown, note in summary["rows"]]
     table = Table(rows, colWidths=[4.6 * 28.3465, 1.9 * 28.3465, None], hAlign="LEFT")
     table.setStyle(TableStyle([
@@ -1124,17 +1159,17 @@ def summary_story(summary: dict, styles: dict, *, chinese: bool = False) -> list
     parts += [table, Spacer(1, 5)]
     if summary.get("sources"):
         label, line = summary["sources"]
-        parts.append(Paragraph(_lead(label, chinese) + _text(line), body))
+        parts.append(Paragraph(lead(label) + text(line), body))
     if summary.get("checks"):
         label, line = summary["checks"]
-        parts.append(Paragraph(_lead(label, chinese) + _text(line), body))
+        parts.append(Paragraph(lead(label) + text(line), body))
     label, line, asked = summary["context"]
-    parts.append(Paragraph(_lead(label, chinese) + _text(line)
-                           + "".join(f" · {_text(more)}" for more in asked), body))
+    parts.append(Paragraph(lead(label) + text(line)
+                           + "".join(f" · {text(more)}" for more in asked), body))
     for label, line, quoted in summary["brief"]:
         # The report's own summary sentence is a quotation, as on the page.
-        shown = f"“{_text(line)}”" if quoted else _text(line)
-        parts.append(Paragraph(_lead(label, chinese) + shown, body))
+        shown = f"“{text(line)}”" if quoted else text(line)
+        parts.append(Paragraph(lead(label) + shown, body))
 
     box = Table([[parts]], colWidths=["100%"])
     box.setStyle(TableStyle([
@@ -1235,7 +1270,7 @@ def _page_canvas(page: dict, font_name: str):
             self.setLineWidth(0.5)
             self.setFillColor(grey)
             self.setFont(font_name, 8)
-            self.drawString(left, height - 1.25 * cm, _fit(_drawable(page["header"]), font_name, 8, right - left))
+            self.drawString(left, height - 1.25 * cm, _fit(_drawable(page["header"], font_name), font_name, 8, right - left))
             self.line(left, height - 1.45 * cm, right, height - 1.45 * cm)
             self.line(left, 1.55 * cm, right, 1.55 * cm)
             number = page["page"].format(page=self._pageNumber, pages=total)
