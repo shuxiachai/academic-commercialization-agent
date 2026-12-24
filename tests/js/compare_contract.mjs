@@ -421,14 +421,126 @@ const scenarios = {
     compare.render(container, compare.comparison(run(A, "completed", SCORES_A, report), run(B, "completed", SCORES_B)));
     const next = container.all((n) => n.className === "compare__brief-row").find((n) => n.dataset.row === "compare_next");
     const [cut, whole] = next.children.slice(1);
-    const [text, button] = cut.children;
+    const [, text, button] = cut.children;
     assert.ok(text.textContent.endsWith("…") && text.textContent.length <= 240);
     assert.equal(button.textContent, "Show the whole sentence");
     button.onclick();
     assert.equal(text.textContent, long, "one press shows the sentence as the report has it");
     assert.equal(button.hidden, true);
-    assert.equal(whole.textContent, "Run a field trial.");
-    assert.equal(whole.children.length, 0, "a step that fits has no button");
+    assert.deepEqual(whole.children.map((n) => n.textContent), ["First recommended step", "Run a field trial."],
+      "a step that fits has its label and no button");
+  },
+  // The row called every first step "First recommended step", while a run's
+  // own page says a gate is the first thing to settle and a route the
+  // preferred one: the same sentence had two labels.
+  async next_step_label() {
+    const i18n = await import("../../web/static/js/i18n.js");
+    const result = await import("../../web/static/js/result.js");
+    Object.assign(globalThis.document, { querySelectorAll: () => [], documentElement: {} });
+    const under = (lines) => `# Report\n\n## 5. Commercialization Opportunities & Recommendations\n\n${lines}\n`;
+    const gate = under("| Gate | Evidence required |\n|---|---|\n| G1. Asset definition | Performance data |");
+    const route = under("- **Primary commercialization route:** License to a module maker [A1].");
+    const step = under("1. Run a field trial.");
+    const stated = { asked: true, question: {}, conclusion: { status: "stated", verdict: "defer",
+      statement: "The conclusion is DEFER.", follows: [], items: [] } };
+    const kinds = {
+      gate: { ...run(A, "completed", SCORES_A, gate), decision: stated },
+      route: run(A, "completed", SCORES_A, route),
+      step: run(A, "completed", SCORES_A, step),
+    };
+    const flat = (node) => [node, ...(node.children ?? []).flatMap(flat)];
+    const onItsPage = (loaded) => {
+      const brief = result.decisionBrief({ scores: loaded.scores, markdown: loaded.markdown,
+        conclusion: result.decisionVerdict(loaded.decision) });
+      const card = flat(result.renderDecisionBrief(brief)).find((n) => n.className === "brief__card" && n.dataset.card === "next");
+      return card.children[0].textContent;
+    };
+    const inCompare = (left, right) => {
+      const container = new Element("div");
+      compare.render(container, compare.comparison(left, { ...right, id: B }));
+      const row = container.all((n) => n.className === "compare__brief-row").find((n) => n.dataset.row === "compare_next");
+      return [row.children[0].textContent, ...row.children.slice(1).map((cell) =>
+        [cell.children[0].className, cell.children[0].textContent])];
+    };
+    const kind = (text) => ["compare__brief-kind", text];
+    try {
+      for (const [language, name, labels] of [
+        ["English", "Next", { gate: "First thing to settle", route: "Preferred route", step: "First recommended step" }],
+        ["Simplified Chinese", "下一步", { gate: "先要确认的事", route: "首选路线", step: "建议的第一步" }],
+      ]) {
+        i18n.setLanguage(language);
+        for (const [left, one] of Object.entries(kinds)) {
+          assert.equal(onItsPage(one), labels[left], `${left} on its own page, ${language}`);
+          for (const [right, other] of Object.entries(kinds)) {
+            assert.deepEqual(inCompare(one, other), [name, kind(labels[left]), kind(labels[right])], `${left} | ${right}`);
+          }
+        }
+      }
+    } finally {
+      i18n.setLanguage("English");
+    }
+    // A side without a first step has no label over its dash.
+    const container = new Element("div");
+    compare.render(container, compare.comparison(kinds.step, run(B, "completed", SCORES_B, "")));
+    const row = container.all((n) => n.className === "compare__brief-row").find((n) => n.dataset.row === "compare_next");
+    assert.deepEqual([row.children[2].textContent, row.children[2].children.length], ["—", 0]);
+  },
+  // At 390 px a conclusion with four conditions made its half of the row
+  // 651 px high. What follows its first sentence is in a part of its own, which
+  // the style sheet folds on a phone (test_run_comparison.py reads the rules).
+  async folded_conclusion() {
+    const i18n = await import("../../web/static/js/i18n.js");
+    Object.assign(globalThis.document, { querySelectorAll: () => [], documentElement: {} });
+    const asked = { decision_gate: { mode: "decision_support", go_no_go_allowed: true } };
+    const conditions = ["Module data [A1, A2, A3].", "Freedom to operate [P1, P3].", "A buyer.", "A budget."];
+    const conclude = (id, items, statement = "The conclusion is DEFER, on these conditions [P1, P2, P3]:") => ({
+      ...run(id, "completed", SCORES_A, REPORT, asked),
+      decision: { asked: true, question: {}, conclusion: { status: "stated", verdict: "defer", statement,
+        follows: [], items, listed: items.length } } });
+    const cells = (left, right) => {
+      const container = new Element("div");
+      compare.render(container, compare.comparison(left, right));
+      return container.all((n) => n.className === "compare__brief-row")
+        .find((n) => n.dataset.row === "compare_verdict").children.slice(1);
+    };
+    const [a, b] = cells(conclude(A, conditions), conclude(B, conditions));
+    const [lead, rest, more] = a.children;
+    assert.deepEqual(a.children.map((n) => n.className),
+      ["compare__brief-lead", "compare__brief-rest", "brief__expand compare__brief-more"]);
+    assert.equal(lead.textContent, "DEFER: “The conclusion is DEFER, on these conditions [P1–P3]:");
+    assert.equal(rest.textContent, " Module data [A1–A3]. Freedom to operate [P1, P3]. A buyer. A budget.”");
+    assert.equal(a.dataset.tone, "warning");
+    // A button of its own, so a press and Enter do the same.
+    assert.deepEqual([more.tag, more.type, more.textContent, more.attributes["aria-expanded"]],
+      ["button", "button", "Show the whole conclusion", "false"]);
+    assert.equal(a.dataset.open, undefined);
+    more.onclick();
+    assert.deepEqual([a.dataset.open, more.attributes["aria-expanded"]], ["true", "true"]);
+    assert.equal(b.dataset.open, undefined, "the other side stays folded");
+    assert.equal(b.children[2].attributes["aria-expanded"], "false");
+
+    // Nothing under the first sentence: nothing to fold.
+    const [plain] = cells(conclude(A, [], "The conclusion is DEFER until data exist [A2]."), conclude(B, conditions));
+    assert.deepEqual([plain.children.length, plain.textContent],
+      [0, "DEFER: “The conclusion is DEFER until data exist [A2].”"]);
+    try {
+      i18n.setLanguage("Simplified Chinese");
+      const [zh] = cells(conclude(A, conditions), conclude(B, conditions));
+      assert.equal(zh.children[2].textContent, "显示完整结论");
+    } finally {
+      i18n.setLanguage("English");
+    }
+  },
+  // The rows wrote "[P1, P2, P3, P4, P5, P6, P7, P8]" where the page has "[P1–P8]".
+  citations() {
+    const scores = { ...SCORES_A, key_risks: ["Lack of field data [P1, P2, P3], costs [P1, P3] and scale [A1, A2, M3]"],
+      key_opportunities: ["License to a module maker [M1，M2，M3，M4]."] };
+    const container = new Element("div");
+    compare.render(container, compare.comparison(run(A, "completed", scores, ""), run(B, "completed", SCORES_B)));
+    const cell = (name) => container.all((n) => n.className === "compare__brief-row")
+      .find((n) => n.dataset.row === name).children[1];
+    assert.equal(cell("compare_risk").textContent, "Lack of field data [P1–P3], costs [P1, P3] and scale [A1, A2, M3]");
+    assert.equal(cell("compare_next").children[1].textContent, "License to a module maker [M1–M4].");
   },
   // Each side's summary, key risk and next step quote its own report, so they
   // carry that report's language; the labels, the button that completes a cut
@@ -459,10 +571,11 @@ const scenarios = {
     assert.deepEqual(mixed.compare_risk.cells.map((n) => n.textContent), ["缺少现场数据", "Manufacturing scale"]);
     // A's next step was cut: its words carry the language, the cell and its button do not.
     const [cut, fits] = mixed.compare_next.cells;
-    const [text, button] = cut.children;
+    const [kind, text, button] = cut.children;
     assert.equal(button.textContent, "Show the whole sentence");
-    assert.deepEqual([marks(cut), marks(text), marks(button)], [[undefined, undefined], ["zh-CN", undefined], [undefined, undefined]]);
-    assert.deepEqual(marks(fits), ["en", undefined]);
+    assert.deepEqual([marks(cut), marks(kind), marks(text), marks(button)],
+      [[undefined, undefined], [undefined, undefined], ["zh-CN", undefined], [undefined, undefined]]);
+    assert.deepEqual([marks(fits), marks(fits.children[1])], [[undefined, undefined], ["en", undefined]]);
     for (const row of Object.values(mixed)) assert.equal(row.label, undefined, "a row's label is the interface's");
     // Rows that do not quote the report are left alone.
     for (const name of ["compare_strongest", "compare_weakest", "compare_sources"]) {

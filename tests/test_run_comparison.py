@@ -31,7 +31,7 @@ _CSS = (_ROOT / "web" / "static" / "css" / "result.css").read_text(encoding="utf
                                       "nothing_to_compare", "drawn", "tied", "modified_clicks",
                                       "decision_rows", "next_step_expand", "loads_the_decision_only_when_asked",
                                       "topics", "picker_order", "dates", "topic_language",
-                                      "report_language"])
+                                      "report_language", "next_step_label", "folded_conclusion", "citations"])
 def test_the_module_compares_what_is_there_and_shows_what_is_not(scenario):
     node = shutil.which("node")
     assert node, "Node is required for the comparison seam"
@@ -102,6 +102,24 @@ def test_the_cards_the_table_and_the_rows_under_it_share_one_set_of_columns():
     assert "var(--compare-inset)" in _rule(".compare__brief-cell")
     assert 'container.append(el("div", "compare")' not in _COMPARE, "the wrapper is the pane body's own class"
     assert 'id="compare-body"' in _INDEX and re.search(r'<div class="pane__body compare" id="compare-body">', _INDEX)
+
+
+def test_a_long_conclusion_is_folded_on_a_phone_only():
+    """At 390 px a conclusion and its four conditions made one half of the row
+    651 px high beside "Not asked for…" (#1280). The rest of it is folded at
+    640 px wide and below until its own side is opened, and nowhere else: wider
+    windows and paper show all of it and no button."""
+    phone = re.search(r"(?m)^@media screen and \(max-width: 640px\) \{\n((?:  .*\n)+)\}", _CSS)
+    assert phone, "the fold is for a phone's screen"
+    closed = ".compare__brief-cell:not([data-open]) "
+    folded = dict(re.findall(r"(?m)^  (\S.*?) \{ (.*) \}$", phone[1]))
+    assert folded.pop(closed + ".compare__brief-rest") == "display: none;"
+    assert folded.pop(closed + ".compare__brief-lead::after") == 'content: "…”";'
+    assert "display: block" in folded.pop(closed + ".compare__brief-more")
+    assert not folded, folded
+    outside = _CSS.replace(phone[0], "")
+    assert "display: none" in _rule(".compare__brief-cell .compare__brief-more", outside)
+    assert "compare__brief-rest" not in outside and "compare__brief-lead" not in outside
 
 
 def test_every_date_the_pages_draw_is_in_the_interface_language():
