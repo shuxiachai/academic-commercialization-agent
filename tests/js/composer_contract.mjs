@@ -2527,7 +2527,7 @@ const scenarios = {
     if (kind === 'run_again') {
       f.get('#run-title').textContent = topicB;
       f.run('paintActions("cancelled")');
-      const again = f.get('#run-actions').children.find((button) => button.id === 'run-again');
+      const again = byId(f.get('#run-actions'), 'run-again');
       assert.ok(again, 'A terminal run offers Run again');
       again.listeners.click();
     } else {
@@ -2774,7 +2774,7 @@ const scenarios = {
       activeRunId = "running-one";
       follower = { stop() {}, poll() { globalThis.polled = (globalThis.polled || 0) + 1; } };
       paintActions("${cancel ? 'running' : 'completed'}")`);
-    const button = () => f.get('#run-actions').children.find(el =>
+    const button = () => f.get('#run-actions').children.flatMap((el) => [el, ...el.children]).find(el =>
       el.textContent === actualI18n.t(cancel ? 'cancel' : 'delete_run')
       || el.textContent === actualI18n.t(cancel ? 'cancelling' : 'deleting_run'));
     const first = button();
@@ -3119,7 +3119,7 @@ const scenarios = {
     f.run('activeRunId = "20261106T000000Z-reuse"');
     f.run('paintActions("completed")');
     f.run('globalThis.compared = null; openCompare = (a, b) => { compared = [a, b]; }');
-    const compare = f.get('#run-actions').children.find((button) => button.id === 'run-compare');
+    const compare = byId(f.get('#run-actions'), 'run-compare');
     const picking = compare.listeners.click();
     assert.equal(f.get('#compare-dialog').open, true);
     assert.equal(f.requests.length, 1);
@@ -3216,7 +3216,7 @@ const scenarios = {
     ];
     const openPicker = (f, runId = opener) => {
       f.run(`activeRunId = ${JSON.stringify(runId)}; paintActions("completed")`);
-      return f.get('#run-actions').children.find((button) => button.id === 'run-compare').listeners.click();
+      return byId(f.get('#run-actions'), 'run-compare').listeners.click();
     };
 
     const f = fixture(undefined, {runReads: true});
@@ -3309,7 +3309,7 @@ const scenarios = {
     ];
     const openPicker = (f, runId) => {
       f.run(`activeRunId = ${JSON.stringify(runId)}; paintActions("completed")`);
-      return f.get('#run-actions').children.find((button) => button.id === 'run-compare').listeners.click();
+      return byId(f.get('#run-actions'), 'run-compare').listeners.click();
     };
 
     const f = fixture();
@@ -3525,7 +3525,7 @@ const scenarios = {
     ] });
     const openPicker = (f, runId) => {
       f.run(`activeRunId = ${JSON.stringify(runId)}; paintActions("completed")`);
-      return f.get('#run-actions').children.find((button) => button.id === 'run-compare').listeners.click();
+      return byId(f.get('#run-actions'), 'run-compare').listeners.click();
     };
 
     const f = fixture();
@@ -3625,7 +3625,7 @@ const scenarios = {
     }
     const state = kind === 'running' ? 'running' : 'failed';
     f.run(`paintActions(${JSON.stringify(state)})`);
-    const buttons = f.get('#run-actions').children;
+    const buttons = f.get('#run-actions').children.flatMap((el) => [el, ...el.children]);
     const byId = (id) => buttons.find((button) => button.id === id);
     const copy = byId('run-copy-link');
     assert.ok(copy, 'A run can be shared while it runs and after it ends');

@@ -229,6 +229,7 @@
 }
 
 .runitem {
+  position: relative;   /* holds the hidden word for the run's state, or a long list makes the page taller */
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -634,10 +635,9 @@
   color: var(--text-tertiary);
 }
 .pane__actions { display: flex; gap: var(--space-2); flex-shrink: 0; }
-/* A finished run shows three controls and, once "More" is pressed, up to
-   seven. In one unshrinking row they took the whole header on a narrow pane
-   and left the heading no width at all. They keep to their own half and wrap
-   inside it; the heading keeps the other. */
+/* In one unshrinking row a run's controls took the whole header on a narrow
+   pane and left the heading no width at all. They keep to their own half and
+   wrap inside it; the heading keeps the other. */
 #pane-run .pane__actions,
 #pane-compare .pane__actions { flex-wrap: wrap; justify-content: flex-end; max-width: 50%; }
 
@@ -688,10 +688,51 @@
   overflow-wrap: anywhere;
 }
 
-/* "More": the rare actions of a finished run, shown in the same row when
-   asked for (app.js behindMore). The caret turns when they are out. */
+/* "More": the rare actions of a finished run, shown when asked for (app.js
+   behindMore). The caret turns when they are out. On a phone they are part of
+   the header's grid. Above that width they are a menu under the button, over
+   the page, so nothing in the header moves, with the account menu's look. */
 #pane-run .run-more::after { content: " ▾"; }
 #pane-run .run-more[aria-expanded="true"]::after { content: " ▴"; }
+.run-more__list { display: contents; }
+@media not all and (max-width: 640px) {
+  #run-actions { position: relative; }
+  .run-more__list {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    right: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    min-width: 160px;
+    padding: var(--space-1);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-raised);
+    box-shadow: var(--shadow-md);
+  }
+  #pane-run .run-more__list .btn {
+    min-height: 44px;
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    box-shadow: none;
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+    font-weight: 400;
+  }
+  #pane-run .run-more__list .btn:hover,
+  #pane-run .run-more__list .btn:focus-visible { background: var(--bg-hover); }
+  #pane-run .run-more__list svg { display: none; }
+  /* Delete, set apart by a line. */
+  #pane-run .run-more__list .btn--danger {
+    margin-top: var(--space-1);
+    border-top: 1px solid var(--border-subtle);
+    border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+    color: var(--danger);
+  }
+}
 
 /* A signed-in reader of someone else's run: one line under the header. */
 .run-shared {

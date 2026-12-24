@@ -772,7 +772,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v20`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v21`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -814,6 +814,9 @@ recommended step" (建议的第一步) for anything else.
 In v20, the first page says what the automated checks found: "Automated checks"
 (自动检查), after the source counts, with the sentence the page has above its
 tabs and, in brackets, the checks that found a conflict or flagged something.
+In v21, a Chinese dash "——" stays as written when the embedded face has "—",
+in the body, the decision card, the summary and the page header; a face
+without it keeps the hyphen.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
@@ -1890,9 +1893,10 @@ clipboard, as the one inside a chat app often does, the older selection copy
 is tried; if that is refused too, the reader is told the link is the address
 in the address bar.
 
-A finished run's header shows "PDF", "Copy link" and "More"; "More" puts
-the Markdown download, "Run again", "Compare" and, last, "Delete" in the
-same row. Under the title are the state, the elapsed time and the source
+A finished run's header shows "PDF", "Copy link" and "More"; "More" opens a
+menu with the Markdown download, "Run again", "Compare" and, last and set
+apart, "Delete". At 640 px and below they join the header's buttons in a grid
+instead. Under the title are the state, the elapsed time and the source
 count, then the folds for usage and cost, for stage timing and for
 "Technical details", which holds the model, the code revision and the plain
 "worker completed" ending; any other ending stays in the line. On a phone
@@ -2130,13 +2134,14 @@ each:
 
 If the test message is refused, the command says which of these it was.
 
-It reports four things and nothing else:
+It reports five things and nothing else:
 
 | What | When |
 |---|---|
 | A maintenance stage failed (`maintenance.checks.<name>: failed`) | When it first fails, again every `ALERT_REPEAT_HOURS` (default 6) while it stays failed, and once when it is back |
 | The maintenance loop ended | Once. The timeout watchdog is gone with it and `/health/ready` reports not ready; the service needs a restart |
 | Helper calls on the deployment's key kept failing | After five failures in a row, again every `ALERT_REPEAT_HOURS` while it lasts, and once when a call succeeds again |
+| Runs on the deployment's keys kept failing because the model's answers did not have the required form (`quality_checks` with the check `analysis_format`) | After three such failures in a row on the same model, again every `ALERT_REPEAT_HOURS` while it lasts, and once when a run on that model completes. Changing the model is what helps. The count is kept in memory only: a restart, such as the one that changes the model, forgets it |
 | A run on the deployment's keys failed for an operator's reason | Per failure code, at most once every `ALERT_REPEAT_HOURS`, with the number of runs since the last message |
 
 The operator's reasons are the codes `provider_auth`, `provider_free_quota`,
@@ -2145,10 +2150,11 @@ and `provider_output_limit`: the ones an access-code visitor is told were
 not caused by their request. A run on an account's own keys is never
 reported; the page tells its owner what to change.
 
-A message names stages, failure codes, counts and the revision. It carries
-no run ID, topic, email address, path or provider text, because a run ID
-opens the run and the group is not a party to any assessment. The run IDs
-are in the service log (`run <id> on the deployment's keys failed: <code>`).
+A message names stages, failure codes, the deployment's model, counts and
+the revision. It carries no run ID, topic, email address, path or provider
+text, because a run ID opens the run and the group is not a party to any
+assessment. The run IDs are in the service log
+(`run <id> on the deployment's keys failed: <code>`).
 
 The webhook address is a secret: whoever holds it can post to the group. It
 is never logged or echoed, and neither is the signing secret. The request
