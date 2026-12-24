@@ -967,7 +967,7 @@ const STRINGS = {
     // "cannot be billed" (api/runs.py provider_billing).
     key_guide_balance: "Some model providers let a new key make calls only once the account has a balance. If your first assessment stops because the account cannot be billed, top it up with that provider. Each provider's current terms apply.",
     key_guide_trial: "Your free first assessment needs neither key. For the assessments after it:",
-    key_guide_step1: "Model key: create an API key at DeepSeek, the cheapest provider measured here.",
+    key_guide_step1: "Model key: create an API key at DeepSeek. It cost the least of the providers measured here; its report quality has not been checked. For a model that has been checked, choose Qwen (Alibaba Model Studio).",
     key_guide_step2: "Search key: create an API key at Tavily. Its free plan includes 1,000 searches a month.",
     key_guide_step3_landing: "Create an account here, paste both keys, enter deepseek-chat as the model, and start.",
     key_guide_step3_form: "Paste both keys into this form, choose DeepSeek and Tavily, enter deepseek-chat as the model, and start.",
@@ -1928,7 +1928,7 @@ const STRINGS = {
     key_guide_title: "3 步拿到两个 Key",
     key_guide_balance: "有的模型服务商要先充值、账户有余额后，新 Key 才能调用。如果第一次评估因账户无法扣费而停下，请到该服务商处充值。具体以各服务商当前的规则为准。",
     key_guide_trial: "免费的首次评估不需要这两个 Key。之后的评估需要：",
-    key_guide_step1: "模型 Key：在 DeepSeek 创建一个 API Key，它是本项目实测里最便宜的服务商。",
+    key_guide_step1: "模型 Key：在 DeepSeek 创建一个 API Key。它是本项目实测里费用最低的服务商，但报告质量还没有抽检过；想用抽检过的模型，请选 Qwen（阿里云百炼）。",
     key_guide_step2: "检索 Key：在 Tavily 创建一个 API Key，免费套餐每月含 1,000 次检索。",
     key_guide_step3_landing: "在这里创建账号，粘贴两个 Key，模型填 deepseek-chat，然后开始。",
     key_guide_step3_form: "把两个 Key 粘贴到这个表单里，服务商选 DeepSeek 和 Tavily，模型填 deepseek-chat，然后开始。",

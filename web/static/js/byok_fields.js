@@ -72,7 +72,7 @@ const STRINGS = {
     byok_keys_json: "The model you name must support JSON output.",
     model_placeholder: "Model (required), e.g. {example}",
     model_measured: "Checked by this project on topics set aside for testing: runs that landed in the expected readiness range, out of those made. Choose one to fill it in. Any other model is untested here, not unsupported.",
-    model_unmeasured: "No quality check by this project has gone through {provider} yet. The models below are places to start; any other model name can be entered too.",
+    model_unmeasured: "This project has not checked report quality through {provider} yet. You can still use it. For a model that has been checked, choose Qwen (Alibaba Model Studio). The models below are places to start; any other model name can be entered too.",
     model_chip_measured: "Use {model}: {in} of {runs} test runs in range, {date}",
     model_chip_plain: "Use {model}",
     // Under a model field whose name says it is another kind of model.
@@ -97,7 +97,7 @@ const STRINGS = {
     byok_keys_json: "所填模型需支持 JSON 输出。",
     model_placeholder: "模型（必填），例如 {example}",
     model_measured: "本项目用专门留作测试的主题抽检过的模型：落在预期成熟度区间的次数／运行次数。点一个即可填入。其他模型只是没有在这里测过，并非不支持。",
-    model_unmeasured: "本项目还没有经 {provider} 做过质量抽检。下面是可以先试的型号，也可以填写其他型号。",
+    model_unmeasured: "本项目还没有抽检过经 {provider} 生成的报告质量，但可以正常使用；想用抽检过的模型，请选 Qwen（阿里云百炼）。下面是可以先试的型号，也可以填写其他型号。",
     model_chip_measured: "填入 {model}：{runs} 次测试运行中 {in} 次落在区间内，{date}",
     model_chip_plain: "填入 {model}",
     model_kind_note: "“{model}”看起来是{kind}。评估需要能写长文本的通用对话模型，这个模型很可能在消耗 token 之后失败。仍然可以保存。",
