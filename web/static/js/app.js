@@ -2029,15 +2029,33 @@ function autosize() {
   topic.style.height = `${topic.scrollHeight}px`;
 }
 
+// Set while an input method is composing in the topic box.
+let composingTopic = false;
+
+// Says why one or two characters cannot be started. It never appears in the
+// middle of a composition, whose letters are not the topic yet.
+function paintTopicShort(short) {
+  const note = $("#topic-short");
+  note.hidden = !short || (composingTopic && note.hidden);
+  const text = note.hidden ? "" : t("topic_too_short");
+  // Written only when it changes, so a repaint is not announced again.
+  if (note.textContent !== text) note.textContent = text;
+  topic.setAttribute("aria-describedby", note.hidden ? "topic-count" : "topic-count topic-short");
+}
+
 function syncComposer() {
   // The account's own assessment is going: a preview, a start or an upload
   // now would be refused (paintActiveRun says why beside the button).
   const busy = activeRunView().blocked;
-  runBtn.disabled = topic.value.trim().length < 3 || extracting || submitting || previewing
+  const typed = topic.value.trim().length;
+  const short = typed > 0 && typed < 3;
+  runBtn.disabled = typed < 3 || extracting || submitting || previewing
     || paidReceipts.state().uncertain || busy;
   runBtn.title = submitting ? t("msg_submitting")
     : previewing ? runView.planLabel("previewing")
-    : extracting ? t("msg_wait_extract") : busy ? activeRunView().reason : t("run_hint");
+    : extracting ? t("msg_wait_extract") : busy ? activeRunView().reason
+    : t(short ? "topic_too_short" : "run_hint");
+  paintTopicShort(short);
   planPanel.querySelectorAll("button, input").forEach((control) => {
     // "Change topic" stays: it starts nothing, and is the way back to the field.
     control.disabled = submitting || paidReceipts.state().uncertain || (busy && control.id === "plan-start");
@@ -2067,6 +2085,8 @@ function syncComposer() {
 topic.addEventListener("beforeinput", (e) => topicLimit.noteBeforeInput(topic, e, 300));
 topic.addEventListener("paste", (e) => topicLimit.noteBeforeInput(topic, e, 300));
 topic.addEventListener("input", syncComposer);
+topic.addEventListener("compositionstart", () => { composingTopic = true; });
+topic.addEventListener("compositionend", () => { composingTopic = false; syncComposer(); });
 function hidePlanForChangedTopic() {
   if (planState && topic.value.trim() !== planState.topic) hidePlan();
 }

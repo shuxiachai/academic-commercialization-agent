@@ -765,6 +765,7 @@ const STRINGS = {
     msg_reading: "Reading",
     msg_wait_extract: "Waiting for the paper to finish extracting",
     run_hint: "Run analysis  (Enter)",
+    topic_too_short: "Write at least 3 characters, and be specific: for example, “solid-state batteries for electric vehicles”.",
 
     // Access gate
     gate_title: "Access code required",
@@ -1742,6 +1743,7 @@ const STRINGS = {
     msg_reading: "正在读取",
     msg_wait_extract: "等待论文提取完成",
     run_hint: "开始分析（回车）",
+    topic_too_short: "请至少输入 3 个字符，并写得具体一点，例如“固态电池用于电动车”。",
 
     gate_title: "需要访问口令",
     gate_intro: "评估一项技术离商业化还有多远：系统检索论文、专利和市场资料，写出带引用的评估报告和就绪度评分。",
