@@ -772,7 +772,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v19`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v20`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -811,15 +811,20 @@ In v19, the brief's step row is labelled by what it holds: "First thing to
 settle" (先要确认的事) for a gated plan's first gate, "Preferred route"
 (首选路线) for a labelled route without a conditional lead, and "First
 recommended step" (建议的第一步) for anything else.
+In v20, the first page says what the automated checks found: "Automated checks"
+(自动检查), after the source counts, with the sentence the page has above its
+tabs and, in brackets, the checks that found a conflict or flagged something.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
 page has, after the decision card or the scope paragraph, a summary: the
 overall score and its grade (the thresholds of result.js `band()`), the five
 dimensions (the TRL row naming its whole level and, for a score between two
-levels, where the decimal comes from), the source counts, the decision context,
-and the brief's three lines (the report's own summary sentence, the biggest
-risk, the first recommended step), found by the page's own rules ported to
+levels, where the decimal comes from), the source counts, what the automated
+checks found (`academic_agent/report_checks.py`, the page's rules held to them
+in Node; a check that could not run is never counted as passed, and a draft has
+no such row), the decision context, and the brief's three lines (the report's
+own summary sentence, the biggest risk, the first recommended step), found by the page's own rules ported to
 `academic_agent/report_brief.py` and held to them in Node. A run with no score
 gets one line saying why instead. When a run with a saved report has the
 recorded state `failed`, the first page states that status in the report's
