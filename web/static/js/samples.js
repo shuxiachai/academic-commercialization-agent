@@ -20,6 +20,7 @@ import { applySamples, st as t } from "./samples_i18n.js";
 
 const $ = (sel) => document.querySelector(sel);
 const listNode = $("#sample-list");
+const others = $("#sample-others");
 const reader = $("#sample-reader");
 
 let samples = [];
@@ -85,14 +86,16 @@ async function boundedSampleRead(url, consume) {
  * fires), when the page is hidden, and at most every 200 ms while the page
  * scrolls, because an entry left by Back can no longer be written to. Not
  * while a report loads: the page is short then, and the entry still holds
- * the position to come back to. */
+ * the position to come back to. An entry left with the list unfolded says so,
+ * because its position counts from under the cards. */
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 let scrollNote = 0;
 function rememberScroll() {
   clearTimeout(scrollNote);
   scrollNote = 0;
   if (!rendered) return;
-  try { history.replaceState({ ...history.state, scroll: window.scrollY }, ""); }
+  const { list, ...state } = history.state ?? {};
+  try { history.replaceState({ ...state, scroll: window.scrollY, ...(unfolded && !others.hidden ? { list: true } : {}) }, ""); }
   catch { /* the entry keeps the position it last had */ }
 }
 window.addEventListener("scroll", () => { scrollNote ||= setTimeout(rememberScroll, 200); }, { passive: true });
@@ -170,6 +173,37 @@ function markReportText(node, lang) {
   return node;
 }
 
+/* Where the address names a sample, a phone shows the list as one line above
+ * its report, "Other samples (6)", and pressing it shows the cards (#1277):
+ * a shared link used to open on seven cards, the report's title two screens
+ * down. The line and its state are set at every width; samples.css shows the
+ * line, and folds the list under it, only below 768 px. */
+let unfolded = false;
+let foldedAt = null;
+function unfoldList(open) {
+  unfolded = open;
+  others.setAttribute("aria-expanded", String(open));
+}
+function foldList() {
+  // An unknown name keeps the cards: they are the way on from its message.
+  others.hidden = slugFromLocation() === null || current === null || samples.length < 2;
+  others.textContent = t("samples_others").replace("{count}", String(samples.length - 1));
+  // A language switch or a section link leaves the list as the reader has it;
+  // another entry has it folded, unless it was left unfolded.
+  if (location.pathname === foldedAt) return;
+  foldedAt = location.pathname;
+  unfoldList(history.state?.list === true);
+}
+others.addEventListener("click", () => { unfoldList(!unfolded); rememberScroll(); });
+
+/** Keyboard focus on the open sample's card, or on the line the list is
+ * folded into. The line first: whichever of the two is not shown takes no
+ * focus, and a card that had it when it was folded still counts as having it. */
+function focusOpenCard() {
+  others.focus({ preventScroll: true });
+  listNode.querySelector('.sample-card[aria-current="page"]')?.focus({ preventScroll: true });
+}
+
 /* Every card is on the page at every width (samples.css): until 2026-11-21 a
  * screen under 768 px wide showed them as one row that scrolled sideways, and
  * at 717 px two and a half showed. */
@@ -203,14 +237,16 @@ function paintList() {
     card.addEventListener("click", (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
       event.preventDefault();
+      unfoldList(false);
       rememberScroll();
       try { history.pushState({}, "", card.href); } catch { /* still render */ }
       open(sample.slug);
       // open() has redrawn the list; keep keyboard focus on the chosen card.
-      listNode.querySelector('.sample-card[aria-current="page"]')?.focus({ preventScroll: true });
+      focusOpenCard();
     });
     return card;
   }));
+  foldList();
 }
 
 /** Name the tab after the open sample, so tabs, bookmarks and history entries
@@ -562,22 +598,25 @@ langSelect.addEventListener("change", () => {
   else showTitle(null);
 });
 window.addEventListener("popstate", () => {
+  const focusInList = document.activeElement === others || Boolean(document.activeElement?.closest?.(".sample-card"));
   // Following a contents link changes only the fragment, and Chromium fires
   // popstate for it. The browser has already scrolled to the heading, so
   // re-reading the sample would only throw the position away. Its new entry
   // has no position yet; one that has is Back or Forward inside the sample,
   // where the browser no longer moves the page itself.
   if (rendered && (slugFromLocation() ?? samples[0]?.slug) === rendered) {
+    // Between /samples and its first sample, only the list changes.
+    if (location.pathname !== foldedAt) {
+      foldList();
+      if (focusInList) focusOpenCard();
+    }
     const scroll = history.state?.scroll;
     if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
     else rememberScroll();
     return;
   }
-  const focusOnCard = Boolean(document.activeElement?.closest?.(".sample-card"));
   route();
-  if (focusOnCard) {
-    listNode.querySelector('.sample-card[aria-current="page"]')?.focus({ preventScroll: true });
-  }
+  if (focusInList) focusOpenCard();
 });
 i18n.apply();
 applySamples();
