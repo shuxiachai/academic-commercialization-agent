@@ -258,6 +258,9 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
 
 // Let the boot's promise chain and the replies above run to completion.
 const settle = async () => { for (let i = 0; i < 25; i++) await new Promise((resolve) => setImmediate(resolve)); };
+// The run header's controls in page order, or only those on show. What is behind More is in its menu.
+const headerControls = (f, { onShow = false } = {}) => f.get("#run-actions").children.filter((node) => !(onShow && node.hidden))
+  .flatMap((node) => (node.attributes?.role === "menu" ? node.children : [node]));
 const shown = (f) => ({ landing: !f.get("#landing").hidden, workbench: !f.get("#workbench").hidden, gate: !f.get("#gate").hidden });
 const refused = (accounts) => ({ status: 401, body: { detail: "Sign in.", ...(accounts ? { accounts } : {}) } });
 // The limiter's answer once a caller's budget is spent, as api/main.py writes it (_rate_limit).
@@ -679,8 +682,8 @@ const scenarios = {
     assert.notEqual(f.get("#workbench").dataset.viewer, "true", "...and the rail comes back");
     assert.ok(f.sidebarRefreshes.length > 0, "...with the account's own history");
     f.run('paintActions("completed")');
-    assert.ok(f.get("#run-actions").children.some((node) => node.id === "run-again"), "...and the full actions");
-    assert.ok(f.get("#run-actions").children.some((node) => node.textContent === "delete_run"), "...Delete among them");
+    assert.ok(headerControls(f).some((node) => node.id === "run-again"), "...and the full actions");
+    assert.ok(headerControls(f).some((node) => node.textContent === "delete_run"), "...Delete among them");
   },
   // One form signs in or creates an account. Until 2026-11-14 it showed a
   // returning visitor what only a newcomer needs: how runs are paid for, that
@@ -1829,9 +1832,8 @@ const scenarios = {
     const pdfPath = "/api/runs/fixture-run/report.pdf";
     const f = fixture({ access: { status: 200, body: { ok: true } }, held: [pdfPath] });
     await settle();
-    const names = () => f.get("#run-actions").children.map((node) => node.id || node.textContent || node.download || "");
-    const shown = () => f.get("#run-actions").children.filter((node) => !node.hidden)
-      .map((node) => node.id || node.textContent || node.download || "");
+    const names = () => headerControls(f).map((node) => node.id || node.textContent || node.download || "");
+    const shown = () => headerControls(f, { onShow: true }).map((node) => node.id || node.textContent || node.download || "");
     const paint = (state, canModify, checkpointing = null) =>
       f.run(`activeRunId = "fixture-run"; paintActions(${JSON.stringify(state)}, ${JSON.stringify(checkpointing)}, ${canModify})`);
 
@@ -1947,6 +1949,56 @@ const scenarios = {
     assert.equal(api.reportPdfName(null, "fixture-run.pdf"), "fixture-run.pdf",
       "A missing Content-Disposition uses the run-id fallback");
   },
+  // Until #1230 a press on More put its buttons into the header's own row,
+  // which grew by a line and pushed the title and the page under it.
+  async more_is_a_menu_with_the_account_menus_keys() {
+    const f = fixture({ access: { status: 200, body: { ok: true } } });
+    await settle();
+    const page = f.run("document");
+    const paint = () => f.run('activeRunId = "fixture-run"; paintActions("completed", null, true)');
+    paint();
+    const [more, list] = f.get("#run-actions").children.slice(-2);
+    // The page's own element takes focus as a real one does, for this scenario.
+    Object.getPrototypeOf(more).focus = function focus() { page.activeElement = this; };
+    assert.deepEqual([more.id, more.attributes["aria-haspopup"], more.attributes["aria-controls"]], ["run-more", "menu", list.id]);
+    assert.deepEqual([list.attributes.role, list.attributes["aria-labelledby"], list.hidden], ["menu", "run-more", true]);
+    const items = list.children;
+    assert.deepEqual(items.map((item) => item.download || item.id || item.textContent),
+      ["fixture-run.md", "run-again", "run-compare", "delete_run"], "Delete is last");
+    assert.ok(items.every((item) => item.attributes.role === "menuitem"));
+
+    const state = () => [list.hidden, more.attributes["aria-expanded"], page.activeElement];
+    const press = (key) => {
+      let prevented = false;
+      (page.activeElement === more ? more : list).listeners.keydown({ key, preventDefault: () => { prevented = true; } });
+      return prevented;
+    };
+    // Enter and Space reach a button as a click with no press count: the menu opens on its first item.
+    more.focus();
+    more.listeners.click({ detail: 0 });
+    assert.deepEqual(state(), [false, "true", items[0]]);
+    for (const [key, landed] of [["ArrowDown", 1], ["End", 3], ["ArrowDown", 0], ["ArrowUp", 3], ["Home", 0]]) {
+      assert.deepEqual([press(key), page.activeElement], [true, items[landed]], key);
+    }
+    // Escape closes it and gives focus back to More; Tab closes it and is left to the browser.
+    assert.deepEqual([press("Escape"), ...state()], [true, true, "false", more]);
+    assert.deepEqual([press("ArrowUp"), ...state()], [true, false, "true", items[3]], "Up opens it on the last item");
+    assert.deepEqual([press("Tab"), ...state()], [false, true, "false", items[3]]);
+    // A mouse opens it and leaves focus where it was.
+    more.focus();
+    more.listeners.click({ detail: 1 });
+    assert.deepEqual(state(), [false, "true", more]);
+
+    // A repaint keeps it open, and focus on the item that had it.
+    press("End");
+    press("ArrowUp");
+    assert.equal(page.activeElement, items[2]);
+    paint();
+    const [again, redrawn] = f.get("#run-actions").children.slice(-2);
+    assert.notEqual(redrawn, list);
+    assert.deepEqual([redrawn.hidden, again.attributes["aria-expanded"]], [false, "true"]);
+    assert.equal(page.activeElement, redrawn.children[2]);
+  },
   async a_pdf_read_that_times_out_clears_busy_and_can_be_retried() {
     const pdfPath = "/api/runs/fixture-run/report.pdf";
     const originalSetTimeout = globalThis.setTimeout;
@@ -1987,14 +2039,14 @@ const scenarios = {
   async a_signed_in_reader_of_someone_elses_run_is_told_so_and_offered_no_owner_action() {
     const f = fixture({ access: { status: 200, body: { ok: true } } });
     await settle();
-    const names = () => f.get("#run-actions").children.map((node) => node.id || node.textContent || node.download || "");
+    const names = () => headerControls(f).map((node) => node.id || node.textContent || node.download || "");
     const paint = (state, checkpointing = null) =>
       f.run(`activeRunId = "fixture-run"; paintActions(${JSON.stringify(state)}, ${JSON.stringify(checkpointing)}, false)`);
 
     paint("completed");
     assert.deepEqual(names(), ["fixture-run.pdf", "run-copy-link", "run-more", "fixture-run.md", "run-again"],
       "Read it, keep it, pass it on, or assess the topic oneself: no Compare, no Delete");
-    const again = f.get("#run-actions").children.find((node) => node.id === "run-again");
+    const again = headerControls(f).find((node) => node.id === "run-again");
     assert.equal(again.textContent, "run_again_own", "Named for what it is: a new assessment of one's own");
     assert.equal(f.get("#run-shared").hidden, false, "A line says the assessment was shared and is read-only");
 

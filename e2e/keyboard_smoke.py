@@ -3,7 +3,7 @@
 Every move between controls and every activation is a key press from
 ``KEYS`` (Tab, Shift+Tab, Enter, Space, Escape, Right and Left along a
 run's tabs, which are one Tab stop, and on the landing's language choice, and
-Down in the account menu); text goes into fields with
+Down in the account menu and in the one under More); text goes into fields with
 ``keyboard.type``. tests/test_keyboard_smoke.py rejects any other way of
 driving the page from this file. As in composer_smoke, the server has static
 files only and the browser answers every API request, so no paid work can run.
@@ -1070,6 +1070,13 @@ def _finished_run_journey(browser, scratch: Page, base: str, scheme: str, log: d
         context.close()
 
 
+def _open_more(page: Page, keys: Keyboard) -> None:
+    """Enter on More opens its menu with focus on the first item."""
+    keys.press("Enter")
+    expect(page.locator("#run-more")).to_have_attribute("aria-expanded", "true")
+    expect(page.get_by_role("menuitem", name="Markdown")).to_be_focused()
+
+
 def _comparison_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
     """A comparison: More, Compare and the picker from run A, the view by Tab, then Swap and Back to run A."""
     context, page = _context(browser, base, scheme, WIDE, log, runs=_finished_runs())
@@ -1080,9 +1087,14 @@ def _comparison_journey(browser, scratch: Page, base: str, scheme: str, log: dic
     try:
         _open_finished_run(page, base, keys, audit)
         audit.tab_to("#run-more", audited=True)
-        keys.press("Enter")
-        expect(page.locator("#run-more")).to_have_attribute("aria-expanded", "true")
-        audit.tab_to("#run-compare", audited=True)
+        _open_more(page, keys)
+        keys.press("Escape")
+        expect(page.locator("#run-more")).to_be_focused()
+        expect(page.locator("#run-more")).to_have_attribute("aria-expanded", "false")
+        _open_more(page, keys)
+        keys.press("ArrowDown")
+        keys.press("ArrowDown")
+        expect(page.locator("#run-compare")).to_be_focused()
         keys.press("Enter")
         expect(dialog).to_be_visible()
         choice = dialog.locator(f'.picker__choice[data-run-id="{RUN_B}"]')
@@ -1176,9 +1188,10 @@ def _delete_from_list_journey(browser, scratch: Page, base: str, scheme: str, lo
         expect(page).to_have_url(f"{base}/run/{opened}")
         expect(page.locator("#run-title")).to_have_text("keyboard delete open")
         audit.tab_to("#run-more", audited=True)
-        keys.press("Enter")
-        expect(page.locator("#run-more")).to_have_attribute("aria-expanded", "true")
-        audit.tab_to("#run-actions .btn--danger", audited=True)
+        _open_more(page, keys)
+        for _ in range(3):
+            keys.press("ArrowDown")
+        expect(page.locator("#run-actions .btn--danger")).to_be_focused()
         keys.press("Enter")
         expect(page).to_have_url(f"{base}/")
         expect(page.locator("#pane-compose")).to_be_visible()

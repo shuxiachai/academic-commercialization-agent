@@ -1890,9 +1890,10 @@ clipboard, as the one inside a chat app often does, the older selection copy
 is tried; if that is refused too, the reader is told the link is the address
 in the address bar.
 
-A finished run's header shows "PDF", "Copy link" and "More"; "More" puts
-the Markdown download, "Run again", "Compare" and, last, "Delete" in the
-same row. Under the title are the state, the elapsed time and the source
+A finished run's header shows "PDF", "Copy link" and "More"; "More" opens a
+menu with the Markdown download, "Run again", "Compare" and, last and set
+apart, "Delete". At 640 px and below they join the header's buttons in a grid
+instead. Under the title are the state, the elapsed time and the source
 count, then the folds for usage and cost, for stage timing and for
 "Technical details", which holds the model, the code revision and the plain
 "worker completed" ending; any other ending stays in the line. On a phone
