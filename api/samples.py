@@ -43,6 +43,7 @@ card cannot say something the report on the same page does not.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -248,8 +249,45 @@ def read_sample(slug: str) -> str:
     return (_EXAMPLES_ROOT / sample.file).read_text(encoding="utf-8")
 
 
+_SCORE_RATIONALES = (
+    "trl_rationale", "mrl_rationale", "patent_rationale", "market_rationale",
+    "evidence_rationale", "scoring_rationale",
+)
+# ASCII boundaries keep IDs embedded in Chinese prose matchable without
+# matching part of a longer ASCII identifier.
+_FINDING_ID = r"(?<![A-Za-z0-9_])[APM]F\d+(?![A-Za-z0-9_])"
+_LIST_DELIMITER = r"[,;、，；]"
+_FINDING_LIST = (
+    rf"{_FINDING_ID}(?:(?:[ \t]*(?:{_LIST_DELIMITER}|[/&和及与])[ \t]*|[ \t]+)"
+    rf"(?:(?:and|or)[ \t]+)?{_FINDING_ID})*"
+)
+_FINDING_NOTE = (
+    rf"(?:\([ \t]*{_FINDING_LIST}[ \t]*\)|（[ \t]*{_FINDING_LIST}[ \t]*）"
+    rf"|{_FINDING_LIST}(?:的(?=分析))?)"
+)
+_SOURCE_ID = r"[A-Z]+\d+"
+_SOURCE_ID_LIST = (
+    rf"[ \t]*{_SOURCE_ID}(?:[ \t]*{_LIST_DELIMITER}[ \t]*{_SOURCE_ID})+[ \t]*"
+)
+_FINDING_REFERENCES = re.compile(
+    rf"^[ \t]*{_FINDING_NOTE}[ \t]*"
+    rf"|[ \t]*{_FINDING_NOTE}(?:[ \t]*(?=[.,;:!?，。、；：！？)）]|\Z))?"
+    rf"|(?P<source_list>\({_SOURCE_ID_LIST}\)|（{_SOURCE_ID_LIST}）)"
+)
+# Only trim separators after matching an entire parenthesized source list.
+_MIXED_FINDING_REFERENCES = re.compile(
+    rf"(?<=[(（])[ \t]*{_FINDING_LIST}[ \t]*{_LIST_DELIMITER}[ \t]*"
+    rf"|[ \t]*{_LIST_DELIMITER}[ \t]*{_FINDING_LIST}[ \t]*(?={_LIST_DELIMITER}|[)）])"
+)
+
+
+def _replace_finding_reference(match: re.Match) -> str:
+    source_list = match.group("source_list")
+    return "" if source_list is None else _MIXED_FINDING_REFERENCES.sub("", source_list)
+
+
 def read_sample_scores(slug: str) -> dict:
-    """Return the scorecard of one sample's run.
+    """Return the scorecard of one sample's run for public display.
 
     Raises KeyError for a slug outside the allowlist, FileNotFoundError when
     the file is not in this deployment, and ValueError when it is not a JSON
@@ -261,6 +299,21 @@ def read_sample_scores(slug: str) -> dict:
     scores = json.loads((_EXAMPLES_ROOT / name).read_text(encoding="utf-8"))
     if not isinstance(scores, dict):
         raise ValueError(f"{name} is not a scorecard")
+
+    # Hide unresolved internal findings at read time so the committed
+    # scorecards stay intact as historical records of their runs.
+    for field in _SCORE_RATIONALES:
+        value = scores.get(field)
+        if isinstance(value, str):
+            scores[field] = _FINDING_REFERENCES.sub(_replace_finding_reference, value)
+    for field in ("key_risks", "key_opportunities"):
+        value = scores.get(field)
+        if isinstance(value, list):
+            scores[field] = [
+                _FINDING_REFERENCES.sub(_replace_finding_reference, item)
+                if isinstance(item, str) else item
+                for item in value
+            ]
     return scores
 
 

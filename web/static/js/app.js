@@ -226,12 +226,13 @@ function paintKeyFormDismiss() {
   button.textContent = t(key);
 }
 
-async function performPaidRequest(request, deliver, operation = "run") {
+// `opener` is what was pressed: it gets focus back if the key form is closed.
+async function performPaidRequest(request, deliver, operation = "run", opener = null) {
   if (accountMode && !accountVerified) { toast(t("msg_email_unverified"), "error"); return false; }
   // An account pays with its own keys. Ask for them here, once, rather than
   // letting the server refuse with byok_required after the intent is recorded.
   if (accountMode && !accountHasKeys() && !operatorPays() && !(operation === "run" && trialPays())) {
-    await showGate(null, { keysOnly: true });
+    await showGate(null, { keysOnly: true, opener });
     if (!accountHasKeys()) { toast(t("msg_byok_required"), "error"); return false; }
   }
   // Decided before the request: whether this one, if accepted, spent a trial.
@@ -539,7 +540,9 @@ function paintHeader(progress) {
   // rather than in a toast that is gone before the page is read again.
   const outcomeEl = $("#run-outcome");
   // Whether it spent a daily run is said to the owner whose run it was.
-  const outcome = runView.outcomeSummary({ ...progress, daily_charge: reader ? null : daily_charge });
+  const outcome = runView.outcomeSummary({
+    ...progress, ...resumeOffer(progress), daily_charge: reader ? null : daily_charge,
+  });
   outcomeEl.textContent = outcome;
   outcomeEl.hidden = !outcome;
   paintRunHelp({ state, error_code, funded_by, run_id });
@@ -938,6 +941,21 @@ function behindMore(actions, items) {
   actions.append(more, ...items);
 }
 
+/* Whether a stopped run can be offered Resume: it saved its retrieval, and
+ * the reader may change it. Resuming restarts paid work on the owner's
+ * account or keys. */
+function offersResume(state, checkpointing, canModify) {
+  return Boolean(canModify && new Set(["failed", "cancelled", "timeout"]).has(state)
+    && checkpointing?.committed_nodes?.includes("retrieval"));
+}
+
+/* The same rule for the sentence that says why the run stopped (run.js
+ * failureText), so that it names no checkpoint where there is no button. */
+function resumeOffer(progress) {
+  const canModify = !viewerMode && mayModify(progress);
+  return { canModify, resumable: offersResume(progress.state, progress.checkpointing, canModify) };
+}
+
 function paintActions(state, checkpointing = null, canModify = true, facts = null) {
   const actions = $("#run-actions");
   // A poll replaces this button even while Cancel is awaiting its reply.
@@ -1028,11 +1046,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     rare.push(markdown);
   }
 
-  // Resuming restarts paid work on the owner's account or keys: the owner's.
-  const canResume = canModify && (
-    new Set(["failed", "cancelled", "timeout"]).has(state)
-    && checkpointing?.committed_nodes?.includes("retrieval")
-  );
+  const canResume = offersResume(state, checkpointing, canModify);
   // Which action is the main one depends on why the run stopped and on whose
   // keys paid (run.js failureGuide, and the table it reads). Resuming a run whose model cannot do
   // the step repeats the failure for another of the day's runs.
@@ -1084,7 +1098,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
           rememberAcceptedRun(res);
           await openRun(res.run_id, { known: res });
           toast(runView.resumedToast(saved, facts?.resume_preview), "success");
-        }, "resume");
+        }, "resume", resume);
       } catch (err) {
         toast(operationErrorMessage(err), "error");
       } finally {
@@ -1634,8 +1648,8 @@ async function openRun(runId, { known, push = true, scroll, tab, focusTitle = fa
     }
   }
 
-  // A run first seen already finished is history, not news: announce only a
-  // completion this page watched happen. (Failures are still always shown.)
+  // A run first seen already finished is history, not news: announce only an
+  // end this page watched happen.
   let watchedActive = false;
   let lastProgress = null;
   // The furthest stage (in pipeline order) any read of this run has shown, for
@@ -1712,11 +1726,12 @@ async function openRun(runId, { known, push = true, scroll, tab, focusTitle = fa
 
       if (progress.state === "completed") {
         if (watchedActive) toast(t("msg_complete"), "success");
-      } else if (progress.state !== "cancelled" && progress.error) {
+      } else if (watchedActive && progress.state !== "cancelled" && progress.error) {
         // Cancel already acknowledged the request; the header keeps its
         // cancellation reason for everyone, including a later reader.
-        // Failed and timed-out runs still say why they stopped.
-        toast(runView.failureText(progress), "error");
+        // Why a failed or timed-out run stopped is in the header too, so a
+        // page opened on one later does not say it a second time here.
+        toast(runView.failureText({ ...progress, ...resumeOffer(progress) }), "error");
       }
       if (watchedActive) announceFinish(progress);
       // Ended: the page keeps the reading it has from here on. One that saw
@@ -2130,6 +2145,8 @@ function previewApplies() {
 
 async function submitAssessment(submittedTopic, searchPlan) {
   if (submitting || extracting) return;
+  // Before the composer is locked, which takes focus from what was pressed.
+  const opener = document.activeElement;
   submitting = true;
   syncComposer();
 
@@ -2150,7 +2167,7 @@ async function submitAssessment(submittedTopic, searchPlan) {
       setDecisionContext(null);
       clearAttachment();
       syncComposer();
-    });
+    }, "run", opener);
   } catch (err) {
     if (err.code === "session_ended") handleSessionEnded();
     else toast(operationErrorMessage(err), "error");
@@ -2612,7 +2629,7 @@ async function uploadPaper(file) {
       attachedPaper = paper;
       paintAttachment(paper);
       toast(t("msg_paper_attached"), "success");
-    }, "paper");
+    }, "paper", attachBtn);
     if (!sent) {
       if (generation !== uploadGeneration) return;
       if (attachedPaper) {
@@ -3161,13 +3178,61 @@ accountMenu.addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   if (!accountMenu.hidden && !$("#account-badge").contains?.(event.target)) setAccountMenu(false);
 });
+/* The key form covers the page and the page behind it is inert, so it is a
+ * dialog, named by its heading, for as long as it is shown. The gate's other
+ * forms are not marked. */
+function markKeyDialog() {
+  const gate = $("#gate");
+  const shown = !gate.hidden && !$("#byok-form").hidden;
+  for (const [name, value] of [["role", "dialog"], ["aria-modal", "true"], ["aria-labelledby", "byok-title"]]) {
+    if (shown) gate.setAttribute(name, value);
+    else gate.removeAttribute(name);
+  }
+}
+
+/* Where focus goes when the key form closes: the control that opened it, or
+ * the page's content when it opened by itself or that control is gone. The
+ * account menu has closed over its item by then, so its button stands in, and
+ * on a phone with the rail closed too, the button that opens the rail.
+ *
+ * In a task of its own: whoever was waiting for the form goes on first. By
+ * then the page is no longer inert, a run button that a submission had
+ * disabled can take focus again, and focus the page has put somewhere itself
+ * (the topic after a boot, a run just opened) is left where it is. */
+function focusAfterKeyForm(opener) {
+  setTimeout(() => {
+    const gate = $("#gate"), at = document.activeElement;
+    if (!gate.hidden || (at && at !== document.body && !gate.contains(at))) return;
+    const inMenu = Boolean(opener) && accountMenu.contains(opener);
+    for (const control of [...(inMenu ? [accountMenuButton, $("#mobile-menu")] : [opener]), $("#main")]) {
+      if (!control) continue;
+      control.focus();
+      if (document.activeElement === control) return;
+    }
+  }, 0);
+}
+
+// What "Add keys later" does, when it may be done now; set by showGate.
+let leaveKeyForm = () => {};
+// On the document: a click on the card's own text leaves focus on no control.
+document.addEventListener("keydown", (event) => {
+  // Escape while composing (an IME) belongs to the composition, as Enter does (isPlainEnter).
+  if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+  if ($("#gate").hidden || $("#byok-form").hidden) return;
+  // The press is the form's: the phone menu that may be open under it stays.
+  event.stopImmediatePropagation();
+  leaveKeyForm();
+});
+
 // Change or add keys without signing out; the account's history stays.
 const openKeyForm = async (reason = null) => {
   if (submitting || extracting) return;
+  // The button pressed. Not every browser focuses a button that is clicked.
+  const opener = reason?.currentTarget ?? document.activeElement;
   // Click listeners pass a DOM Event as the first argument; only an explicit
   // reason object carries context from a failed run.
   const keyReason = reason && typeof reason.kind === "string" ? reason : null;
-  await showGate(null, { keysOnly: true, reason: keyReason });
+  await showGate(null, { keysOnly: true, reason: keyReason, opener });
   paintTrialNote();     // keys may have been added, replaced or removed in there
   // ...and the model: the note beside "Resume" names the one a resume would use now.
   if (lastActionFacts && !$("#run-resume-note").hidden) paintResumeNote();
@@ -3194,6 +3259,7 @@ function showAccountSettings() {
   const passwordError = $("#settings-password-error");
   const deleteError = $("#settings-delete-error");
   for (const id of ["#gate-form", "#byok-form", "#account-form", "#forgot-form", "#reset-form"]) $(id).hidden = true;
+  markKeyDialog();
   passwordForm.reset();
   deleteForm.reset();
   passwordError.hidden = true;
@@ -3458,6 +3524,12 @@ async function showLanding() {
   // mode): the capture follows it, as the page around it does.
   if (typeof window !== "undefined") {
     window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", paintLandingShot);
+  }
+  // So may the reader's own choice, with the theme button in the menu above,
+  // which writes it to <html data-theme>: the capture follows that too.
+  if (typeof MutationObserver !== "undefined") {
+    new MutationObserver(paintLandingShot).observe(document.documentElement,
+      { attributes: true, attributeFilter: ["data-theme"] });
   }
   // Without sign-up the button would only ever fail; sign-in stands alone.
   $("#landing-create").hidden = !authConfig?.signup_open;
@@ -4000,7 +4072,8 @@ function keyProblem(verdict, creds) {
  * "Create account" promises; `back` shows a way to put the card down again,
  * resolving "back" instead of letting anyone in. Both are the landing's. */
 // `reset` is the token from a reset link: the card opens on the new-password form.
-function showGate(errorKey = null, { keysOnly = false, creating: startCreating = false, back = false, reset = null, reason = null } = {}) {
+// `opener` is the control the key form was opened from, which gets focus back.
+function showGate(errorKey = null, { keysOnly = false, creating: startCreating = false, back = false, reset = null, reason = null, opener = null } = {}) {
   // The card is who is visiting, as far as the page will know until it is
   // put down. What the boot asked for early is dropped: the card may stay
   // open for minutes, and the identity it ends with may be another one.
@@ -4032,7 +4105,8 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
   // Shown only while there is a landing under the card to go back to: not
   // once an account is in, when the card has become its own key form.
   const backButton = $("#gate-back");
-  const syncBack = () => { backButton.hidden = !back || forAccount(); };
+  // Each form calls this once it is the one shown.
+  const syncBack = () => { backButton.hidden = !back || forAccount(); markKeyDialog(); };
 
   // Storage-denied logout reuses this document. Clear previous inputs and
   // replace the gate-owned handlers below instead of accumulating closures
@@ -4121,6 +4195,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
   const replaceButton = $("#byok-replace");
   const fold = (folded) => {
     $("#byok-new").hidden = folded;
+    byokSubmit.hidden = folded;       // in the form's foot, and nothing to save without the fields
     replaceButton.setAttribute("aria-expanded", String(!folded));
   };
   const told = (field, type) => {
@@ -4455,8 +4530,16 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     const finish = () => {
       finished = true;
       gate.hidden = true;
+      if (!byokForm.hidden) focusAfterKeyForm(opener);
+      markKeyDialog();
       if (api.storageDegraded()) showStorageNotice();
       resolve();
+    };
+    // A save or a check that is running is not left by a key press; "Add keys
+    // later" itself is still there to be pressed.
+    leaveKeyForm = () => {
+      const busy = byokSubmit.disabled || changingModel || $("#byok-saved-check-now").disabled;
+      if (!$("#byok-skip").hidden && !busy) $("#byok-skip").onclick();
     };
 
     $("#gate-to-byok").onclick = () => {
@@ -4490,6 +4573,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
       if (finished || backButton.hidden || accountSubmit.disabled || codeSubmit.disabled || checking) return;
       finished = true;
       gate.hidden = true;
+      markKeyDialog();
       resolve("back");
     };
 

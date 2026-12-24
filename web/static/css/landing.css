@@ -246,6 +246,9 @@
 .landing__sample-facts {
   color: var(--text-tertiary);
   font-size: var(--text-xs);
+  /* The longest take two lines in this column; even ones, so that the last
+     word is not left alone on the second. */
+  text-wrap: balance;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }

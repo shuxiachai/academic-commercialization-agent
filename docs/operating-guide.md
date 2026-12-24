@@ -772,7 +772,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v16`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v18`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -801,6 +801,12 @@ decision card quotes, have "·" when the embedded font has no "•".
 In v16, a table's columns take the width their text needs: a column of source
 codes is narrow, and a word is broken only when the longest words of all
 columns do not fit side by side.
+In v17, a line of a Chinese or Japanese report no longer starts with "，", "；",
+"：", "！", "？", "》", "”" or "’": the mark stays at the end of the line before,
+as "、", "。" and "）" did already. Of two marks together, such as "），", the
+second can still start a line.
+In v18, a heading is on the page where the text or table under it starts, and
+moves to the next page when none of that fits below it.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
@@ -1648,7 +1654,9 @@ that nothing in the request caused them. A run nobody owns keeps the wording
 written for whoever configured the deployment. A cause that is the server's
 alone (an unreachable provider, the run's time limit, a watchdog timeout with
 a checkpoint) says to every reader that nothing in their topic or keys caused
-it, and leads to the resume. The sentence is always one of a fixed list; provider text, keys and prompts never reach it, and the raw
+it, and leads to the resume. Where a time limit left nothing to resume from,
+the page says so in place of the API's sentence and asks for a new run; to
+someone the run was shared with it says only what happened. The sentence is always one of a fixed list; provider text, keys and prompts never reach it, and the raw
 reason stays in the run's `error.log`. The page shows the API's English
 sentence as sent and words the same code in Simplified Chinese;
 `tests/test_failure_reasons.py` keeps the two lists complete.

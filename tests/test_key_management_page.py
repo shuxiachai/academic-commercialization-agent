@@ -1,7 +1,7 @@
 """Key management for an account, and the workbench of an account with no keys.
 
 The flows run in tests/js/composer_contract.mjs (saved_keys: check_*,
-tab_listed, needed) and the server half is tests/test_account_keys.py
+tab_listed, needed; key_form_dialog) and the server half is tests/test_account_keys.py
 (CheckSavedTests). This file holds the page as it is served: the markup, the
 styles and the words.
 
@@ -443,11 +443,13 @@ def test_the_run_button_keeps_to_the_right_when_the_bar_wraps():
 
 # ── With keys saved, the fields for a new set are folded away ──────────────
 
-# Everything a new set of keys is typed into or submitted with.
+# Everything a new set of keys is typed into.
 NEW_SET = ("byok-provider", "byok-llm-key", "byok-model", "byok-model-kind", "byok-model-note", "byok-model-chips",
-           "byok-search", "byok-search-key", "byok-save-row", "byok-links", "byok-key-guide", "byok-error", "byok-submit")
-# What the form shows of the saved set and of the tab's, and the ways out of it.
-ALWAYS = ("byok-title", "byok-account-note", "byok-sub", "byok-saved", "byok-tab", "byok-to-gate", "byok-skip")
+           "byok-search", "byok-search-key", "byok-save-row", "byok-links", "byok-key-guide", "byok-error")
+# What the form shows of the saved set and of the tab's, and the ways out of it. The
+# save button stays with those at the foot of the card; app.js hides it with the fields.
+ALWAYS = ("byok-title", "byok-account-note", "byok-sub", "byok-saved", "byok-tab", "byok-submit", "byok-to-gate",
+          "byok-skip")
 
 
 def test_the_fields_for_a_new_set_are_one_block_that_replace_keys_opens(page, strings):
@@ -463,6 +465,8 @@ def test_the_fields_for_a_new_set_are_one_block_that_replace_keys_opens(page, st
         assert "byok-new" in by_id[name]["within"], name
     for name in ALWAYS:
         assert "byok-new" not in by_id[name]["within"], name
+    app = (JS / "app.js").read_text(encoding="utf-8")
+    assert re.search(r'\$\("#byok-new"\)\.hidden = folded;\n\s+byokSubmit\.hidden = folded;', app)
     # The wrapper adds no box of its own, so the form's spacing is what it was.
     assert re.search(r"#byok-new \{ display: contents; \}", CSS)
     replace = by_id["byok-replace"]
@@ -494,3 +498,35 @@ def test_the_key_form_no_longer_states_the_retention_period(page, strings):
     assert 'id="landing-retention"' in INDEX
     privacy = (WEB / "privacy.html").read_text(encoding="utf-8")
     assert "data-retention=" in privacy, "the period is still stated where what is stored is listed"
+
+
+# ── The form as a dialog, with its buttons in view ─────────────────────────
+
+def test_the_forms_buttons_stay_at_the_foot_of_the_card(page):
+    """The form is longer than most windows: at 1440 x 900 the save button was
+    cut off and "Add keys later" was below the edge, with nothing to say the
+    form went on (#1224). Measured in a browser by e2e/keyboard_smoke.py."""
+    seen, by_id = page
+    foot = next(node for node in seen if node["attrs"].get("class") == "gate__foot")
+    assert foot["within"][-1] == "byok-form", "The key form's own, in no other form"
+    assert sum(node["attrs"].get("class") == "gate__foot" for node in seen) == 1
+    inside = INDEX[INDEX.index('class="gate__foot"'):INDEX.index("</form>", INDEX.index('class="gate__foot"'))]
+    assert re.findall(r'id="([\w-]+)"', inside) == ["byok-submit", "byok-to-gate", "byok-skip"]
+    rule = re.search(r"\.gate__foot \{[^}]*\}", CSS)[0]
+    assert "position: sticky" in rule and "background: var(--bg-raised)" in rule
+    # A field that takes focus is scrolled clear of it.
+    assert re.search(r"\.gate__card:has\(> #byok-form:not\(\[hidden\]\)\) \{ scroll-padding-bottom: ", CSS)
+
+
+def test_the_key_form_is_a_dialog_that_escape_leaves(page):
+    """The page's own code: the role and the name only while the key form is
+    shown, Escape as "Add keys later" and never during a save or a check, and
+    focus back on what opened the form."""
+    _, by_id = page
+    assert not {"role", "aria-modal", "aria-labelledby"} & set(by_id["gate"]["attrs"]), "The gate has other forms"
+    node = shutil.which("node")
+    assert node, "Node must execute the page's own module; skipping loses the seam"
+    done = subprocess.run([node, str(ROOT / "tests/js/composer_contract.mjs"), "key_form_dialog"],
+                          capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "PASS key_form_dialog" in done.stdout

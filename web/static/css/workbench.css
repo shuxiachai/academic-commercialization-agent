@@ -165,7 +165,7 @@
   background: var(--bg-overlay);
   color: var(--text-tertiary);
   font-family: var(--font-mono);
-  font-size: .625rem;
+  font-size: .6875rem;
   line-height: 1.7;
 }
 
@@ -1926,6 +1926,24 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
    (app.js showKeys). No box of its own: its children are laid out by the
    form, as they were before the block existed. */
 #byok-new { display: contents; }
+/* The key form is longer than most windows, and its save button and "Add keys
+   later" were below the edge with nothing to say so (#1224). They stay at the
+   foot of the card and the form scrolls above them. The foot reaches the
+   card's edges, or the text passing under it would show at its sides. */
+.gate__foot {
+  position: sticky;
+  bottom: calc(-1 * var(--space-6));
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 calc(-1 * var(--space-8));
+  padding: var(--space-3) var(--space-8);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-raised);
+}
+/* A field that takes focus is scrolled clear of the foot, not under it. */
+.gate__card:has(> #byok-form:not([hidden])) { scroll-padding-bottom: 8.5rem; }
 .gate__saved-actions .gate__switch { align-self: baseline; margin-top: 0; }
 #byok-links a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .gate__danger {
@@ -2052,6 +2070,8 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   #pane-run .pane__actions #run-again.btn--primary { grid-column: 1 / -1; }
   #pane-compare .pane__head { flex-direction: column; align-items: stretch; }
   #pane-compare .pane__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: none; }
+  /* Each fills half the row, as the run's do, so its words go in the middle. */
+  #pane-compare .pane__actions .btn { justify-content: center; }
   .pane__body--centered { padding-top: var(--space-8); }
   /* Compact and low on a phone, where the visible report is short. */
   .toasts {

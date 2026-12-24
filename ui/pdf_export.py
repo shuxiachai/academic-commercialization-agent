@@ -92,7 +92,11 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: there, and the decision card's, have a mark, "·".
 #: v16: a table's columns take the width their text needs, at least that of
 #: their longest word, where all had the same width.
-DISPLAY_MARK = "report-display:v16"
+#: v17: a Chinese or Japanese line no longer starts with "，", "；", "：" or
+#: another closing mark that reportlab does not know (_CJK_LINE_END_MARKS).
+#: v18: a heading stays on the page where the block under it starts, and is
+#: no longer the last thing on a page.
+DISPLAY_MARK = "report-display:v18"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
@@ -286,6 +290,26 @@ def _bullet(font_name: str) -> str:
     return "•" if ord("•") in glyphs else "·"
 
 
+#: Marks that never start a line of Chinese or Japanese, beside those reportlab knows.
+_CJK_LINE_END_MARKS = "，；：！？》”’％"
+
+
+def _keep_marks_at_line_ends() -> None:
+    """Have reportlab end a Chinese or Japanese line with these marks, not start the next.
+
+    Its cjkFragSplit() lets one mark hang past the end of a full line when the
+    mark is in ALL_CANNOT_START, a module value with no parameter or style to
+    set it by. Read in reportlab 4.5.1, the list has "、", "。" and "）" but not
+    the full-width comma, so a line could start with one. Only paragraphs with
+    `wordWrap="CJK"` are broken by it. Marks already there are not added again,
+    so any number of PDFs extends it once.
+    """
+    from reportlab.platypus import paragraph
+
+    paragraph.ALL_CANNOT_START += "".join(
+        mark for mark in _CJK_LINE_END_MARKS if mark not in paragraph.ALL_CANNOT_START)
+
+
 def _build_styles(font_name: str, cjk_wrap: bool = False) -> dict:
     """Build the paragraph styles and palette used by the story builder.
 
@@ -296,6 +320,9 @@ def _build_styles(font_name: str, cjk_wrap: bool = False) -> dict:
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib import colors
 
+    if cjk_wrap:
+        _keep_marks_at_line_ends()
+
     BLUE  = colors.HexColor("#2563eb")
     DARK  = colors.HexColor("#1a1a1a")
     H1C   = colors.HexColor("#111827")
@@ -304,18 +331,20 @@ def _build_styles(font_name: str, cjk_wrap: bool = False) -> dict:
     TH_BG = colors.HexColor("#f8fafc")
     GRID  = colors.HexColor("#d1d5db")
 
-    def _s(name, size, mult=1.55, col=DARK, sb=0, sa=5, li=0):
+    def _s(name, size, mult=1.55, col=DARK, sb=0, sa=5, li=0, keep=0):
         return ParagraphStyle(name, fontName=font_name, fontSize=size,
                               leading=size * mult, textColor=col,
                               spaceBefore=sb, spaceAfter=sa, leftIndent=li,
+                              keepWithNext=keep,
                               wordWrap="CJK" if cjk_wrap else None)
 
     return {
         "font":  font_name,
         "LINK":  "#1d4ed8",
-        "H1":    _s("H1",   14,   col=H1C, sb=0,  sa=8),
-        "H2":    _s("H2",   12,   col=H2C, sb=12, sa=4),
-        "H3":    _s("H3",   10.5, col=H3C, sb=9,  sa=4),
+        # A heading moves to the next page with the block that follows it.
+        "H1":    _s("H1",   14,   col=H1C, sb=0,  sa=8, keep=1),
+        "H2":    _s("H2",   12,   col=H2C, sb=12, sa=4, keep=1),
+        "H3":    _s("H3",   10.5, col=H3C, sb=9,  sa=4, keep=1),
         "Body":  _s("Body", 10,   sb=0,  sa=4),
         "LI":    _s("LI",   10,   sb=0,  sa=2, li=8),
         "TH":    _s("TH",   8.5,  sb=0,  sa=0),
@@ -602,6 +631,17 @@ def _make_story_parser(
                 markup,
             )
 
+        def _rule(self, thickness: float, color, space_after: float) -> None:
+            """The line under a first- or second-level heading.
+
+            It is a block of its own, so the heading's keepWithNext reaches
+            only as far as this line. Without the same setting here the two
+            stay together at the foot of a page and the text goes to the next.
+            """
+            rule = HRFlowable(width="100%", thickness=thickness, color=color, spaceAfter=space_after)
+            rule.keepWithNext = 1
+            self.story.append(rule)
+
         def _flush_block(self, style, *, outline: bool = False):
             t = self._block_buf.strip()
             if t:
@@ -691,14 +731,10 @@ def _make_story_parser(
 
             if tag == "h1":
                 self._flush_block(styles["H1"])
-                self.story.append(
-                    HRFlowable(width="100%", thickness=1.5,
-                               color=styles["BLUE"], spaceAfter=6))
+                self._rule(1.5, styles["BLUE"], 6)
             elif tag == "h2":
                 self._flush_block(styles["H2"], outline=True)
-                self.story.append(
-                    HRFlowable(width="100%", thickness=0.5,
-                               color=styles["GRID"], spaceAfter=4))
+                self._rule(0.5, styles["GRID"], 4)
             elif tag == "h3" or (tag in ("h4", "h5", "h6") and not self._ctx()):
                 self._flush_block(styles["H3"])
             elif tag == "p":
@@ -822,7 +858,12 @@ def _make_story_parser(
             col_w = _column_widths(needed, text_left, avail)
             tbl = Table(cells, colWidths=col_w, repeatRows=1)
             tbl.setStyle(TableStyle(style_cmds))
-            self.story.append(Spacer(1, 4))
+            gap = Spacer(1, 4)
+            # Directly under a heading, the gap would be the block the heading
+            # is kept with, and the table could still start on the next page.
+            if self.story and self.story[-1].getKeepWithNext():
+                gap.keepWithNext = 1
+            self.story.append(gap)
             self.story.append(tbl)
 
     return _HtmlToStory()
@@ -1243,7 +1284,25 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
     """
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import cm
-    from reportlab.platypus import SimpleDocTemplate
+    from reportlab.platypus import KeepTogether, SimpleDocTemplate
+
+    class _HeadingGroup(KeepTogether):
+        """A heading and the block under it, as reportlab groups them for keepWithNext.
+
+        KeepTogether moves the group to the next page whenever all of it does
+        not fit, so a long table or paragraph would leave the page above it
+        half empty. The heading only needs the block's first lines or rows.
+        """
+
+        def split(self, aW, aH):  # noqa: N803 - reportlab's names
+            self.wrap(aW, aH)
+            block = self._content[-1]
+            room = aH - (self._H - block.wrapOn(self.canv, aW, 0xFFFFFFF)[1])
+            if self._H > aH and room > 0 and block.splitOn(self.canv, aW, room):
+                # The action does nothing. It has reportlab lay the parts out
+                # one by one, each split where the page ends.
+                return [self.NullActionFlowable(), *self._content]
+            return super().split(aW, aH)
 
     class _BookmarkDocTemplate(SimpleDocTemplate):
         def afterFlowable(self, flowable):  # noqa: N802 - reportlab's name
@@ -1284,6 +1343,11 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
         story = markdown_to_story(report_md, styles)
     for index, flowable in enumerate(item for item in story if hasattr(item, "_outline_title")):
         flowable._outline_key = f"section-{index}"
+    # A heading that ends the report has no text to be kept with.
+    for flowable in reversed(story):
+        if not flowable.getKeepWithNext():
+            break
+        flowable.keepWithNext = 0
 
     marks = [DISPLAY_MARK]
     if decision_card is not None:
@@ -1309,6 +1373,7 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
             topMargin=2 * cm,   bottomMargin=2 * cm,
             lang=language_tag,
             displayDocTitle=True,
+            keepTogetherClass=_HeadingGroup,
             **info,
         )
         if page is None:
