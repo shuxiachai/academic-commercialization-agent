@@ -971,6 +971,9 @@
   scroll-margin: var(--space-8);
 }
 .compare__brief-text + .brief__expand { margin-left: var(--space-2); }
+/* What this side's first step is, over its text: the two sides may differ. */
+.compare__brief-kind { display: block; color: var(--text-tertiary); font-size: var(--text-sm); }
+.compare__brief-cell .compare__brief-more { display: none; }
 .compare__brief-cell[data-tone="success"] { color: var(--success); }
 .compare__brief-cell[data-tone="warning"] { color: var(--warning); }
 .compare__brief-cell[data-tone="danger"]  { color: var(--danger); }
@@ -1400,6 +1403,14 @@
   .compare__brief-row { grid-template-columns: 1fr 1fr; column-gap: var(--space-4); }
   .compare__brief-label { grid-column: 1 / -1; padding: 0; }
   .compare__brief-cell { padding: 0; }
+}
+/* A conclusion's conditions made its half of the row several times as high as
+   the other. On a phone they are folded behind the button, each side on its
+   own; the closing mark stands for what is not shown. Paper has no button. */
+@media screen and (max-width: 640px) {
+  .compare__brief-cell:not([data-open]) .compare__brief-rest { display: none; }
+  .compare__brief-cell:not([data-open]) .compare__brief-lead::after { content: "…”"; }
+  .compare__brief-cell:not([data-open]) .compare__brief-more { display: block; margin-top: var(--space-1); text-align: start; }
 }
 
 /* The picker for a second run. */

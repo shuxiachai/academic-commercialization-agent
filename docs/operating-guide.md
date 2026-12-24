@@ -1950,8 +1950,10 @@ A finished run also offers "Compare", which asks for a second finished run
 from the same history and opens `/compare/<a>/<b>`: the two scorecards in
 one table with the difference beside them, then the sentences a decision
 turns on from each (the decision context and the report's stated conclusion,
-the summary lead, strongest and weakest dimension, biggest risk, first
-recommended step) and the source counts. A run that was not asked for a
+the summary lead, strongest and weakest dimension, biggest risk, and the
+first step under the label it has on its own page) and the source counts. On
+a phone a conclusion that lists its conditions is folded to the verdict and
+its first sentence, each side with a button for the rest. A run that was not asked for a
 conclusion says so in that row, so one run's DEFER beside another's blank is
 not read as a difference in the evidence; runs from before the decision gate
 have neither row. It is drawn from the reads the run page already makes;

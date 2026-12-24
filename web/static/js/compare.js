@@ -12,7 +12,7 @@
 import * as api from "./api.js";
 import { locale, t } from "./i18n.js";
 import { DIMENSIONS, comparedDimensions, decisionAsked, decisionBrief, decisionVerdict, expandButton, markReportText,
-  reportLanguageTag, verdictLine } from "./result.js";
+  nextStepLabel, reportLanguageTag, shortCitations, verdictLine } from "./result.js";
 import { stateLabel } from "./run.js";
 import { markTopicLanguage, topicKey } from "./topic.js";
 
@@ -205,8 +205,11 @@ function runCard(s, letter, onOpen) {
   return card;
 }
 
-/** One row under the table. A cell is text, or `{ text, whole, tone }`: with
- * `whole` the text was cut to fit and one press shows the rest. `langs` gives
+/** One row under the table. A cell is text, or `{ text, whole, tone, label,
+ * lead }`: with `whole` the text was cut to fit and one press shows the rest;
+ * `label` says what this side's text is, where the two sides may differ; and
+ * with `lead`, the text's beginning, a phone shows that much until its reader
+ * asks for the rest (foldedCell). `langs` gives
  * each side's report language for a row that quotes the report: only the
  * report's words get it, not the button or the "—" of a missing value. */
 function briefRow(label, cells, langs = []) {
@@ -216,22 +219,55 @@ function briefRow(label, cells, langs = []) {
   row.dataset.row = label;
   row.append(el("div", "compare__brief-label", t(label)));
   shown.forEach((cell, i) => {
-    // Text straight on the cell, as every row had it; a cut one gets a span
-    // for its text beside the button that completes it.
-    const node = el("div", "compare__brief-cell", cell?.whole ? null : cell?.text || "—");
+    // Text straight on the cell, as every row had it; a cut or labelled one
+    // gets a span for its text, beside the button that completes it or under
+    // the label.
+    const plain = !cell?.whole && !cell?.label && !cell?.lead;
+    const node = el("div", "compare__brief-cell", plain ? cell?.text || "—" : null);
     if (cell?.tone) node.dataset.tone = cell.tone;
-    if (cell?.whole) {
+    if (cell?.label) node.append(el("span", "compare__brief-kind", cell.label));
+    if (cell?.lead) foldedCell(node, cell);
+    else if (!plain) {
       const text = markReportText(el("span", "compare__brief-text", cell.text), langs[i]);
-      node.append(text, expandButton(text, cell.whole));
+      node.append(text);
+      if (cell.whole) node.append(expandButton(text, cell.whole));
     } else if (cell?.text) markReportText(node, langs[i]);
     row.append(node);
   });
   return row;
 }
 
+/** A conclusion with its conditions, which made one side of the row 651 px
+ * high on a phone beside a side with nothing to say. The whole text is on the
+ * page at every width; the style sheet folds what follows `lead`, and shows
+ * the button, on a phone only. */
+function foldedCell(node, { text, lead }) {
+  const more = el("button", "brief__expand compare__brief-more", t("compare_verdict_whole"));
+  more.type = "button";
+  more.setAttribute("aria-expanded", "false");
+  more.onclick = () => {
+    node.dataset.open = "true";
+    more.setAttribute("aria-expanded", "true");
+  };
+  node.append(el("span", "compare__brief-lead", lead),
+    el("span", "compare__brief-rest", text.slice(lead.length)), more);
+}
+
 const contextText = (context) => (!context ? null : context.key ? t(context.key)
   : context.asked.map(item => `${t(item.label)}${t("verdict_label_colon")}${item.value}`).join(" · "));
-const verdictText = (verdict) => (!verdict ? null : verdict.key ? { text: t(verdict.key), tone: verdict.tone } : verdict);
+function verdictText(verdict) {
+  if (!verdict) return null;
+  if (verdict.key) return { text: t(verdict.key), tone: verdict.tone };
+  const { text, tone, lead } = verdict;
+  // The same text shortened in two parts: a citation never stands across them.
+  return lead ? { text: shortCitations(lead) + shortCitations(text.slice(lead.length)), tone, lead: shortCitations(lead) }
+    : { text: shortCitations(text), tone };
+}
+const quote = (text) => (text ? shortCitations(text) : null);
+/** The first step under the label it has on the run's own page: two runs may
+ * name two different things, a gate and a route. */
+const nextText = (brief) => (brief.next
+  ? { label: t(nextStepLabel(brief.nextKind)), text: quote(brief.next), whole: quote(brief.nextWhole) } : null);
 
 export function render(container, model, { onOpen = () => {} } = {}) {
   container.innerHTML = "";
@@ -297,14 +333,13 @@ export function render(container, model, { onOpen = () => {} } = {}) {
     // two runs asked different questions are not two answers to one.
     briefRow("compare_context", model.sides.map(s => contextText(s.decision.context))),
     briefRow("compare_verdict", model.sides.map(s => verdictText(s.decision.verdict))),
-    briefRow("compare_summary", pick(brief => brief.summary), reportLangs),
+    briefRow("compare_summary", pick(brief => quote(brief.summary)), reportLangs),
     // As the brief says them, TRL as a level and a score (result.js trlReading),
     // every tied dimension named and marked as tied (result.js dimensionsLine).
     briefRow("compare_strongest", pick(brief => comparedDimensions(brief.strongestTied))),
     briefRow("compare_weakest", pick(brief => comparedDimensions(brief.weakestTied))),
-    briefRow("compare_risk", pick(brief => brief.risk), reportLangs),
-    briefRow("compare_next", pick(brief => (brief.next ? { text: brief.next, whole: brief.nextWhole } : null)),
-      reportLangs),
+    briefRow("compare_risk", pick(brief => quote(brief.risk)), reportLangs),
+    briefRow("compare_next", pick(nextText), reportLangs),
     briefRow("compare_sources", model.sides.map(s => (s.sources ? sourcesText(s.sources) : null))),
   ]) if (row) briefs.append(row);
   if (briefs.children.length) container.append(briefs);
