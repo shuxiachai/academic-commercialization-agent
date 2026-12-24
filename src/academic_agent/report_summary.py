@@ -66,6 +66,7 @@ COPY: dict[str, dict[str, str]] = {
         "brief_next_route": "Preferred route",
         "brief_next_none": "The report gives no numbered recommendation.",
         "brief_next_if_proceeding": PROCEED["English"],
+        "score_asset_note_shared": "This score rates the technology in the topic, not the asset described for this run.",
         "compare_context": "Decision context",
         "compare_context_orientation": "None given: an orientation brief",
         "compare_context_incomplete": "Incomplete: not all four required fields were given",
@@ -123,6 +124,7 @@ COPY: dict[str, dict[str, str]] = {
         "brief_next_route": "首选路线",
         "brief_next_none": "报告没有给出编号的建议。",
         "brief_next_if_proceeding": PROCEED["Simplified Chinese"],
+        "score_asset_note_shared": "评分针对课题所指的整个技术方向，不是这次运行所填的资产。",
         "compare_context": "决策场景",
         "compare_context_orientation": "未提供：方向性简报",
         "compare_context_incomplete": "不完整：四个必填项没有填全",
@@ -264,7 +266,7 @@ def _context_line(mode: Any, copy: dict[str, str]) -> str:
 
 def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[str, Any] | None,
             markdown: str, language: str | None, verdict: str | None = None,
-            checks: tuple[str, str] | None = None) -> dict[str, Any]:
+            checks: tuple[str, str] | None = None, asset_given: bool = False) -> dict[str, Any]:
     """The first page's summary block, as lines of text.
 
     `scores` and `sources` are the run's scorecard and source registry as
@@ -274,7 +276,9 @@ def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[
     displayed; `verdict` the conclusion it states, for a run that was asked
     for one, which the brief's first step depends on; `checks` what the
     automated checks found (report_checks.checks_line), or None for a draft,
-    which the page shows no checks for either. Without a readable
+    which the page shows no checks for either; `asset_given` whether the
+    run was given an asset (its gate's provided_fields), beside whose score
+    the summary says the score is not that asset's. Without a readable
     overall score there is no block, only a sentence saying why (`note`): a
     run that stopped before scoring, or a scorecard that cannot be read.
     """
@@ -316,6 +320,7 @@ def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[
         "unit": copy["score_unit"],
         "band": copy["band_" + band(overall)],
         "band_key": band(overall),
+        "asset_note": copy["score_asset_note_shared"] if asset_given else None,
         "readiness": copy["readiness"],
         "rows": rows,
         "sources": None if counts is None else (

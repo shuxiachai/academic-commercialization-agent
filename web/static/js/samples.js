@@ -263,6 +263,14 @@ function decisionOf(sample) {
   return DECISION_FIELDS.every((field) => typeof given[field] === "string" && given[field].trim()) ? given : null;
 }
 
+/** Whether the sample's run was given an asset, from its decision: the asset
+ * alone counts, though decisionOf asks for all four fields before a
+ * conclusion is shown. Its text is not read here, and never shown for this. */
+function assetOf(sample) {
+  const given = sample?.decision;
+  return typeof given?.asset_description === "string" && given.asset_description.trim() !== "";
+}
+
 /** What the run was asked, in the reader's language around the words as they
  * were entered: the asset and the application, which appear nowhere else on
  * the page; without them "License the technology" does not say which
@@ -333,7 +341,7 @@ async function readScores(slug) {
  * dimensions or the reasons for them. A sample keeps no checks and no source
  * registry, so the brief's lines that come from those are absent and its
  * closing note says so; without a readable verdict neither block is shown. */
-function scoreBlocks(scores, markdown, index, given, lang, decision) {
+function scoreBlocks(scores, markdown, index, given, lang, decision, assetGiven) {
   // The report's own reference list rates its sources, so the brief can name
   // the best-rated one the strongest dimension cites, with its title. It is
   // used for that and nothing else: no line that needs the run's checks or
@@ -346,9 +354,13 @@ function scoreBlocks(scores, markdown, index, given, lang, decision) {
   // the first step is the report's first gate, not its route.
   const context = given
     ? { progress: { decision_gate: { mode: "decision_support" } }, conclusion: decisionVerdict(decision) } : {};
-  const data = scores ? decisionBrief({ scores, markdown, references: index, ...context }) : null;
+  // Only a sample that has an asset hands the key at all: the brief reads
+  // absence as no asset, and a sample without one has nothing to say here.
+  const data = scores ? decisionBrief({ scores, markdown, references: index, ...context,
+    ...(assetGiven ? { assetGiven } : {}) }) : null;
   if (!data) return [];
-  const brief = renderDecisionBrief(data, { note: t("samples_brief_note"), reportLang: lang });
+  // A sample is read by someone else, so the line says "this run", not "you".
+  const brief = renderDecisionBrief(data, { note: t("samples_brief_note"), reportLang: lang, assetNoteKey: "score_asset_note_shared" });
   const card = renderScorecard(scores, null, { reportLang: lang });
   for (const node of [brief, card]) attachCitations(node, () => Promise.resolve(index));
   const block = el("details", "samples__scorecard");
@@ -500,7 +512,7 @@ async function open(slug, focusLinkedSection = false, scroll = null) {
   reader.replaceChildren(
     historicalNotice(sample), downloadLink(sample),
     ...(given ? [decisionContext(given)] : []), ...(verdict ? [verdict] : []),
-    ...scoreBlocks(scores, markdown, index, given, lang, decision),
+    ...scoreBlocks(scores, markdown, index, given, lang, decision, assetOf(sample)),
     ...(toc ? [toc.nav] : []), article, ...(beside ? [beside] : []), nextStep(),
   );
   rendered = slug;

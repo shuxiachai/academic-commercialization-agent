@@ -436,6 +436,15 @@ class SampleClientTests(unittest.TestCase):
         self.assertNotRegex(source, r"from\s+[\"']\./api\.js[\"']")
         self.assertNotIn("X-Access-Code", source)
 
+    def test_the_reader_tells_the_brief_whether_an_asset_was_described(self):
+        source = (_REPO / "web/static/js/samples.js").read_text(encoding="utf-8")
+        body = re.search(r"function assetOf\(sample\) \{(.+?)\n\}", source, re.S)[1]
+        # The asset alone counts, even where the other decision fields are
+        # missing (decisionOf still asks for all four for a conclusion).
+        self.assertIn("given?.asset_description", body)
+        self.assertIn("scoreBlocks(scores, markdown, index, given, lang, decision, assetOf(sample))", source)
+        self.assertIn('assetNoteKey: "score_asset_note_shared"', source)
+
     def test_cards_show_when_a_sample_was_added_not_its_commit(self):
         source = (_REPO / "web/static/js/samples.js").read_text(encoding="utf-8")
         meta = re.search(r'el\("span", "sample-card__meta", (.+)\),', source)[1]
@@ -684,11 +693,12 @@ class SampleRenderingTests(unittest.TestCase):
             const cls = (node) => node.className ?? "";
             const mod = await import("./result.mjs");
             const inputs = JSON.parse(readFileSync(process.argv[2], "utf-8"));
-            console.log(JSON.stringify(inputs.map(({ scores, markdown, decided }) => {
-              // As samples.js does for a sample whose run was given a decision context.
+            console.log(JSON.stringify(inputs.map(({ scores, markdown, decided, asset }) => {
+              // As samples.js does for a sample whose run was given a decision context;
+              // the brief also carries the shared asset line, from the sample's decision.
               const progress = decided ? { decision_gate: { mode: "decision_support" } } : null;
-              const data = mod.decisionBrief({ scores, markdown, progress });
-              const brief = flat(mod.renderDecisionBrief(data, { note: "said by the sample page" }));
+              const data = mod.decisionBrief({ scores, markdown, progress, assetGiven: asset });
+              const brief = flat(mod.renderDecisionBrief(data, { note: "said by the sample page", assetNoteKey: "score_asset_note_shared" }));
               const card = flat(mod.renderScorecard(scores));
               return {
                 verdict: brief.find((n) => cls(n) === "brief__verdict").textContent,
@@ -696,6 +706,7 @@ class SampleRenderingTests(unittest.TestCase):
                 changers: data.changers.map((c) => c.key),
                 empty: brief.filter((n) => cls(n).includes("brief__empty")).length,
                 note: brief.find((n) => cls(n) === "brief__note").textContent,
+                asset_note: brief.find((n) => cls(n) === "brief__asset-note")?.textContent ?? null,
                 value: card.find((n) => cls(n).startsWith("scorecard__value")).textContent,
                 dims: card.filter((n) => cls(n).startsWith("dim__value")).map((n) => n.textContent),
                 why: card.filter((n) => cls(n) === "dim__why").length,
@@ -713,7 +724,9 @@ class SampleRenderingTests(unittest.TestCase):
             (work / "run.mjs").write_text(harness, encoding="utf-8")
             inputs = [{"scores": samples.read_sample_scores(s.slug),
                        "markdown": report_for_display(samples.read_sample(s.slug)),
-                       "decided": s.decision is not None} for s in samples.SAMPLES]
+                       "decided": s.decision is not None,
+                       "asset": bool(s.decision and s.decision.asset_description.strip())}
+                      for s in samples.SAMPLES]
             (work / "inputs.json").write_text(json.dumps(inputs), encoding="utf-8")
             result = subprocess.run(
                 [shutil.which("node"), str(work / "run.mjs"), str(work / "inputs.json")],
@@ -737,8 +750,13 @@ class SampleRenderingTests(unittest.TestCase):
                 # that was given a context is not told it would help.
                 if sample.decision is None:
                     self.assertIn("brief_change_context", shown["changers"])
+                    self.assertIsNone(shown["asset_note"], "no asset was described, so the score needs no such line")
                 else:
                     self.assertNotIn("brief_change_context", shown["changers"])
+                    # The perovskite sample's asset is lab-scale; its 69.3 and
+                    # TRL 7 rate the technology in the topic, not that asset.
+                    self.assertEqual(shown["asset_note"],
+                                     "This score rates the technology in the topic, not the asset described for this run.")
                 self.assertEqual(shown["note"], "said by the sample page")
                 self.assertEqual(len(shown["dims"]), 5)
                 self.assertNotIn("—", shown["dims"])

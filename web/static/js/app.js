@@ -1802,7 +1802,7 @@ async function openRun(runId, { known, push = true, scroll, tab, focusTitle = fa
       // artifact names is how they stayed invisible while being computed,
       // stored and returned on every run.
       if (progress.artifacts.length) {
-        result.render(body, runId, progress, { tab: pendingTab, onTab });
+        result.render(body, runId, progress, { tab: pendingTab, onTab, ownRun: mayModify(progress) });
       }
     },
     onError(err) {

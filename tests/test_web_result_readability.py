@@ -98,6 +98,7 @@ if (input.summary !== undefined) {
       rows: nodes.filter(n => n.className === "dim").map(n => [n.children[0].textContent, n.children[2].textContent,
         n.children[1].children[0].style.width, n.children.length]),
       folds: nodes.filter(n => n.tagName === "DETAILS").length, cites: nodes.filter(n => n.className === "cite").length,
+      asset_notes: nodes.filter(n => n.className === "scorecard__asset-note").length,
       notes: nodes.filter(n => (n.className ?? "").split(" ").includes("notes")).length };
   };
   const node = mod.renderScoreSummary(input.summary);
@@ -138,7 +139,7 @@ if (input.brief) {
     weakest: data.weakest && [data.weakest.key, data.weakest.value],
     summary: data.summary, summary_whole: data.summaryWhole ?? null,
     evidence: data.evidence, risk: data.risk, next: data.next, next_whole: data.nextWhole ?? null,
-    changers: data.changers,
+    changers: data.changers, asset_given: data.assetGiven ?? null,
   };
   if (data) {
     const nodes = flat(mod._testRenderDecisionBrief(data));
@@ -191,6 +192,7 @@ if (input.brief) {
       })(),
       changer_quotes: nodes.filter(n => n.className === "brief__changer").map(n => n.children.some(c => c.tagName === "Q")),
       note: nodes.find(n => n.className === "brief__note")?.textContent,
+      asset_note: nodes.find(n => n.className === "brief__asset-note")?.textContent ?? null,
       next_expand: (() => {
         const card = nodes.find(n => n.className === "brief__card" && n.dataset.card === "next");
         const button = flat(card).find(n => n.className === "brief__expand");
@@ -281,7 +283,8 @@ if (input.passage) {
   out.passage = mod.passageIn(blocks, input.passage.needle, input.passage.section);
 }
 if (input.scores) {
-  const nodes = flat(mod._testRenderScorecard(input.scores, input.sources_for_scorecard ?? null));
+  const nodes = flat(mod._testRenderScorecard(input.scores, input.sources_for_scorecard ?? null,
+    { assetNote: input.scorecard_asset_note ?? null }));
   out.notes = nodes.filter(n => n.className === "notes").map(block => ({
     title: flat(block).find(n => n.className === "notes__title")?.textContent,
     items: flat(block).filter(n => n.tagName === "LI").map(li => ({
@@ -312,6 +315,7 @@ if (input.scores) {
                  status: nodes.find(n => n.className === "scorecard__market-status")?.textContent,
                  receipt: nodes.some(n => n.className === "scorecard__cap-receipt"),
                  receipt_text: nodes.find(n => n.className === "scorecard__cap-receipt")?.textContent ?? null };
+  out.scorecard_asset_note = nodes.find(n => n.className === "scorecard__asset-note")?.textContent ?? null;
 }
 if (input.card) {
   const index = mod.citationIndex(input.card.markdown);
@@ -530,6 +534,37 @@ if (input.run_brief) {
     lines: nodes.filter(n => (n.className ?? "").startsWith("brief__line ")).map(text),
     next_label: card.children[0].textContent, next: text(card.children[1]), whole: text(brief),
   } : null;
+}
+if (input.run_reader) {
+  // The run page's own brief and scorecard: who is reading decides which
+  // asset-note wording either one uses, and the scorecard must draw while
+  // the conclusion read (/decision) is still pending.
+  const { progress, ownRun, pending_decision: pendingDecision } = input.run_reader;
+  globalThis.__stubApi = {
+    getArtifact: async (_runId, kind) => {
+      if (kind === "scores") return { overall_score: 62, trl_score: 4, mrl_score: 3.5 };
+      throw new Error(`unexpected artifact ${kind}`);
+    },
+    getReport: async () => "# Report\n\n## Executive Summary\n\nSolid-state cells are early.",
+    getDecision: () => (pendingDecision ? new Promise(() => {}) : Promise.resolve(undefined)),
+    getFeedback: async () => { throw new Error("not asked"); },
+  };
+  Node.prototype.replaceWith = function (node) { this.replacement = node; };
+  const root = new Node("div");
+  await mod.render(root, "fixture", progress, ownRun === undefined ? {} : { ownRun });
+  await new Promise(r => setTimeout(r, 20));
+  const slot = flat(root).find(n => n.className === "brief-slot");
+  const briefNode = slot?.replacement;
+  const scoreTab = flat(root).find(n => n.tagName === "BUTTON" && n.dataset.view === "score");
+  await scoreTab.listeners.click();
+  await new Promise(r => setTimeout(r, 0));
+  const panel = flat(root).find(n => n.className === "panel" && n.dataset.view === "score");
+  out.run_reader = {
+    brief_shown: Boolean(briefNode),
+    brief_asset_note: briefNode ? flat(briefNode).find(n => n.className === "brief__asset-note")?.textContent ?? null : null,
+    scorecard_shown: Boolean(flat(panel).find(n => n.className === "scorecard")),
+    scorecard_asset_note: flat(panel).find(n => n.className === "scorecard__asset-note")?.textContent ?? null,
+  };
 }
 if (input.nested_article_language) {
   const summary = {};
@@ -1709,6 +1744,78 @@ class DecisionBriefTests(unittest.TestCase):
         chinese = self._run(language="Simplified Chinese",
                             brief={"scores": _SCORES, "markdown": _REPORT, "sources": _SOURCES, "progress": _PROGRESS})["brief_view"]
         self.assertEqual(chinese["badge"]["parts"], [["brief__score tabular", "50.0"], ["brief__denom", "/ 100"], ["brief__band", "早期"]])
+
+    def test_the_brief_says_the_score_is_not_the_described_assets_only_where_one_was_given(self):
+        """A run given an asset: its score still rates the technology in the
+        topic, because the scorer never sees the decision context. The brief
+        says so once, under the score; with none given, or an older record
+        that does not say, it says nothing."""
+        given = {**_PROGRESS, "decision_gate": {"mode": "decision_context_incomplete",
+                                                 "provided_fields": ["asset_description"]}}
+        shown = self._brief(progress=given)
+        self.assertTrue(shown["brief"]["asset_given"], "the asset alone counts, the missing fields do not matter")
+        self.assertEqual(shown["brief_view"]["asset_note"],
+                         "This score rates the technology in the topic, not the asset you described.")
+        chinese = self._run(language="Simplified Chinese",
+                            brief={"scores": _SCORES, "markdown": _REPORT, "sources": _SOURCES,
+                                   "progress": given})["brief_view"]
+        self.assertEqual(chinese["asset_note"], "评分针对课题所指的整个技术方向，不是所填的资产。")
+        # No asset, a context without one, and a record with no gate at all.
+        for progress in (_PROGRESS,
+                         {**_PROGRESS, "decision_gate": {"mode": "orientation", "provided_fields": []}},
+                         {**_PROGRESS, "decision_gate": {"mode": "decision_support",
+                                                          "provided_fields": ["decision_owner", "decision_type"]}},
+                         {"state": "completed"}):
+            other = self._brief(progress=progress)
+            self.assertFalse(other["brief"]["asset_given"], progress)
+            self.assertIsNone(other["brief_view"]["asset_note"], progress)
+        # Where there is no brief, the scorecard carries the line instead.
+        card = self._run(scores=_SCORES, scorecard_asset_note="score_asset_note")
+        self.assertEqual(card["scorecard_asset_note"],
+                         "This score rates the technology in the topic, not the asset you described.")
+        self.assertIsNone(self._run(scores=_SCORES)["scorecard_asset_note"])
+        summary = self._run(summary=_SCORES)
+        self.assertEqual(summary["summary"]["asset_notes"], 0, "a bare summary of a scorecard is not a run's")
+
+    def test_the_run_page_uses_its_own_asset_wording_only_for_the_runs_own_reader(self):
+        """A reader of a shared run was told "the asset you described" — the
+        asset was described by whoever started the run. The app answers
+        mayModify(progress) (app.js) and hands it to render(); a run of one's
+        own keeps the "you" wording, a shared reader gets the shared one, in
+        the brief and on the scorecard alike."""
+        own = "This score rates the technology in the topic, not the asset you described."
+        shared = "This score rates the technology in the topic, not the asset described for this run."
+        gate = {"mode": "decision_support", "provided_fields": ["asset_description"]}
+        completed = {"run_id": "fixture", "state": "completed", "artifacts": ["scores", "report"],
+                     "viewer_can_modify": False, "decision_gate": gate}
+        for own_run, expected in ((True, own), (False, shared)):
+            shown = self._run(run_reader={"progress": completed, "ownRun": own_run})["run_reader"]
+            self.assertTrue(shown["brief_shown"], own_run)
+            self.assertEqual(shown["brief_asset_note"], expected, own_run)
+            # The brief took the line, so the scorecard below the same score
+            # does not repeat it.
+            self.assertIsNone(shown["scorecard_asset_note"], own_run)
+        # Where no brief is drawn (a stopped run with a scorecard), the card
+        # itself carries the line, with the same reader-based wording.
+        stopped = {**completed, "state": "failed", "artifacts": ["scores"], "viewer_can_modify": False}
+        for own_run, expected in ((True, own), (False, shared)):
+            shown = self._run(run_reader={"progress": stopped, "ownRun": own_run})["run_reader"]
+            self.assertFalse(shown["brief_shown"], own_run)
+            self.assertTrue(shown["scorecard_shown"], own_run)
+            self.assertEqual(shown["scorecard_asset_note"], expected, own_run)
+
+    def test_the_scorecard_draws_while_the_conclusion_read_is_still_pending(self):
+        """The scorecard waited on `await briefRead`, which also waits for
+        /decision: with that request held open the Scorecard tab stayed empty.
+        The brief will own the asset line (briefSlot exists and the overall
+        score is readable), so the card can draw at once without it."""
+        progress = {"run_id": "fixture", "state": "completed", "artifacts": ["scores", "report"],
+                    "viewer_can_modify": False,
+                    "decision_gate": {"mode": "decision_support", "go_no_go_allowed": True,
+                                      "provided_fields": ["asset_description"]}}
+        shown = self._run(run_reader={"progress": progress, "ownRun": False, "pending_decision": True})["run_reader"]
+        self.assertTrue(shown["scorecard_shown"], "the scorecard was drawn before /decision answered")
+        self.assertIsNone(shown["scorecard_asset_note"], "the brief, once its reads settle, takes the asset line")
 
     def test_the_badge_is_styled_in_every_grade_and_the_sentence_is_kept_for_a_screen_reader(self):
         css = (_REPO / "web/static/css/result.css").read_text(encoding="utf-8")

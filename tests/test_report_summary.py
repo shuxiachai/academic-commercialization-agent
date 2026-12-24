@@ -108,6 +108,19 @@ def test_the_summary_of_a_scored_run():
     ]
 
 
+def test_the_summary_says_whose_score_it_is_only_where_an_asset_was_given():
+    # The scorer rates the technology in the topic and is never told the asset
+    # a run was given, so beside the score the summary says the score is not
+    # that asset's. Without an asset, and for an older record that does not
+    # say, there is no line to say it on.
+    assert _summary()["asset_note"] is None
+    assert _summary(asset_given=True)["asset_note"] == (
+        "This score rates the technology in the topic, not the asset described for this run.")
+    chinese = _summary(language="Simplified Chinese", asset_given=True)
+    assert chinese["asset_note"] == "评分针对课题所指的整个技术方向，不是这次运行所填的资产。"
+    assert _summary(language="Simplified Chinese")["asset_note"] is None
+
+
 def test_what_the_checks_found_is_passed_through_and_a_draft_has_none():
     line = ("Automated checks", "All 7 checks found no problem")
     assert _summary(checks=line)["checks"] == line

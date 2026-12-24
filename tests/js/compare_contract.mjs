@@ -72,6 +72,39 @@ const scenarios = {
     assert.equal(a.brief.next, "Run a field trial.");
     assert.equal(a.brief.weakest.key, "market_accessibility");
   },
+  asset_note() {
+    // A run given an asset: neither score rates that asset, so the table
+    // carries the line once, under it, in the shared words. The asset alone
+    // in provided_fields counts; no gate, or a context without one, does not.
+    const withAsset = { decision_gate: { mode: "decision_context_incomplete", provided_fields: ["asset_description"] } };
+    const model = compare.comparison(run(A, "completed", SCORES_A, REPORT, withAsset), run(B, "completed", SCORES_B));
+    assert.equal(model.assetGiven, true);
+    assert.deepEqual(model.sides.map((s) => s.assetGiven), [true, false]);
+    const container = new Element("div");
+    compare.render(container, model);
+    const notes = container.all((n) => n.className === "compare__asset-note");
+    assert.equal(notes.length, 1, "once under the table, not once per side");
+    assert.equal(notes[0].textContent,
+      "This score rates the technology in the topic, not the asset described for this run.");
+    const tableAt = container.children.findIndex((n) => n.className === "table-wrap");
+    assert.ok(container.children.indexOf(notes[0]) > tableAt, "under the table");
+
+    const both = compare.comparison(
+      run(A, "completed", SCORES_A, REPORT, withAsset),
+      run(B, "completed", SCORES_B, REPORT, withAsset));
+    const bothBox = new Element("div");
+    compare.render(bothBox, both);
+    assert.equal(bothBox.all((n) => n.className === "compare__asset-note").length, 1, "still once when both were given one");
+
+    for (const extra of [{}, { decision_gate: { mode: "orientation", provided_fields: [] } },
+      { decision_gate: { mode: "decision_support", provided_fields: ["decision_owner"] } }]) {
+      const plain = compare.comparison(run(A, "completed", SCORES_A, REPORT, extra), run(B, "completed", SCORES_B));
+      assert.equal(plain.assetGiven, false, JSON.stringify(extra));
+      const box = new Element("div");
+      compare.render(box, plain);
+      assert.equal(box.all((n) => n.className === "compare__asset-note").length, 0, JSON.stringify(extra));
+    }
+  },
   unfinished() {
     // A failed run has no scorecard: dashes, never zeros, and no difference.
     const failed = { id: B, scores: null, markdown: "", status: { state: "failed", topic: "Broken" } };

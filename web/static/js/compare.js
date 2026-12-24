@@ -11,7 +11,7 @@
 
 import * as api from "./api.js";
 import { locale, t } from "./i18n.js";
-import { DIMENSIONS, comparedDimensions, decisionAsked, decisionBrief, decisionVerdict, expandButton, markReportText,
+import { DIMENSIONS, assetGiven, comparedDimensions, decisionAsked, decisionBrief, decisionVerdict, expandButton, markReportText,
   nextStepLabel, reportLanguageTag, shortCitations, verdictLine } from "./result.js";
 import { stateLabel } from "./run.js";
 import { markTopicLanguage, topicKey } from "./topic.js";
@@ -125,6 +125,7 @@ function side(run) {
     // The language its report is written in, for the rows that quote it; null
     // when the run does not say or names one the page has no tag for.
     reportLang: reportLanguageTag(status.output_language),
+    assetGiven: assetGiven(status.decision_gate),
     decision: decisionSide(run, status),
   };
 }
@@ -145,6 +146,7 @@ export function comparison(left, right) {
   // Rows nobody scored on either side say nothing about the difference.
   const kept = rows.filter(row => row.key === "overall_score" || row.values.some(value => value !== null));
   return { sides, rows: kept, same: String(left.id) === String(right.id),
+    assetGiven: sides.some(s => s.assetGiven),
     // false: two topics, which the view says before it shows a difference.
     sameTopic: sides.every(s => s.named) ? sameTopic(sides[0].topic, sides[1].topic) : null };
 }
@@ -316,6 +318,9 @@ export function render(container, model, { onOpen = () => {} } = {}) {
   const wrap = el("div", "table-wrap");
   wrap.append(table);
   container.append(wrap);
+  // Once, under the table, not per side: neither score rates the asset either
+  // run was given, and the reader here may not be the one who described it.
+  if (model.assetGiven) container.append(el("p", "compare__asset-note", t("score_asset_note_shared")));
   // A readable scorecard that cannot be compared (an unreadable status, a run
   // that did not finish) is explained by its own card; the table-wide note is
   // only for the case it names: neither scorecard was read (#782).
