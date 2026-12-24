@@ -303,13 +303,13 @@ def test_no_sources_artifact_never_requests_endpoint_and_preserves_report():
     result = _render(None, artifacts=["report"])
     state = result["states"][0]
     assert result["requests"] == [{"runId": "fixture", "artifact": "report"}]
-    assert state["missing"] == ["No saved sources artifact is listed for this run; no source read was requested."]
+    assert state["missing"] == ["This run has no saved source list."]
     assert state["search"] is None and state["active_tab"] == "report"
     assert REPORT in state["report_html"]
 
 
 @pytest.mark.parametrize("language,expected", [
-    ("English", ["artifact is unavailable (409)", "resource is unavailable (404)", "could not be read or parsed"]),
+    ("English", ["list is unavailable (409)", "resource is unavailable (404)", "could not be read or parsed"]),
     ("Simplified Chinese", ["文件不可用（409）", "资源不可用（404）", "无法读取或解析"]),
 ])
 def test_source_read_errors_localized_without_echoing_payload_keep_report(language, expected):
