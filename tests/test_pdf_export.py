@@ -816,6 +816,88 @@ class BulletTests(unittest.TestCase):
                     self.assertEqual(mark, "•")
 
 
+class EmDashTests(unittest.TestCase):
+    """A Chinese "——" was printed as two hyphens although the embedded face
+    has "—" (#1289). The face is asked, as _bullet asks it; a face without
+    the character, and a built-in or CID face, keep the hyphen."""
+
+    @staticmethod
+    def _face(name: str, *, em_dash: bool) -> str:
+        """ReportLab's own Vera, on every host, with or without its "—"."""
+        font = TTFont(name, "Vera.ttf")
+        font.face.name = name.encode()
+        if not em_dash:
+            font.face.charToGlyph = {code: glyph for code, glyph in font.face.charToGlyph.items() if code != ord("—")}
+        pdfmetrics.registerFont(font)
+        return name
+
+    def test_a_face_with_the_em_dash_keeps_the_chinese_dash(self):
+        styles = _build_styles(self._face("TestVeraEmDash", em_dash=True))
+        story = markdown_to_story(
+            "证据较为充分——2026年。\n\n- 阶段0——权属筛查\n\n| 记录 |\n|---|\n| 甲——乙 |\n", styles)
+        texts = _texts(story)
+        self.assertTrue(any("证据较为充分——2026年" in t for t in texts))
+        self.assertTrue(any("阶段0——权属筛查" in t for t in texts))
+        table = next(f for f in story if isinstance(f, Table))
+        self.assertIn("甲——乙", [c.text for row in table._cellvalues for c in row])
+        # The other dashes are not part of this issue.
+        self.assertEqual(_drawable("20–85 °C, −5", styles["font"]), "20-85 °C, -5")
+
+    def test_a_face_without_the_em_dash_gets_hyphens_and_no_blank(self):
+        styles = _build_styles(self._face("TestVeraNoEmDash", em_dash=False))
+        texts = _texts(markdown_to_story("证据较为充分——2026年。\n", styles))
+        self.assertTrue(any("证据较为充分--2026年" in t for t in texts))
+
+    def test_a_built_in_face_keeps_the_hyphen(self):
+        self.assertEqual(_drawable("a——b", _FALLBACK_FONT), "a--b")
+        self.assertEqual(_drawable("5–10", _FALLBACK_FONT), "5-10")
+
+    def test_the_card_the_summary_and_the_header_keep_it(self):
+        summary = {
+            "title": "At a glance", "score": "50.0", "unit": "/ 100", "band": "Early", "band_key": "early",
+            "readiness": "commercialization readiness", "rows": [("Patent position", "2 / 5", "")],
+            "sources": ("Sources", "3 in all"), "context": ("Decision context", "None given", []),
+            "brief": [("The report's own summary:", "Evidence——2026.", True)],
+        }
+        card = {
+            "title": "Decision conclusion", "asked": [], "tone": "defer", "headline": "DEFER", "detail": None,
+            "quotes": [("The report says:", "Stage0——screening.")], "items": [], "listed_note": None,
+            "where": None, "note": "Quoted.",
+        }
+        page = {"header": "ACA · Topic——Stage0", "page": "Page {page} of {pages}",
+                "link_text": "Run", "link": None, "footer": None, "title": "T", "author": "A", "subject": "S"}
+        face = self._face("TestVeraEmDashPdf", em_dash=True)
+        with tempfile.TemporaryDirectory() as folder, \
+                patch("ui.pdf_export._resolve_font", return_value=face):
+            pdf = _generate_pdf("# R\n\nBody——paragraph.\n", Path(folder),
+                                summary=summary, decision_card=card, page=page)
+            document = pdfium.PdfDocument(pdf.read_bytes())
+            try:
+                text = document[0].get_textpage().get_text_range()
+            finally:
+                document.close()
+        self.assertIn("Evidence——2026", text)
+        self.assertIn("Stage0——screening", text)
+        self.assertIn("Topic——Stage0", text)
+        self.assertIn("Body——paragraph", text)
+
+    def test_the_image_font_keeps_it_where_installed(self):
+        """Where WenQuanYi Zen Hei is installed, a Chinese PDF has "——"."""
+        if _resolve_font("Simplified Chinese") != _EMBEDDED_FONT_NAME:
+            self.skipTest("no embedded CJK face on this host")
+        if ord("—") not in pdfmetrics.getFont(_EMBEDDED_FONT_NAME).face.charToGlyph:
+            self.skipTest("the installed embedded face has no em dash")
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = _generate_pdf("# 报告\n\n证据较为充分——2026年出现了第一批示范项目。\n",
+                                Path(folder), "Simplified Chinese")
+            document = pdfium.PdfDocument(pdf.read_bytes())
+            try:
+                text = document[0].get_textpage().get_text_range()
+            finally:
+                document.close()
+        self.assertIn("证据较为充分——2026年", text)
+
+
 # ---------------------------------------------------------------------------
 # _generate_pdf — end to end
 # ---------------------------------------------------------------------------
