@@ -27,6 +27,27 @@ from api.main import app
 _REPO = Path(__file__).resolve().parent.parent
 
 
+def _expected_scorecard(test, name, original):
+    scores = json.loads(original)
+
+    def replace(text, old, new):
+        test.assertEqual(text.count(old), 1)
+        return text.replace(old, new)
+
+    if name == "pig-kidney-xenotransplantation.scores.json":
+        scores["key_opportunities"][1] = replace(
+            scores["key_opportunities"][1], "patents (PF4, PF5).", "patents."
+        )
+    elif name == "uhvdc-transmission-zh.scores.json":
+        scores["patent_rationale"] = replace(
+            scores["patent_rationale"], "PF2、PF3和PF4的分析也指出了", "分析也指出了"
+        )
+        scores["key_opportunities"][3] = replace(
+            scores["key_opportunities"][3], "专利分析PF2也指出了", "专利分析也指出了"
+        )
+    return scores
+
+
 class SampleCatalogTests(unittest.TestCase):
 
     def test_every_allowlisted_file_exists_and_is_a_report(self):
@@ -78,10 +99,37 @@ class SampleCatalogTests(unittest.TestCase):
             with self.subTest(slug=sample.slug):
                 self.assertTrue(sample.file.endswith(".md"))
                 path = _REPO / "examples" / (sample.file[:-3] + ".scores.json")
-                self.assertEqual(json.loads(path.read_text(encoding="utf-8")), samples.read_sample_scores(sample.slug))
+                expected = _expected_scorecard(self, path.name, path.read_bytes())
+                self.assertEqual(expected, samples.read_sample_scores(sample.slug))
         listed = {p.name for p in (_REPO / "examples").glob("*.scores.json")}
         self.assertEqual(listed, {s.file[:-3] + ".scores.json" for s in samples.SAMPLES},
                          "a scorecard here belongs to a listed sample")
+
+    def test_scorecard_cleanup_preserves_source_ids_and_unexpected_values(self):
+        sample = samples.SAMPLES[0]
+        name = Path(sample.file).with_suffix(".scores.json").name
+        original = {
+            "trl_rationale": "Readiness AF6.",
+            "mrl_rationale": {"text": "MF5"},
+            "patent_rationale": "Patents (P2, PF1).",
+            "market_rationale": None,
+            "scoring_rationale": "A7 supports this (AF1; MF2).",
+            "key_risks": ["Review PF5 now.", 4, None, {"text": "PF8"}],
+            "key_opportunities": {"text": "PF9"},
+            "source_ids": ["A7", "P2", "PF1"],
+            "metadata": {"patent_rationale": "PF2"},
+            "overall_score": 42.0,
+        }
+        expected = {
+            **original,
+            "trl_rationale": "Readiness.",
+            "patent_rationale": "Patents (P2).",
+            "scoring_rationale": "A7 supports this.",
+            "key_risks": ["Review now.", 4, None, {"text": "PF8"}],
+        }
+        with TemporaryDirectory() as directory, patch.object(samples, "_EXAMPLES_ROOT", Path(directory)):
+            (Path(directory) / name).write_text(json.dumps(original), encoding="utf-8")
+            self.assertEqual(expected, samples.read_sample_scores(sample.slug))
 
 
 class SampleHttpTests(unittest.TestCase):
@@ -220,18 +268,33 @@ class SampleHttpTests(unittest.TestCase):
         with patch.object(samples, "_BY_SLUG", {"gone": missing}):
             self.assertEqual(self.client.get("/api/samples/gone").status_code, 404)
 
-    def test_a_samples_scorecard_needs_no_code_and_is_the_committed_file(self):
+    def test_a_samples_scorecard_needs_no_code_and_only_cleans_narratives(self):
+        root = _REPO / "examples"
+        originals = {path: path.read_bytes() for path in root.iterdir() if path.is_file()}
+        narrative_fields = (
+            "trl_rationale", "mrl_rationale", "patent_rationale", "market_rationale",
+            "evidence_rationale", "scoring_rationale", "key_risks", "key_opportunities",
+        )
         with patch.object(access, "ACCESS_CODE", "secret123"):
             for sample in samples.SAMPLES:
                 with self.subTest(slug=sample.slug):
+                    path = (root / sample.file).with_suffix(".scores.json")
                     served = self.client.get(f"/api/samples/{sample.slug}/scores")
                     self.assertEqual(served.status_code, 200)
                     self.assertTrue(served.headers["content-type"].startswith("application/json"))
-                    self.assertEqual(served.json(), samples.read_sample_scores(sample.slug))
+                    actual = served.json()
+                    self.assertEqual(actual, _expected_scorecard(self, path.name, originals[path]))
+                    for field in narrative_fields:
+                        value = actual.get(field)
+                        for text in value if isinstance(value, list) else [value]:
+                            if isinstance(text, str):
+                                self.assertNotRegex(text, r"[APM]F\d", field)
             # Control: a run's scorecard is still behind the gate's own rules,
             # and nothing but GET is let through.
             self.assertEqual(self.client.post("/api/samples/hyperloop/scores", json={}).status_code, 401)
             self.assertEqual(self.client.get("/api/runs").status_code, 401)
+        for path, original in originals.items():
+            self.assertEqual(path.read_bytes(), original, path.name)
 
     def test_no_scorecard_is_a_404_whatever_the_reason(self):
         """Unknown sample, a path instead of a name, a file missing from the

@@ -209,12 +209,12 @@ textarea {
    light, the sun while it is dark. Read the page's theme here, the way
    tokens.css chooses the palette, so the icon is right before theme.js runs:
    a stored dark choice and a dark system both show the sun. */
-#theme-toggle .theme-icon--sun { display: none; }
-:root[data-theme="dark"] #theme-toggle .theme-icon--moon { display: none; }
-:root[data-theme="dark"] #theme-toggle .theme-icon--sun { display: block; }
+[data-theme-toggle] .theme-icon--sun { display: none; }
+:root[data-theme="dark"] [data-theme-toggle] .theme-icon--moon { display: none; }
+:root[data-theme="dark"] [data-theme-toggle] .theme-icon--sun { display: block; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) #theme-toggle .theme-icon--moon { display: none; }
-  :root:not([data-theme="light"]) #theme-toggle .theme-icon--sun { display: block; }
+  :root:not([data-theme="light"]) [data-theme-toggle] .theme-icon--moon { display: none; }
+  :root:not([data-theme="light"]) [data-theme-toggle] .theme-icon--sun { display: block; }
 }
 
 /* ── The product's name ────────────────────────────────────────────────

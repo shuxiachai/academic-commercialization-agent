@@ -110,6 +110,9 @@ SCENARIOS = (
     "a_reading_that_failed_is_asked_again_until_one_answers",
     "a_running_runs_page_reads_the_health_no_faster_than_its_progress",
     "a_running_runs_page_still_shows_what_the_health_reading_says",
+    # A failed run's toast is for a page that saw it going (#1231).
+    "a_run_that_ended_earlier_opens_with_its_reason_in_the_header_and_no_toast",
+    "a_run_that_fails_while_its_page_is_open_says_why_in_the_header_and_once_in_a_toast",
     # A running run says its next stage to a screen reader, once (#769).
     "a_running_run_says_its_next_stage_once_and_nothing_else",
     "a_stage_reached_just_as_the_language_changes_is_still_said",

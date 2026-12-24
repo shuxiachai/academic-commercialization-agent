@@ -81,6 +81,18 @@
         <option value="English">EN</option>
         <option value="Simplified Chinese">中文</option>
       </select>
+      <!-- The sidebar's theme button is hidden with the workbench too. This is
+           the same button; theme.js paints and answers every one of them. -->
+      <button type="button" class="icon-btn" id="landing-theme-toggle" data-theme-toggle data-theme-now="light"
+              aria-label="Switch to dark theme" title="Switch to dark theme">
+        <svg class="theme-icon theme-icon--moon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+        </svg>
+        <svg class="theme-icon theme-icon--sun" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="2.8" stroke="currentColor" stroke-width="1.3"/>
+          <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+        </svg>
+      </button>
       <button type="button" class="btn btn--secondary" id="landing-sign-in-top" data-i18n="landing_sign_in">Sign in</button>
     </nav>
   </header>
@@ -461,7 +473,7 @@
       <!-- Light or dark instead of following the system (theme.js). theme.js
            sets the label; base.css picks the icon from the page's theme, so it
            is right before the script runs. -->
-      <button type="button" class="icon-btn" id="theme-toggle" data-theme-now="light"
+      <button type="button" class="icon-btn" id="theme-toggle" data-theme-toggle data-theme-now="light"
               aria-label="Switch to dark theme" title="Switch to dark theme">
         <svg class="theme-icon theme-icon--moon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
@@ -1087,13 +1099,12 @@
           <button type="button" class="gate__switch" id="byok-tab-clear" data-i18n="byok_tab_clear">Clear keys from this tab</button>
         </div>
       </div>
-      <!-- Everything a new set of keys is typed into and submitted with, as
-           one block. An account that has saved keys opens this form to check
-           them, change their model or remove them far more often than to type
-           a new set, and until 2026-11-18 these fields stood open under the
-           saved ones, on the first provider in the list whatever was saved.
-           app.js hides the block while keys are saved and "Replace keys"
-           shows it. It adds no box of its own (display: contents). -->
+      <!-- Everything a new set of keys is typed into, as one block. An
+           account that has saved keys opens this form to check them, change
+           their model or remove them far more often than to type a new set,
+           and until 2026-11-18 these fields stood open under the saved ones,
+           on the first provider in the list whatever was saved. app.js hides
+           the block while keys are saved and "Replace keys" shows it. It adds no box of its own (display: contents). -->
       <div id="byok-new">
       <select class="gate__input" id="byok-provider" aria-label="LLM provider" data-i18n-aria-label="aria_llm_provider">
         <option value="deepseek">DeepSeek</option>
@@ -1184,10 +1195,15 @@
       <!-- What a provider said about the keys, for a signed-in account
            saving them. Never a dead end: the same keys can be saved anyway. -->
       <p class="gate__error" id="byok-error" role="alert" hidden></p>
-      <button type="submit" class="btn btn--primary" id="byok-submit" data-i18n="byok_submit">Start</button>
       </div>
-      <button type="button" class="gate__switch" id="byok-to-gate" data-i18n="byok_have_code">I have an access code</button>
-      <button type="button" class="gate__switch" id="byok-skip" data-i18n="byok_skip" hidden>Add keys later</button>
+      <!-- What the form can be left with, at the foot of the card while the
+           rest scrolls (workbench.css, .gate__foot). The save button belongs
+           to the fields above and is hidden with them (app.js fold). -->
+      <div class="gate__foot">
+        <button type="submit" class="btn btn--primary" id="byok-submit" data-i18n="byok_submit">Start</button>
+        <button type="button" class="gate__switch" id="byok-to-gate" data-i18n="byok_have_code">I have an access code</button>
+        <button type="button" class="gate__switch" id="byok-skip" data-i18n="byok_skip" hidden>Add keys later</button>
+      </div>
     </form>
 
     <!-- Account self-service, opened from the account menu. Three parts,

@@ -18,11 +18,13 @@ from unittest.mock import patch
 import pypdfium2 as pdfium
 from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import HRFlowable, Paragraph, Spacer, Table
+from reportlab.platypus import HRFlowable, Paragraph, Spacer, Table, paragraph
 
 from ui.pdf_export import (
     _CID_FONT_MAP,
+    _CJK_LINE_END_MARKS,
     _CJK_TTF_CANDIDATES,
     _EMBEDDED_FONT_NAME,
     _FALLBACK_FONT,
@@ -838,6 +840,141 @@ Conductivity reached 25 mS/cm [A1], a 3x gain over prior work [A2].
 
 - [A1] Kim et al. https://doi.org/10.1234/test
 """
+
+
+class LineStartTests(unittest.TestCase):
+    """A Chinese or Japanese line does not start with a closing mark (#1226)."""
+
+    #: reportlab's own font and list, so no test here needs a font file or
+    #: depends on whether another has made a Chinese PDF before it.
+    FONT = "STSong-Light"
+    SHIPPED = "".join(mark for mark in paragraph.ALL_CANNOT_START if mark not in "，；：！？》”’")
+
+    def setUp(self):
+        pdfmetrics.registerFont(UnicodeCIDFont(self.FONT))
+        shipped = patch.object(paragraph, "ALL_CANNOT_START", self.SHIPPED)
+        shipped.start()
+        self.addCleanup(shipped.stop)
+
+    def _pages(self, name: str, language: str, font: str) -> list:
+        report = (Path(__file__).parents[1] / "examples" / name).read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("ui.pdf_export._resolve_font", return_value=font):
+            document = pdfium.PdfDocument(_generate_pdf(report, Path(directory), language).read_bytes())
+        self.addCleanup(document.close)
+        return list(document)
+
+    def _lines(self, pages: list) -> list[str]:
+        return [line for page in pages for line in page.get_textpage().get_text_range().splitlines() if line]
+
+    def test_no_line_of_a_chinese_report_starts_with_a_closing_mark(self):
+        pages = self._pages("uhvdc-transmission-zh.md", "Simplified Chinese", self.FONT)
+        lines = self._lines(pages)
+        self.assertGreater(sum("，" in line for line in lines), 50, "The report was read back")
+        self.assertEqual([line for line in lines if line[0] in _CJK_LINE_END_MARKS], [])
+
+    def test_a_mark_kept_at_a_line_end_stays_inside_the_page(self):
+        kept = 0
+        for page in self._pages("uhvdc-transmission-zh.md", "Simplified Chinese", self.FONT):
+            text = page.get_textpage()
+            margin = page.get_width() - 2 * cm
+            for index in range(text.count_chars()):
+                if text.get_text_range(index, 1) in _CJK_LINE_END_MARKS:
+                    right = text.get_charbox(index, loose=True)[2]
+                    kept += right > margin
+                    self.assertLess(right, page.get_width() - 1 * cm)
+        self.assertGreater(kept, 0, "At least one mark hangs past the text's own edge")
+
+    def test_an_english_report_breaks_its_lines_as_before(self):
+        name = "perovskite-solar-cells-bipv.md"
+        before = self._lines(self._pages(name, "English", _FALLBACK_FONT))
+        _build_styles(self.FONT, cjk_wrap=True)
+        self.assertIn("，", paragraph.ALL_CANNOT_START)
+        self.assertEqual(self._lines(self._pages(name, "English", _FALLBACK_FONT)), before)
+
+    def test_the_list_is_extended_once_however_many_pdfs_are_made(self):
+        _build_styles(_FALLBACK_FONT)
+        self.assertEqual(paragraph.ALL_CANNOT_START, self.SHIPPED, "Not for a report set with spaces")
+        for _ in range(3):
+            _build_styles(self.FONT, cjk_wrap=True)
+        for mark in _CJK_LINE_END_MARKS:
+            self.assertEqual(paragraph.ALL_CANNOT_START.count(mark), 1, mark)
+
+
+class HeadingKeepWithNextTests(unittest.TestCase):
+    """A heading was the last thing on a page, with its text on the next.
+
+    The number of one-line paragraphs before the heading moves it down the
+    page a line at a time, so some of these layouts put it at the page's foot.
+    """
+
+    _LINES = range(28, 48)
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.run_dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _pages(self, md: str) -> list[str]:
+        document = pdfium.PdfDocument(str(_generate_pdf(md, self.run_dir)))
+        try:
+            return [page.get_textpage().get_text_bounded() for page in document]
+        finally:
+            document.close()
+
+    def _assert_kept(self, block: str, *together: str) -> None:
+        """Every string of `together` is on one page, wherever `block` starts."""
+        moved = 0
+        for count in self._LINES:
+            before = "\n\n".join(f"Line {number}." for number in range(count))
+            pages = self._pages(f"{before}\n\n{block}\n")
+            with self.subTest(lines=count):
+                page = next(number for number, text in enumerate(pages) if together[0] in text)
+                for text in together[1:]:
+                    self.assertIn(text, pages[page])
+            moved += page > 0
+        # The layouts cover both sides of the page's end, or they show nothing.
+        self.assertGreater(moved, 0)
+        self.assertLess(moved, len(self._LINES))
+
+    def test_every_level_stays_with_its_paragraph(self):
+        for level in range(1, 5):
+            with self.subTest(level=level):
+                self._assert_kept(f"{'#' * level} Market\n\nFirst words.", "Market", "First words.")
+
+    def test_a_heading_stays_with_the_table_under_it(self):
+        table = "| Item | Value |\n|---|---|\n| Alpha | 1 |\n| Beta | 2 |"
+        for level in (2, 3):
+            with self.subTest(level=level):
+                self._assert_kept(f"{'#' * level} Market\n\n{table}", "Market", "Item", "Alpha")
+
+    def test_a_heading_stays_with_the_heading_under_it_and_its_text(self):
+        self._assert_kept("## Market\n\n### Rivals\n\nFirst words.", "Market", "Rivals", "First words.")
+
+    def test_a_long_table_under_a_heading_is_still_split_over_pages(self):
+        rows = "\n".join(f"| Row {number} | {number} |" for number in range(120))
+        pages = self._pages(f"Before.\n\n## Market\n\n| Item | Value |\n|---|---|\n{rows}\n")
+        # It starts under its heading, on the page that has room for both.
+        self.assertIn("Market", pages[0])
+        self.assertIn("Row 0", pages[0])
+        self.assertGreater(len([text for text in pages if "Row " in text]), 1)
+        self.assertIn("Row 119", pages[-1])
+
+    def test_a_long_paragraph_under_a_heading_starts_on_its_page(self):
+        lines = "\n\n".join(f"Line {number}." for number in range(20))
+        pages = self._pages(f"{lines}\n\n## Market\n\nFirst words, {'and many more words ' * 300}.\n")
+        self.assertIn("Market", pages[0])
+        self.assertIn("First words", pages[0])
+        self.assertGreater(len(pages), 1)
+
+    def test_a_table_under_a_paragraph_may_still_start_where_the_paragraph_ends(self):
+        """Only a heading takes the table with it: any other table is split where it stands."""
+        rows = "\n".join(f"| Row {number} | {number} |" for number in range(120))
+        pages = self._pages(f"Before.\n\n| Item | Value |\n|---|---|\n{rows}\n")
+        self.assertIn("Before.", pages[0])
+        self.assertIn("Row 0", pages[0])
 
 
 class GeneratePdfTests(unittest.TestCase):

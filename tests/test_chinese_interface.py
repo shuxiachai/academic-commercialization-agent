@@ -174,6 +174,7 @@ class _Attributes(HTMLParser):
 PAINTED_BY_SCRIPT = {
     "index.html": {
         ("theme-toggle", "aria-label"), ("theme-toggle", "title"),        # theme.js
+        ("landing-theme-toggle", "aria-label"), ("landing-theme-toggle", "title"),  # theme.js
         ("mobile-menu", "aria-label"),                                     # chrome.js
         ("run-btn", "title"),                                              # app.js syncComposer
         ("topic", "placeholder"),                                          # app.js, topic_placeholder
@@ -226,6 +227,101 @@ def test_labels_a_script_sets_come_from_the_strings_too():
     for script in sorted(JS.glob("*.js")):
         found = written_in_place.findall(script.read_text(encoding="utf-8"))
         assert not found, (script.name, found)
+
+
+_THEME_HARNESS = r"""
+const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
+const input=JSON.parse(fs.readFileSync(0,'utf8'));
+class Button{
+ constructor(){this.dataset={};this.attributes={};this.title='';this.listeners={};}
+ setAttribute(name,value){this.attributes[name]=String(value);}
+ addEventListener(event,handler){this.listeners[event]=handler;}
+}
+// index.html's two: the one in the landing's menu and the one in the sidebar.
+const buttons=[new Button(), new Button()];
+const language={listeners:{}, addEventListener(event,handler){this.listeners[event]=handler;}};
+const root={dataset:{}, lang:''};
+const kept={'ui-language':input.language};
+const asked=[];
+const context=vm.createContext({
+ localStorage:{getItem:(key)=>kept[key]??null, setItem:(key,value)=>{kept[key]=value;}},
+ window:{matchMedia:()=>({matches:false, addEventListener(){}})},
+ document:{documentElement:root,
+  querySelectorAll:(selector)=>{asked.push(selector); return selector==='[data-theme-toggle]'?buttons:[];},
+  querySelector:(selector)=>selector==='#ui-lang'?language:null},
+});
+const source=(name)=>fs.readFileSync(input.root+'/web/static/js/'+name,'utf8').replace(/^import .*;\r?\n/gm,'').replace(/export /g,'');
+// In a block of its own, as a module is: theme.js has a STRINGS too.
+vm.runInContext(source('i18n.js')+'\n{'+source('theme.js')+'\n}',context);
+assert.ok(asked.includes('[data-theme-toggle]'));
+const seen=()=>buttons.map((b)=>[b.dataset.themeNow, b.attributes['aria-label'], b.title]);
+const out={};
+out.start=seen();
+// A press on the landing's button: the sidebar's is repainted with it.
+buttons[0].listeners.click();
+out.pressed=seen();
+out.stored=kept['aca-theme'];
+out.theme=root.dataset.theme;
+// The landing's language choice reaches #ui-lang as a change (app.js paintLanding).
+vm.runInContext(`setLanguage(${JSON.stringify(input.other)})`,context);
+language.listeners.change();
+out.renamed=seen();
+// And a press on the sidebar's button repaints the landing's.
+buttons[1].listeners.click();
+out.back=seen();
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+@pytest.mark.parametrize(("language", "other", "to_dark", "to_light", "other_to_light", "other_to_dark"), [
+    ("English", "Simplified Chinese", "Switch to dark theme", "Switch to light theme", "切换到浅色主题", "切换到深色主题"),
+    ("Simplified Chinese", "English", "切换到深色主题", "切换到浅色主题", "Switch to light theme", "Switch to dark theme"),
+])
+def test_every_theme_button_is_named_in_the_pages_language(language, other, to_dark, to_light,
+                                                           other_to_light, other_to_dark):
+    """#1240: the landing page has a theme button of its own, in a document that
+    already had the sidebar's. theme.js named one button; it names every button
+    marked data-theme-toggle, in the interface's language, again when the
+    language changes, and all of them when one is pressed."""
+    node = shutil.which("node")
+    assert node, "Node is required; missing execution is not a passing seam"
+    done = subprocess.run(
+        [node, "-e", _THEME_HARNESS], input=json.dumps({"root": str(ROOT), "language": language, "other": other}),
+        capture_output=True, text=True, encoding="utf-8", timeout=30, check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    seen = json.loads(done.stdout)
+    assert seen["start"] == [["light", to_dark, to_dark]] * 2
+    assert seen["pressed"] == [["dark", to_light, to_light]] * 2
+    assert (seen["stored"], seen["theme"]) == ("dark", "dark")
+    assert seen["renamed"] == [["dark", other_to_light, other_to_light]] * 2
+    assert seen["back"] == [["light", other_to_dark, other_to_dark]] * 2
+
+
+def test_the_landing_menu_has_the_theme_button_between_the_language_and_sign_in():
+    """#1240: a visitor who chose dark on /samples got a dark landing page and
+    could not change it back there. The button is the sample reader's, icons
+    and names, and the landing's language choice passes its change on to the
+    select theme.js listens to."""
+    index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    nav = re.search(r'<nav class="landing__nav".*?</nav>', index, re.S)[0]
+    assert nav.index('id="landing-lang"') < nav.index('id="landing-theme-toggle"') < nav.index('id="landing-sign-in-top"')
+    button = re.compile(r'<button type="button" class="icon-btn" id="(?:landing-)?theme-toggle" data-theme-toggle(.*?</button>)', re.S)
+    landing = button.search(nav)[1]
+    assert re.sub(r"\s+", " ", landing) == re.sub(
+        r"\s+", " ", button.search((ROOT / "web" / "samples.html").read_text(encoding="utf-8"))[1])
+    assert 'aria-label="Switch to dark theme" title="Switch to dark theme"' in landing
+    # Every theme button on every page carries the mark theme.js looks for.
+    for path in sorted((ROOT / "web").glob("*.html")):
+        html = path.read_text(encoding="utf-8")
+        assert html.count("data-theme-toggle") == len(re.findall(r'id="(?:landing-)?theme-toggle"', html)), path.name
+    assert index.count("data-theme-toggle") == 2
+    app = (JS / "app.js").read_text(encoding="utf-8")
+    painted = app[app.index("function paintLanding() {"):app.index("function themeInUse()")]
+    assert 'langSelect.dispatchEvent(new Event("change"));' in painted
+    theme = (JS / "theme.js").read_text(encoding="utf-8")
+    assert 'document.querySelectorAll("[data-theme-toggle]")' in theme
+    assert 'document.querySelector("#ui-lang")?.addEventListener("change", paint);' in theme
 
 
 def test_the_tab_is_named_from_the_strings_on_every_page(page):

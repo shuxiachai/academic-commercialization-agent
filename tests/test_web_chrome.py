@@ -173,7 +173,8 @@ def test_text_sizes_follow_the_reader_browser_default_without_changing_the_defau
             assert pixel_floors and max(pixel_floors) >= 16, (token, name, value)
 
     expected_pixels = {
-        "--text-xs": 11,
+        # 11 until #1236: Chinese characters were hard to read at that size.
+        "--text-xs": 12,
         "--text-sm": 12.5,
         "--text-base": 14,
         "--text-md": 15,
@@ -188,6 +189,23 @@ def test_text_sizes_follow_the_reader_browser_default_without_changing_the_defau
         value = size_tokens[token]
         assert value.endswith("rem"), (token, value)
         assert float(value.removesuffix("rem")) * 16 == expected
+
+    # Text sized outside the scale is not smaller than its smallest step, but for two marks
+    # with a floor of their own (#1236). An em size alone has no floor: citation marks came to
+    # 7.9 to 10px in the scorecard, and code in a report's table to 10.25px.
+    outside_the_scale = {
+        ".kbd": ("workbench.css", ".6875rem"),
+        ".cite": ("result.css", "max(.6875rem, .72em)"),
+        ".prose code": ("result.css", "max(.75rem, .82em)"),
+    }
+    for selector, (name, expected) in outside_the_scale.items():
+        sizes = [size.strip() for found, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", without_comments[name])
+                 if found.strip() == selector
+                 for size in re.findall(r"(?<![-\w])font-size\s*:\s*([^;}]+)", declarations)]
+        assert sizes == [expected], (selector, sizes)
+    for name, source in without_comments.items():
+        for size in re.findall(r"(?<![-\w])font-size\s*:\s*([\d.]+)rem\s*[;}]", source):
+            assert float(size) >= 0.75 or (name, f"{size}rem") == outside_the_scale[".kbd"], (name, size)
 
     sample_title = re.search(r"\.sample-card__title\s*\{([^{}]*)\}", without_comments["samples.css"], re.S)
     assert sample_title
@@ -348,10 +366,11 @@ def test_theme_toggle_is_in_the_static_pages_headers_too():
     base = (ROOT / "web/static/css/base.css").read_text(encoding="utf-8")
     workbench = (ROOT / "web/static/css/workbench.css").read_text(encoding="utf-8")
     assert re.search(r"^\.icon-btn \{\n  width: 30px; height: 30px;", base, re.M)
-    assert "#theme-toggle .theme-icon--sun { display: none; }" in base
-    assert ':root[data-theme="dark"] #theme-toggle .theme-icon--moon { display: none; }' in base
-    assert ':root[data-theme="dark"] #theme-toggle .theme-icon--sun { display: block; }' in base
-    assert ':root:not([data-theme="light"]) #theme-toggle .theme-icon--sun { display: block; }' in base
+    # By the mark, not the id: index.html has a second button, in the landing's menu (#1240).
+    assert "[data-theme-toggle] .theme-icon--sun { display: none; }" in base
+    assert ':root[data-theme="dark"] [data-theme-toggle] .theme-icon--moon { display: none; }' in base
+    assert ':root[data-theme="dark"] [data-theme-toggle] .theme-icon--sun { display: block; }' in base
+    assert ':root:not([data-theme="light"]) [data-theme-toggle] .theme-icon--sun { display: block; }' in base
     assert ".icon-btn" not in workbench and "#theme-toggle" not in workbench
     for name in ("samples.html", "privacy.html", "not_found.html"):
         html = (ROOT / "web" / name).read_text(encoding="utf-8")
@@ -449,8 +468,11 @@ def test_theme_choice_is_stored_defensively_and_only_on_a_press():
     assert code.count("localStorage.setItem") == 1
     # The only caller of remember() is the click handler.
     assert code.count("remember(") == 2  # its definition and that one call
-    handler = code.split('button?.addEventListener("click"', 1)[1].split("});", 1)[0]
+    handler = code.split("function toggle() {", 1)[1].split("\n}\n", 1)[0]
     assert "remember(next)" in handler
+    # Each marked button gets that handler, and nothing else calls it.
+    assert 'for (const button of buttons) button.addEventListener("click", toggle);' in code
+    assert code.count("toggle()") == 1  # its definition
 
 
 def test_both_pages_declare_both_colour_schemes():
