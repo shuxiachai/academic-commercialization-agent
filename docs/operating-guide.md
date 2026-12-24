@@ -772,7 +772,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v21`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v22`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -817,6 +817,9 @@ tabs and, in brackets, the checks that found a conflict or flagged something.
 In v21, a Chinese dash "——" stays as written when the embedded face has "—",
 in the body, the decision card, the summary and the page header; a face
 without it keeps the hyphen.
+In v22, a report saved before the worker cut the writer's notes above the title
+(#1151) is shown without them. The page, the Markdown download and the decision
+card leave them out too; the saved file keeps them.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
@@ -1868,11 +1871,18 @@ the list endpoint takes no search parameter for the same reason. A search
 therefore loads the history first, two hundred runs per request and at most
 a thousand, and says so when a history is longer than that. A finished run
 offers "Run again", which returns its topic to the editable form, and "Copy
-link". On a failed run, the form also restores the saved decision fields
-when the server confirms the caller may modify the run. It opens the decision
-context so the user can verify the assessment mode before submitting. An
-explicitly empty context shows an orientation brief. Incomplete or unavailable
-context names the fields to fill for decision support. After an academic-source
+link". On any run that has ended, the form also restores the saved decision
+fields, the report language and the scoring profile, when the server confirms
+the caller may modify the run (`saved_decision_context`, `saved_language` and
+`saved_weight_profile` on both run reads; null for anyone else and while the
+run is going). It opens the decision context when there is something in it, so
+the user can verify the assessment mode before submitting; on a failed run it
+always does. An explicitly empty context shows an orientation brief.
+Incomplete or unavailable context names the fields to fill for decision
+support. A language or profile that the saved request does not have, from an
+older run say, is left on automatic, and a line under the box says so. The
+same line says when the run had an attached paper (`saved_with_paper`) or a
+confirmed search plan, which are not carried over. After an academic-source
 shortfall, the header shows the saved count and minimum when available, and
 why: how many papers final filtering removed and whether they lacked the
 setting the topic names, or, at the earlier validation gate, how many papers
@@ -1947,8 +1957,10 @@ A finished run also offers "Compare", which asks for a second finished run
 from the same history and opens `/compare/<a>/<b>`: the two scorecards in
 one table with the difference beside them, then the sentences a decision
 turns on from each (the decision context and the report's stated conclusion,
-the summary lead, strongest and weakest dimension, biggest risk, first
-recommended step) and the source counts. A run that was not asked for a
+the summary lead, strongest and weakest dimension, biggest risk, and the
+first step under the label it has on its own page) and the source counts. On
+a phone a conclusion that lists its conditions is folded to the verdict and
+its first sentence, each side with a button for the rest. A run that was not asked for a
 conclusion says so in that row, so one run's DEFER beside another's blank is
 not read as a difference in the evidence; runs from before the decision gate
 have neither row. It is drawn from the reads the run page already makes;

@@ -132,6 +132,46 @@ def test_a_paragraph_outside_the_preamble_is_left_alone():
         report.replace("`GO/NO_GO`", "GO / NO-GO").replace("Mode `orientation`", "Mode orientation"))
 
 
+def _noted(language: str, notes: str) -> tuple[str, str]:
+    """A report as delivery saved it with `notes` above its title, and what should be left of it."""
+    title, summary = (HEADING_TRANSLATIONS.get(language) or report_display.REPORT_HEADINGS)[:2]
+    body = f"{title} Solar paint\n\n{summary}\n\nEvidence is thin [A1].\n"
+    saved = add_applicability_block(notes + body, decision_gate=DecisionContext().gate_snapshot(),
+                                    output_language=language)
+    return saved, saved[:saved.index(notes)] + body
+
+
+@pytest.mark.parametrize("language", ["English", *HEADING_TRANSLATIONS, "Dutch"])
+def test_a_writers_notes_are_left_out_under_the_scope_paragraph_in_every_language(language):
+    """Dutch has no entry in the table, so its report was written under the English headings."""
+    saved, expected = _noted(language, "Let me plan the report.\n\nNow I start.")
+    assert expected.startswith(_MARKER)
+    assert report_display.without_writer_notes(saved, language) == expected
+    # A run from before the decision context has no scope paragraph.
+    start = expected.index("# ")
+    assert report_display.without_writer_notes("Let me plan the report.\n\n" + expected[start:], language) == expected[start:]
+
+
+def test_a_heading_before_the_title_keeps_what_stands_there():
+    """It could be the report's own, wherever the scope paragraph was put."""
+    under_notes, _ = _noted("English", "Notes.\n\n## Introduction\n\nNow I start.\n\n")
+    assert under_notes.startswith(_MARKER)
+    opening, _ = _noted("English", "Notes.\n\n")
+    opening = "# A plan\n\n" + opening
+    assert report_display._delivered_block(opening).start() > 0
+    for saved in (under_notes, opening):
+        assert report_display.without_writer_notes(saved, "English") == saved
+
+
+def test_the_committed_reports_have_nothing_to_leave_out():
+    reports = sorted((ROOT / "examples").rglob("*.md"))
+    assert reports
+    for path in reports:
+        saved = path.read_bytes().decode("utf-8")
+        for language in (None, "Simplified Chinese"):
+            assert report_display.without_writer_notes(saved, language) == saved, path.name
+
+
 def test_the_reference_list_loses_its_doubled_stops():
     shown = report_for_display(_delivered())
     refs = shown.split("## References", 1)[1]

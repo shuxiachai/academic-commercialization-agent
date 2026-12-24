@@ -1,4 +1,4 @@
-"""Failed reruns restore saved input only across the privileged HTTP seams.
+"""Reruns restore saved input only across the privileged HTTP seams.
 
 These reads never start a worker or call a provider. A shared run URL remains
 a report read capability, not permission to recover the owner's input prose.
@@ -19,6 +19,8 @@ from api.main import app
 from tests.test_server_receipts import headers, paid_api  # noqa: F401
 
 
+NOT_SAVED = {"status": "unavailable", "value": None}
+REQUEST_FIELDS = ("saved_decision_context", "saved_language", "saved_weight_profile", "saved_with_paper")
 RUN_ID = "20261125T010203Z-0123456789abcdef0123456789abcdef"
 OWNER_HEADERS = {"X-Access-Code": "for-owner"}
 CONTEXT = {
@@ -48,7 +50,8 @@ def failed_run(tmp_path: Path, monkeypatch):
         json.dumps({"done": False, "topic": "Saved topic", "error": "failed"}), encoding="utf-8",
     )
     RunSpec(
-        topic="Saved topic", decision_context=DecisionContext(**CONTEXT),
+        topic="Saved topic", language="Japanese", weight_profile="biomedical",
+        decision_context=DecisionContext(**CONTEXT),
         paper_contribution={"private": "PRIVATE PAPER CONTENT"},
     ).save(directory)
     client = TestClient(app)
@@ -88,7 +91,7 @@ def test_shared_readers_neither_receive_context_nor_open_the_spec(failed_run, he
     with patch.object(RunSpec, "load", side_effect=AssertionError("must not read private spec")):
         for body in _responses(client, headers):
             assert body["viewer_can_modify"] is False
-            assert body["saved_decision_context"] is None
+            assert [body[field] for field in REQUEST_FIELDS] == [None] * 4
             assert CONTEXT["asset_description"] not in json.dumps(body)
 
 
@@ -116,13 +119,46 @@ def test_single_tenant_without_identity_gate_keeps_its_existing_read_verdict(fai
         assert body["saved_decision_context"] == {"status": "available", "context": CONTEXT}
 
 
-@pytest.mark.parametrize("state", ["running", "completed", "cancelled", "timeout", "unknown"])
-def test_only_failed_reads_open_the_spec(failed_run, state):
+@pytest.mark.parametrize("state", ["running", "unknown"])
+def test_only_ended_reads_open_the_spec(failed_run, state):
     """Frequent running polls must not read a spec, nor offer an unrelated rerun."""
     _, client = failed_run
     with patch.object(runs, "get_state", return_value={"run_id": RUN_ID, "state": state}), \
          patch.object(RunSpec, "load", side_effect=AssertionError("must not read spec")):
-        _assert_saved_context(client, None)
+        for body in _responses(client):
+            assert [body[field] for field in REQUEST_FIELDS] == [None] * 4
+
+
+@pytest.mark.parametrize("state", ["completed", "failed", "cancelled", "timeout"])
+def test_every_ended_run_gives_its_owner_the_saved_request(failed_run, state):
+    """Only a failed run gave it, so running a finished one again silently
+    turned a decision-support assessment into an orientation brief."""
+    _, client = failed_run
+    with patch.object(runs, "get_state", return_value={"run_id": RUN_ID, "state": state}):
+        for body in _responses(client):
+            assert body["saved_decision_context"] == {"status": "available", "context": CONTEXT}
+            assert body["saved_language"] == {"status": "chosen", "value": "Japanese"}
+            assert body["saved_weight_profile"] == {"status": "chosen", "value": "biomedical"}
+            assert body["saved_with_paper"] is True
+            assert "PRIVATE PAPER CONTENT" not in json.dumps(body)
+        for reader in ({}, {"X-Access-Code": "for-other"}):
+            with patch.object(RunSpec, "load", side_effect=AssertionError("must not read private spec")):
+                for body in _responses(client, reader):
+                    assert [body[field] for field in REQUEST_FIELDS] == [None] * 4
+
+
+def test_options_left_on_automatic_are_distinct_from_options_not_saved(failed_run):
+    """A blank choice was the user's; a missing or unreadable one is not known."""
+    directory, client = failed_run
+    path = RunSpec(topic="Saved topic").save(directory)
+    for body in _responses(client):
+        assert body["saved_language"] == body["saved_weight_profile"] == {"status": "automatic", "value": None}
+        assert body["saved_with_paper"] is False
+    for payload in ('{"schema_version": 1, "topic": "Saved topic"}', "{broken"):
+        path.write_text(payload, encoding="utf-8")
+        for body in _responses(client):
+            assert body["saved_language"] == body["saved_weight_profile"] == NOT_SAVED
+            assert body["saved_with_paper"] is None
 
 
 def test_running_reads_say_whether_a_preview_plan_was_used_without_opening_the_spec(paid_api):

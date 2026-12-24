@@ -14,6 +14,7 @@ credential that happened to be present in the CI or developer environment.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import time
@@ -2195,6 +2196,158 @@ def _exercise_run_page_height(browser, base_url: str, run_id: str) -> dict[str, 
     finally:
         context.close()
     return {"run_page_heights": len(sizes)}
+
+
+def _printed_bar_lengths(pdf: bytes, values: list[str]) -> list[float]:
+    """How much of each score bar is filled on the first page of a PDF, from 0 to 1.
+
+    `values` are the figures beside the bars ("7.3 / 9"). The rendered row at a
+    figure's height is dark from the bar's left edge to the end of its fill,
+    and dark again at the bar's right edge.
+    """
+    scale = 3
+    document = pdfium.PdfDocument(pdf)
+    try:
+        sheet = document[0]
+        text = sheet.get_textpage()
+        image = sheet.render(scale=scale).to_pil().convert("L")
+        lengths = []
+        for value in values:
+            found = text.search(value).get_next()
+            assert found is not None, f"The first printed page has no {value!r}."
+            left, bottom, _right, top = text.get_charbox(found[0])
+            row = round((sheet.get_height() - (bottom + top) / 2) * scale)
+            # Left of the figure: the bar, after the dimension's name. The name ends before a third of the page.
+            start, end = image.width // 3 - image.width // 50, round(left * scale) - scale
+            dark = [x for x in range(start, end) if image.getpixel((x, row)) < 128]
+            assert dark, f"No bar was printed beside {value!r}."
+            fill_end = next((x for x, after in itertools.pairwise(dark) if after > x + 1), dark[-1])
+            lengths.append((fill_end - dark[0]) / (dark[-1] - dark[0]))
+        return lengths
+    finally:
+        document.close()
+
+
+def _exercise_result_print(browser, base_url: str, run_id: str, undecided_run_id: str) -> dict[str, int]:
+    """The conclusion and the line about the checks are printed above the open tab (#1269).
+
+    A scorecard on paper showed its score without the DEFER that goes with it,
+    and its bars were empty frames, since a browser prints no backgrounds.
+    """
+    refused: list[str] = []
+    errors: list[str] = []
+    unreadable = {"decision": False}
+    context = browser.new_context(locale=SMOKE_LOCALE)
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        if parsed.path == f"/api/runs/{run_id}/decision":
+            if unreadable["decision"]:
+                route.fulfill(status=503, content_type="application/json", body='{"detail":"fixture unavailable"}')
+                return
+            # Two more points than the card lists at once, so it has "Show all".
+            response = route.fetch()
+            reply = response.json()
+            reply["conclusion"]["items"] += ["A fifth point.", "A sixth point."]
+            reply["conclusion"]["listed"] = len(reply["conclusion"]["items"])
+            route.fulfill(response=response, json=reply)
+            return
+        route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    printed = """() => {
+        const shown = (element) => element.getClientRects().length > 0;
+        const body = document.querySelector("#run-body");
+        const parts = [...body.children].filter(shown);
+        return {
+            parts: parts.map(element => element.className),
+            gap: parts[0].getBoundingClientRect().top - body.getBoundingClientRect().top
+                - parseFloat(getComputedStyle(body).paddingTop),
+            controls: [...body.querySelectorAll(
+                ":scope > :not(.panels) button:not(.cite), .reliability__toggle, .tabs")]
+                .map(element => [element.className, shown(element)]),
+            ink: parts.filter(element => !element.classList.contains("panels"))
+                .flatMap(element => [element, ...element.querySelectorAll("*")])
+                .filter(shown).map(element => getComputedStyle(element))
+                .map(style => `${style.color} on ${style.backgroundColor}`),
+        };
+    }"""
+
+    def open_run(which: str, theme: str) -> None:
+        page.emulate_media(media="screen", color_scheme=theme)
+        page.goto(f"{base_url}/run/{which}", wait_until="domcontentloaded")
+        # Opening the same address again brings back the tab that was open.
+        page.locator('button.tab[data-view="score"]').click()
+        expect(page.locator("#run-body > .brief")).to_be_visible()
+        expect(page.locator('.panel[data-view="score"] .dim__fill')).to_have_count(5)
+
+    def on_paper(tab: str, theme: str, above: list[str]) -> str:
+        page.emulate_media(media="screen", color_scheme=theme)
+        page.locator(f'button.tab[data-view="{tab}"]').click()
+        expect(page.locator(f'.panel[data-view="{tab}"] :is(.dims, article.prose)')).to_be_visible()
+        page.emulate_media(media="print", color_scheme=theme)
+        seen = page.evaluate(printed)
+        assert seen["parts"] == [*above, "panels"], (tab, theme, seen)
+        assert abs(seen["gap"]) < 1, (tab, theme, "A gap was printed above the first part.", seen)
+        assert seen["controls"] and not any(shown for _name, shown in seen["controls"]), (tab, theme, seen)
+        assert set(seen["ink"]) == {"rgb(0, 0, 0) on rgb(255, 255, 255)"}, (tab, theme, seen)
+        pdf = page.pdf(format="A4", print_background=False)
+        if tab == "score":
+            figures = page.locator(".dim__value").all_text_contents()
+            wanted = [float(value) / float(most) for value, most in (figure.split(" / ") for figure in figures)]
+            assert len(set(wanted)) > 1, "The print check needs scores that differ."
+            lengths = _printed_bar_lengths(pdf, figures)
+            assert all(abs(length - want) < 0.03 for length, want in zip(lengths, wanted, strict=True)), (
+                theme, "The printed bars don't have the scores' lengths.", figures, lengths,
+            )
+        document = pdfium.PdfDocument(pdf)
+        try:
+            return " ".join(document[0].get_textpage().get_text_range().split())
+        finally:
+            document.close()
+
+    pages = 0
+    try:
+        for theme in ("light", "dark"):
+            unreadable["decision"] = False
+            open_run(run_id, theme)
+            expect(page.locator(".verdict-card")).to_have_attribute("data-state", "stated")
+            expect(page.locator(".verdict-card .verdict-card__all")).to_be_visible()
+            for tab in ("score", "report"):
+                first = on_paper(tab, theme, ["verdict-card", "reliability"])
+                for words in ("DEFER", "Showing 4 of the 6 points", "checks found no problem"):
+                    assert words in first, (tab, theme, words, first)
+                for words in ("Show all", "Each check"):
+                    assert words not in first, (tab, theme, words, first)
+                pages += 1
+
+            # A conclusion that could not be read is said to be, on paper too.
+            unreadable["decision"] = True
+            open_run(run_id, theme)
+            expect(page.locator(".verdict-card")).to_have_attribute("data-state", "unread")
+            first = on_paper("score", theme, ["verdict-card", "reliability"])
+            assert "The report's conclusion could not be read" in first and "Try again" not in first, (theme, first)
+
+            # No decision context: no card, and nothing in its place.
+            open_run(undecided_run_id, theme)
+            first = on_paper("score", theme, ["reliability"])
+            assert "checks found no problem" in first, (theme, first)
+            pages += 2
+        assert not refused, "The result print journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the result print journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"refused": refused, "page_errors": errors})
+        raise
+    finally:
+        context.close()
+    return {"result_print_first_pages": pages}
 
 
 def _exercise_run_history(browser, base_url: str, saved: tuple[tuple[str, str, str], tuple[str, str, str]]) -> dict[str, int]:
@@ -4651,6 +4804,7 @@ def main() -> None:
                 try:
                     late(_exercise_run_contents, contents_run_id, other_contents_run_id)
                     late(_exercise_run_page_height, sample_decision_id)
+                    late(_exercise_result_print, sample_decision_id, retry_run_id)
                     late(_exercise_run_history, history_saved)
                     late(_exercise_run_reading_position, contents_run_id, reading_run_id)
                     late(_exercise_resume_before_scoring, time_limit_id, access.owner_id(ACCESS_CODE))

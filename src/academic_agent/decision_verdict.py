@@ -760,8 +760,11 @@ def card_text(question: dict[str, Any] | None, conclusion: dict[str, Any], langu
             card["where"] = copy["where"].format(section=conclusion["section"])
     elif status == CONFLICTING:
         card.update(tone=CONFLICTING, headline=copy["conflicting"], detail=copy["conflicting_detail"])
+        colon = "：" if language == "Simplified Chinese" else ":"
         card["quotes"] = [
-            (copy["in_section"].format(verdict=copy[item["verdict"]], section=item["section"]), item["statement"])
+            # A conclusion above the report's first heading stands in no section.
+            (copy["in_section"].format(verdict=copy[item["verdict"]], section=item["section"]) if item["section"]
+             else copy[item["verdict"]] + colon, item["statement"])
             for item in conclusion.get("statements", [])
         ]
     else:

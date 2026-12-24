@@ -1288,7 +1288,11 @@ export function decisionVerdict(reply, reportLanguage = null) {
  * that says only the verdict ("Conclusion: DEFER.", `bare`) is not quoted
  * after the verdict it repeats: the sentence after it is, and with none the
  * row is the verdict alone. A statement that says more ("the conclusion is
- * DEFER because module data are missing") is that sentence. */
+ * DEFER because module data are missing") is that sentence.
+ *
+ * `lead` is the part of the text before the entries, where there are any: the
+ * verdict and the sentence that introduces them, which is what a phone shows
+ * of the row until its reader asks for the rest. */
 export function verdictLine(view) {
   if (!view) return null;
   if (view.state === "stated") {
@@ -1304,8 +1308,10 @@ export function verdictLine(view) {
     let note = null;
     if (items.length && view.nested) note = fillText("verdict_nested", { n: items.length });
     else if (leads && !items.length && view.listed > 0) note = fillText("verdict_listed", { n: view.listed });
-    const row = `${verdictName(view.verdict)}${t("verdict_label_colon")}“${quoted}”`;
-    return { text: note ? row + (note.startsWith("（") ? "" : " ") + note : row, tone: view.tone };
+    const opening = `${verdictName(view.verdict)}${t("verdict_label_colon")}“`;
+    const row = `${opening}${quoted}”`;
+    return { text: note ? row + (note.startsWith("（") ? "" : " ") + note : row, tone: view.tone,
+      ...(items.length ? { lead: opening + reason } : {}) };
   }
   if (view.state === "conflicting") {
     const names = [...new Set(view.statements.map(item => verdictName(item.verdict)))].join(" / ");
@@ -1414,8 +1420,11 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null, rep
     for (const item of view.statements) {
       const li = el("li", "verdict-card__statement");
       li.dataset.verdict = item.verdict;
-      li.append(el("span", "verdict-card__label", fillText("verdict_in_section", {
-        verdict: verdictName(item.verdict), section: item.section ?? "" }) + " "));
+      const verdict = verdictName(item.verdict);
+      // A conclusion above the report's first heading stands in no section.
+      li.append(el("span", "verdict-card__label", item.section
+        ? fillText("verdict_in_section", { verdict, section: item.section }) + " "
+        : verdict + t("verdict_label_colon")));
       const quote = el("q", "verdict-card__quote");
       quote.append(citedText(item.statement, "verdict-card__text", reportLang));
       li.append(quote);
@@ -1481,6 +1490,18 @@ export function passageIn(blocks, needle, section) {
 // Half- or full-width: "（A2）" and "（P4，M1）" are common in Chinese scorecards (#872).
 const CITATION_RUN = /[[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]/g;
 const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
+
+/** Report text with every run of three or more consecutive ids written as the
+ * chips write it, "[P1–P8]", for a place that quotes the report without chips.
+ * Any other citation stays as the report has it. */
+export function shortCitations(text) {
+  return text.replace(CITATION_RUN, (written, group) => {
+    const ids = group.split(CITATION_SEPARATOR);
+    const label = citeLabel(ids);
+    return label === ids.join(", ") ? written : `[${label}]`;
+  });
+}
+
 // The summary heading in English and in every language of HEADING_TRANSLATIONS
 // (report_display.py); report_brief.py reads the same ones.
 const SUMMARY_HEADINGS = /executive summary|执行摘要|執行摘要|エグゼクティブサマリー|요약|zusammenfassung|résumé exécutif|resumen ejecutivo|sintesi esecutiva|resumo executivo|Краткое резюме|الملخص التنفيذي|कार्यकारी सारांश/i;
@@ -2155,7 +2176,11 @@ export function sampleTitle(sample) {
 }
 
 /** `conclusion` is the report's stated conclusion as decisionVerdict reads
- * it, where the run was asked for one: the first step depends on it. */
+ * it, where the run was asked for one: the first step depends on it.
+ * `markdown` is null when the report could not be read, which is not a report
+ * that names no step: the scorecard's first opportunity stood in for the step
+ * under a DEFER, whose own first step was a gate. Neither the step nor the
+ * summary is known then, and the brief says so. */
 export function decisionBrief({ scores, markdown = "", sources = null, progress = null, references = null,
   conclusion = null }) {
   if (!detailRecord(scores) || !scoreNumber(scores.overall_score, 100)) return null;
@@ -2187,6 +2212,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     overall, band: band(overall), trl,
     mrl: scoreNumber(scores.mrl_score, 10) && scores.mrl_score >= 1 ? scores.mrl_score : null,
     strongest, weakest, strongestTied: level(strongest), weakestTied: level(weakest),
+    reportRead: markdown !== null,
     // Cut for the brief where it is long; the whole sentence travels with it.
     summary: lead ? quotedAtClause(lead) : null,
     summaryWhole: lead && lead.length > BRIEF_SENTENCE_LIMIT ? lead : null,
@@ -2195,7 +2221,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     // Cut like the summary, and like it the whole sentence travels along: the
     // run that prompted this showed a first step ending "may be the…" and no
     // way to read on (2026-11-18).
-    next: step.text ? quoted(step.text) : opportunity,
+    next: step.text ? quoted(step.text) : markdown !== null ? opportunity : null,
     nextWhole: step.text && step.text.length > BRIEF_SENTENCE_LIMIT ? step.text : null,
     nextKind: step.text ? step.kind : "step",
     changers: whatWouldChange(scores, progress, text),
@@ -2272,6 +2298,11 @@ export function sampleFacts(sample) {
   };
 }
 
+/** The key of the label of a brief's first step, by what the step is: a gate to settle,
+ * the route the report prefers, or a plain step. Compare says it too. */
+const NEXT_LABELS = { gate: "brief_next_gate", route: "brief_next_route", step: "brief_next" };
+export const nextStepLabel = (kind) => NEXT_LABELS[kind] ?? "brief_next";
+
 /** "Show the whole sentence": one press puts the uncut text in `node`. */
 export function expandButton(node, whole) {
   const button = el("button", "brief__expand", t("brief_expand"));
@@ -2323,6 +2354,8 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
       line.append(" ", whole);
     }
     lines.append(line);
+  } else if (!data.reportRead) {
+    lines.append(el("p", "brief__line brief__empty", t("brief_summary_unread")));
   }
   wrap.append(lines);
 
@@ -2353,8 +2386,10 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
   }
   card("risk", t("brief_risk"), data.risk ? citedText(data.risk, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_risk_none")));
   const next = data.next ? citedText(data.next, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_next_none"));
-  const nextLabel = { gate: "brief_next_gate", route: "brief_next_route", step: "brief_next" }[data.nextKind] ?? "brief_next";
+  const nextLabel = nextStepLabel(data.nextKind);
   card("next", t(nextLabel), next, ...(data.nextWhole ? [" ", expandButton(next, data.nextWhole)] : []));
+  // A report that was not read is not one that names no next step.
+  if (!data.next && !data.reportRead) next.textContent = t("brief_next_unread");
   wrap.append(cards);
 
   const changers = el("div", "brief__changers");
@@ -2843,9 +2878,9 @@ export async function render(container, runId, progress, { tab = null, onTab = n
   }
 
   if (briefSlot) {
-    // A failed report or sources read costs the brief a line, never the brief;
-    // a failed scorecard read removes the slot, since there is nothing to say.
-    Promise.all([scoresOnce(), reportOnce().catch(() => ""), hasSources ? sourcesOnce().catch(() => null) : null,
+    // A failed report or sources read costs the brief a line, never the brief
+    // (null is a report that was not read, "" one that is empty); a failed scorecard read removes the slot, since there is nothing to say.
+    Promise.all([scoresOnce(), reportOnce().catch(() => null), hasSources ? sourcesOnce().catch(() => null) : null,
       decisionRead])
       .then(([scores, markdown, sources, decision]) => {
         const data = decisionBrief({

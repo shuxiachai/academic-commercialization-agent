@@ -3608,6 +3608,75 @@ const scenarios = {
     f.respond(0, {run_id: "new-run", topic: body.topic}, 202);
     await submitted;
   },
+  async rerun_restores_request() {
+    // Only a failed run's request came back: a finished one, run again, had
+    // lost its decision, language and profile without a word.
+    const state = process.argv[3];
+    const f = fixture();
+    f.run(`for (const name of ["asset_description", "decision_owner"]) {
+      decisionContextInputs.push({dataset: {contextField: name}, value: "unrelated draft", dispatchEvent() {}});
+    }`);
+    const language = f.get("#language"), profile = f.get("#profile"), note = f.get("#rerun-note");
+    // A select that is given a value it has no option for reads back as "".
+    for (const [select, offered] of [[language, ["Chinese", "Japanese"]], [profile, ["biomedical"]]]) {
+      let value = "";
+      Object.defineProperty(select, "value", { get: () => value, set: (next) => { value = offered.includes(next) ? next : ""; } });
+    }
+    const again = (facts, canModify = true) => {
+      f.run(`activeRunId = "ended-fixture"; paintActions(${JSON.stringify(state)}, null, ${canModify}, ${JSON.stringify(facts)});`);
+      f.get("#run-title").textContent = "Membrane topic";
+      const button = byId(f.get("#run-actions"), "run-again");
+      assert.equal(button.title, canModify ? "run_again_own_title" : "run_again_title");
+      f.get("#decision-context").open = false;
+      button.listeners.click();
+      assert.equal(f.requests.length, 0, "Filling the composer starts nothing");
+      return f.run("readDecisionContext()");
+    };
+    const context = { asset_description: "Membrane prototype", decision_owner: "Plant manager" };
+    const chosen = (value) => ({ status: "chosen", value });
+    const automatic = { status: "automatic", value: null }, unavailable = { status: "unavailable", value: null };
+    const full = { saved_decision_context: { status: "available", context }, saved_language: chosen("Japanese"),
+      saved_weight_profile: chosen("biomedical"), saved_with_paper: false, started_with_search_plan: false };
+
+    assert.deepEqual({ ...again(full) }, context);
+    assert.equal(f.get("#topic").value, "Membrane topic");
+    assert.equal(f.get("#decision-context").open, true);
+    assert.deepEqual([language.value, profile.value], ["Japanese", "biomedical"]);
+    assert.equal(note.hidden, true, "Nothing was left out");
+
+    // The API takes the language by either name, and the form has one of them.
+    again({ ...full, saved_language: chosen("Simplified Chinese") });
+    assert.equal(language.value, "Chinese");
+    assert.equal(note.hidden, true);
+
+    // Started without a context, on automatic: a brief again, and said as one.
+    const none = { status: "empty", context: null };
+    assert.equal(again({ ...full, saved_decision_context: none, saved_language: automatic, saved_weight_profile: automatic }), null);
+    assert.deepEqual([language.value, profile.value], ["", ""]);
+    assert.equal(f.get("#decision-context").open, state === "failed");
+    assert.equal(note.hidden, true);
+    again({ ...full, saved_decision_context: none });
+    assert.deepEqual([language.value, profile.value], ["Japanese", "biomedical"], "A brief keeps its language and profile");
+
+    // The paper and the confirmed search plan stay behind, and that is said.
+    again({ ...full, saved_with_paper: true, started_with_search_plan: true });
+    assert.equal(note.hidden, false);
+    assert.equal(note.textContent, "rerun_paper_left rerun_plan_left");
+
+    // Not saved, or not one of the form's options: automatic, and said.
+    again({ ...full, saved_decision_context: { status: "unavailable", context: null },
+      saved_language: unavailable, saved_weight_profile: chosen("retired_profile") });
+    assert.equal(f.get("#decision-context").open, true, "That it could not be restored is said inside");
+    assert.equal(f.get("#decision-context-status").dataset.retryStatus, "unavailable");
+    assert.deepEqual([language.value, profile.value], ["", ""]);
+    assert.equal(note.textContent, "rerun_language_unset rerun_profile_unset");
+
+    // Someone else's run gives its topic alone, and nothing of the last one.
+    again({ ...full, saved_with_paper: true });
+    assert.equal(again({}, false), null);
+    assert.deepEqual([language.value, profile.value, note.textContent], ["", "", ""]);
+    assert.equal(note.hidden, true);
+  },
   async run_reuse() {
     // A finished run offers its topic again and its address; neither sends anything.
     const kind = process.argv[3];
