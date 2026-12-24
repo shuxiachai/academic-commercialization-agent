@@ -33,10 +33,12 @@ from ui.pdf_export import (
     _cell_widths,
     _drawable,
     _generate_pdf,
+    _has_glyph,
     _make_story_parser,
     _resolve_font,
     decision_card_story,
     markdown_to_story,
+    summary_story,
 )
 
 
@@ -67,15 +69,19 @@ class UnicodeFixTests(unittest.TestCase):
     def test_full_superscript_range_mapped(self):
         self.assertEqual("⁰¹²³⁴⁵⁶⁷⁸⁹".translate(_UNICODE_FIX), "0123456789")
 
-    def test_en_and_em_dashes_become_hyphen(self):
+    def test_en_dash_becomes_hyphen(self):
         self.assertEqual("5–10".translate(_UNICODE_FIX), "5-10")
-        self.assertEqual("a—b".translate(_UNICODE_FIX), "a-b")
+
+    def test_the_em_dash_is_kept_out_of_the_table(self):
+        """_drawable keeps it or makes it a hyphen per face; the table leaves it alone."""
+        self.assertEqual("a—b".translate(_UNICODE_FIX), "a—b")
+        self.assertEqual(_drawable("a—b"), "a-b")
 
     def test_minus_sign_becomes_hyphen(self):
         self.assertEqual("−40".translate(_UNICODE_FIX), "-40")
 
     def test_every_mapped_dash_variant(self):
-        for ch in "‐‑‒―−–—":
+        for ch in "‐‑‒―−–":
             with self.subTest(char=ch):
                 self.assertEqual(ch.translate(_UNICODE_FIX), "-")
 
@@ -87,6 +93,113 @@ class UnicodeFixTests(unittest.TestCase):
 
     def test_ascii_hyphen_unchanged(self):
         self.assertEqual("well-known".translate(_UNICODE_FIX), "well-known")
+
+
+# ---------------------------------------------------------------------------
+# Em dash — kept only in a face that has U+2014
+# ---------------------------------------------------------------------------
+
+class EmDashTests(unittest.TestCase):
+    """The Chinese "——" is two em dashes. The table turned each into a hyphen,
+    so WenQuanYi Zen Hei, which has "—", printed "--". The face is asked
+    before keeping it, as the list mark is."""
+
+    _MD = "证据——见正文。\n\n- 步骤0——权属与在先技术\n\n| 列 |\n|---|\n| 层级0——附注 |\n"
+    _SUMMARY = {
+        "title": "概览", "score": "50.0", "unit": "/ 100", "band": "早期", "band_key": "early",
+        "readiness": "商业化就绪度", "rows": [("专利", "2 / 5", "")],
+        "sources": ("来源", "共 3 条"), "context": ("决策场景", "未提供", []),
+        "brief": [("报告自身的总结：", "概要——总结独有", True)],
+    }
+    _CARD = {
+        "title": "决策结论", "asked": [], "tone": "defer", "headline": "DEFER", "detail": None,
+        "quotes": [("报告写道：", "证言——卡片独有")], "items": [], "listed_note": None,
+        "where": None, "note": "引文。",
+    }
+
+    @staticmethod
+    def _face(name: str, *, dash: bool) -> str:
+        """ReportLab's own Vera, on every host, with or without its "—"."""
+        font = TTFont(name, "Vera.ttf")
+        # ReportLab keeps one face per name, whatever name it is registered under.
+        font.face.name = name.encode()
+        if not dash:
+            font.face.charToGlyph = {code: glyph for code, glyph in font.face.charToGlyph.items() if code != ord("—")}
+        pdfmetrics.registerFont(font)
+        return name
+
+    def test_a_paragraph_a_list_item_and_a_table_cell_keep_the_dash_with_a_face_that_has_it(self):
+        story = markdown_to_story(self._MD, _build_styles(self._face("TestVeraEmDash", dash=True)))
+        self.assertEqual(_texts(story), ["证据——见正文。", "• 步骤0——权属与在先技术"])
+        table = next(f for f in story if isinstance(f, Table))
+        self.assertIn("层级0——附注", [cell.text for row in table._cellvalues for cell in row])
+
+    def test_a_paragraph_a_list_item_and_a_table_cell_get_hyphens_with_a_face_that_lacks_it(self):
+        story = markdown_to_story(self._MD, _build_styles(self._face("TestVeraNoEmDash", dash=False)))
+        self.assertEqual(_texts(story), ["证据--见正文。", "• 步骤0--权属与在先技术"])
+        table = next(f for f in story if isinstance(f, Table))
+        self.assertIn("层级0--附注", [cell.text for row in table._cellvalues for cell in row])
+
+    def test_the_decision_card_keeps_the_dash_only_with_a_face_that_has_it(self):
+        for dash, shown in ((True, "证言——卡片独有"), (False, "证言--卡片独有")):
+            with self.subTest(face_has_dash=dash):
+                box = decision_card_story(self._CARD, _build_styles(self._face(f"TestVeraCardDash{dash}", dash=dash)))[1]
+                texts = [part.text for part in box._cellvalues[0][0]]
+                self.assertTrue(any(shown in text for text in texts), texts)
+                other = shown.replace("——", "--") if dash else shown.replace("--", "——")
+                self.assertFalse(any(other in text for text in texts), texts)
+
+    def test_the_summary_keeps_the_dash_only_with_a_face_that_has_it(self):
+        for dash, shown in ((True, "概要——总结独有"), (False, "概要--总结独有")):
+            with self.subTest(face_has_dash=dash):
+                box = summary_story(self._SUMMARY, _build_styles(self._face(f"TestVeraSumDash{dash}", dash=dash)))[1]
+                texts = [part.text for part in box._cellvalues[0][0] if isinstance(part, Paragraph)]
+                self.assertTrue(any(shown in text for text in texts), texts)
+
+    def test_the_page_header_keeps_the_dash_only_with_a_face_that_has_it(self):
+        page = {"header": "ACA — Topic", "page": "Page {page} of {pages}",
+                "link_text": "Run", "link": None, "footer": None, "title": "T", "author": "A", "subject": "S"}
+        for dash, shown, other in ((True, "ACA — Topic", "ACA - Topic"), (False, "ACA - Topic", "ACA — Topic")):
+            with self.subTest(face_has_dash=dash):
+                face = self._face(f"TestVeraHeaderDash{dash}", dash=dash)
+                with tempfile.TemporaryDirectory() as folder:
+                    with patch("ui.pdf_export._resolve_font", return_value=face):
+                        pdf = _generate_pdf("# Report\n\nBody text.\n", Path(folder), page=page)
+                    document = pdfium.PdfDocument(pdf.read_bytes())
+                    try:
+                        text = document[0].get_textpage().get_text_range()
+                    finally:
+                        document.close()
+                self.assertIn(shown, text)
+                self.assertNotIn(other, text)
+
+    def test_a_built_in_face_lists_no_glyphs_and_keeps_the_hyphen(self):
+        """English PDFs use Helvetica, which lists no glyphs to ask: unchanged."""
+        self.assertEqual(_texts(_story("a——b")), ["a--b"])
+
+    def test_the_installed_cjk_face_keeps_the_dash_in_every_place_it_is_drawn(self):
+        """Where the image's font is installed: body, list, table, card, summary and header."""
+        font = _resolve_font("Simplified Chinese")
+        if font != _EMBEDDED_FONT_NAME or not _has_glyph(font, ord("—")):
+            self.skipTest("the embedded CJK face with — is not installed on this host")
+        page = {"header": "ACA —— 特高压直流输电", "page": "第 {page} 页，共 {pages} 页",
+                "link_text": "运行", "link": None, "footer": None,
+                "title": "ACA 评估", "author": "学术成果商业化评估", "subject": "测试"}
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = _generate_pdf("# 报告\n\n" + self._MD, Path(folder), "Simplified Chinese",
+                                decision_card=self._CARD, summary=self._SUMMARY, page=page)
+            document = pdfium.PdfDocument(pdf.read_bytes())
+            try:
+                text = document[0].get_textpage().get_text_range()
+            finally:
+                document.close()
+        for expected in ("证据——见正文。", "步骤0——权属与在先技术", "层级0——附注", "证言——卡片独有",
+                         "概要——总结独有", "ACA —— 特高压直流输电"):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, text)
+        self.assertNotIn("--", text)
+
+
 
 
 # ---------------------------------------------------------------------------

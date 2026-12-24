@@ -128,9 +128,9 @@ def _outline(pdf: bytes) -> list[tuple[str, int]]:
 
 def _flat(text: str) -> str:
     """Text as one line: a PDF breaks lines where the page ran out. The PDF
-    writes "cm²" as "cm2" and every dash as "-" (pdf_export._drawable:
-    the CJK faces have no glyph for them), so an expected sentence is
-    flattened the same way."""
+    writes "cm²" as "cm2" and a dash the face lacks as "-" (pdf_export._drawable;
+    an em dash survives in a face that has it). Flattening the PDF's text and
+    an expected sentence the same way makes the dash read "-" on either side."""
     return re.sub(r"\s+", " ", _drawable(text)).strip()
 
 

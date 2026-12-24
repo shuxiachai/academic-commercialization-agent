@@ -772,7 +772,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v20`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v21`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -814,6 +814,9 @@ recommended step" (建议的第一步) for anything else.
 In v20, the first page says what the automated checks found: "Automated checks"
 (自动检查), after the source counts, with the sentence the page has above its
 tabs and, in brackets, the checks that found a conflict or flagged something.
+In v21, the Chinese dash "——" stays two em dashes where the PDF's font has
+"—": in the body, the conclusion card, the summary and the page header. A
+font without it, and the built-in and CID fonts, print the hyphen as before.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
