@@ -2053,8 +2053,8 @@ function syncComposer() {
     || paidReceipts.state().uncertain || busy;
   runBtn.title = submitting ? t("msg_submitting")
     : previewing ? runView.planLabel("previewing")
-    : extracting ? t("msg_wait_extract") : busy ? activeRunView().reason
-    : t(short ? "topic_too_short" : "run_hint");
+    : extracting ? t("msg_wait_extract") : short && !busy ? t("topic_too_short")
+    : busy ? activeRunView().reason : t("run_hint");
   paintTopicShort(short);
   planPanel.querySelectorAll("button, input").forEach((control) => {
     // "Change topic" stays: it starts nothing, and is the way back to the field.
