@@ -758,12 +758,19 @@ def _phone_menu_journey(browser, scratch: Page, base: str, scheme: str, log: dic
         expect(page.locator("#topic")).to_be_focused()
         closed_stops = audit.cycle(inside="#main")
 
+        # The closed menu ends at the screen's left edge, so its shadow would
+        # fall on the page as a grey strip (#1228).
+        for width in (768, 860, PHONE["width"]):
+            page.set_viewport_size({**PHONE, "width": width})
+            expect(page.locator("#sidebar")).to_have_css("box-shadow", "none")
+
         audit.tab_to("#mobile-menu")
         keys.press("Enter")
         expect(workbench).to_have_attribute("data-sidebar-open", "true")
         _slid(page)
         expect(menu).to_have_attribute("aria-expanded", "true")
         expect(page.locator("#collapse-btn")).to_have_attribute("aria-expanded", "true")
+        expect(page.locator("#sidebar")).not_to_have_css("box-shadow", "none")
         assert page.evaluate("() => document.activeElement.closest('#sidebar') !== null"), (
             f"phone/{scheme}: opening the menu left focus on {_focused(page) or 'the page itself'}")
         open_stops = audit.cycle(inside="#sidebar")
