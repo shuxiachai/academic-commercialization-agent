@@ -997,7 +997,7 @@ const STRINGS = {
     landing_create: "Create account",
     landing_eyebrow: "For technology transfer offices, founders and investors",
     landing_title: "Paper in, cited commercialization triage out.",
-    landing_lede: "Give it a research topic or a paper. Six AI agents assess how close the technology is to market and write a report scored for readiness, manufacturing, patents and market, with every claim cited and the risks spelled out.",
+    landing_lede: "Give it a research topic or a paper. Six AI agents assess how close the technology is to market and write a report scored for readiness, manufacturing, patents and market, with sources cited for its main conclusions, automated checks that flag figures the sources do not state, and the risks spelled out.",
     landing_read_sample: "Read a finished report first, no account needed",
     landing_trial: "Your first assessment is free: no API keys needed.",
     account_sub_trial: "A new account's first assessment is free and needs no API keys. After that, runs are paid for with API keys you add: they are saved with your account, encrypted, so you add them once, and are used only for the operations you start.",
@@ -1960,7 +1960,7 @@ const STRINGS = {
     // a Chinese interface. Without them a line could end anywhere, and at
     // 1280 px it ended inside "带引用的" (2026-11-21).
     landing_title: "输入一篇论文，\u200b得到一份\u200b带引用的\u200b商业化初筛报告。",
-    landing_lede: "给它一个研究主题或一篇论文。六个 AI 智能体评估这项技术离市场还有多远，写出一份就技术成熟度、制造、专利和市场打分的报告，每条结论都有引用，风险逐条说明。",
+    landing_lede: "给它一个研究主题或一篇论文。六个 AI 智能体评估这项技术离市场还有多远，写出一份就技术成熟度、制造、专利和市场打分的报告，主要结论注明来源，自动检查会标出来源里找不到的数字，风险逐条说明。",
     landing_read_sample: "先读一份完整报告，无需账号",
     landing_trial: "首次评估免费，无需 API Key。",
     account_sub_trial: "新账号的首次评估免费，无需 API Key。之后的运行费用由你自行添加的 API Key 承担：密钥会加密保存到你的账号里，只需添加一次，只用于你发起的操作。",

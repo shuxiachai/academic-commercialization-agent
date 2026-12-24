@@ -244,6 +244,21 @@ def test_the_landing_text_served_before_the_script_is_the_text_that_replaces_it(
         assert " ".join(html.unescape(text).split()) == english[key], key
 
 
+def test_the_landing_does_not_say_every_claim_is_cited():
+    """In 30 delivered reports, 20 had claims without a citation (AGENTS.md),
+    so the first paragraph says what the citations and the automated checks
+    do. The start page dropped the same promise earlier (e2e/composer_smoke.py)."""
+    english, chinese = (_landing_strings(language)["landing_lede"] for language in ("English", "Simplified Chinese"))
+    served = html.unescape(re.search(r'data-i18n="landing_lede">([^<]+)<', _INDEX)[1])
+    assert served == english
+    for text in (english, served, *_landing_strings("English").values()):
+        assert not re.search(r"\b(?:every|each|all) (?:claim|conclusion)s?\b", text, re.IGNORECASE), text
+    for text in (chinese, *_landing_strings("Simplified Chinese").values()):
+        assert not re.search(r"(?:每[条个项]|所有|全部)(?:结论|论断)", text), text
+    assert "sources cited for its main conclusions" in english and "automated checks" in english
+    assert "主要结论注明来源" in chinese and "自动检查" in chinese
+
+
 def test_the_scorecard_on_the_landing_is_the_run_its_caption_dates():
     """The caption says "A real run from November 2026". The scorecard above
     it is one named sample's, so the two are held together here: a different
