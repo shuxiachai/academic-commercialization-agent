@@ -2012,11 +2012,11 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
     inset: 0 auto 0 0;
     width: min(var(--sidebar-width), 86vw);
     z-index: 60;
-    box-shadow: var(--shadow-lg);
     transform: translateX(-100%);
     transition: transform var(--duration-base) var(--ease);
   }
-  .workbench[data-sidebar-open="true"] .sidebar { transform: none; }
+  /* Only here: closed, it ends at the screen's edge and a shadow would fall on the page. */
+  .workbench[data-sidebar-open="true"] .sidebar { transform: none; box-shadow: var(--shadow-lg); }
   .mobilebar {
     display: flex;
     align-items: center;
