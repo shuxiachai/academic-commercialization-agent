@@ -578,6 +578,19 @@ def test_the_key_guide_says_a_key_may_need_a_balance_before_it_can_call():
     assert "balance" in billing.own_keys
 
 
+def test_the_key_guide_says_deepseek_was_measured_for_cost_and_not_for_quality():
+    """The guide sent a newcomer to DeepSeek as "the cheapest provider measured
+    here", and the key form then said no quality check had gone through it. The
+    step now says both, and names the choice that was checked (the form's note:
+    tests/test_byok_fields_web.py)."""
+    english = _strings_of("English")["key_guide_step1"]
+    chinese = _strings_of("Simplified Chinese")["key_guide_step1"]
+    assert re.findall(r'data-i18n="key_guide_step1">([^<]+)<', _INDEX) == [english, english], "in both guides"
+    assert "cost the least of the providers measured here" in english
+    assert "report quality has not been checked" in english and "choose Qwen (Alibaba Model Studio)" in english
+    assert "费用最低" in chinese and "报告质量还没有抽检过" in chinese and "请选 Qwen（阿里云百炼）" in chinese
+
+
 def _strings_of(language: str) -> dict[str, str]:
     """Every string of one language's table in i18n.js."""
     english, chinese = _STRINGS.split('"Simplified Chinese": {', 1)

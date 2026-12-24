@@ -139,6 +139,19 @@ def test_the_guide_sits_under_the_model_field_and_both_languages_can_say_it():
     assert keys == set(re.findall(r"^\s{4}(\w+):", chinese, re.M))
 
 
+def test_the_note_on_an_unchecked_provider_names_the_choice_that_was_checked():
+    """It said only that no quality check had gone through the provider, which
+    a newcomer sent there by the key guide read as a warning with no way out.
+    The choice it names is the one with measured models."""
+    source = _SOURCE.read_text(encoding="utf-8")
+    english, chinese = re.findall(r'^\s+model_unmeasured: "(.*)",$', source, re.M)
+    assert "has not checked report quality through {provider} yet" in english
+    assert "You can still use it." in english and "choose Qwen (Alibaba Model Studio)" in english
+    assert "还没有抽检过经 {provider} 生成的报告质量" in chinese
+    assert "可以正常使用" in chinese and "请选 Qwen（阿里云百炼）" in chinese
+    assert set(measured_rows(source)) == {"qwen"}
+
+
 # Each README's measured-results section, and how it writes a figure there.
 _README_FIGURE = {
     "README.md": ("### Measured results", r"\*\*{in_range}/{runs} (?:runs fell )?in range\*\*"),

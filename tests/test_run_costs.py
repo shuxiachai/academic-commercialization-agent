@@ -197,8 +197,8 @@ def test_the_guide_recommends_what_the_record_and_the_form_support():
     rows = _cost_rows()
     cheapest = min(rows, key=lambda row: float(row["page"][1:]))
     assert cheapest["provider"] == "DeepSeek"
-    assert "DeepSeek" in _string(_ENGLISH, "key_guide_step1") and "cheapest" in _string(_ENGLISH, "key_guide_step1")
-    assert "DeepSeek" in _string(_CHINESE, "key_guide_step1") and "最便宜" in _string(_CHINESE, "key_guide_step1")
+    assert "DeepSeek" in _string(_ENGLISH, "key_guide_step1") and "cost the least" in _string(_ENGLISH, "key_guide_step1")
+    assert "DeepSeek" in _string(_CHINESE, "key_guide_step1") and "费用最低" in _string(_CHINESE, "key_guide_step1")
     # The model it tells a newcomer to type is one the form offers for that provider.
     fields = (_ROOT / "web" / "static" / "js" / "byok_fields.js").read_text(encoding="utf-8")
     offered = re.search(r"deepseek: \[([^\]]*)\]", fields)[1]
