@@ -383,6 +383,17 @@ def test_failed_run_keeps_its_decision_context_in_the_next_submission(kind):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("state", ["completed", "failed", "cancelled", "timeout"])
+def test_an_ended_run_fills_the_form_with_its_saved_request(state):
+    """Run again on a finished assessment kept its topic alone and said nothing of the rest."""
+    node = shutil.which("node")
+    assert node, "Node is required for the composer contract"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "rerun_restores_request", state], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS rerun_restores_request" in result.stdout
+
+
 @pytest.mark.parametrize("kind", ["finished", "blocked", "running", "fallback", "refused", "throws"])
 def test_a_run_offers_its_topic_again_and_its_link(kind):
     """An earlier topic had to be retyped, and a run's address copied by hand.

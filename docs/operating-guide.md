@@ -1868,11 +1868,18 @@ the list endpoint takes no search parameter for the same reason. A search
 therefore loads the history first, two hundred runs per request and at most
 a thousand, and says so when a history is longer than that. A finished run
 offers "Run again", which returns its topic to the editable form, and "Copy
-link". On a failed run, the form also restores the saved decision fields
-when the server confirms the caller may modify the run. It opens the decision
-context so the user can verify the assessment mode before submitting. An
-explicitly empty context shows an orientation brief. Incomplete or unavailable
-context names the fields to fill for decision support. After an academic-source
+link". On any run that has ended, the form also restores the saved decision
+fields, the report language and the scoring profile, when the server confirms
+the caller may modify the run (`saved_decision_context`, `saved_language` and
+`saved_weight_profile` on both run reads; null for anyone else and while the
+run is going). It opens the decision context when there is something in it, so
+the user can verify the assessment mode before submitting; on a failed run it
+always does. An explicitly empty context shows an orientation brief.
+Incomplete or unavailable context names the fields to fill for decision
+support. A language or profile that the saved request does not have, from an
+older run say, is left on automatic, and a line under the box says so. The
+same line says when the run had an attached paper (`saved_with_paper`) or a
+confirmed search plan, which are not carried over. After an academic-source
 shortfall, the header shows the saved count and minimum when available, and
 why: how many papers final filtering removed and whether they lacked the
 setting the topic names, or, at the earlier validation gate, how many papers
