@@ -468,6 +468,88 @@ def _assert_theme_icon_before_theme_js(browser, base: str) -> None:
             context.close()
 
 
+def _set_settled_width(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 720})
+    # The workbench and overlay sidebar animate at the breakpoint;
+    # measure the settled layout, not a frame midway through resize.
+    page.locator(".workbench").evaluate(
+        """async node => {
+            const animations = [node, node.querySelector('.sidebar')].flatMap(el => el.getAnimations());
+            await Promise.all(animations.map(a => a.finished));
+        }"""
+    )
+
+
+def _assert_more_menu(page: Page, *, chinese: bool) -> None:
+    """More opens a menu over the page, and nothing in the header moves; on a phone it fills the grid (#1230)."""
+    title, more = page.locator("#run-title"), page.locator("#run-more")
+    items = page.locator("#run-actions").get_by_role("menuitem")
+    names = ["Markdown", "再跑一次", "对比", "删除"] if chinese else ["Markdown", "Run again", "Compare", "Delete"]
+    places = """() => ['#run-title', '#run-actions', '#run-more', '#run-body .tabs'].map(selector => {
+        const {x, y, width, height} = document.querySelector(selector).getBoundingClientRect();
+        return [selector, x, y, width, height];
+    })"""
+    # On screen, and the topmost element at its own centre.
+    in_sight = """nodes => nodes.map(node => {
+        const {left, top, right, bottom} = node.getBoundingClientRect();
+        return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight && bottom - top >= 44
+            && node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+    })"""
+    topic = title.text_content()
+    try:
+        for width in (1440, 800):
+            _set_settled_width(page, width)
+            heights = []
+            for said in ("Short title", topic):
+                title.evaluate("(node, text) => { node.textContent = text; }", said)
+                before = page.evaluate(places)
+                heights.append(before[0][-1])
+                more.click()
+                expect(items).to_have_text(names)
+                assert items.evaluate_all(in_sight) == [True] * 4, f"More's menu is not in sight at {width} px"
+                assert page.evaluate(places) == before, f"Opening More moved the header at {width} px"
+                title.click()  # a click elsewhere closes it
+                expect(more).to_have_attribute("aria-expanded", "false")
+            assert heights[1] > heights[0], f"The topic has one line at {width} px"
+
+        more.press("Enter")
+        expect(items.first).to_be_focused()
+        for key, index in (("ArrowDown", 1), ("ArrowUp", 0), ("ArrowUp", 3), ("Home", 0), ("End", 3), ("ArrowDown", 0)):
+            page.keyboard.press(key)
+            expect(items.nth(index)).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(more).to_be_focused()
+        expect(more).to_have_attribute("aria-expanded", "false")
+
+        # Deleting still asks first. Refused, the run stays, and focus is on More.
+        asked: list[str] = []
+        page.once("dialog", lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+        more.press("Enter")
+        page.keyboard.press("End")
+        page.keyboard.press("Enter")
+        assert len(asked) == 1 and topic in asked[0], asked
+        expect(title).to_have_text(topic)
+        expect(more).to_be_focused()
+        expect(more).to_have_attribute("aria-expanded", "false")
+
+        # On a phone the seven are one grid of three equal columns, which only More closes.
+        _set_settled_width(page, 390)
+        more.click()
+        expect(items).to_have_text(names)
+        left, top, width = zip(*page.locator("#run-actions :is(a, button)").evaluate_all(
+            "nodes => nodes.map(node => { const box = node.getBoundingClientRect(); return [box.x, box.y, box.width]; })"),
+            strict=True)
+        assert left[3:] == (*left[:3], left[0]) and left[0] < left[1] < left[2], left
+        assert max(width) - min(width) < 0.1, width
+        assert top == (top[0],) * 3 + (top[3],) * 3 + (top[6],) and top[0] < top[3] < top[6], top
+        title.click()
+        expect(more).to_have_attribute("aria-expanded", "true")
+        more.click()
+        expect(items).to_have_count(0)
+    finally:
+        title.evaluate("(node, text) => { node.textContent = text; }", topic)
+
+
 def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
     """Catch actions squeezing mobile metadata into columns and hiding the report."""
     title = page.locator("#run-title")
@@ -490,12 +572,12 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
     expect(more).to_have_attribute("aria-expanded", "false")
     expect(actions.get_by_role("link")).to_have_count(1)
     expect(actions.get_by_role("button")).to_have_count(2)
+    expect(actions.get_by_role("menuitem")).to_have_count(0)
     more.click()
     expect(more).to_have_attribute("aria-expanded", "true")
-    expect(actions.get_by_role("link")).to_have_count(2)
-    expect(actions.get_by_role("button")).to_have_count(5)
+    expect(actions.get_by_role("menuitem")).to_have_count(4)
     more.click()
-    expect(actions.get_by_role("button")).to_have_count(2)
+    expect(actions.get_by_role("menuitem")).to_have_count(0)
     # The owner's own run: nothing says it was shared.
     expect(page.locator("#run-shared")).to_be_hidden()
     # Usage and its accounting caveats are folded by default, one click away.
@@ -545,15 +627,7 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
         for scenario, values in (("completed", original), ("warnings", original | warnings)):
             page.evaluate(set_metadata, values)
             for width in (320, 390, 640, 861, 1280):
-                page.set_viewport_size({"width": width, "height": 720})
-                # The workbench and overlay sidebar animate at the breakpoint;
-                # measure the settled layout, not a frame midway through resize.
-                page.locator(".workbench").evaluate(
-                    """async node => {
-                        const animations = [node, node.querySelector('.sidebar')].flatMap(el => el.getAnimations());
-                        await Promise.all(animations.map(a => a.finished));
-                    }"""
-                )
+                _set_settled_width(page, width)
                 # The report follows the applicability/audit panels in this
                 # scroll container. Prove it can be brought into the viewport.
                 page.locator("article.prose").scroll_into_view_if_needed()
@@ -590,7 +664,7 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
                         metadataFits: fields.every(textFits),
                         clipped: fields.filter(element => !textFits(element)).map(element => element.id),
                         controlsReachable: [...pane.querySelectorAll('#run-actions :is(a, button)')]
-                            .filter(element => !element.hidden).every(element => {
+                            .filter(element => !element.closest('[hidden]')).every(element => {
                                 const box = rect(element);
                                 return box.width >= 44 && box.height >= 24 && inside(box, head)
                                     && inside(box, viewport) && hit(element, box);
@@ -650,6 +724,7 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
                     expect(controls.nth(index)).to_be_focused()
                     expect(controls.nth(index)).to_be_visible()
                     expect(controls.nth(index)).to_be_enabled()
+        _assert_more_menu(page, chinese=chinese)
     finally:
         page.evaluate(set_metadata, original)
         page.set_viewport_size({"width": 1280, "height": 720})
@@ -3407,7 +3482,7 @@ def _exercise_browser(
             assert saved_md is not None, "The Markdown download produced no file."
             expected_md_bytes = page.request.get(f"{base_url}/api/runs/{run_id}/report").body()
             assert Path(saved_md).read_bytes() == expected_md_bytes, "Downloaded Markdown bytes do not match /report."
-            more_btn.click()
+            expect(more_btn).to_have_attribute("aria-expanded", "false")
 
             # The existing patent citation journey stays intact; the handoff now
             # also opens its one readable saved excerpt.

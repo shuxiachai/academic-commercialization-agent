@@ -914,32 +914,67 @@ function mayModify(progress) {
  *
  * Six buttons in two rows filled a phone's header, with Delete beside Copy
  * link. The PDF and the link stay out; the rest are shown when More is
- * pressed, in the same row of siblings, Delete last. A repaint (a poll, a
- * change of language) keeps an opened More open; another run starts closed. */
+ * pressed, Delete last. A repaint (a poll, a change of language) keeps an
+ * opened More open; another run starts closed.
+ *
+ * On a phone they join the header's grid. Above that width they are a menu
+ * under the button, over the page: in the header's row they made it a line
+ * higher, and the title and the page moved. Its keys are the account menu's,
+ * and Enter or Space also puts focus on its first item. Choosing an item, a
+ * click elsewhere and Tab close the menu. They leave the phone's grid as it
+ * is, since closing that moves the page. */
 let moreOpenFor = null;
+let moreMenu = null;    // the last one painted: { runId, button, list, items }
+
+function setMore(open, { focusItem = null, returnFocus = false } = {}) {
+  const { runId, button, list, items } = moreMenu;
+  moreOpenFor = open ? runId : null;
+  list.hidden = !open;
+  button.setAttribute("aria-expanded", String(open));
+  if (open && focusItem !== null) items.at(focusItem)?.focus();
+  if (!open && returnFocus) button.focus();
+}
 
 function behindMore(actions, items) {
   if (items.length < 2) {            // one extra action needs no button of its own
     actions.append(...items);
     return;
   }
-  const runId = activeRunId;
-  const more = document.createElement("button");
-  more.type = "button";
-  more.className = "btn btn--secondary run-more";
-  more.id = "run-more";
-  more.textContent = t("more_actions");
-  const show = (open) => {
-    more.setAttribute("aria-expanded", String(open));
-    for (const item of items) item.hidden = !open;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn--secondary run-more";
+  button.id = "run-more";
+  button.textContent = t("more_actions");
+  button.setAttribute("aria-haspopup", "menu");
+  button.setAttribute("aria-controls", "run-more-list");
+  const list = document.createElement("div");
+  list.className = "run-more__list";
+  list.id = "run-more-list";
+  list.setAttribute("role", "menu");
+  list.setAttribute("aria-labelledby", "run-more");
+  for (const item of items) item.setAttribute("role", "menuitem");
+  list.append(...items);
+  moreMenu = { runId: activeRunId, button, list, items };
+  setMore(moreOpenFor === activeRunId);
+  // A press on Enter or Space comes as a click with no press count.
+  button.addEventListener("click", (event) => setMore(list.hidden, { focusItem: event?.detail === 0 ? 0 : null }));
+  const onKey = (event) => {
+    if (event.key === "Tab" && PHONE.matches) return;
+    menuKeydown(event, !list.hidden, items, setMore);
   };
-  show(moreOpenFor === runId);
-  more.addEventListener("click", () => {
-    moreOpenFor = moreOpenFor === runId ? null : runId;
-    show(moreOpenFor === runId);
-  });
-  actions.append(more, ...items);
+  button.addEventListener("keydown", onKey);
+  list.addEventListener("keydown", onKey);
+  // Ahead of the item's own handler: Compare's dialog gives focus back to what had it.
+  list.addEventListener("click", (event) => {
+    if (!PHONE.matches && event.target.closest('[role="menuitem"]')) setMore(false, { returnFocus: true });
+  }, { capture: true });
+  actions.append(button, list);
 }
+
+document.addEventListener("click", (event) => {
+  if (!moreMenu || moreMenu.list.hidden || PHONE.matches) return;
+  if (![moreMenu.button, moreMenu.list].some((part) => part.contains?.(event.target))) setMore(false);
+});
 
 /* Whether a stopped run can be offered Resume: it saved its retrieval, and
  * the reader may change it. Resuming restarts paid work on the owner's
@@ -965,6 +1000,9 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     && document.activeElement === liveCancel.button;
   const keepDeleteFocus = liveDelete?.runId === activeRunId
     && document.activeElement === liveDelete.button;
+  // The same for More and what is behind it, by its place there.
+  const keepMoreFocus = moreMenu?.runId === activeRunId
+    ? [moreMenu.button, ...moreMenu.items].indexOf(document.activeElement) : -1;
   liveDelete = null;
   actions.innerHTML = "";
   // What the run's record says, for the choice of main action below. Without
@@ -1200,6 +1238,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   }
   behindMore(actions, rare);
   if (keepDeleteFocus && liveDelete) liveDelete.button.focus();
+  else if (keepMoreFocus >= 0) [moreMenu.button, ...moreMenu.items][keepMoreFocus]?.focus();
 }
 
 /* Beside "Resume from checkpoint": what it costs, where it starts, and on
@@ -3150,6 +3189,25 @@ function menuKeyTarget(key, index, count) {
   return null;
 }
 
+/** The keys of a menu and its button: the account menu's, and those of More
+ * on a run's page. `set(open, options)` opens or closes the menu. */
+function menuKeydown(event, open, items, set) {
+  if (event.key === "Escape") {
+    if (!open) return;
+    event.preventDefault();
+    set(false, { returnFocus: true });
+    return;
+  }
+  if (event.key === "Tab") { if (open) set(false); return; }
+  // Closed, only Down and Up are the menu's: they open it on its first or last item.
+  if (!open && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  const target = menuKeyTarget(event.key, items.indexOf(document.activeElement), items.length);
+  if (target === null) return;
+  event.preventDefault();
+  if (!open) set(true);
+  items[target].focus();
+}
+
 function setAccountMenu(open, { focusItem = null, returnFocus = false } = {}) {
   accountMenu.hidden = !open;
   accountMenuButton.setAttribute("aria-expanded", String(open));
@@ -3173,24 +3231,8 @@ accountMenuButton.addEventListener("click", () => setAccountMenu(accountMenu.hid
 // One listener for the button and the menu together: a menu opened with a
 // click leaves focus on the button, and Escape pressed there must close it
 // too. (Listening on the menu alone, it did not: seen in a real browser.)
-$("#account-badge").addEventListener("keydown", (event) => {
-  const open = !accountMenu.hidden;
-  if (event.key === "Escape") {
-    if (!open) return;
-    event.preventDefault();
-    setAccountMenu(false, { returnFocus: true });
-    return;
-  }
-  if (event.key === "Tab") { if (open) setAccountMenu(false); return; }
-  // Closed, only Down and Up are the menu's: they open it on its first or last item.
-  if (!open && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-  const items = accountMenuItems();
-  const target = menuKeyTarget(event.key, items.indexOf(document.activeElement), items.length);
-  if (target === null) return;
-  event.preventDefault();
-  if (!open) setAccountMenu(true);
-  items[target].focus();
-});
+$("#account-badge").addEventListener("keydown", (event) =>
+  menuKeydown(event, !accountMenu.hidden, accountMenuItems(), setAccountMenu));
 // Choosing an item closes the menu; the item's own handler does the rest.
 accountMenu.addEventListener("click", (event) => {
   if (event.target?.closest?.('[role="menuitem"]')) setAccountMenu(false);

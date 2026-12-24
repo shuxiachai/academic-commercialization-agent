@@ -9,7 +9,7 @@ finished fixture runs with scorecards of their own.
 
 The journey signs in with the fixture code and opens run A. The picker must
 list B and C and not A, and Cancel and Escape must each close it and give
-focus back to Compare. Picking B draws the comparison: its address, its
+focus back to More. Picking B draws the comparison: its address, its
 heading, both topics, and an overall difference of B minus A. Swap must
 change the address and the columns, Back to run A must land on run A, and
 the browser's Back and Forward must land on the same views. B is picked, and
@@ -152,19 +152,15 @@ def _expect_comparison(page: Page, base_url: str, a: tuple[str, str, float], b: 
         [f"{a_overall:.1f}", f"{b_overall:.1f}", f"{b_overall - a_overall:+g}"])
 
 
-def _pick_from(page: Page, *, first: bool = False) -> list[str]:
+def _pick_from(page: Page) -> list[str]:
     """Open More -> Compare and return the runs the picker offers.
 
-    The first opening must find Compare folded away behind More; later ones
-    may find More still open.
+    Each opening must find Compare folded away behind More: choosing it closes the menu.
     """
     more = page.locator("#run-more")
-    if first:
-        expect(more).to_have_attribute("aria-expanded", "false")
-        expect(page.locator("#run-compare")).to_be_hidden()
-        more.click()
-    elif page.locator("#run-compare").is_hidden():
-        more.click()
+    expect(more).to_have_attribute("aria-expanded", "false")
+    expect(page.locator("#run-compare")).to_be_hidden()
+    more.click()
     page.locator("#run-compare").click()
     dialog = page.locator("#compare-dialog")
     expect(dialog).to_be_visible()
@@ -212,19 +208,19 @@ def _exercise_compare(browser, base_url: str, runs: list[tuple[str, str, float]]
         _expect_run(page, base_url, a[0], a[1])
 
         # The other finished runs, never the open one; Cancel and Escape each
-        # close the picker and hand focus back to the control that opened it.
-        offered = _pick_from(page, first=True)
+        # close the picker and hand focus back to More, whose menu opened it.
+        offered = _pick_from(page)
         assert sorted(offered) == sorted([b[0], c[0]]), f"The picker offered {offered}, not B and C."
         page.keyboard.press("n")
         _expect_run(page, base_url, a[0], a[1])
         expect(page.locator("#compare-dialog")).to_be_visible()
         page.locator("#compare-cancel").click()
         expect(page.locator("#compare-dialog")).to_be_hidden()
-        expect(page.locator("#run-compare")).to_be_focused()
+        expect(page.locator("#run-more")).to_be_focused()
         _pick_from(page)
         page.keyboard.press("Escape")
         expect(page.locator("#compare-dialog")).to_be_hidden()
-        expect(page.locator("#run-compare")).to_be_focused()
+        expect(page.locator("#run-more")).to_be_focused()
         _expect_run(page, base_url, a[0], a[1])
 
         _pick_from(page)
