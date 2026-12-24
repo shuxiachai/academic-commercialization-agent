@@ -165,7 +165,7 @@ def test_the_english_pdf_carries_what_the_page_shows(root):
     for line in ("summary", "risk", "next"):
         whole = lines[f"{line}_whole"] if line != "risk" else None
         assert _flat(whole or lines[line]) in first, line
-    assert ("First recommended step: G1. Asset definition and performance: "
+    assert ("First thing to settle: G1. Asset definition and performance: "
             "Device area, architecture and independently certified efficiency of the asset") in first
     # After the decision card and before the report's own first section. Since
     # the card quotes the four conditions its passage introduces, the report's

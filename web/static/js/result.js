@@ -1817,7 +1817,10 @@ function capitalized(sentence) {
  * returned whole; the brief cuts it to fit and offers the rest. */
 function firstRecommendation(markdown) {
   const lines = markdown.split(/\r?\n/);  // saved reports carry either line ending
-  return capitalized(recommendationIn(lines, true) ?? recommendationIn(lines, false));
+  const route = capitalized(recommendationIn(lines, true));
+  if (route) return { text: route, kind: "route" };
+  const item = capitalized(recommendationIn(lines, false));
+  return item ? { text: item, kind: "step" } : null;
 }
 
 /* Under DEFER or NO_GO, show the first gate, with its evidence when it
@@ -1918,12 +1921,13 @@ const DECLINING_ROUTE = /^(?:暂不|暂缓|不(?![仅只但单])|放弃|停止|�
 
 /** The brief's first step, given the conclusion the report states. */
 function firstStep(markdown, verdict) {
-  const route = firstRecommendation(markdown);
-  if (!NOT_YET.has(verdict)) return route;
+  const rec = firstRecommendation(markdown);
+  if (!NOT_YET.has(verdict)) return rec ?? { text: null, kind: "step" };
   const gate = firstGate(markdown);
-  if (gate) return gate;
-  if (!route || DECLINING_ROUTE.test(route)) return route;
-  return labelBefore("brief_next_if_proceeding") + route;
+  if (gate) return { text: gate, kind: "gate" };
+  if (!rec) return { text: null, kind: "step" };
+  if (DECLINING_ROUTE.test(rec.text)) return rec;
+  return { text: labelBefore("brief_next_if_proceeding") + rec.text, kind: "step" };
 }
 
 const SOURCE_LISTS = ["academic_sources", "patent_sources", "market_sources"];
@@ -2191,8 +2195,9 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     // Cut like the summary, and like it the whole sentence travels along: the
     // run that prompted this showed a first step ending "may be the…" and no
     // way to read on (2026-11-18).
-    next: step ? quoted(step) : opportunity,
-    nextWhole: step && step.length > BRIEF_SENTENCE_LIMIT ? step : null,
+    next: step.text ? quoted(step.text) : opportunity,
+    nextWhole: step.text && step.text.length > BRIEF_SENTENCE_LIMIT ? step.text : null,
+    nextKind: step.text ? step.kind : "step",
     changers: whatWouldChange(scores, progress, text),
     // A run asked for a conclusion has a verdict to change; any other has an assessment.
     decided: progress?.decision_gate?.mode === "decision_support",
@@ -2348,7 +2353,8 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
   }
   card("risk", t("brief_risk"), data.risk ? citedText(data.risk, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_risk_none")));
   const next = data.next ? citedText(data.next, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_next_none"));
-  card("next", t("brief_next"), next, ...(data.nextWhole ? [" ", expandButton(next, data.nextWhole)] : []));
+  const nextLabel = { gate: "brief_next_gate", route: "brief_next_route", step: "brief_next" }[data.nextKind] ?? "brief_next";
+  card("next", t(nextLabel), next, ...(data.nextWhole ? [" ", expandButton(next, data.nextWhole)] : []));
   wrap.append(cards);
 
   const changers = el("div", "brief__changers");

@@ -62,6 +62,8 @@ COPY: dict[str, dict[str, str]] = {
         "brief_risk": "Biggest risk",
         "brief_risk_none": "The scorecard lists no risk.",
         "brief_next": "First recommended step",
+        "brief_next_gate": "First thing to settle",
+        "brief_next_route": "Preferred route",
         "brief_next_none": "The report gives no numbered recommendation.",
         "brief_next_if_proceeding": PROCEED["English"],
         "compare_context": "Decision context",
@@ -117,6 +119,8 @@ COPY: dict[str, dict[str, str]] = {
         "brief_risk": "最大风险",
         "brief_risk_none": "评分卡没有列出风险。",
         "brief_next": "建议的第一步",
+        "brief_next_gate": "先要确认的事",
+        "brief_next_route": "首选路线",
         "brief_next_none": "报告没有给出编号的建议。",
         "brief_next_if_proceeding": PROCEED["Simplified Chinese"],
         "compare_context": "决策场景",
@@ -299,7 +303,10 @@ def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[
     # Each line is (label, text, whether the text is a quotation of the report).
     brief = [(copy["brief_report_says"], lines["summary_whole"] or lines["summary"], True)] if lines["summary"] else []
     brief.append((copy["brief_risk"], lines["risk"] or copy["brief_risk_none"], False))
-    brief.append((copy["brief_next"], lines["next_whole"] or lines["next"] or copy["brief_next_none"], False))
+    next_label = {"gate": "brief_next_gate", "route": "brief_next_route", "step": "brief_next"}.get(
+        lines["next_kind"], "brief_next"
+    )
+    brief.append((copy[next_label], lines["next_whole"] or lines["next"] or copy["brief_next_none"], False))
     return {
         "title": copy["summary_title"],
         "score": fixed1(overall),

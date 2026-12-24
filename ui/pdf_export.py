@@ -96,7 +96,10 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: another closing mark that reportlab does not know (_CJK_LINE_END_MARKS).
 #: v18: a heading stays on the page where the block under it starts, and is
 #: no longer the last thing on a page.
-DISPLAY_MARK = "report-display:v18"
+#: v19: the brief's step row is labelled by what it holds: the first gate
+#: ("First thing to settle" / "先要确认的事"), the preferred route
+#: ("Preferred route" / "首选路线"), or a first step.
+DISPLAY_MARK = "report-display:v19"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

@@ -27,7 +27,7 @@ from academic_agent.report_display import report_for_display
 from api import samples
 
 _ROOT = Path(__file__).resolve().parents[1]
-_FIELDS = ("summary", "summary_whole", "risk", "next", "next_whole")
+_FIELDS = ("summary", "summary_whole", "risk", "next", "next_whole", "next_kind")
 
 _HARNESS = """
 import { readFileSync } from "node:fs";
@@ -40,7 +40,7 @@ console.log(JSON.stringify(inputs.map(({ scores, markdown, verdict = null, lang 
   setLanguage(lang);
   const d = mod.decisionBrief({ scores, markdown, conclusion: verdict && { state: "stated", verdict } });
   return d && { summary: d.summary, summary_whole: d.summaryWhole, risk: d.risk,
-                next: d.next, next_whole: d.nextWhole, band: d.band.name };
+                next: d.next, next_whole: d.nextWhole, next_kind: d.nextKind, band: d.band.name };
 })));
 """
 

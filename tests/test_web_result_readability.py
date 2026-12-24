@@ -1056,6 +1056,49 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertIn("is not assessed", text)
         self.assertNotIn("allows a GO / NO-GO", text)
 
+    def test_brief_step_card_label_names_gate_route_or_step(self):
+        """#1222: the brief card labels a gate, a preferred route, or a first step."""
+        from academic_agent.decision_verdict import find_verdict
+        from academic_agent.report_display import report_for_display
+        from api import samples
+
+        perov_md = report_for_display(samples.read_sample("perovskite-silicon-tandem"))
+        perov_verdict = find_verdict(perov_md).get("verdict")
+        perov = self._run(brief={
+            "scores": samples.read_sample_scores("perovskite-silicon-tandem"),
+            "markdown": perov_md,
+            "conclusion": {"state": "stated", "verdict": perov_verdict},
+        })
+        self.assertEqual(perov["brief_view"]["labels"]["next"], "First thing to settle")
+        perov_zh = self._run(language="Simplified Chinese", brief={
+            "scores": samples.read_sample_scores("perovskite-silicon-tandem"),
+            "markdown": perov_md,
+            "conclusion": {"state": "stated", "verdict": perov_verdict},
+        })
+        self.assertEqual(perov_zh["brief_view"]["labels"]["next"], "先要确认的事")
+
+        robo_md = report_for_display(samples.read_sample("robotic-assisted-surgery"))
+        robo = self._run(brief={
+            "scores": samples.read_sample_scores("robotic-assisted-surgery"),
+            "markdown": robo_md,
+        })
+        self.assertEqual(robo["brief_view"]["labels"]["next"], "Preferred route")
+
+        route_md = (
+            "# Academic Commercialization Assessment: x\n\n"
+            "## Executive Summary\n\nPilot lines exist [A1].\n\n"
+            "## 5. Commercialization Opportunities & Recommendations\n\n"
+            "- **Primary commercialization route:** License to a module maker [A1].\n"
+        )
+        scores = samples.read_sample_scores("robotic-assisted-surgery")
+        deferred = self._run(brief={
+            "scores": scores,
+            "markdown": route_md,
+            "conclusion": {"state": "stated", "verdict": "defer"},
+        })
+        self.assertEqual(deferred["brief_view"]["labels"]["next"], "First recommended step")
+        self.assertTrue(deferred["brief"]["next"].startswith("If the decision is to proceed"))
+
 
 def _market(*rows):
     """A sources artifact with the given market rows (title, summary, publisher)."""

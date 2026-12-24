@@ -267,3 +267,44 @@ def test_the_draft_note_is_the_reader_s():
     assert report_summary.draft_note("something", "English") == COPY["English"]["draft_note"]
     for note in (COPY["English"]["draft_note"], COPY["English"]["draft_reviewed_note"]):
         assert "Resuming" not in note
+
+
+def test_brief_step_label_names_gate_route_or_step():
+    """#1222: the brief's step row names whether it shows a gate, a route, or a step."""
+    from academic_agent.decision_verdict import find_verdict
+    from academic_agent.report_display import report_for_display
+
+    perov_md = report_for_display(samples.read_sample("perovskite-silicon-tandem"))
+    perov_verdict = find_verdict(perov_md).get("verdict")
+    perov = _summary(scores=samples.read_sample_scores("perovskite-silicon-tandem"), markdown=perov_md, verdict=perov_verdict)
+    assert perov["brief"][2][0] == "First thing to settle"
+    assert perov["brief"][2][1].startswith("G1.")
+    perov_zh = _summary(scores=samples.read_sample_scores("perovskite-silicon-tandem"), markdown=perov_md,
+                        verdict=perov_verdict, language="Simplified Chinese")
+    assert perov_zh["brief"][2][0] == "先要确认的事"
+
+    robo_md = report_for_display(samples.read_sample("robotic-assisted-surgery"))
+    robo = _summary(scores=samples.read_sample_scores("robotic-assisted-surgery"), markdown=robo_md)
+    assert robo["brief"][2][0] == "Preferred route"
+    robo_zh = _summary(scores=samples.read_sample_scores("robotic-assisted-surgery"), markdown=robo_md,
+                       language="Simplified Chinese")
+    assert robo_zh["brief"][2][0] == "首选路线"
+
+    # A DEFER report with a labelled route and no gate keeps "First recommended step" and its lead.
+    route_md = (
+        "# Academic Commercialization Assessment: x\n\n"
+        "## Executive Summary\n\nPilot lines exist [A1].\n\n"
+        "## 5. Commercialization Opportunities & Recommendations\n\n"
+        "- **Primary commercialization route:** License to a module maker [A1].\n"
+    )
+    deferred = _summary(markdown=route_md, verdict="defer")
+    assert deferred["brief"][2] == (
+        "First recommended step",
+        "If the decision is to proceed, the preferred route is: License to a module maker.",
+        False,
+    )
+    assert _summary(markdown=route_md, verdict="go")["brief"][2] == (
+        "Preferred route",
+        "License to a module maker.",
+        False,
+    )
