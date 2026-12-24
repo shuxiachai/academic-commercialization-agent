@@ -278,6 +278,8 @@ const STRINGS = {
     brief_risk: "Biggest risk",
     brief_risk_none: "The scorecard lists no risk.",
     brief_next: "First recommended step",
+    brief_next_gate: "First thing to settle",
+    brief_next_route: "Preferred route",
     brief_next_none: "The report gives no numbered recommendation.",
     // Before the route when the report defers or says no and gives no gated plan.
     brief_next_if_proceeding: "If the decision is to proceed, the preferred route is:",
@@ -1305,6 +1307,8 @@ const STRINGS = {
     brief_risk: "最大风险",
     brief_risk_none: "评分卡没有列出风险。",
     brief_next: "建议的第一步",
+    brief_next_gate: "先要确认的事",
+    brief_next_route: "首选路线",
     brief_next_none: "报告没有给出编号的建议。",
     brief_next_if_proceeding: "如果决定推进，首选路线是：",
     brief_changers: "什么会改变这个判断",

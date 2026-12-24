@@ -92,7 +92,10 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: there, and the decision card's, have a mark, "·".
 #: v16: a table's columns take the width their text needs, at least that of
 #: their longest word, where all had the same width.
-DISPLAY_MARK = "report-display:v16"
+#: v17: the brief's step row is labelled by what it holds: the first gate
+#: ("First thing to settle" / "先要确认的事"), the preferred route
+#: ("Preferred route" / "首选路线"), or a first step.
+DISPLAY_MARK = "report-display:v17"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
