@@ -212,6 +212,8 @@ class WordingTests(unittest.TestCase):
                 for value in values:
                     self.assertNotIn("console", value)
                     self.assertNotIn("token", value.lower())
+                    if key.startswith(("reader_assessed", "reader_started")):
+                        self.assertEqual(value.count("UTC"), 1, "A touch screen doesn't show the tooltip")
 
 
 # ── In Node: the reader's header in both languages, and the 404 page's script ──
@@ -295,14 +297,14 @@ def test_the_readers_header_says_the_same_in_both_languages_and_its_dates_in_utc
         for facts in (resume, two_models, plain, going)
     ]
     assert _node(tmp_path, _READER_HARNESS, files, json.dumps(cases)) == [
-        ["Assessed 18 Nov 2026 – 20 Nov 2026", "Dates are in UTC.", "Model: qwen3.8-2.4t-a95b", "took 29:28 in all"],
-        ["Assessed 18 Nov 2026 – 20 Nov 2026", "Dates are in UTC.", "Models: model-a, model-b", "took 29:28 in all"],
-        ["Assessed 20 Nov 2026", "Dates are in UTC.", "Model: qwen3.8-2.4t-a95b", "took 3:57"],
-        ["Started 20 Nov 2026", "Dates are in UTC.", "Model: qwen3.8-2.4t-a95b", "running for 1:15"],
-        ["评估于 2026年11月18日至2026年11月20日", "日期按 UTC 计。", "模型：qwen3.8-2.4t-a95b", "合计用时 29:28"],
-        ["评估于 2026年11月18日至2026年11月20日", "日期按 UTC 计。", "模型：model-a、model-b", "合计用时 29:28"],
-        ["评估于 2026年11月20日", "日期按 UTC 计。", "模型：qwen3.8-2.4t-a95b", "用时 3:57"],
-        ["开始于 2026年11月20日", "日期按 UTC 计。", "模型：qwen3.8-2.4t-a95b", "已运行 1:15"],
+        ["Assessed 18 Nov 2026 – 20 Nov 2026 (UTC)", "Dates are in UTC.", "Model: qwen3.8-2.4t-a95b", "took 29:28 in all"],
+        ["Assessed 18 Nov 2026 – 20 Nov 2026 (UTC)", "Dates are in UTC.", "Models: model-a, model-b", "took 29:28 in all"],
+        ["Assessed 20 Nov 2026 (UTC)", "Dates are in UTC.", "Model: qwen3.8-2.4t-a95b", "took 3:57"],
+        ["Started 20 Nov 2026 (UTC)", "Dates are in UTC.", "Model: qwen3.8-2.4t-a95b", "running for 1:15"],
+        ["评估于 2026年11月18日至2026年11月20日（UTC）", "日期按 UTC 计。", "模型：qwen3.8-2.4t-a95b", "合计用时 29:28"],
+        ["评估于 2026年11月18日至2026年11月20日（UTC）", "日期按 UTC 计。", "模型：model-a、model-b", "合计用时 29:28"],
+        ["评估于 2026年11月20日（UTC）", "日期按 UTC 计。", "模型：qwen3.8-2.4t-a95b", "用时 3:57"],
+        ["开始于 2026年11月20日（UTC）", "日期按 UTC 计。", "模型：qwen3.8-2.4t-a95b", "已运行 1:15"],
     ]
 
 

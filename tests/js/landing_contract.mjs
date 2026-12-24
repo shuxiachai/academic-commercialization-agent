@@ -1304,7 +1304,7 @@ const scenarios = {
     // Anyone else: when, on what, how long in all; nothing about tokens, money, stages or resuming.
     for (const reader of [{ viewer_can_modify: false }, { viewer_can_modify: null }]) {
       paint({ ...resumed, ...reader });
-      assert.deepEqual(line(), ["Assessed 20 Nov 2026", `· Model: ${MODEL}`, "· took 29:28 in all", null, ""], JSON.stringify(reader));
+      assert.deepEqual(line(), ["Assessed 20 Nov 2026 (UTC)", `· Model: ${MODEL}`, "· took 29:28 in all", null, ""], JSON.stringify(reader));
       assert.deepEqual(folds(), [false, false, false, false], "No token count, no cost, no stage times, no resume paragraph");
       assert.equal(f.get("#run-assessed").title, "Dates are in UTC.");
       // Not hidden with the words still in them: a hidden fold is still in the page's text.
@@ -1315,7 +1315,7 @@ const scenarios = {
     // An anonymous reader is one whatever the read says.
     f.run("viewerMode = true");
     paint({ ...resumed, viewer_can_modify: true });
-    assert.equal(shown("#run-assessed"), "Assessed 20 Nov 2026");
+    assert.equal(shown("#run-assessed"), "Assessed 20 Nov 2026 (UTC)");
     assert.deepEqual(folds(), [false, false, false, false]);
     f.run("viewerMode = false");
 
@@ -1326,17 +1326,17 @@ const scenarios = {
     const reader = (body) => { paint({ ...resumed, viewer_can_modify: false, ...body }); return line().slice(0, 3); };
     // A run that is not a resume: its own time, said as what it took.
     assert.deepEqual(reader({ recovery: null, lineage: null, run_id: "20261120T131247Z-" + "c".repeat(32) }),
-      ["Assessed 20 Nov 2026", `· Model: ${MODEL}`, "· took 3:57"]);
+      ["Assessed 20 Nov 2026 (UTC)", `· Model: ${MODEL}`, "· took 3:57"]);
     // A total the server cannot vouch for (an earlier run's time is not known) is not written.
     assert.deepEqual(reader({ lineage: { ...resumed.lineage, combined: { ...resumed.lineage.combined, elapsed_complete: false } } }),
-      ["Assessed 20 Nov 2026", `· Model: ${MODEL}`, ""]);
+      ["Assessed 20 Nov 2026 (UTC)", `· Model: ${MODEL}`, ""]);
     // The evidence was gathered when the first run began: a chain over two days says both.
     const older = "20261118T231500Z-" + "d".repeat(32);
     assert.deepEqual(reader({ lineage: { ...resumed.lineage, earlier: [...resumed.lineage.earlier, { run_id: older, record: "missing" }] } })[0],
-      "Assessed 18 Nov 2026 – 20 Nov 2026");
+      "Assessed 18 Nov 2026 – 20 Nov 2026 (UTC)");
     // A resume that could reuse nothing gathered its own evidence.
     assert.equal(reader({ run_id: "20261121T010000Z-" + "e".repeat(32), recovery: { state: "cold_start", source_run_id: PARENT } })[0],
-      "Assessed 21 Nov 2026");
+      "Assessed 21 Nov 2026 (UTC)");
     // Still going: the time so far, and a run that did not finish says it ran.
     assert.deepEqual(reader({ state: "running", recovery: null, lineage: null, elapsed_seconds: 120,
       eta: { low_seconds: 300, high_seconds: 900, basis_runs: 5 } }).slice(2), ["· running for 2:00"]);
@@ -1348,7 +1348,7 @@ const scenarios = {
       lineage: { ...resumed.lineage, combined: { ...resumed.lineage.combined, elapsed_seconds: 1651 } } }).slice(2),
       ["· running for 27:31 in all"]);
     assert.deepEqual(reader({ state: "failed", recovery: null, lineage: null, run_id: "20261120T131247Z-" + "f".repeat(32) }),
-      ["Started 20 Nov 2026", `· Model: ${MODEL}`, "· ran for 3:57"]);
+      ["Started 20 Nov 2026 (UTC)", `· Model: ${MODEL}`, "· ran for 3:57"]);
     // Nothing to go by: nothing said. The model falls back to the usage record's.
     assert.deepEqual(reader({ run_id: "legacy-id", stage_timings: [], llm_model: null, recovery: null, lineage: null, elapsed_seconds: null }),
       [null, `Model: ${MODEL}`, ""]);
@@ -1356,7 +1356,7 @@ const scenarios = {
       [null, null, "took 3:57"]);
     // An id that does not say when the run began: its first stage does.
     assert.equal(reader({ run_id: "legacy-id", recovery: null, lineage: null,
-      stage_timings: [{ stage: "Source Collection & Validation", started_at: "2026-11-19T10:00:00+00:00" }] })[0], "Assessed 19 Nov 2026");
+      stage_timings: [{ stage: "Source Collection & Validation", started_at: "2026-11-19T10:00:00+00:00" }] })[0], "Assessed 19 Nov 2026 (UTC)");
     // A failure's reason stays; whether it spent the owner's daily run is the owner's business.
     paint({ ...resumed, state: "failed", error: "The run stopped.", error_code: null, daily_charge: "charged",
       recovery: null, lineage: null, viewer_can_modify: false });

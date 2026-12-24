@@ -1610,7 +1610,7 @@ def _assessed(first_id: str, own_id: str) -> str:
     """The reader's date, as run.js readerHeader writes it in English: in UTC,
     from the day the chain's first run began to the day this one did."""
     first, own = _day(first_id), _day(own_id)
-    return f"Assessed {own}" if first == own else f"Assessed {first} – {own}"
+    return f"Assessed {own} (UTC)" if first == own else f"Assessed {first} – {own} (UTC)"
 
 
 # A run id of the right shape that no run has.
