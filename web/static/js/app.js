@@ -1164,7 +1164,9 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     paintResumeNote();
   }
 
-  // A failed assessment can be edited with its original decision question.
+  // An ended assessment can be edited with its original decision question,
+  // language and profile: until #1268 only a failed one could, and running a
+  // finished one again silently made an orientation brief of it.
   // Shared readers keep their topic-only action. Starting is a separate click.
   const retryFailed = state === "failed" && canModify;
   const again = document.createElement("button");
@@ -1175,22 +1177,34 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   // the reader's own, on this topic.
   const shortfall = retryFailed && facts?.error_code === "insufficient_evidence";
   again.textContent = t(canModify ? (shortfall ? "run_again_edit_topic" : "run_again") : "run_again_own");
-  again.title = t(retryFailed ? "run_again_failed_title" : "run_again_title");
-  // The composer, filled with this run's topic and, for a failed run of the
-  // owner's, its saved decision context. Nothing is started from here.
+  again.title = t(canModify ? "run_again_own_title" : "run_again_title");
+  // The composer, filled with this run's topic and, for a run of the owner's,
+  // what its saved request had besides. Nothing is started from here.
   const refill = () => {
     const previous = $("#run-title").textContent.trim();
     showCompose();
     if (previous && previous !== "…") topic.value = previous;
     hidePlanForChangedTopic();
-    if (retryFailed) {
+    if (canModify) {
       hidePlan();
       const saved = facts?.saved_decision_context;
-      $("#decision-context").open = true;
-      setDecisionContext(saved?.status === "available" ? saved.context : null, saved?.status ?? "unavailable");
+      const status = saved?.status ?? "unavailable";
+      // Its status line is inside: opened for what it holds, and for saying
+      // that the context could not be restored.
+      $("#decision-context").open = retryFailed || status !== "empty";
+      setDecisionContext(status === "available" ? saved.context : null, status);
+      const language = fillSavedOption($("#language"), facts?.saved_language);
+      const profile = fillSavedOption($("#profile"), facts?.saved_weight_profile);
+      rerunLeftOut = [
+        ...(language ? [] : ["rerun_language_unset"]), ...(profile ? [] : ["rerun_profile_unset"]),
+        ...(facts?.saved_with_paper ? ["rerun_paper_left"] : []),
+        ...(facts?.started_with_search_plan ? ["rerun_plan_left"] : []),
+      ];
     } else if ($("#decision-context-status").dataset.retryStatus) {
-      // A topic-only action after a retry should not inherit that run's context.
+      // A topic-only action after one of one's own should not inherit that run's request.
       setDecisionContext(null);
+      $("#language").value = "";
+      $("#profile").value = "";
     }
     syncComposer();
   };
@@ -2068,7 +2082,35 @@ function readDecisionContext() {
   return Object.keys(context).length ? context : null;
 }
 
+/** One of the form's two choices as a saved request had it (api/models.py
+ * SavedRunOption). False where the request does not say, or named something
+ * the form does not offer; the choice is then left on automatic. */
+function fillSavedOption(select, saved) {
+  // The API takes the language's full name too; the form has one of the two.
+  const value = saved?.status !== "chosen" ? "" : saved.value === "Simplified Chinese" ? "Chinese" : saved.value;
+  select.value = value;
+  if (saved && saved.status !== "unavailable" && select.value === value) return true;
+  select.value = "";
+  return false;
+}
+
+// What the form does not have of the run it was filled from, as the keys of
+// the sentences under the composer that say so.
+let rerunLeftOut = [];
+function paintRerunNote() {
+  const note = $("#rerun-note");
+  // Once a paper is attached there is none to miss.
+  const text = rerunLeftOut.filter((key) => key !== "rerun_paper_left" || !attachedPaper).map((key) => t(key)).join(" ");
+  note.hidden = !text;
+  // Written only when it changes, so a repaint is not announced again.
+  if (note.textContent !== text) note.textContent = text;
+}
+
 function setDecisionContext(context, retryStatus = "") {
+  if (!retryStatus) {
+    rerunLeftOut = [];
+    paintRerunNote();
+  }
   $("#decision-context-status").dataset.retryStatus = retryStatus;
   for (const input of decisionContextInputs) {
     input.value = context?.[input.dataset.contextField] ?? "";
@@ -2125,6 +2167,7 @@ function syncComposer() {
   // What happens to a PDF's text, while there is a PDF: being read, or
   // attached. Before one is chosen it is the Paper button's description.
   $("#paper-privacy").hidden = !(extracting || attachedPaper);
+  paintRerunNote();
   // Keep the submitted payload stable in the visible composer as well. The
   // handler guard still matters for programmatic submits and queued events.
   for (const input of [topic, $("#language"), $("#profile"), ...decisionContextInputs]) {
@@ -5181,6 +5224,7 @@ langSelect.addEventListener("change", () => {
   // The capture of the interface is in the interface's language too.
   if (landingShotShown) paintLandingShot();
   paintTrialNote();
+  paintRerunNote();
   localizeSourceLocatorLink();
   renderPlan();
   paintPlanWait();

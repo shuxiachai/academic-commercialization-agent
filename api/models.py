@@ -530,18 +530,45 @@ _DRAFT_STAGE_DESCRIPTION = (
 
 
 class SavedDecisionContext(BaseModel):
-    """A failed request's saved context, without inventing missing legacy input."""
+    """An ended run's saved context, without inventing missing legacy input."""
 
     status: Literal["available", "empty", "unavailable"]
     context: DecisionContext | None = None
 
 
 _SAVED_DECISION_CONTEXT_DESCRIPTION = (
-    "Saved Decision Context for a failed run, only when viewer_can_modify is true. "
+    "Saved Decision Context of a run that has ended, only when viewer_can_modify is true. "
     "available includes any validated saved fields, even an incomplete context; "
     "empty means the saved request explicitly recorded no context; unavailable "
     "means its context could not be established, including legacy missing fields. "
     "Null for other states or callers. No paper content or credentials are returned."
+)
+
+
+class SavedRunOption(BaseModel):
+    """One of an ended run's two options as it was requested."""
+
+    status: Literal["chosen", "automatic", "unavailable"]
+    value: str | None = None
+
+
+_SAVED_OPTION_STATUS_DESCRIPTION = (
+    "chosen carries the value as it was sent with the request; automatic means the "
+    "saved request recorded no choice, so the run decided it; unavailable means the "
+    "saved request could not be read or is from before this was saved. Null for other "
+    "states or callers, as saved_decision_context is."
+)
+_SAVED_LANGUAGE_DESCRIPTION = (
+    "The report language requested for a run that has ended, not the language its report "
+    "came out in (output_language). " + _SAVED_OPTION_STATUS_DESCRIPTION
+)
+_SAVED_WEIGHT_PROFILE_DESCRIPTION = (
+    "The scoring profile requested for a run that has ended. " + _SAVED_OPTION_STATUS_DESCRIPTION
+)
+_SAVED_WITH_PAPER_DESCRIPTION = (
+    "Whether a run that has ended was started with an attached paper. A new run from the same "
+    "form has none: the paper is not returned and has to be attached again. Null when the saved "
+    "request does not say, and for other states or callers, as saved_decision_context is."
 )
 
 
@@ -643,6 +670,9 @@ class RunProgress(BaseModel):
     saved_decision_context: SavedDecisionContext | None = Field(
         default=None, description=_SAVED_DECISION_CONTEXT_DESCRIPTION,
     )
+    saved_language: SavedRunOption | None = Field(default=None, description=_SAVED_LANGUAGE_DESCRIPTION)
+    saved_weight_profile: SavedRunOption | None = Field(default=None, description=_SAVED_WEIGHT_PROFILE_DESCRIPTION)
+    saved_with_paper: bool | None = Field(default=None, description=_SAVED_WITH_PAPER_DESCRIPTION)
     auxiliary_usage: dict | None = None
     started_with_search_plan: bool | None = Field(
         default=None,
@@ -881,6 +911,9 @@ class RunStatus(BaseModel):
     saved_decision_context: SavedDecisionContext | None = Field(
         default=None, description=_SAVED_DECISION_CONTEXT_DESCRIPTION,
     )
+    saved_language: SavedRunOption | None = Field(default=None, description=_SAVED_LANGUAGE_DESCRIPTION)
+    saved_weight_profile: SavedRunOption | None = Field(default=None, description=_SAVED_WEIGHT_PROFILE_DESCRIPTION)
+    saved_with_paper: bool | None = Field(default=None, description=_SAVED_WITH_PAPER_DESCRIPTION)
     auxiliary_usage: dict | None = None
     started_with_search_plan: bool | None = Field(
         default=None,

@@ -25,7 +25,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from dotenv import load_dotenv
@@ -120,6 +120,7 @@ from api.models import (  # noqa: E402
     SavedKeys,
     SavedModelChange,
     SavedDecisionContext,
+    SavedRunOption,
     RunAccepted,
     RunList,
     RunProgress,
@@ -1102,30 +1103,50 @@ def _continued_by(run_id: str, state: str, may_modify: bool | None) -> str | Non
         return None
 
 
-def _saved_decision_context(
-    run_id: str, state: str, may_modify: bool | None,
-) -> SavedDecisionContext | None:
-    """Project only the failed request's saved decision fields to its owner.
+def _saved_decision_context(spec: runs.RunSpec | None) -> SavedDecisionContext:
+    """The saved decision fields of a request; None is one that could not be read.
+
+    An omitted legacy field is unknown, unlike the explicit null written by
+    RunSpec.save(). Partial valid contexts stay partial; the decision gate is
+    not input prose.
+    """
+    if spec is None or "decision_context" not in spec.model_fields_set:
+        return SavedDecisionContext(status="unavailable")
+    if spec.decision_context is None:
+        return SavedDecisionContext(status="empty")
+    return SavedDecisionContext(status="available", context=spec.decision_context)
+
+
+def _saved_option(spec: runs.RunSpec | None, field: str) -> SavedRunOption:
+    """A saved choice, told apart from "automatic" and from a request that does not say."""
+    if spec is None or field not in spec.model_fields_set:
+        return SavedRunOption(status="unavailable")
+    value = getattr(spec, field)
+    return SavedRunOption(status="chosen", value=value) if value else SavedRunOption(status="automatic")
+
+
+def _saved_request(run_id: str, state: str, may_modify: bool | None) -> dict[str, Any]:
+    """What an ended run's owner gets back of its request, to fill the form with again.
 
     This hangs on the same privileged-read verdict as continued_by, before
     opening the spec: with identity configured, a shared URL or an ownerless
     caller is not proof of ownership. With no identity gate, the existing
     single-tenant read verdict applies. Running polls do no additional spec
-    reads. An omitted legacy field is unknown, unlike the explicit null
-    written by RunSpec.save().
-    Partial valid contexts stay partial; the decision gate is not input prose.
+    reads. Of a paper only that there was one is said, never its content.
     """
-    if may_modify is not True or state != "failed":
-        return None
+    if may_modify is not True or state not in {"completed", "failed", "cancelled", "timeout"}:
+        return {}
     try:
         spec = runs.RunSpec.load(runs.run_dir_for(run_id))
     except (OSError, ValueError):
-        return SavedDecisionContext(status="unavailable")
-    if "decision_context" not in spec.model_fields_set:
-        return SavedDecisionContext(status="unavailable")
-    if spec.decision_context is None:
-        return SavedDecisionContext(status="empty")
-    return SavedDecisionContext(status="available", context=spec.decision_context)
+        spec = None
+    return {
+        "saved_decision_context": _saved_decision_context(spec),
+        "saved_language": _saved_option(spec, "language"),
+        "saved_weight_profile": _saved_option(spec, "weight_profile"),
+        "saved_with_paper": spec.paper_contribution is not None
+        if spec is not None and "paper_contribution" in spec.model_fields_set else None,
+    }
 
 
 def _authorize_run_mutation(run_id: str, http_request: Request) -> None:
@@ -3071,7 +3092,7 @@ def get_run(run_id: str, http_request: Request, response: Response) -> RunStatus
                      retrieval_shortfall=runs.read_retrieval_shortfall(run_id, state),
                      quality_check_failure=runs.read_quality_check_failure(run_id, state),
                      continued_by=_continued_by(run_id, state["state"], may_modify),
-                     saved_decision_context=_saved_decision_context(run_id, state["state"], may_modify))
+                     **_saved_request(run_id, state["state"], may_modify))
 
 
 @app.delete(
@@ -3322,7 +3343,7 @@ def get_progress(
         # About the caller, not the run: computed here, never stored with it.
         viewer_can_modify=may_modify,
         continued_by=_continued_by(run_id, state["state"], may_modify),
-        saved_decision_context=_saved_decision_context(run_id, state["state"], may_modify),
+        **_saved_request(run_id, state["state"], may_modify),
         state=state["state"],
         status_record_state=state.get("status_record_state"),
         audit_metadata_unreadable=state.get("audit_metadata_unreadable", []),
