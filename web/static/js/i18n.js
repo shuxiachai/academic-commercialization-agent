@@ -303,6 +303,8 @@ const STRINGS = {
     brief_change_context: "A decision context (who decides, by what criteria) turns this into a GO / NO-GO for that decision.",
     brief_change_none: "Nothing in the checks qualifies the score; new evidence in any domain would still move it.",
     brief_note: "Drawn from this assessment's own scorecard, report and checks, at no extra cost. Every line can be opened below.",
+    score_asset_note: "This score rates the technology in the topic, not the asset you described.",
+    score_asset_note_shared: "This score rates the technology in the topic, not the asset described for this run.",
     // The decision-conclusion card (result.js renderDecisionVerdict). The PDF
     // says the same in the report's language (decision_verdict.py _CARD_COPY).
     verdict_title: "Decision conclusion",
@@ -1338,6 +1340,8 @@ const STRINGS = {
     brief_change_context: "提供决策场景（谁决策、按什么标准）后，可得到针对该决策的 GO / NO-GO。",
     brief_change_none: "检查项未对评分提出保留；任一领域的新证据仍会改变它。",
     brief_note: "取自本次评估自己的评分卡、报告和检查结果，不产生额外费用；每一行都能在下方打开。",
+    score_asset_note: "评分针对课题所指的整个技术方向，不是所填的资产。",
+    score_asset_note_shared: "评分针对课题所指的整个技术方向，不是这次运行所填的资产。",
     verdict_title: "决策结论",
     verdict_owner: "决策负责人",
     verdict_decision: "待作决策",

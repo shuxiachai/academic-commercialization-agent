@@ -1035,7 +1035,7 @@ if (scenario === "each_sample") {
     await start(pathOf(decided));
     assert.deepEqual(shape(), orderFor(decided, true));
     const brief = reader().children.find((c) => c.className === "brief");
-    assert.equal(brief.dataset.extra, "progress,conclusion", "The decided sample's brief knows its run was asked");
+    assert.equal(brief.dataset.extra, "progress,conclusion,assetGiven", "The decided sample's brief knows its run was asked and had an asset");
     assert.equal(brief.dataset.verdict, "defer", "...and the conclusion its report states");
     await click(plain);
     assert.deepEqual(shape(), orderFor(plain, true));

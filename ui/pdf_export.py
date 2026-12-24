@@ -105,7 +105,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: body, the decision card, the summary and the page header.
 #: v22: the notes a writer left above the title of a report saved before the
 #: worker cut them are left out, here and in the decision card's reading.
-DISPLAY_MARK = "report-display:v22"
+#: v23: under the summary score, where a run was given an asset, the first
+#: page says the score rates the technology in the topic, not that asset.
+DISPLAY_MARK = "report-display:v23"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
@@ -1137,7 +1139,9 @@ def summary_story(summary: dict, styles: dict, *, chinese: bool = False) -> list
         return [Spacer(1, 2), Paragraph(text(summary["note"]), body), Spacer(1, 6)]
 
     tone = colors.HexColor(_BAND_TONES.get(summary["band_key"], _BAND_TONES["nascent"]))
-    figure = ParagraphStyle("SumFigure", parent=base, fontSize=18, leading=22, textColor=tone, spaceAfter=4)
+    has_asset_note = bool(summary.get("asset_note"))
+    figure = ParagraphStyle("SumFigure", parent=base, fontSize=18, leading=22, textColor=tone,
+                            spaceAfter=1 if has_asset_note else 4)
     cell = ParagraphStyle("SumCell", parent=base, fontSize=8.5, leading=11, spaceAfter=0)
     value = ParagraphStyle("SumValue", parent=cell, alignment=2)
 
@@ -1146,19 +1150,23 @@ def summary_story(summary: dict, styles: dict, *, chinese: bool = False) -> list
         f"<b>{text(summary['score'])}</b> <font size='10' color='#475569'>{text(summary['unit'])}</font>"
         f"<font size='11'>  <b>{text(summary['band'])}</b></font>"
         f"<font size='9' color='#475569'> · {text(summary['readiness'])}</font>", figure))
+    if has_asset_note:
+        asset_style = ParagraphStyle("SumAsset", parent=base, fontSize=7.5, leading=9.5, textColor=muted, spaceAfter=1.5)
+        parts.append(Paragraph(text(summary["asset_note"]), asset_style))
 
     rows = [[Paragraph(text(label), cell), Paragraph(text(shown), value), Paragraph(text(note), cell)]
             for label, shown, note in summary["rows"]]
     table = Table(rows, colWidths=[4.6 * 28.3465, 1.9 * 28.3465, None], hAlign="LEFT")
+    row_pad = 1.5 if has_asset_note else 2.5
     table.setStyle(TableStyle([
         ("LINEBELOW", (0, 0), (-1, -2), 0.4, styles["GRID"]),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 2.5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+        ("TOPPADDING", (0, 0), (-1, -1), row_pad),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), row_pad),
         ("LEFTPADDING", (0, 0), (-1, -1), 0),
         ("RIGHTPADDING", (0, 0), (-1, -1), 8),
     ]))
-    parts += [table, Spacer(1, 5)]
+    parts += [table, Spacer(1, 3 if has_asset_note else 5)]
     if summary.get("sources"):
         label, line = summary["sources"]
         parts.append(Paragraph(lead(label) + text(line), body))

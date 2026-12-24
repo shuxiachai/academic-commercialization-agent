@@ -974,7 +974,7 @@ export function renderScoreSummary(scores) {
  * estimate groups. The card sits right under the page's H1 on the run page and
  * on the sample reader, so both take the default; a place that puts it under
  * a heading of its own passes the level below that one. */
-export function renderScorecard(scores, sources = null, { summary = false, hasSources = sources !== null, reportLang = null, level = 2 } = {}) {
+export function renderScorecard(scores, sources = null, { summary = false, hasSources = sources !== null, reportLang = null, level = 2, assetNote = null } = {}) {
   const wrap = el("section", summary ? "scorecard scorecard--summary" : "scorecard");
   if (!detailRecord(scores)) { wrap.append(detailUnavailable()); return wrap; }
   const overall = scores.overall_score;
@@ -995,6 +995,9 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
   );
   head.append(figure, caption);
   wrap.append(head);
+  // Where the run page shows no brief, this card carries the line instead:
+  // the scorer rates the technology in the topic and was never told the asset.
+  if (assetNote && !summary) wrap.append(el("p", "scorecard__asset-note", t(assetNote)));
 
   const known = sourceIds(sources);
   const grid = el("div", "dims");
@@ -2175,14 +2178,24 @@ export function sampleTitle(sample) {
   return named ? sample.title_zh.trim() : String(sample?.title ?? sample?.slug ?? "");
 }
 
+/** Whether a run was given an asset, from its gate's provided_fields: the
+ * scorer is given the topic and the evidence, never the decision context, so
+ * the score is the technology's, not the asset's. A run from before the gate
+ * records no fields, and reads as none. */
+export function assetGiven(gate) {
+  return Array.isArray(gate?.provided_fields) && gate.provided_fields.includes("asset_description");
+}
+
 /** `conclusion` is the report's stated conclusion as decisionVerdict reads
  * it, where the run was asked for one: the first step depends on it.
  * `markdown` is null when the report could not be read, which is not a report
  * that names no step: the scorecard's first opportunity stood in for the step
  * under a DEFER, whose own first step was a gate. Neither the step nor the
- * summary is known then, and the brief says so. */
+ * summary is known then, and the brief says so.
+ * `assetGiven` says so outright where the caller knows it without a gate
+ * (a sample's decision); otherwise it is read from the progress's gate. */
 export function decisionBrief({ scores, markdown = "", sources = null, progress = null, references = null,
-  conclusion = null }) {
+  conclusion = null, assetGiven: givenAsset = undefined }) {
   if (!detailRecord(scores) || !scoreNumber(scores.overall_score, 100)) return null;
   const overall = scores.overall_score;
   const dims = DIMENSIONS
@@ -2225,6 +2238,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     nextWhole: step.text && step.text.length > BRIEF_SENTENCE_LIMIT ? step.text : null,
     nextKind: step.text ? step.kind : "step",
     changers: whatWouldChange(scores, progress, text),
+    assetGiven: givenAsset ?? assetGiven(progress?.decision_gate),
     // A run asked for a conclusion has a verdict to change; any other has an assessment.
     decided: progress?.decision_gate?.mode === "decision_support",
   };
@@ -2315,7 +2329,7 @@ export function expandButton(node, whole) {
 /** The brief's node. `note` is the line under it saying what it was built
  * from: the run page's default names the run's checks and what can be opened
  * below, and the sample reader, which has neither, says its own. */
-export function renderDecisionBrief(data, { note = t("brief_note"), reportLang = null } = {}) {
+export function renderDecisionBrief(data, { note = t("brief_note"), reportLang = null, assetNoteKey = "score_asset_note" } = {}) {
   const wrap = el("section", "brief");
   wrap.dataset.tone = data.band.tone;
   const head = el("div", "brief__head");
@@ -2337,6 +2351,10 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
   if (readiness) heading.append(el("span", "brief__readiness", readiness));
   head.append(heading);
   wrap.append(head);
+  // Under the score and the readiness level: they rate the technology in the
+  // topic, not the asset this run was given (a sample reader, who may not be
+  // the one who described it, passes the shared wording).
+  if (data.assetGiven) wrap.append(el("p", "brief__asset-note", t(assetNoteKey)));
 
   const lines = el("div", "brief__lines");
   const dimsLine = dimensionsLine(data);
@@ -2634,10 +2652,15 @@ function reportScrollRoot(panel) {
   return null;
 }
 
-export async function render(container, runId, progress, { tab = null, onTab = null } = {}) {
+export async function render(container, runId, progress, { tab = null, onTab = null, ownRun = null } = {}) {
   const lifecycle = beginRenderLifecycle(container);
   container.innerHTML = "";
   const artifacts = progress.artifacts ?? [];
+  // The caller in app.js answers whether this visitor is the run's own user
+  // (mayModify(progress), which also resolves a keys-only run's null from the
+  // browser's own runs). Direct callers fall back to the payload's answer.
+  const readerOwns = ownRun ?? progress?.viewer_can_modify !== false;
+  const assetNoteKey = readerOwns ? "score_asset_note" : "score_asset_note_shared";
 
   const tabs = el("div", "tabs");
   const panels = el("div", "panels");
@@ -2887,7 +2910,9 @@ export async function render(container, runId, progress, { tab = null, onTab = n
           scores, markdown, sources, progress, conclusion: decisionVerdict(decision, progress.output_language),
         });
         if (!data) { briefSlot.remove(); return; }
-        const node = renderDecisionBrief(data, { reportLang: reportLanguageTag(progress.output_language) });
+        const node = renderDecisionBrief(data, {
+          reportLang: reportLanguageTag(progress.output_language), assetNoteKey,
+        });
         briefSlot.replaceWith(node);
         attachCitations(node, indexOnce, { onShowInSources: hasSources ? showInSources : null });
       })
@@ -3015,9 +3040,15 @@ export async function render(container, runId, progress, { tab = null, onTab = n
         // failed read leaves the scorecard without them, never without itself.
         const [scores, sources] = await Promise.all([
           scoresOnce(), hasSources ? sourcesOnce().catch(() => null) : null]);
+        // The brief owns the asset line whenever it will exist, which is known
+        // from this score alone (briefSlot exists and its overall score is
+        // readable); waiting for the brief's own reads would hold the whole
+        // scorecard behind a /decision request it does not need.
+        const briefWillShow = Boolean(briefSlot) && detailRecord(scores) && scoreNumber(scores.overall_score, 100);
         panel.innerHTML = "";
         panel.append(renderScorecard(scores, sources, {
           hasSources, reportLang: reportLanguageTag(progress.output_language),
+          assetNote: !briefWillShow && assetGiven(progress?.decision_gate) ? assetNoteKey : null,
         }));
         attachCitations(panel, indexOnce, { onShowInSources: hasSources ? showInSources : null });
       } else if (id === "report") {

@@ -3899,10 +3899,12 @@ def _pdf_summary(run_id: str, run_dir: Path, state: dict, shown: str, language: 
     if context is not None:
         question = {"decision_owner": context.decision_owner, "decision_type": context.decision_type}
     gate = state.get("decision_gate")
+    provided = gate.get("provided_fields") if isinstance(gate, dict) else None
     return report_summary.summary(
         state=state.get("state", ""), scores=read("scores"), sources=read("sources"),
         mode=gate.get("mode") if isinstance(gate, dict) else None, question=question,
         markdown=shown, language=language,
+        asset_given=isinstance(provided, list) and "asset_description" in provided,
         verdict=decision.conclusion.verdict
         if decision.asked and decision.conclusion and decision.conclusion.status == "stated" else None,
         checks=None if draft else report_checks.checks_line(state, language),

@@ -1077,6 +1077,12 @@
 /* Where the quoted lines under it come from: the report's own section. */
 .brief__changers-from { margin: var(--space-1) 0; font-size: var(--text-xs); color: var(--text-tertiary); }
 .brief__note { margin: var(--space-3) 0 0; font-size: var(--text-xs); color: var(--text-tertiary); }
+/* Beside a score that rates the technology, not the asset a run was given:
+   a plain line that wraps, so nothing runs sideways at phone width. */
+.brief__asset-note, .scorecard__asset-note, .compare__asset-note {
+  margin: var(--space-2) 0 0; font-size: var(--text-xs); color: var(--text-tertiary); overflow-wrap: break-word;
+}
+.compare__asset-note { margin-bottom: var(--space-4); }
 
 .reliability__head {
   display: flex;

@@ -150,6 +150,11 @@ def test_the_english_pdf_carries_what_the_page_shows(root):
 
     # The score, its grade and the five dimensions, on the first page.
     assert "69.3 / 100 Moderate" in first
+    # Under the score: it rates the technology in the topic, not the lab-scale
+    # asset this run was given, whose text the summary never shows.
+    asset_line = "This score rates the technology in the topic, not the asset described for this run."
+    assert asset_line in first
+    assert first.index("69.3 / 100 Moderate") < first.index(asset_line) < first.index("Technology readiness")
     for row in ("Technology readiness · TRL 7 7.3 / 9 A TRL is a whole level.",
                 "The level shown is the nearest whole one, TRL 7 (system prototype in operational environment).",
                 "Manufacturing readiness 6.5 / 10", "Patent position 2.5 / 5", "Market accessibility 3.5 / 5",
@@ -201,6 +206,22 @@ def test_the_english_pdf_carries_what_the_page_shows(root):
     assert reply.headers["content-disposition"] == (
         'attachment; filename="ACA-perovskite-silicon-tandem-solar-cells-2026-11-20.pdf"; '
         "filename*=UTF-8''ACA-perovskite-silicon-tandem-solar-cells-2026-11-20.pdf")
+
+
+def test_a_run_given_only_an_asset_still_has_the_line_under_its_score(root):
+    # The other decision fields are empty; the asset alone is enough, because
+    # it is the asset the score might be mistaken for.
+    context = DecisionContext(asset_description="Lab-scale tandem cell from a university group")
+    assert context.gate_snapshot()["provided_fields"] == ["asset_description"]
+    run_dir = _sample_run(root, _EN_RUN, "perovskite-silicon-tandem", topic="perovskite-silicon tandem solar cells",
+                          output_language="English", decision_gate=context.gate_snapshot(),
+                          llm_model="claude-opus-5-5")
+    RunSpec(topic="perovskite-silicon tandem solar cells", decision_context=context).save(run_dir)
+    reply = _get(_EN_RUN)
+    pages, _info = _read(reply.content)
+    first = _flat(pages[0])
+    assert "This score rates the technology in the topic, not the asset described for this run." in first
+    assert "Lab-scale tandem cell from a university group" not in first, "the asset's text is never shown for this"
 
 
 def test_the_english_pdf_retains_the_four_numbered_evidence_conditions(root):
@@ -277,6 +298,8 @@ def test_the_chinese_pdf_is_in_chinese(root):
     assert f"{scores['overall_score']:.1f} / 100" in first and "评估概要" in first
     assert "技术就绪度" in first and "TRL" in first
     assert "决策场景：未提供：方向性简报" in first.replace(" ", "")
+    # No asset was given for this run, so no line says whose score it is.
+    assert "评分针对课题所指的整个技术方向" not in first.replace(" ", "")
     for number, page in enumerate(pages, start=1):
         flat = _flat(page)
         assert "ACA · 特高压直流输电" in flat, number
