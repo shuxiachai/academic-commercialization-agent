@@ -450,9 +450,35 @@ async def _reaper() -> None:
         await _send_notices()
 
 
+class _GracefulShutdownLogFilter(logging.Filter):
+    """Drop uvicorn's per-task CancelledError traceback after a graceful shutdown timeout.
+
+    When `--timeout-graceful-shutdown` expires, uvicorn logs one summary line
+    ("Cancel N running task(s), timeout graceful shutdown exceeded") and cancels
+    each open request task with `asyncio.CancelledError`. Its HTTP protocol loop
+    then catches `BaseException` and logs a full stack trace as "Exception in
+    ASGI application" for every cancelled connection. Filtering only that
+    specific shutdown-timeout cancellation keeps the log to uvicorn's single
+    summary line while leaving all ordinary application exceptions untouched.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if isinstance(record.exc_info, tuple) and len(record.exc_info) >= 2 else None
+        return not (
+            isinstance(exc, asyncio.CancelledError)
+            and "timeout graceful shutdown exceeded" in str(exc)
+        )
+
+
+_GRACEFUL_SHUTDOWN_LOG_FILTER = _GracefulShutdownLogFilter()
+
+
 @contextlib.asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     global _maintenance_task, _maintenance_checks, _maintenance_timings
+    uvicorn_error_logger = logging.getLogger("uvicorn.error")
+    if _GRACEFUL_SHUTDOWN_LOG_FILTER not in uvicorn_error_logger.filters:
+        uvicorn_error_logger.addFilter(_GRACEFUL_SHUTDOWN_LOG_FILTER)
     with _maintenance_lock:
         _maintenance_checks = dict.fromkeys(
             ("timeouts", "papers", "retention", "receipts", "auxiliary_usage", "account_backup"), "not_checked")
