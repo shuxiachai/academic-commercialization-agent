@@ -692,6 +692,7 @@ def main() -> None:
     usage_snapshot: dict[str, Any] | None = None
     from contextlib import ExitStack
     from academic_agent.auxiliary_usage import Collector, FILE_NAME, bind, decode_handoff
+    from academic_agent.run_presence import working_on
 
     auxiliary = Collector(run_dir / FILE_NAME, initial=decode_handoff(args.auxiliary_handoff))
 
@@ -890,6 +891,9 @@ def main() -> None:
             return copy.deepcopy(usage_snapshot)
 
     auxiliary_scope = ExitStack()
+    # Held until the end below is recorded: how a restarted server tells a run
+    # its restart stopped from one still going (api/runs.py).
+    auxiliary_scope.enter_context(working_on(run_dir))
     auxiliary_scope.enter_context(bind(auxiliary))
     try:
         if args.run_spec:

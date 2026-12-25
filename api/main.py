@@ -54,6 +54,7 @@ from academic_agent import report_checks, report_summary  # noqa: E402
 from academic_agent.report_display import (  # noqa: E402
     conclusion_for_display, display_parts, report_for_display, without_writer_notes,
 )
+from academic_agent.language import detect_language, get_lang_info  # noqa: E402
 from academic_agent.llm_config import (  # noqa: E402
     _detect_provider,
     resolve_provider_config,
@@ -462,6 +463,8 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
         # Said once, and without the value: it may be most of a real address.
         _LOGGER.warning("The alert robot setting is not usable, so no alerts will be sent. Set exactly one of "
                         "ALERT_FEISHU_WEBHOOK and ALERT_WECOM_WEBHOOK, to the webhook address its robot shows.")
+    # Before the first request, so that a run's page and the day's count agree.
+    await asyncio.to_thread(runs.refund_restarted_runs)
     task = asyncio.create_task(_reaper())
     task.add_done_callback(_maintenance_ended)
     _maintenance_task = task
@@ -2081,7 +2084,8 @@ def preview_plan(request: PlanRequest, http_request: Request) -> PlanPreview:
             headers={"X-Error-Code": "plan_preview_limit"},
         ) from exc
     reading = plan_preview.preview(request.topic, credentials)
-    return PlanPreview(**reading, **_new_run_timing(request))
+    return PlanPreview(**reading, **_new_run_timing(request),
+                       report_language=get_lang_info(detect_language(request.topic))["name"])
 
 
 def _new_run_timing(request: PlanRequest) -> dict:

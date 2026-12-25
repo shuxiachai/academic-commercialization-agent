@@ -35,6 +35,7 @@ from stat import S_ISDIR
 from academic_agent.byok_model import BYOK_MODEL_PATTERN, MODEL_ENV_NAMES
 from academic_agent.checkpoints import CheckpointStore, hash_json
 from academic_agent.run_output import DEFAULT_OUTPUT_ROOT, create_run_id
+from academic_agent.run_presence import worker_is_gone
 from academic_agent.run_spec import (
     RESUME_SNAPSHOT_DIRECTORY,
     DecisionContext,
@@ -42,6 +43,7 @@ from academic_agent.run_spec import (
     SearchPlan,
 )
 from academic_agent.run_terminal import (
+    TERMINAL_FILENAME,
     TerminalRecord,
     TerminalRecordUnreadable,
     UsageAccounting,
@@ -209,8 +211,10 @@ _CHARGE_SCHEMA_VERSION = 1
 # Why a charge was given back. The first is as old as the marker: no worker
 # existed, so no provider could have been reached. The second is the one
 # failure refunded after a worker ran; see _refund_unreachable_failure_locked.
+# The third is not a failure of the run at all: refund_restarted_runs.
 _REFUND_LAUNCH_FAILED, _REFUND_UNREACHABLE = "launch_failed", "provider_unreachable"
-_REFUND_REASONS = frozenset({_REFUND_LAUNCH_FAILED, _REFUND_UNREACHABLE})
+_REFUND_RESTART = "server_restart"
+_REFUND_REASONS = frozenset({_REFUND_LAUNCH_FAILED, _REFUND_UNREACHABLE, _REFUND_RESTART})
 # Whether the run was started with the search plan of a preview (POST /api/plan),
 # decided from the spec the API has just saved. Every status read takes it from
 # here, so a running poll never opens the spec (#908).
@@ -1033,6 +1037,102 @@ def _refund_unreachable_failure_locked(run_id: str, owner: str | None) -> None:
     except Exception as exc:  # noqa: BLE001 - a refund never fails an admission or a health check
         print(f"[api] unreachable-provider refund skipped for {run_id}: {type(exc).__name__}",
               file=sys.stderr)
+
+
+# Runs a restart stopped (#1317). A refund of its own beside the one above, with
+# a count of its own: this one is taken from the saved charges, because it is
+# made when the server starts, where a count in memory is always zero.
+RESTART_REFUNDS_PER_DAY = 3
+
+
+def _charge_record(run_dir: Path, day: date) -> dict | None:
+    """The run's saved charge if it was taken on `day` and can be read; None otherwise."""
+    try:
+        record = json.loads((run_dir / _CHARGE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(record, dict) or record.get("charged") is not True
+            or not isinstance(record.get("refunded"), bool) or record.get("charged_on") != day.isoformat()):
+        return None
+    return record
+
+
+def _stopped_by_restart(run_dir: Path) -> bool:
+    """Whether the run was going until a restart: no process works on it, and nothing says how it ended.
+
+    The worker is asked about first. It records the end before it lets go of
+    its lock, so a run that had just finished is read with its record in place.
+    """
+    if run_dir.name in _registry or not _started_before_server(run_dir.name) or not worker_is_gone(run_dir):
+        return False
+    if any((run_dir / name).exists() for name in (TERMINAL_FILENAME, _CANCEL_MARKER, "error.log")):
+        return False
+    try:
+        status = _read_status(run_dir)
+    except StatusUnreadable:
+        return False
+    return not status.get("done") and not status.get("error")
+
+
+def refund_restarted_runs() -> list[str]:
+    """Give back today's runs that a restart stopped; returns their ids. Never raises.
+
+    Called once, when the server starts and before it answers anything. The
+    run is marked as given back before the ledger is changed: a stop between
+    the two leaves it charged, where the other order would give it back again
+    at the next start. Whatever cannot be read or written leaves the charge.
+    """
+    refunded: list[str] = []
+    try:
+        with _registry_lock:
+            today = _daily_window_locked()
+            # A run id is the time of its launch; one from just before midnight
+            # can have been charged after it.
+            days = {(today - timedelta(days=back)).strftime("%Y%m%d") for back in (0, 1)}
+            candidates: list[tuple[str | None, Path]] = []
+            given: dict[str | None, int] = {}
+            for run_dir in sorted(DEFAULT_OUTPUT_ROOT.iterdir()) if DEFAULT_OUTPUT_ROOT.is_dir() else ():
+                if run_dir.name[:8] not in days or not _RUN_ID_PATTERN.fullmatch(run_dir.name):
+                    continue
+                record = _charge_record(run_dir, today)
+                if record is None:
+                    continue
+                try:
+                    owner = _read_owner(run_dir)
+                except OwnerMarkerUnreadable:
+                    continue
+                if not record["refunded"]:
+                    candidates.append((owner, run_dir))
+                elif record.get("refund_reason") == _REFUND_RESTART:
+                    given[owner] = given.get(owner, 0) + 1
+            for owner, run_dir in candidates:
+                if given.get(owner, 0) >= RESTART_REFUNDS_PER_DAY:
+                    continue
+                if _refund_restarted_run_locked(run_dir, owner, today):
+                    given[owner] = given.get(owner, 0) + 1
+                    refunded.append(run_dir.name)
+    except Exception as exc:  # noqa: BLE001 - a refund never stops the server from starting
+        print(f"[api] restart refunds stopped early: {type(exc).__name__}", file=sys.stderr)
+    return refunded
+
+
+def _refund_restarted_run_locked(run_dir: Path, owner: str | None, today: date) -> bool:
+    try:
+        if _daily_counts.get(owner, 0) <= 0 or not _stopped_by_restart(run_dir):
+            return False
+        _write_daily_charge(run_dir, today, refunded=True, refund_reason=_REFUND_RESTART)
+        if not _refund_daily_charge_locked(owner, today):
+            # Still charged, so the page must not say otherwise.
+            _write_daily_charge(run_dir, today)
+            print("[api] restart refund could not be persisted; charge retained", file=sys.stderr)
+            return False
+        trial = _release_trial_locked(run_dir)
+        print(f"[api] run {run_dir.name}: stopped by a restart, daily unit refunded"
+              f"{' with its trial assessment' if trial else ''}", file=sys.stderr)
+        return True
+    except Exception as exc:  # noqa: BLE001 - one damaged run must not keep the others charged
+        print(f"[api] restart refund skipped for {run_dir.name}: {type(exc).__name__}", file=sys.stderr)
+        return False
 
 
 @contextmanager
@@ -2810,6 +2910,11 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
                 elapsed = None
                 error = ("Run status is temporarily unreadable; the run itself may "
                          "have completed. Retry in a moment.")
+            elif _read_refund_reason(run_dir) == _REFUND_RESTART:
+                # Settled when the server started. The end of the worker's log
+                # is not a cause: any warning in it could name another one.
+                state = "failed"
+                error_code, error = _SERVER_RESTART_FAILURE
             else:
                 reason = _failure_reason(run_dir)
                 state = "timeout" if _is_timeout_failure(reason) else "failed"

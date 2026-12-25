@@ -152,7 +152,22 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         # No ended run on record here, so no estimate; the limit is the default one.
         self.assertEqual(r.json(), {"planned": True, "no_plan_reason": None, "resolved": True, **_PLAN,
-                                    "run_eta": None, "time_limit_seconds": runs.TIMEOUT_SECONDS})
+                                    "run_eta": None, "time_limit_seconds": runs.TIMEOUT_SECONDS,
+                                    "report_language": "Simplified Chinese"})
+
+    def test_a_preview_names_the_language_a_run_left_on_auto_would_write_in(self):
+        for topic, language in (
+            ("Festkörperbatterien für Elektrofahrzeuge", "English"),
+            ("Batteries à l'état solide pour véhicules", "English"),
+            ("Solid-state batteries for vehicles", "English"),
+            ("固态电池在电动汽车中的应用", "Simplified Chinese"),
+            ("전기차용 전고체 배터리", "Korean"),
+            ("Твердотельные аккумуляторы", "Russian"),
+        ):
+            with self.subTest(topic=topic), patch.object(plan_preview, "DAILY_LIMIT", 20):
+                r = self._preview(topic=topic)
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertEqual(r.json()["report_language"], language)
 
     def _ended_runs(self):
         """The replay fixture's ended runs (tests/test_eta_replay.py), in this test's output root."""

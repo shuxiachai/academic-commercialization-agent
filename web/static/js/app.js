@@ -228,7 +228,7 @@ function paintKeyFormDismiss() {
 
 // `opener` is what was pressed: it gets focus back if the key form is closed.
 async function performPaidRequest(request, deliver, operation = "run", opener = null) {
-  if (accountMode && !accountVerified) { toast(t("msg_email_unverified"), "error"); return false; }
+  if (accountMode && !accountVerified && !(await confirmVerified())) return false;
   // An account pays with its own keys. Ask for them here, once, rather than
   // letting the server refuse with byok_required after the intent is recorded.
   if (accountMode && !accountHasKeys() && !operatorPays() && !(operation === "run" && trialPays())) {
@@ -2025,6 +2025,10 @@ let accountEmail = null;
 // Such an account can sign in, save keys and preview; a run is refused, here
 // before any intent is recorded and on the server with email_unverified.
 let accountVerified = true;
+// Which sign-in the page is on; an answer asked for under another one is dropped.
+let accountGeneration = 0;
+// A press of the run button is waiting to hear whether the address is verified.
+let confirmingVerified = false;
 // The signed-in account is an administrator (the console link, and on a
 // deployment that funds administrators, runs without keys of their own).
 let accountAdmin = false;
@@ -2055,6 +2059,8 @@ let planState = null;
 let planWaiting = null;
 // The note beside the button that starts the run, while the panel has one.
 let planStartNote = null;
+// The line naming the report's language, while the panel has one.
+let planLanguage = null;
 // The alias and part lists of the open preview, redrawn as the phrase is typed.
 let planLists = null;
 // Paid operations left today: shown when the deployment advertises a cap.
@@ -2212,11 +2218,21 @@ $$(".starter").forEach((btn) =>
 
 $("#compose-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (submitting || extracting || previewing || topic.value.trim().length < 3) return;
+  if (submitting || extracting || previewing || confirmingVerified || topic.value.trim().length < 3) return;
   // Before the preview, not only before the start: an account that cannot
   // run yet should not spend a model call learning that.
-  if (accountMode && !accountVerified) { toast(t("msg_email_unverified"), "error"); return; }
   const submittedTopic = topic.value.trim();
+  if (accountMode && !accountVerified) {
+    confirmingVerified = true;
+    try {
+      if (!(await confirmVerified())) return;
+    } finally {
+      confirmingVerified = false;
+    }
+    // The form was open while the server was asked: what was pressed must still
+    // be what it says, and nothing else may have begun.
+    if (submitting || extracting || previewing || topic.value.trim() !== submittedTopic) return;
+  }
   if (planState?.topic === submittedTopic && !planState.cancelled) {
     // The panel already shows this topic's reading; Enter must not re-read it.
     // A cancelled preview has no reading: asked again, the topic is read again.
@@ -2370,7 +2386,7 @@ async function previewPlan(submittedTopic) {
     const plan = await asked;
     // How long a run takes and the limit it would have, for beside the start
     // button; undefined from a server that sends neither.
-    const timing = { eta: plan?.run_eta, limit: plan?.time_limit_seconds };
+    const timing = { eta: plan?.run_eta, limit: plan?.time_limit_seconds, language: plan?.report_language };
     next = plan?.planned === false
       ? { topic: submittedTopic, failure: runView.planFailure(plan, submittedTopic, own), plan: null, ...timing }
       : plan?.resolved
@@ -2412,6 +2428,7 @@ function hidePlan() {
   stopPlanWait();
   planState = null;
   planStartNote = null;
+  planLanguage = null;
   planLists = null;
   planPanel.hidden = true;
   planPanel.innerHTML = "";
@@ -2523,6 +2540,14 @@ function renderPlan() {
     planLists = null;
   }
 
+  planLanguage = null;
+  if (planState.failure !== "unresolved" && planState.language) {
+    planLanguage = planNode("p", "plan-panel__language");
+    planLanguage.id = "plan-language";
+    planPanel.append(planLanguage);
+    paintPlanLanguage();
+  }
+
   const actions = planNode("div", "plan-panel__actions");
   if (planState.failure !== "unresolved") {
     const start = planNode("button", "btn btn--primary", label(planState.plan ? "start" : "start_without"));
@@ -2613,6 +2638,37 @@ function paintPlanStartNote() {
   note.hidden = !time && !quota;
   note.title = title;
 }
+
+/* Before the button that starts the run: the language the report will be in.
+ * Left on "Auto language" that is the server's answer for this topic, and it is
+ * English for a topic in German or French (language.py detect_language), which
+ * the reader otherwise learned from the finished report. A language chosen in
+ * the menu is named instead, so the line always says what Start will send. */
+function paintPlanLanguage() {
+  if (!planLanguage || !planState) return;
+  // The API names Chinese by its script; the menu has one Chinese.
+  const value = $("#language").value || planState.language.replace(/^(Simplified|Traditional) /, "");
+  const key = `report_language_${value}`;
+  const name = t(key);
+  planLanguage.innerHTML = "";
+  // A language this page has no name for: better no line than a key in it.
+  planLanguage.hidden = name === key;
+  if (planLanguage.hidden) return;
+  const change = planNode("button", "gate__switch", t("report_language_change"));
+  change.type = "button";
+  change.id = "plan-language-change";
+  change.addEventListener("click", openLanguageMenu);
+  planLanguage.append(planNode("span", null, t("report_language_line").replace("{language}", name)), change);
+}
+
+function openLanguageMenu() {
+  const menu = $("#language");
+  menu.focus();
+  // Opens the choices where the browser can; elsewhere the menu has the focus.
+  try { menu.showPicker?.(); } catch { /* focus is enough */ }
+}
+
+$("#language").addEventListener("change", paintPlanLanguage);
 
 async function startFromPlan() {
   if (!planState || submitting) return;
@@ -3072,6 +3128,7 @@ api.onSessionEnded?.(handleSessionEnded);
 
 function applyAccountMode(me) {
   sessionEndHandled = false;
+  accountGeneration++;
   receiptViewGeneration++;
   $("#paid-receipt-results").innerHTML = "";
   invalidateSidebar();
@@ -3106,22 +3163,68 @@ function paintVerifyNotice() {
   if (!notice.hidden) $("#verify-text").textContent = t("verify_notice").replace("{email}", accountEmail);
 }
 
+/* The link in the email opens in another tab, or on another device, and this
+ * page is not told: it went on refusing a start, and sending the reader to
+ * look for another email, until it was reloaded (#1320). So the server is
+ * asked again when the tab is shown (below) and before a refusal
+ * (confirmVerified); never for a verified account, and never on a timer.
+ * An answer only ever lifts the refusal. One that comes after the page has
+ * learned as much, or after a sign-out or another sign-in, changes nothing. */
+async function askVerified() {
+  const generation = accountGeneration;
+  let me;
+  try {
+    me = await api.me();
+  } catch {
+    return; // Not known to be verified: the page stays as it was.
+  }
+  if (generation !== accountGeneration || !accountMode || accountVerified || me?.verified !== true) return;
+  accountVerified = true;
+  paintVerifyNotice();
+  applyProvenTrial(me);
+}
+
+// A trial waits for the address to be proven: what the account has now.
+function applyProvenTrial(me) {
+  accountTrialLeft = Number.isInteger(me.trial_runs_left) ? me.trial_runs_left : 0;
+  paintTrialNote();
+}
+
+/* Whether what an unverified account pressed may go on. Says why not, unless
+ * the account that pressed it is no longer the one signed in. */
+async function confirmVerified() {
+  const generation = accountGeneration;
+  await askVerified();
+  if (generation !== accountGeneration || !accountMode) return false;
+  if (!accountVerified) toast(t("msg_email_unverified"), "error");
+  return accountVerified;
+}
+
+let shownTabAsking = false;
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden || !accountMode || accountVerified || shownTabAsking) return;
+  shownTabAsking = true;
+  await askVerified();
+  shownTabAsking = false;
+});
+
 $("#verify-resend").addEventListener("click", async () => {
   const button = $("#verify-resend");
   if (button.disabled) return;
   button.disabled = true;
+  const generation = accountGeneration;
   try {
     await api.resendVerification();
     toast(t("verify_sent"), "success");
   } catch (err) {
+    if (generation !== accountGeneration || !accountMode) return;
     if (err.code === "already_verified") {
       accountVerified = true;
       paintVerifyNotice();
       toast(t("verify_done"), "success");
       // A trial waits for the address to be proven; ask what the account has now.
       api.me().then((me) => {
-        accountTrialLeft = Number.isInteger(me.trial_runs_left) ? me.trial_runs_left : 0;
-        paintTrialNote();
+        if (generation === accountGeneration && accountMode) applyProvenTrial(me);
       }).catch(() => {});
     } else {
       toast(t(err.code === "verification_cooldown" ? "verify_cooldown" : "verify_failed"), "error");
@@ -3187,6 +3290,7 @@ async function exitCredentials() {
     return;
   }
   receiptViewGeneration++;
+  accountGeneration++;
   $("#paid-receipt-results").innerHTML = "";
   const receiptsCleared = api.clearReceiptJournal();
   invalidateSidebar();

@@ -231,7 +231,7 @@
 .runitem {
   position: relative;   /* holds the hidden word for the run's state, or a long list makes the page taller */
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-3);
   width: 100%;
   padding: 7px var(--space-2) 7px var(--space-3);
@@ -316,19 +316,24 @@
   55%      { box-shadow: 0 0 0 5px transparent; }
 }
 
+/* Runs on related topics often start with the same words, and one line of
+   about 167px cut off the part that tells them apart (#1278). Two lines, then
+   the ellipsis. */
 .runitem__label {
   flex: 1;
   min-width: 0;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  text-align: start;   /* the topic's own side: its dir is "auto", and the row is a button set to the left */
 }
 
-/* Second line under the topic: the admin view's owner badge, and the start
-   time of a run whose topic another listed run shares, so the topic keeps
-   the rail's full width (sidebar.js render()). */
-.runitem--owned { align-items: flex-start; }
-.runitem--owned .runitem__state { margin-top: 0.55em; }
+/* A line of its own under the topic: the admin view's owner badge, and the
+   start time of a run whose topic another listed run shares, so the topic
+   keeps the rail's full width (sidebar.js render()). */
 .runitem__text {
   flex: 1;
   min-width: 0;
@@ -361,11 +366,16 @@
    delete icon sit side by side in this row instead of one inside the
    other (see sidebar.js render()). */
 .runitem-row {
+  --first-line: calc(var(--text-base) * var(--leading-normal));
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 2px;
 }
 .runitem-row .runitem { flex: 1; min-width: 0; }
+/* The 8px mark and the 30px button are centred on the topic's first line,
+   which starts below the row's 7px of padding. */
+.runitem-row .runitem__state { margin-top: calc((var(--first-line) - 8px) / 2); }
+.runitem-row .runitem__delete { margin-top: calc(7px + (var(--first-line) - 30px) / 2); }
 
 /* Always rendered, never hover-gated: the person who owns these runs could
    not find a hover-only delete at all. It stays quiet at rest instead and
@@ -1202,6 +1212,13 @@
   line-height: 1.5;
 }
 .plan-panel__note-line { display: block; }
+.plan-panel__language {
+  margin: 0 0 var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.plan-panel__language .gate__switch { margin: 0 0 0 var(--space-2); }
 
 .decision-context {
   margin-top: var(--space-4);
@@ -2247,6 +2264,7 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   cursor: pointer;
 }
 .runitem-earlier__summary:hover { color: var(--text-secondary); }
+.runitem-row--earlier { --first-line: calc(var(--text-xs) * var(--leading-normal)); }
 .runitem-row--earlier .runitem__label {
   color: var(--text-tertiary);
   font-size: var(--text-xs);

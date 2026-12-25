@@ -160,3 +160,45 @@ def test_run_states_differ_in_shape_not_only_in_colour():
     # A negative control: the colour-only dots fail the same check.
     with pytest.raises(AssertionError, match=r"'completed', 'failed', 'cancelled', 'timeout'"):
         _assert_each_state_draws_its_own_mark(_COLOUR_ONLY)
+
+
+# The rows before #1278: one line of the topic, with the mark and the button centred on the row.
+_ONE_LINE_ROWS = """
+.runitem { display: flex; align-items: center; }
+.runitem__label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.runitem-row { display: flex; align-items: center; }
+"""
+
+
+def _assert_topics_take_two_lines(css: str) -> None:
+    """Fail unless a topic wraps to two lines at most, beside a mark and a button that stay at the first."""
+    drawn: dict[str, dict[str, str]] = {".runitem": {}, ".runitem-row": {}, ".runitem__label": {}}
+    for where, selectors, body, _ in _style_rules(css):
+        for selector in drawn:
+            if where == "" and selector in selectors:
+                drawn[selector].update(
+                    (name.strip(), value.strip())
+                    for name, _, value in (declaration.partition(":") for declaration in body.split(";")))
+    label = drawn[".runitem__label"]
+    assert label.get("white-space", "normal") == "normal", "The topic may not leave its first line"
+    # Without either of these two the browser ignores the line count and the row grows with the topic.
+    assert (label.get("display"), label.get("-webkit-box-orient")) == ("-webkit-box", "vertical"), label
+    assert (label.get("-webkit-line-clamp"), label.get("overflow")) == ("2", "hidden"), label
+    assert label.get("overflow-wrap") == "anywhere", "A long word is cut instead of going on in the second line"
+    assert label.get("text-align") == "start", "A right-to-left topic's second line starts on the wrong side"
+    for selector in (".runitem", ".runitem-row"):
+        assert drawn[selector].get("align-items") == "flex-start", f"{selector} is centred on both lines"
+
+
+def test_a_topic_takes_up_to_two_lines_in_the_list():
+    """#1278: runs whose topics start alike all read the same in the list.
+
+    A row had one line of about 167 px. A search for "route 1" listed eleven
+    rows that all read "battery recycling route …", so what was searched for
+    was what the row cut off.
+    """
+    css = (_ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
+    _assert_topics_take_two_lines(css)
+    # A negative control: the rows of one line fail the same check.
+    with pytest.raises(AssertionError, match="may not leave its first line"):
+        _assert_topics_take_two_lines(_ONE_LINE_ROWS)

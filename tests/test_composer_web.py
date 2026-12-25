@@ -38,6 +38,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "accepted_history_failure", "resume_rerender", "lost_acknowledgement", "malformed_history",
     "gate_pending", "gate_finished", "cross_tab_exit", "receipt_handoff", "receipt_storage_failure",
     "receipt_navigation_failure", "session_ended_on_start", "session_ended_on_plan_preview", "coded_401_not_session_ended",
+    "verified_in_another_tab", "verified_before_a_start", "verified_answer_too_late",
     "topic_field_limit", "decision_context_field_limit", "topic_too_short",
 ])
 def test_composer_delivers_one_intended_operation(scenario):
@@ -218,6 +219,33 @@ def test_the_start_button_says_how_long_a_run_takes_and_what_it_uses(kind):
         "preview_start_note", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS preview_start_note" in result.stdout
+
+
+@pytest.mark.parametrize("kind", ["german", "chinese", "chosen", "old", "failed", "unresolved", "unnamed"])
+def test_the_preview_names_the_report_language_before_the_start(kind):
+    """`german`: left on Auto a topic in Latin letters gives an English report, said
+    before the start, and one change sends German with no second preview. `chinese`: a
+    Chinese topic is named Chinese. `chosen`: a language already chosen is the one named.
+    No line without the server's answer (`old`, `failed`), with nothing to start
+    (`unresolved`) or for a language the page has no name for (`unnamed`).
+    """
+    node = shutil.which("node")
+    assert node, "Node is required for the report-language seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "preview_report_language", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS preview_report_language" in result.stdout
+
+
+def test_every_language_of_the_menu_has_a_name_in_both_interface_languages():
+    root = Path(__file__).resolve().parents[1] / "web"
+    index = (root / "index.html").read_text(encoding="utf-8")
+    strings = (root / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
+    menu = index[index.index('id="language"'):]
+    offered = re.findall(r'<option value="(\w+)">', menu[:menu.index("</select>")])
+    assert "German" in offered
+    for value in offered:
+        assert len(re.findall(rf"^    report_language_{value}: ", strings, re.M)) == 2, value
 
 
 @pytest.mark.parametrize("kind", ["different", "same", "run_again"])

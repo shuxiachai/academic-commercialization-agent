@@ -543,7 +543,8 @@ def test_the_markers_and_codes_are_as_they_were():
     assert by_code["provider_response_format"] == ("response_format", "failed to convert text into a pydantic model",
                                                    "not json serializable", "jsondecodeerror", "invalid json")
     assert runs._public_failure("Evidence validation failed for the academic task")[0] == "quality_checks"
-    assert runs._REFUND_REASONS == frozenset({"launch_failed", "provider_unreachable"}), "The refund rule is not this change's"
+    assert runs._REFUND_REASONS == frozenset({"launch_failed", "provider_unreachable", "server_restart"}), \
+        "what is given back is decided beside the rule itself (#1317 added the restart)"
 
 
 def test_every_new_string_is_in_both_languages():
@@ -594,9 +595,9 @@ def test_the_page_refuses_the_scripts_the_worker_refuses(page):
     """
     from academic_agent.language import detect_language
 
-    ranges = ((0x0400, 0x052F), (0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0x1100, 0x11FF),
-              (0x3040, 0x30FF), (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xAC00, 0xD7AF), (0xFB50, 0xFDFF),
-              (0xFE70, 0xFEFF))
+    ranges = ((0x0400, 0x052F), (0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0x0900, 0x097F),
+              (0x1100, 0x11FF), (0x3040, 0x30FF), (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xAC00, 0xD7AF),
+              (0xFB50, 0xFDFF), (0xFE70, 0xFEFF))
     probes = sorted({point for low, high in ranges for point in (low - 1, low, high, high + 1)})
     phrases = ["drowning rescue " + chr(point) for point in probes]
     said = page(*([EN, "searchPhraseProblem", [phrase]] for phrase in phrases))
@@ -697,6 +698,7 @@ def test_a_preview_whose_request_failed_says_so_and_warns_for_a_topic_it_cannot_
     unread = {"planned": False, "no_plan_reason": "no_search_phrase"}
     cases = [
         (failed, "帮我评估 hyperloop 的商业潜力", False, "call_failed_unsearched"),
+        (failed, "समुद्री जल विलवणीकरण के लिए ग्राफीन झिल्ली", False, "call_failed_unsearched"),
         (failed, "hyperloop for freight", False, "call_failed"),
         (failed, "帮我评估 hyperloop 的商业潜力", True, "call_failed_own_unsearched"),
         (failed, "hyperloop for freight", True, "call_failed_own"),
