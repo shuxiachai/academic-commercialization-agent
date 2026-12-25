@@ -4485,7 +4485,7 @@ def _require_english_search_phrase(
     failed later anyway, after their paid web searches.
 
     The same script test as detect_language: Chinese, Japanese, Korean,
-    Arabic and Russian text is caught, a Latin-script phrase is not. A
+    Arabic, Russian and Hindi text is caught, a Latin-script phrase is not. A
     confirmed reading is held to it as well, aliases and components
     included: they are searched and gated the same way. (The planner drops
     such aliases and components itself; a confirmed plan is the caller's

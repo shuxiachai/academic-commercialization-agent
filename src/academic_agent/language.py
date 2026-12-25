@@ -30,6 +30,7 @@ LANGUAGE_REGISTRY: dict[str, dict] = {
     "pt":    {"gl": "br", "hl": "pt",    "name": "Portuguese",          "patent_cc": ""},
     "ru":    {"gl": "ru", "hl": "ru",    "name": "Russian",             "patent_cc": "RU"},
     "ar":    {"gl": "sa", "hl": "ar",    "name": "Arabic",              "patent_cc": ""},
+    "hi":    {"gl": "in", "hl": "hi",    "name": "Hindi",               "patent_cc": ""},
 }
 
 
@@ -84,6 +85,8 @@ def _detect_script(text: str) -> str | None:
       • CJK unified ideographs only  → Simplified Chinese
       • Arabic / extended Arabic     → Arabic
       • Cyrillic / supplementary     → Russian
+      • Devanagari                   → Hindi (Marathi and Nepali use the same
+        script and are read as Hindi)
     Latin-script languages (German, French, Spanish, etc.) remain undistinguished
     from English because langdetect misidentifies English technical terms as
     Romance languages with high false confidence.
@@ -102,6 +105,7 @@ def _detect_script(text: str) -> str | None:
         for c in text
     )
     has_cyrillic = any('Ѐ' <= c <= 'ӿ' or 'Ԁ' <= c <= 'ԯ' for c in text)
+    has_devanagari = any('\u0900' <= c <= '\u097f' for c in text)
 
     if has_hangul:
         return "ko"
@@ -113,6 +117,8 @@ def _detect_script(text: str) -> str | None:
         return "ar"
     if has_cyrillic:
         return "ru"
+    if has_devanagari:
+        return "hi"
     return None
 
 

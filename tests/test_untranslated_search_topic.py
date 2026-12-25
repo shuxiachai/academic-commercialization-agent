@@ -111,6 +111,9 @@ class UntranslatedTopicIsNotSearched(TestCase):
         # Its one English word would let the gates pass titles on "hyperloop" alone.
         self._assert_stopped_before_search("帮我评估 hyperloop 的商业潜力")
 
+    def test_a_hindi_topic_left_untranslated_is_not_searched_either(self):
+        self._assert_stopped_before_search("समुद्री जल विलवणीकरण के लिए ग्राफीन झिल्ली")
+
     def test_a_confirmed_reading_that_is_not_english_is_not_searched(self):
         plan = SearchPlan(search_topic="防溺水救援系统")
         error = self._assert_stopped_before_search(DROWNING, search_plan=plan)

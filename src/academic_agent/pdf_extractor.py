@@ -361,6 +361,7 @@ def _detect_paper_language(text: str) -> str:
     ko = sum(1 for c in sample if "가" <= c <= "힣")
     ar = sum(1 for c in sample if "؀" <= c <= "ۿ")
     ru = sum(1 for c in sample if "Ѐ" <= c <= "ӿ")
+    hi = sum(1 for c in sample if "\u0900" <= c <= "\u097f")
     if zh / n > 0.12:
         return "zh"
     if ja / n > 0.08:
@@ -371,6 +372,8 @@ def _detect_paper_language(text: str) -> str:
         return "ar"
     if ru / n > 0.08:
         return "ru"
+    if hi / n > 0.08:
+        return "hi"
     return "en"
 
 
@@ -399,6 +402,11 @@ _LANG_INSTRUCTIONS: dict[str, str] = {
         "IMPORTANT — This paper is written in Russian (Русский). "
         "Write ALL fields — title, core_contribution, application_domain, key_metrics, "
         "delta_from_prior, commercialization_topic, and search_keywords — in Russian to match the paper."
+    ),
+    "hi": (
+        "IMPORTANT — This paper is written in Hindi (हिन्दी). "
+        "Write ALL fields — title, core_contribution, application_domain, key_metrics, "
+        "delta_from_prior, commercialization_topic, and search_keywords — in Hindi to match the paper."
     ),
     "en": "Output all fields in English.",
 }
