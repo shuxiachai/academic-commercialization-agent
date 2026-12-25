@@ -462,6 +462,8 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
         # Said once, and without the value: it may be most of a real address.
         _LOGGER.warning("The alert robot setting is not usable, so no alerts will be sent. Set exactly one of "
                         "ALERT_FEISHU_WEBHOOK and ALERT_WECOM_WEBHOOK, to the webhook address its robot shows.")
+    # Before the first request, so that a run's page and the day's count agree.
+    await asyncio.to_thread(runs.refund_restarted_runs)
     task = asyncio.create_task(_reaper())
     task.add_done_callback(_maintenance_ended)
     _maintenance_task = task

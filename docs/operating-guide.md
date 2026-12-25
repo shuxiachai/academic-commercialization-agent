@@ -1268,7 +1268,7 @@ These are example policy values, not a cost/SLO guarantee.
   from operator-funded daily quota but not host capacity. Zero disables the
   cap; legacy `API_DAILY_RUN_CAP` is a fallback when the new name is unset.
   A run is charged when it is admitted and stays charged if its worker fails
-  later, with two exceptions. A launch that never started a worker is
+  later, with three exceptions. A launch that never started a worker is
   refunded. So is a run that failed because the model provider could not be
   reached (a connection error, or a request the transport cut), since nothing
   in the request caused it and nothing the requester does would fix it: the
@@ -1279,13 +1279,24 @@ These are example policy values, not a cost/SLO guarantee.
   did, so the first read that says `failed` already says whether the unit
   came back; until 2026-11-20 a page open through such a run read the charge
   in the moment between the exit and the reap and kept it. The same refund
-  applies to an account's own daily allowance. Every other failure stays
+  applies to an account's own daily allowance. The third is a run that a
+  restart of the server stopped. When the server starts, before it answers
+  anything, it gives back each run that was charged today (UTC), started
+  before the server did, has no record of its end, and has no worker any
+  more. A worker holds a lock on `.worker` in its run directory for as long
+  as it works, so a run that another process still has is left alone, and so
+  is one that was stopped in its first seconds, before the lock, or that
+  began under a version without it. The limit is also three a UTC day for
+  each owner, counted apart from the unreachable provider's and from the
+  charges saved with the runs, so another restart neither starts it over nor
+  gives a run back twice. If a record can't be read or written, the charge
+  stays and the server starts all the same. Every other failure stays
   charged. Each run records which applied (`daily_charge`
-  on its status, with `daily_charge_reason` of `launch_failed` or
-  `provider_unreachable` for a refund), and a failed run's page says whether
+  on its status, with `daily_charge_reason` of `launch_failed`,
+  `provider_unreachable` or `server_restart` for a refund), and a failed run's page says whether
   it counted, why not when it did not, and that resuming uses another unit.
-  The three-a-day count lives in memory, so a restart resets it. A provider
-  request the transport cut ("Request timed out.") is reported as
+  The unreachable provider's three-a-day count lives in memory, so a restart
+  resets it. A provider request the transport cut ("Request timed out.") is reported as
   `provider_unreachable`, not as the run's time limit, and a run that ran out
   of attempts records the transport error that used them up. A model call the
   run's own time budget refused before sending it (less time left than the
@@ -1436,10 +1447,11 @@ account got before trials existed. A run on the account's own keys spends
 no trial, and an administrator the deployment funds spends none. The
 address must be proven first. A trial is given back when no worker started
 (any refusal or launch failure), and, with the day's unit, when the run
-failed because the model provider could not be reached; the run directory's
+failed because the model provider could not be reached or was stopped by a
+restart of the server; the run directory's
 `.trial` marker records whose it was and that it was released, so it is
-given back once. That second case rides on the daily-unit refund and its
-three-a-day bound, so a deployment with both daily caps at 0 does not give
+given back once. Those two cases ride on the daily-unit refunds and their
+three-a-day bounds, so a deployment with both daily caps at 0 does not give
 a trial back for it. A trial that failed for any other reason is spent, and
 resuming it needs keys. Sign-in answers carry `trial_runs_left`, the
 sign-in configuration `trial_runs`; the page then does not put the keys

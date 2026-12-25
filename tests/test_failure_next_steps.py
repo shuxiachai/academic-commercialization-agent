@@ -543,7 +543,8 @@ def test_the_markers_and_codes_are_as_they_were():
     assert by_code["provider_response_format"] == ("response_format", "failed to convert text into a pydantic model",
                                                    "not json serializable", "jsondecodeerror", "invalid json")
     assert runs._public_failure("Evidence validation failed for the academic task")[0] == "quality_checks"
-    assert runs._REFUND_REASONS == frozenset({"launch_failed", "provider_unreachable"}), "The refund rule is not this change's"
+    assert runs._REFUND_REASONS == frozenset({"launch_failed", "provider_unreachable", "server_restart"}), \
+        "what is given back is decided beside the rule itself (#1317 added the restart)"
 
 
 def test_every_new_string_is_in_both_languages():

@@ -782,6 +782,7 @@ const HEADER_STRINGS = {
     leave_notify: "Email me when it finishes",
     outcome_refunded: "This run did not count toward today's quota: it failed before any work began.",
     outcome_refunded_unreachable: "This run did not count toward today's quota: the model provider could not be reached, which nothing in your request caused.",
+    outcome_refunded_restart: "This run did not count toward today's quota: the server restarted while it was going.",
     outcome_not_charged: "This run did not use the daily quota.",
   },
   "Simplified Chinese": {
@@ -966,6 +967,7 @@ const HEADER_STRINGS = {
     leave_notify: "完成时发邮件给我",
     outcome_refunded: "本次运行未计入今日额度：它在开始工作前就失败了。",
     outcome_refunded_unreachable: "本次运行未计入今日额度：模型服务暂时无法连接，与你的请求无关。",
+    outcome_refunded_restart: "本次运行未计入今日额度：运行期间服务器重启了。",
     outcome_not_charged: "本次运行不占用每日额度。",
   },
 };
@@ -2143,8 +2145,8 @@ export function outcomeSummary(progress = {}) {
     parts.push(headerLabel("outcome_charged"));
   } else if (daily_charge === "refunded") {
     // A refund recorded before reasons were keeps the sentence it always had.
-    parts.push(headerLabel(daily_charge_reason === "provider_unreachable"
-      ? "outcome_refunded_unreachable" : "outcome_refunded"));
+    parts.push(headerLabel({ provider_unreachable: "outcome_refunded_unreachable",
+      server_restart: "outcome_refunded_restart" }[daily_charge_reason] ?? "outcome_refunded"));
   } else if (daily_charge === "not_charged") {
     parts.push(headerLabel("outcome_not_charged"));
   }

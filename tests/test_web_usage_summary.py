@@ -805,6 +805,14 @@ class UsageSummaryTests(unittest.TestCase):
             self._outcome_line(language="Simplified Chinese", state="failed", error=unreachable,
                                daily_charge="refunded", daily_charge_reason="provider_unreachable"),
             unreachable + "本次运行未计入今日额度：模型服务暂时无法连接，与你的请求无关。")
+        self.assertEqual(
+            self._outcome_line(state="failed", error="Stopped.", daily_charge="refunded",
+                               daily_charge_reason="server_restart"),
+            "Stopped. This run did not count toward today's quota: the server restarted while it was going.")
+        self.assertEqual(
+            self._outcome_line(language="Simplified Chinese", state="failed", error="Stopped.",
+                               daily_charge="refunded", daily_charge_reason="server_restart"),
+            "Stopped.本次运行未计入今日额度：运行期间服务器重启了。")
         for reason in ("launch_failed", None):
             with self.subTest(reason=reason):
                 self.assertTrue(self._outcome_line(state="failed", error="The analysis failed.", daily_charge="refunded",
