@@ -54,6 +54,7 @@ from academic_agent import report_checks, report_summary  # noqa: E402
 from academic_agent.report_display import (  # noqa: E402
     conclusion_for_display, display_parts, report_for_display, without_writer_notes,
 )
+from academic_agent.language import detect_language, get_lang_info  # noqa: E402
 from academic_agent.llm_config import (  # noqa: E402
     _detect_provider,
     resolve_provider_config,
@@ -2083,7 +2084,8 @@ def preview_plan(request: PlanRequest, http_request: Request) -> PlanPreview:
             headers={"X-Error-Code": "plan_preview_limit"},
         ) from exc
     reading = plan_preview.preview(request.topic, credentials)
-    return PlanPreview(**reading, **_new_run_timing(request))
+    return PlanPreview(**reading, **_new_run_timing(request),
+                       report_language=get_lang_info(detect_language(request.topic))["name"])
 
 
 def _new_run_timing(request: PlanRequest) -> dict:

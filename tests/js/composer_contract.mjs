@@ -2566,6 +2566,60 @@ const scenarios = {
     // The number is the server's: nothing here counts it down.
     assert.equal(f.requests.filter((r) => r.url === '/api/runs').length, 0);
   },
+  async preview_report_language() {
+    // A German topic left on "Auto language" gave an English report, and only the report said so.
+    const kind = process.argv[3];
+    const f = fixture(new Map(), { language: 'English' });
+    api.setAccessCode('fixture-code');
+    f.run('planPreviewEnabled = true');
+    const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+    const topic = kind === 'chinese' ? '固态电池在电动汽车中的应用' : 'Festkörperbatterien für Elektrofahrzeuge';
+    const menu = f.get('#language');
+    menu.value = kind === 'chosen' ? 'French' : '';
+    f.topic(topic);
+    const submitted = f.submit();
+    assert.equal(f.requests[0].url, '/api/plan');
+    const reading = { planned: true, resolved: kind !== 'unresolved', search_topic: 'solid-state batteries',
+      aliases: [], components: [], report_language: { chinese: 'Simplified Chinese', unnamed: 'Klingon' }[kind] ?? 'English' };
+    if (kind === 'old') delete reading.report_language;
+    if (kind === 'failed') f.respond(0, { detail: 'Used up.' }, 429, 'plan_preview_limit');
+    else f.respond(0, reading);
+    await submitted;
+    await settle();
+    const panel = f.get('#plan-panel');
+    const line = () => { const node = byId(panel, 'plan-language'); return node && !node.hidden ? node.children[0].textContent : null; };
+    const expected = { german: 'The report will be written in English.', chinese: 'The report will be written in Chinese.',
+      chosen: 'The report will be written in French.' }[kind] ?? null;
+    assert.equal(line(), expected);
+    if (kind !== 'german') return;
+
+    const ids = panel.children.map((child) => child.id || child.className);
+    assert.ok(ids.indexOf('plan-language') < ids.indexOf('plan-panel__actions'), 'Said before the start button');
+    let focused = 0;
+    let opened = 0;
+    menu.focus = () => { focused += 1; };
+    menu.showPicker = () => { opened += 1; };
+    byId(panel, 'plan-language-change').listeners.click();
+    assert.deepEqual([focused, opened], [1, 1], 'One press goes to the menu and opens it');
+    menu.showPicker = () => { throw new Error('NotAllowedError'); };
+    byId(panel, 'plan-language-change').listeners.click();
+    assert.equal(focused, 2, 'Where the choices cannot be opened, the menu still has the focus');
+
+    menu.value = 'German';
+    menu.listeners.change();
+    assert.equal(line(), 'The report will be written in German.');
+    menu.value = '';
+    menu.listeners.change();
+    assert.equal(line(), 'The report will be written in English.', 'Back on Auto, the detected one again');
+    menu.value = 'German';
+    menu.listeners.change();
+    byId(panel, 'plan-start').listeners.click();
+    await settle();
+    assert.equal(f.requests.filter((r) => r.url === '/api/plan').length, 1, 'No second preview');
+    const start = f.requests.find((r) => r.url === '/api/runs' && r.options?.method === 'POST');
+    assert.ok(start, 'The run is started');
+    assert.equal(JSON.parse(start.options.body).language, 'German');
+  },
   async preview_topic_choice() {
     // Programmatic topic choices must obey the same preview ownership rule as typing.
     const kind = process.argv[3];
