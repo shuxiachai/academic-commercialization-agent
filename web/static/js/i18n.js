@@ -158,7 +158,7 @@ const STRINGS = {
 
     // Composer
     compose_title: "What should we assess?",
-    compose_sub: "Sources are retrieved and validated before a six-stage workflow assesses commercialization potential. Reports show references, evidence gaps, and applicability limits.",
+    compose_sub: "Sources are retrieved and validated before six AI agents assess commercialization potential. Reports show references, evidence gaps, and applicability limits.",
     topic_placeholder: "perovskite solar cells for utility-scale power generation",
     attach: "Paper",
     paper_privacy: "Selected PDF text is sent to the configured model provider. The raw PDF is deleted after successful extraction; extracted metadata expires within 24 hours if no run uses it.",
@@ -1216,7 +1216,7 @@ const STRINGS = {
     terminal_unreadable_detail: "不可变终态记录存在，但未能通过结构校验。",
 
     compose_title: "要评估什么技术？",
-    compose_sub: "系统先检索并校验来源，再通过六阶段工作流评估商业化潜力。报告展示引用、证据缺口与适用范围。",
+    compose_sub: "系统先检索并校验来源，再由六个 AI 智能体评估商业化潜力。报告展示引用、证据缺口与适用范围。",
     topic_placeholder: "钙钛矿太阳能电池在公用事业级发电中的应用",
     attach: "论文",
     paper_privacy: "PDF 中选取的文本会发送给已配置的模型服务商。提取成功后立即删除原始 PDF；若未发起运行，提取元数据会在 24 小时内过期。",
