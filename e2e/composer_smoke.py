@@ -892,6 +892,117 @@ def _waiting_journey(browser, base: str) -> int:
         context.close()
 
 
+# The composer's row of controls as it is drawn: the controls on each line, top
+# to bottom. The allowance and the character count are text, not controls.
+_PHONE_BAR = """() => {
+    const lines = [];
+    for (const id of ["attach-btn", "language", "profile", "run-btn"]) {
+        const box = document.getElementById(id).getBoundingClientRect();
+        const middle = box.top + box.height / 2;
+        const line = lines.find((one) => Math.abs(one.middle - middle) < 8);
+        if (line) line.ids.push(id); else lines.push({ middle, ids: [id] });
+    }
+    const box = (id) => document.getElementById(id).getBoundingClientRect().toJSON();
+    return { lines: lines.sort((a, b) => a.middle - b.middle).map((line) => line.ids),
+             run: box("run-btn"), quota: box("quota"), count: box("topic-count"),
+             card: box("composer"), sideways: document.documentElement.scrollWidth - window.innerWidth };
+}"""
+
+
+def _check_phone_bar(page: Page, state: str) -> None:
+    for width in (320, 360, 375, 390, 412, 430):
+        page.set_viewport_size({"width": width, "height": 844})
+        bar = page.evaluate(_PHONE_BAR)
+        where = f"{state}, {width} px: {bar}"
+        assert bar["sideways"] <= 0, f"Nothing scrolls sideways: {where}"
+        assert len(bar["lines"]) <= 2, f"Two lines of controls at most: {where}"
+        assert len(bar["lines"][-1]) > 1, f"The run button is not alone: {where}"
+        assert min(bar["run"]["width"], bar["run"]["height"]) >= 44, where
+        for part in ("run", "quota", "count"):
+            assert bar["card"]["left"] <= bar[part]["left"], where
+            assert bar[part]["right"] <= bar["card"]["right"], where
+
+
+def _phone_bar_journey(browser, base: str) -> int:
+    """On a phone the run button shares its line, and the controls take two (#1279).
+
+    In English at 375 to 412 px, and in Chinese at 360 and 375, the day's
+    allowance left no room for the button, which stood alone on a third line.
+    With the allowance merely gone from the row, Chinese at 430 px puts the
+    three choices on one line and the button alone on the next, so the rule is
+    about what the button shares its line with, not only the number of lines.
+    """
+    unexpected, errors, papers = [], [], 0
+    for locale, said in ((SMOKE_LOCALE, "{} of 10 runs left today"), ("zh-CN", "今日剩余 {}/10 次")):
+        for remaining in (10, 9):
+            # A phone's pointer: the button is 44 px and the choices' text 16 px only there.
+            context = browser.new_context(locale=locale, has_touch=True, viewport={"width": 390, "height": 844})
+            page = context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            quota = {"limit": 10, "used": 10 - remaining, "remaining": remaining,
+                     "resets_at": "2026-10-22T00:00:00+00:00"}
+
+            def intercept(route: Route, *, quota: dict = quota) -> None:
+                request = route.request
+                url = urlsplit(request.url)
+                if url.netloc != urlsplit(base).netloc:
+                    unexpected.append(request.url)
+                    route.abort()
+                elif request.method == "POST" and url.path == "/api/papers":
+                    _json(route, {"paper_id": "phone-paper", "title": "Phone paper"})
+                elif request.method != "GET":
+                    unexpected.append(f"{request.method} {url.path}")
+                    route.abort()
+                elif url.path == "/api/access/check":
+                    accepted = request.headers.get("x-access-code") == "fixture-A"
+                    _json(route, {"ok": True, "daily_quota": True} if accepted else {"detail": "code required"},
+                          status=200 if accepted else 401)
+                elif url.path == "/api/quota":
+                    _json(route, quota)
+                elif url.path == "/api/runs":
+                    _json(route, {"runs": []})
+                elif url.path == "/health":
+                    _json(route, {"active_runs": 0, "max_concurrent": 5})
+                elif answer_landing_read(route):
+                    pass  # the landing, shown before the access check answered (e2e/landing_reads.py)
+                elif url.path == "/" or url.path.startswith("/static/"):
+                    route.continue_()
+                else:
+                    unexpected.append(url.path)
+                    route.abort()
+
+            context.route("**/*", intercept)
+            try:
+                page.goto(base)
+                page.locator("#gate-input").fill("fixture-A")
+                page.locator("#gate-submit").click()
+                expect(page.locator("#quota")).to_have_text(said.format(remaining))
+                _check_phone_bar(page, f"{locale}, {remaining} left, empty")
+                page.locator("#topic").fill("x" * 290)
+                expect(page.locator("#topic-count")).to_have_text("290 / 300")
+                _check_phone_bar(page, f"{locale}, {remaining} left, near the limit")
+                page.locator("#pdf-input").set_input_files(
+                    {"name": "phone.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 fixture"})
+                expect(page.locator("#attachment")).to_contain_text("Phone paper")
+                papers += 1
+                _check_phone_bar(page, f"{locale}, {remaining} left, a paper and near the limit")
+                page.locator("#topic").fill("")
+                expect(page.locator("#topic-count")).to_have_text("")
+                _check_phone_bar(page, f"{locale}, {remaining} left, a paper")
+
+                # The allowance is drawn above the controls; the Tab order is the markup's.
+                page.locator("#topic").fill("solid-state batteries")
+                page.locator("#attach-btn").focus()
+                for following in ("#language", "#profile", "#run-btn"):
+                    page.keyboard.press("Tab")
+                    expect(page.locator(following)).to_be_focused()
+            finally:
+                context.close()
+    assert not errors, errors
+    assert not unexpected, unexpected
+    return papers
+
+
 # Every painted frame of a page: what it showed that it could not have known.
 # A rAF callback runs before each paint, so a state shown for one frame is
 # caught. The journey reads it only on pages whose history is not empty.
@@ -1499,6 +1610,7 @@ def main() -> None:
             refresh_posts = _paid_refresh_journey(browser, base)
             history_reads = _history_generation_journey(browser, base)
             loading_posts = _loading_journey(browser, base)
+            phone_bar_posts = _phone_bar_journey(browser, base)
             recovered_posts = sum(receipt_journey(browser, base, operation, _json)
                                   for operation in ("run", "paper", "resume"))
             assert not unexpected, unexpected
@@ -1519,6 +1631,7 @@ def main() -> None:
                       "refresh_stubbed_posts": refresh_posts,
                       "history_held_reads": history_reads,
                       "loading_journey_posts": loading_posts,
+                      "phone_bar_stubbed_posts": phone_bar_posts,
                       "receipt_recovered_stubbed_posts": recovered_posts,
                       "api_requests_reaching_server": len(reached_server), "unexpected_requests": len(unexpected),
                       "paid_provider_requests": 0, "page_errors": len(page_errors)}))

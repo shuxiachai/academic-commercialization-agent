@@ -1036,6 +1036,31 @@
    wraps on a phone, the spacer stays on the row above and the button used
    to drop to the left of a row of its own, apart from the field it sends. */
 .composer__bar .send-btn { margin-left: auto; }
+/* On a phone the allowance has a line of its own above the controls. Among
+   them it took the room the run button needed, which then stood alone on a
+   third line. Two set rows rather than wrapping: with the allowance out of
+   the way the three choices can fill one line exactly (Chinese at 430 px),
+   which would leave the button alone again. `order` moves only what is
+   drawn; the allowance takes no focus, so the Tab order is the markup's. */
+@media (max-width: 440px) {
+  .composer__bar {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+  }
+  .composer__quota {
+    order: -1;
+    grid-column: 1 / -1;
+    /* Partly into the space already there: the line costs 18 px, not 26. */
+    margin-block: calc(-1 * var(--space-1));
+  }
+  .composer__spacer { display: none; }
+  .composer__bar .chip-btn { grid-column: 1; }
+  .composer__bar .chip-select { justify-self: start; max-width: 100%; }
+  #language { grid-column: 2 / -1; }
+  #profile { grid-column: 1 / 3; }
+  .composer__count { grid-column: 3; justify-self: end; }
+  .composer__bar .send-btn { grid-column: 4; }
+}
 .composer__privacy.composer__trial { color: var(--accent, var(--text-primary)); }
 
 .composer__privacy {
