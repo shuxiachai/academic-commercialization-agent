@@ -23,7 +23,7 @@ from api.saved_source_receipts import ReceiptError
 from tests.test_saved_source_controller import CODE, QUESTION, RUN_ID, TEXT, key
 from tests.test_saved_source_receipt_app import boundary as boundary, count, headers
 from tests.test_saved_source_usage_app import FAKE_KEY, native as native
-from tests.scripted_waits import STEP
+from tests.scripted_waits import STEP, wait_for_thread_exit
 
 URL = production.POST_PATH.replace("{run_id}", RUN_ID)
 SETTINGS = production.Settings(True, True, 2, Decimal("0.03"), Decimal("1"))
@@ -196,6 +196,7 @@ def test_new_request_uses_current_question_not_cached_factory(prepared):
     runtime = prepared.build()
     with TestClient(app_for(runtime)) as client:
         for question in (QUESTION, QUESTION + " Another exact question."):
+            wait_for_thread_exit("saved-source-controller")
             reply = client.post(URL, json={"question": question}, headers=consent())
             assert reply.json()["receipt"]["result"]["state"] == "excerpt"
             prepared.clock += 2_000_000_000
