@@ -415,7 +415,8 @@ const scenarios = {
       }
       if (mode === "missing" || mode === "corrupt") assert.ok(!text.includes("$"));
     };
-    const attachmentText = f => f.get("#attachment").children.map(el => el.textContent).join(" ");
+    const textOf = el => [el.textContent, ...el.children.map(textOf)].join(" ");
+    const attachmentText = f => textOf(f.get("#attachment"));
     const f = fixture(); f.topic("Unchanged caller topic");
     const pending = f.upload();
     f.respond(0, mode === "failed" ? {detail: "Safe extraction failure", auxiliary_usage: observation}
@@ -1039,8 +1040,8 @@ const scenarios = {
     assert.equal(f.run("attachedPaper?.paper_id"), "paper-A");
     assert.equal(f.get("#attachment").hidden, false);
     assert.equal(f.get("#attachment").children[0].textContent, "Paper A");
-    assert.equal(f.get("#attachment").children.length, 3,
-      "The restored row includes its title, remove button, and usage line");
+    assert.equal(f.get("#attachment").children.length, 4,
+      "The restored row includes its title, remove button, what was read and the usage line");
     assert.equal(f.get("#attach-btn").dataset.active, "true");
     assert.equal(f.get("#topic").value, "", "Restoring A must not repeat its topic suggestion");
     assert.equal(f.get("#toasts").children.at(-1).textContent, "msg_too_large");
@@ -1082,6 +1083,69 @@ const scenarios = {
     assert.equal(otherError.get("#attachment").hidden, true,
       "Non-size replacement errors retain the existing clear behavior");
   },
+  // #1274: what the model read from the paper went into the run without being
+  // shown, so a wrong reading was found in the finished, paid-for report.
+  async paper_reading() {
+    const read = {paper_id: "paper-A", title: "Paper A", core_contribution: "A <b>new</b> membrane <img src=x onerror=alert(1)>",
+      application_domain: "固态电池", key_metrics: ["22.5% efficiency", "寿命 1000 小时", " "], delta_from_prior: " "};
+    const f = fixture(new Map(), {language: "English"});
+    f.topic("My own topic");
+    const folds = () => f.get("#attachment").children.slice(2);
+    const labels = () => folds().map((fold) => fold.children[0].textContent);
+    // [name, value or list of values, language marks] of each field shown.
+    const fields = () => {
+      const [, , list] = folds()[0].children;
+      return list.children.filter((_, index) => index % 2 === 0).map((name, index) => {
+        const value = list.children[index * 2 + 1];
+        const [figures] = value.children;
+        return figures ? [name.textContent, figures.children.map((el) => el.textContent), figures.children.map((el) => el.lang)]
+          : [name.textContent, value.textContent, value.lang];
+      });
+    };
+    const first = f.upload();
+    f.respond(0, read); await first;
+    const shown = [
+      ["Core contribution", read.core_contribution, undefined],
+      ["Field of application", "固态电池", "zh"],
+      ["Key figures", ["22.5% efficiency", "寿命 1000 小时"], [undefined, "zh"]],
+      ["What is new compared with earlier work", "Nothing found.", undefined],
+    ];
+    assert.deepEqual(labels(), ["What was read from the paper", "Technical details"]);
+    assert.deepEqual(fields(), shown, "The answer's fields, in textContent and never as markup");
+    assert.equal(folds()[0].children[1].textContent, "A model read these from the paper, and they may be wrong.");
+    assert.ok(folds().every((fold) => !fold.open), "Both start folded");
+    assert.match(folds()[1].children[1].textContent, /^Auxiliary LLM usage/);
+    assert.equal(f.get("#attachment").children[0].textContent, "Paper A");
+    assert.equal(f.get("#attachment").children[1].textContent, "×", "Title and remove button share the first line, nothing else");
+
+    // The language menu redraws it, and leaves the fold as the reader has it.
+    folds()[0].open = true;
+    const change = source.slice(source.indexOf('langSelect.addEventListener("change"'));
+    assert.match(change.slice(0, change.indexOf("\n});")), /\n  repaintAttachment\(\);\n/);
+    const switchTo = (language) => { actualI18n.setLanguage(language); f.run("repaintAttachment()"); };
+    switchTo("Simplified Chinese");
+    assert.deepEqual(labels(), ["从论文读到的内容", "技术信息"]);
+    assert.deepEqual(folds().map((fold) => Boolean(fold.open)), [true, false]);
+    assert.deepEqual(fields().map(([name]) => name), ["核心贡献", "应用领域", "关键数据", "与已有工作相比的新意"]);
+    assert.equal(fields()[3][1], "没有找到。");
+    switchTo("English");
+    assert.equal(f.get("#topic").value, "My own topic", "No topic is suggested by a redraw");
+
+    const refused = f.upload();
+    switchTo("English");
+    assert.equal(f.get("#attachment").children[1].textContent, "Reading fixture.pdf…", "A language switch keeps the row of the PDF being read");
+    f.respond(1, {detail: "too large"}, 413); await refused;
+    assert.deepEqual(fields(), shown, "A failed replacement keeps the paper's own reading");
+
+    const replaced = f.upload();
+    f.respond(2, {paper_id: "paper-B", title: "Paper B", core_contribution: "Second", application_domain: "Optics",
+      key_metrics: [], delta_from_prior: "Cheaper"}); await replaced;
+    assert.deepEqual(fields().map(([, value]) => value), ["Second", "Optics", "Nothing found.", "Cheaper"]);
+    f.run("clearAttachment()");
+    switchTo("English");
+    assert.equal(f.get("#attachment").children.length, 0, "It goes with the paper");
+    assert.equal(f.get("#attachment").hidden, true);
+  },
   // Stopping an upload before it is sent (unverified email, or keys dialog closed without
   // saving) previously left the "Reading <file>…" row on screen with no remove button.
   async upload_stopped_before_send() {
@@ -1119,7 +1183,7 @@ const scenarios = {
     assert.equal(unverifiedAttached.run("attachedPaper?.paper_id"), "paper-A");
     assert.equal(unverifiedAttached.get("#attachment").hidden, false);
     assert.equal(unverifiedAttached.get("#attachment").children[0].textContent, "Paper A");
-    assert.equal(unverifiedAttached.get("#attachment").children.length, 3);
+    assert.equal(unverifiedAttached.get("#attachment").children.length, 4);
     assert.equal(unverifiedAttached.get("#attach-btn").dataset.active, "true");
     assert.equal(unverifiedAttached.get("#pdf-input").value, "");
     assert.equal(unverifiedAttached.get("#topic").value, "",
@@ -1152,7 +1216,7 @@ const scenarios = {
     assert.equal(noKeysAttached.run("attachedPaper?.paper_id"), "paper-A");
     assert.equal(noKeysAttached.get("#attachment").hidden, false);
     assert.equal(noKeysAttached.get("#attachment").children[0].textContent, "Paper A");
-    assert.equal(noKeysAttached.get("#attachment").children.length, 3);
+    assert.equal(noKeysAttached.get("#attachment").children.length, 4);
     assert.equal(noKeysAttached.get("#attach-btn").dataset.active, "true");
     assert.equal(noKeysAttached.get("#pdf-input").value, "");
     assert.equal(noKeysAttached.get("#topic").value, "",
