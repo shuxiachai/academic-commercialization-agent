@@ -862,6 +862,22 @@ function reportDownloads(topic = null) {
   });
 }
 
+/* When the run on screen is deleted (run.js deletion): a quiet line under its
+ * header, or in its last 14 days a notice with the downloads this page offers
+ * anyway, the same for its owner and a reader of its link. */
+function paintDeletion(state, facts) {
+  const ends = runView.deletion({ deletes_after: facts?.deletes_after, state });
+  timingLine("#run-kept", ends && !ends.soon ? t("run_kept_until").replace("{date}", ends.date) : "");
+  const notice = $("#run-expiry");
+  notice.innerHTML = "";
+  notice.hidden = !ends?.soon;
+  if (notice.hidden) return;
+  const downloads = state === "completed" ? reportDownloads(facts.topic) : [];
+  const text = document.createElement("span");
+  text.textContent = t(downloads.length ? "run_deleted_after_download" : "run_deleted_after").replace("{date}", ends.date);
+  notice.append(text, ...downloads);
+}
+
 /* Runs whose cancel has been sent and not yet seen to take effect.
  *
  * Every poll repaints a run's actions, and the server takes a few seconds to
@@ -1015,6 +1031,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   // way in.
   $("#run-shared").hidden = canModify || viewerMode;
   paintPdfDownloadError(facts?.topic);
+  paintDeletion(state, facts);
 
   if (viewerMode) {
     // Someone else's run: read it, keep it, pass it on. Nothing that changes
@@ -1414,6 +1431,7 @@ function showGone() {
   stopClock();
   failedPdfRun = null;
   paintPdfDownloadError();
+  paintDeletion();
   // Nothing left to follow, and the retention period it quotes is already read.
   activeRunSettled = true;
   $("#run-head").hidden = true;
@@ -1917,6 +1935,7 @@ function readTabRuns(entries) {
       return {
         run_id, topic: status.topic || topic, state: status.state,
         started_at: _startedAtFromRunId(run_id),
+        deletes_after: status.deletes_after,
         // The run this one continues, so the list shows the two as one (sidebar.js grouped).
         resumed_from: status.lineage?.earlier?.[0]?.run_id ?? null,
       };
@@ -3849,8 +3868,16 @@ const LANDING_PREVIEW_SAMPLE = "continuous-glucose-monitoring";
 // without asking again (drawLandingPreview): undefined while they are on
 // their way, null when they could not be read.
 let landingScores;
+// Until they arrive the frame holds this card, unseen (landing.css), so it is
+// as high as the card to come at every width and in both languages. These are
+// the sample's figures: tests/test_landing_page.py holds them to its file.
+const LANDING_PREVIEW_SHAPE = {
+  overall_score: 74, trl_score: 9, mrl_score: 9, patent_strength: 2, market_accessibility: 3.5,
+  evidence_confidence: 4, trl_label: "TRL 9 (actual system proven in operational environment)",
+};
 
 async function paintLandingPreview() {
+  drawLandingPreview();
   try {
     landingScores = await api.sampleScores(LANDING_PREVIEW_SAMPLE);
   } catch {
@@ -3868,15 +3895,17 @@ async function paintLandingPreview() {
 function drawLandingPreview() {
   const frame = $("#landing-preview");
   const note = $("#landing-preview-note");
+  const waiting = landingScores === undefined;
+  const scores = waiting ? LANDING_PREVIEW_SHAPE : landingScores;
   let card = null;
   try {
-    if (landingScores) card = result.renderScoreSummary(landingScores);
+    if (scores) card = result.renderScoreSummary(scores);
   } catch { /* undrawable, the note below says so */ }
   frame.innerHTML = "";
   if (card) frame.append(card);
-  // "loading" in the markup keeps the frame's height; "missing" gives it up.
-  frame.dataset.state = card ? "shown" : "missing";
-  note.hidden = Boolean(card);
+  // "loading" keeps the card unseen; "missing" gives its place up.
+  frame.dataset.state = waiting ? "loading" : card ? "shown" : "missing";
+  note.hidden = waiting || Boolean(card);
 }
 
 /* The finished reports a visitor can read before signing in, by their real
@@ -3901,7 +3930,7 @@ async function paintLandingSamples() {
 function drawLandingInLanguage() {
   drawLandingSamples();
   if ($("#landing").hidden) return;
-  if (landingScores !== undefined) drawLandingPreview();
+  drawLandingPreview();
   drawLandingRetention();
 }
 

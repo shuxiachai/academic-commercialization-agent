@@ -2,6 +2,7 @@
 
 import * as api from "./api.js";
 import { locale, t } from "./i18n.js";
+import { deletion } from "./run.js";
 import { markTopicLanguage, topicKey } from "./topic.js";
 
 /* Runs are grouped by recency rather than shown as a flat list: with a few
@@ -261,7 +262,19 @@ export function render(container, runs, {
       time.className = "runitem__time";
       time.textContent = started;
     }
-    if (owner || time) {
+    // Only in a run's last 14 days; the date of any other is on its page.
+    const ends = deletion(run);
+    let expiry = null;
+    if (ends?.soon) {
+      expiry = document.createElement("span");
+      expiry.className = "runitem__expiry";
+      expiry.textContent = t("run_row_deleted_after").replace("{date}", ends.date);
+      // This name replaces the row's text, so it has to say it too.
+      if (run.state === "unknown") {
+        item.setAttribute("aria-label", `${subject} — ${t("run_state_unknown")} — ${expiry.textContent}`);
+      }
+    }
+    if (owner || time || expiry) {
       // Under the topic rather than beside it: beside it, the badge and the
       // delete button left the topic about a dozen characters of the rail.
       const text = document.createElement("span");
@@ -274,9 +287,10 @@ export function render(container, runs, {
         separator.textContent = " · ";
         meta.append(owner, separator, time);
         text.append(meta);
-      } else {
+      } else if (owner || time) {
         text.append(owner || time);
       }
+      if (expiry) text.append(expiry);
       item.append(dot, text);
     } else {
       item.append(dot, label);

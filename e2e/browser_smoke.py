@@ -2280,7 +2280,14 @@ def _exercise_result_print(browser, base_url: str, run_id: str, undecided_run_id
 
     A scorecard on paper showed its score without the DEFER that goes with it,
     and its bars were empty frames, since a browser prints no backgrounds.
+
+    A run given an asset has the line saying the score is not the asset's once
+    on the screen and once on paper, from the scorecard and from the report
+    (#1329), with a brief and without one.
     """
+    # The run is another visitor's, so the line has the wording for a shared reader.
+    asset_line = "This score rates the technology in the topic, not the asset described for this run."
+    stopped = {"run": False}
     refused: list[str] = []
     errors: list[str] = []
     unreadable = {"decision": False}
@@ -2304,11 +2311,23 @@ def _exercise_result_print(browser, base_url: str, run_id: str, undecided_run_id
             reply["conclusion"]["listed"] = len(reply["conclusion"]["items"])
             route.fulfill(response=response, json=reply)
             return
+        if stopped["run"] and parsed.path == f"/api/runs/{run_id}/progress":
+            # The same run as one that stopped after scoring: it has no brief.
+            response = route.fetch()
+            route.fulfill(response=response, json={**response.json(), "state": "failed"})
+            return
         route.continue_()
 
     context.route("**/*", guard)
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def on_screen(where: str) -> None:
+        # Shown once, and once in what a screen reader is given.
+        expect(page.get_by_text(asset_line).filter(visible=True)).to_have_count(1)
+        read = page.locator("#run-body").aria_snapshot()
+        assert read.count(asset_line) == 1, (where, read)
+
     printed = """() => {
         const shown = (element) => element.getClientRects().length > 0;
         const body = document.querySelector("#run-body");
@@ -2335,7 +2354,7 @@ def _exercise_result_print(browser, base_url: str, run_id: str, undecided_run_id
         expect(page.locator("#run-body > .brief")).to_be_visible()
         expect(page.locator('.panel[data-view="score"] .dim__fill')).to_have_count(5)
 
-    def on_paper(tab: str, theme: str, above: list[str]) -> str:
+    def on_paper(tab: str, theme: str, above: list[str], lines: int = 0) -> str:
         page.emulate_media(media="screen", color_scheme=theme)
         page.locator(f'button.tab[data-view="{tab}"]').click()
         expect(page.locator(f'.panel[data-view="{tab}"] :is(.dims, article.prose)')).to_be_visible()
@@ -2356,7 +2375,9 @@ def _exercise_result_print(browser, base_url: str, run_id: str, undecided_run_id
             )
         document = pdfium.PdfDocument(pdf)
         try:
-            return " ".join(document[0].get_textpage().get_text_range().split())
+            texts = [" ".join(sheet.get_textpage().get_text_range().split()) for sheet in document]
+            assert " ".join(texts).count(asset_line) == lines, (tab, theme, lines, texts)
+            return texts[0]
         finally:
             document.close()
 
@@ -2367,8 +2388,9 @@ def _exercise_result_print(browser, base_url: str, run_id: str, undecided_run_id
             open_run(run_id, theme)
             expect(page.locator(".verdict-card")).to_have_attribute("data-state", "stated")
             expect(page.locator(".verdict-card .verdict-card__all")).to_be_visible()
+            on_screen("with a brief")
             for tab in ("score", "report"):
-                first = on_paper(tab, theme, ["verdict-card", "reliability"])
+                first = on_paper(tab, theme, ["verdict-card", "reliability"], lines=1)
                 for words in ("DEFER", "Showing 4 of the 6 points", "checks found no problem"):
                     assert words in first, (tab, theme, words, first)
                 for words in ("Show all", "Each check"):
@@ -2379,14 +2401,38 @@ def _exercise_result_print(browser, base_url: str, run_id: str, undecided_run_id
             unreadable["decision"] = True
             open_run(run_id, theme)
             expect(page.locator(".verdict-card")).to_have_attribute("data-state", "unread")
-            first = on_paper("score", theme, ["verdict-card", "reliability"])
+            first = on_paper("score", theme, ["verdict-card", "reliability"], lines=1)
             assert "The report's conclusion could not be read" in first and "Try again" not in first, (theme, first)
 
             # No decision context: no card, and nothing in its place.
             open_run(undecided_run_id, theme)
             first = on_paper("score", theme, ["reliability"])
             assert "checks found no problem" in first, (theme, first)
-            pages += 2
+            on_paper("report", theme, ["reliability"])
+            pages += 3
+
+        unreadable["decision"] = False
+        stopped["run"] = True
+        for width in (390, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.emulate_media(media="screen", color_scheme="light")
+            page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+            page.locator('button.tab[data-view="score"]').click()
+            expect(page.locator('.panel[data-view="score"] .dim__fill')).to_have_count(5)
+            expect(page.locator("#run-body > .brief")).to_have_count(0)
+            on_screen(f"without a brief at {width}")
+            space = page.evaluate("""() => {
+                const panel = document.querySelector('.panel[data-view="score"]');
+                const box = (selector) => panel.querySelector(selector).getBoundingClientRect();
+                const line = box(".scorecard__asset-note");
+                return {
+                    above: line.top - box(".scorecard__head").bottom,
+                    below: box(".dim").top - line.bottom,
+                    dims: parseFloat(getComputedStyle(panel.querySelector(".dims")).rowGap),
+                };
+            }""")
+            assert abs(space["below"] - space["dims"]) < 1, (width, space)
+            assert 0 < space["above"] < space["below"], (width, space)
         assert not refused, "The result print journey attempted an external or mutating request: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the result print journey: " + "; ".join(errors)
     except Exception:  # noqa: BLE001 - preserve the browser's visible failure
@@ -4586,6 +4632,54 @@ def _refill_request_budget() -> None:
         api_main._rate_buckets.clear()
 
 
+def _exercise_landing_preview_frame(browser, base_url: str) -> dict[str, int]:
+    """The landing's scorecard arrives without moving what is under it (#1327).
+
+    The scores are held back, the frame is measured, then they are let in. The
+    Chinese passes change the language while they are held, so the frame has to
+    follow it.
+    """
+    scores_path = "**/api/samples/continuous-glucose-monitoring/scores"
+    offset = """() => document.querySelector('#landing-figure-caption').getBoundingClientRect().top
+        - document.querySelector('#landing-preview').getBoundingClientRect().top"""
+    checked = 0
+    held: list[Route] = []
+    for width in (320, 390, 441, 768, 1440):
+        for language in ("en", "zh"):
+            context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": width, "height": 900})
+            try:
+                page = context.new_page()
+                held.clear()
+                # Accounts on and no session: the visitor is shown the landing.
+                page.route("**/api/access/check", lambda route: route.fulfill(
+                    status=401, json={"detail": "Sign in.", "accounts": {"enabled": True, "signup_open": True}}))
+                page.route(scores_path, lambda route: held.append(route))
+                page.goto(base_url)
+                frame = page.locator("#landing-preview")
+                expect(frame.locator(".scorecard")).to_have_count(1)
+                if language == "zh":
+                    page.locator("#landing-lang").select_option("Simplified Chinese")
+                    expect(page.locator("html")).to_have_attribute("lang", re.compile("^zh"))
+                deadline = time.monotonic() + 5
+                while not held and time.monotonic() < deadline:
+                    page.wait_for_timeout(10)
+                assert held, "The landing's read of the sample's scores was not intercepted."
+                expect(frame).to_have_attribute("data-state", "loading")
+                expect(frame.locator(".scorecard")).to_be_hidden()
+                assert frame.aria_snapshot().strip() == "", "The waiting frame is read out."
+                page.evaluate("document.fonts.ready")
+                waiting = page.evaluate(offset)
+                held.pop().continue_()
+                expect(frame).to_have_attribute("data-state", "shown")
+                expect(frame.locator(".scorecard")).to_be_visible()
+                moved = abs(page.evaluate(offset) - waiting)
+                assert moved <= 2, f"{width} px, {language}: the text under the card moved {moved} px."
+                checked += 1
+            finally:
+                context.close()
+    return {"landing_frame_cases": checked}
+
+
 def main() -> None:
     with TemporaryDirectory(prefix=".browser-smoke-", dir=PROJECT_ROOT) as temp_dir:
         output_root = Path(temp_dir) / "outputs"
@@ -4849,6 +4943,7 @@ def main() -> None:
                     audit.update(journey(browser, base_url, *args))
 
                 try:
+                    late(_exercise_landing_preview_frame)
                     late(_exercise_run_contents, contents_run_id, other_contents_run_id)
                     late(_exercise_run_page_height, sample_decision_id)
                     late(_exercise_result_print, sample_decision_id, retry_run_id)

@@ -974,7 +974,7 @@ export function renderScoreSummary(scores) {
  * estimate groups. The card sits right under the page's H1 on the run page and
  * on the sample reader, so both take the default; a place that puts it under
  * a heading of its own passes the level below that one. */
-export function renderScorecard(scores, sources = null, { summary = false, hasSources = sources !== null, reportLang = null, level = 2, assetNote = null } = {}) {
+export function renderScorecard(scores, sources = null, { summary = false, hasSources = sources !== null, reportLang = null, level = 2, assetNote = null, assetNotePaperOnly = false } = {}) {
   const wrap = el("section", summary ? "scorecard scorecard--summary" : "scorecard");
   if (!detailRecord(scores)) { wrap.append(detailUnavailable()); return wrap; }
   const overall = scores.overall_score;
@@ -995,9 +995,12 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
   );
   head.append(figure, caption);
   wrap.append(head);
-  // Where the run page shows no brief, this card carries the line instead:
-  // the scorer rates the technology in the topic and was never told the asset.
-  if (assetNote && !summary) wrap.append(el("p", "scorecard__asset-note", t(assetNote)));
+  // The scorer rates the technology in the topic and was never told the asset.
+  // Where the run page shows a brief, the brief says so on the screen; it is
+  // left out on paper, so this card's own line is then for the printed page.
+  if (assetNote && !summary) {
+    wrap.append(el("p", `scorecard__asset-note${assetNotePaperOnly ? " scorecard__asset-note--paper" : ""}`, t(assetNote)));
+  }
 
   const known = sourceIds(sources);
   const grid = el("div", "dims");
@@ -2437,7 +2440,7 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
 }
 
 /** "Overall 41.9 / 100 · Early · TRL 4 (score 4 / 9)" above the report. */
-function renderReportScoreLine(scores, onOpenScorecard) {
+function renderReportScoreLine(scores, onOpenScorecard, assetNote = null) {
   if (!detailRecord(scores) || !scoreNumber(scores.overall_score, 100)) return null;
   const trl = trlReading(scores.trl_score, scores.trl_label) ?? `${t("dim_trl")} —`;
   const line = el("div", "report-score");
@@ -2449,6 +2452,8 @@ function renderReportScoreLine(scores, onOpenScorecard) {
   open.type = "button";
   open.addEventListener("click", onOpenScorecard);
   line.append(open);
+  // Printed only: on the screen the brief or the scorecard already says it.
+  if (assetNote) line.append(el("span", "report-score__asset-note", t(assetNote)));
   return line;
 }
 
@@ -3048,7 +3053,8 @@ export async function render(container, runId, progress, { tab = null, onTab = n
         panel.innerHTML = "";
         panel.append(renderScorecard(scores, sources, {
           hasSources, reportLang: reportLanguageTag(progress.output_language),
-          assetNote: !briefWillShow && assetGiven(progress?.decision_gate) ? assetNoteKey : null,
+          assetNote: assetGiven(progress?.decision_gate) ? assetNoteKey : null,
+          assetNotePaperOnly: briefWillShow,
         }));
         attachCitations(panel, indexOnce, { onShowInSources: hasSources ? showInSources : null });
       } else if (id === "report") {
@@ -3058,7 +3064,8 @@ export async function render(container, runId, progress, { tab = null, onTab = n
         // so the report cannot state it; the reader still meets it here.
         const scores = artifacts.includes("scores") ? await scoresOnce().catch(() => null) : null;
         panel.innerHTML = "";
-        const line = renderReportScoreLine(scores, () => select("score"));
+        const line = renderReportScoreLine(scores, () => select("score"),
+          assetGiven(progress?.decision_gate) ? assetNoteKey : null);
         if (line) panel.append(line);
         const headingsNote = renderHeadingsNote(md, progress.output_language);
         if (headingsNote) panel.append(headingsNote);

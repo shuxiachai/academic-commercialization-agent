@@ -3092,6 +3092,7 @@ def get_run(run_id: str, http_request: Request, response: Response) -> RunStatus
     response.headers["Cache-Control"] = "private, no-store"
     may_modify = _viewer_can_modify(run_id, http_request)
     return RunStatus(**state, viewer_can_modify=may_modify,
+                     deletes_after=runs.deletes_after(run_id),
                      resume_preview=runs.read_resume_preview(run_id, state),
                      retrieval_shortfall=runs.read_retrieval_shortfall(run_id, state),
                      quality_check_failure=runs.read_quality_check_failure(run_id, state),
@@ -3347,6 +3348,7 @@ def get_progress(
         # About the caller, not the run: computed here, never stored with it.
         viewer_can_modify=may_modify,
         continued_by=_continued_by(run_id, state["state"], may_modify),
+        deletes_after=runs.deletes_after(run_id),
         **_saved_request(run_id, state["state"], may_modify),
         state=state["state"],
         status_record_state=state.get("status_record_state"),
