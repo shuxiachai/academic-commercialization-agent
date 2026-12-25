@@ -4,7 +4,8 @@ Opt-in from the Account panel, only where mail is set up (api/notices.py).
 The maintenance loop sweeps the newest run directories; each is decided once
 and marked, so a restart repeats nothing and turning the notice on later does
 not announce older runs. Completed and failed runs are announced; cancelled
-and timed-out ones, ownerless ones, and ones that ended long ago are not.
+and timed-out ones, ownerless ones, and ones that ended long ago are not. A run
+a server restart stopped has no record of its end and is announced as failed.
 """
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ import json
 import logging
 import os
 import secrets
+import subprocess
+import sys
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,6 +24,8 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from academic_agent.run_presence import PRESENCE_FILENAME, working_on
+from academic_agent.run_spec import RunSpec
 from academic_agent.run_terminal import TerminalRecord, UsageAccounting, commit_terminal_record
 from api import accounts, mail, main, notices, runs
 from api.main import app
@@ -210,6 +215,151 @@ class SweepTests(_Case):
         self.assertIn("Run notice sweep failed", logged.output[0])
 
 
+class RestartTests(_Case):
+    """A run a restart stopped leaves no record of its end, and nobody was told (#1319)."""
+
+    def _restart(self):
+        """The same outputs under a new process, which starts after every run made so far."""
+        started = patch.object(runs, "_SERVER_STARTED_AT", datetime.now(UTC) + timedelta(seconds=2))
+        started.start()
+        self.addCleanup(started.stop)
+
+    def _stopped(self, owner, *, held=True, **kwargs) -> str:
+        """A run whose worker has gone and left no word of its end."""
+        run_id = self._run(owner, state="running", terminal=False, **kwargs)
+        if held:
+            with working_on(self.outputs / run_id):
+                pass
+        return run_id
+
+    def test_a_stopped_run_is_told_once_with_the_cause_its_page_gives(self):
+        _, owner = self._signup()
+        run_id = self._stopped(owner, topic="Perovskite solar cells")
+        # What the worker last logged is not why it stopped, on the page or in the message.
+        (self.outputs / run_id / "process.log").write_text("[search] a source timed out, skipped", encoding="utf-8")
+        with patch.object(runs, "_SERVER_STARTED_AT", datetime.now(UTC) - timedelta(hours=1)):
+            self.assertEqual(notices.sweep(), [], "a run of this server is not a restart's")
+        self.assertIsNone(self._marker(run_id))
+        self._restart()
+        state = runs.get_state(run_id)
+        self.assertEqual((state["state"], state["error_code"]), ("failed", runs.restart_failure(run_id)))
+        self.assertEqual(state["error_code"], "server_restart")
+        self.assertEqual(notices.sweep(), [run_id])
+        (message,) = self._notices()
+        self.assertEqual(message["to"], [EMAIL])
+        self.assertIn("did not finish", message["subject"])
+        for words in ("Perovskite solar cells", "服务器重启", "这不是你的题目或 Key 的问题", "续跑", "the server restarted",
+                      "Your topic and keys did not cause this", "Where there is a checkpoint, you can resume the run from its page"):
+            self.assertIn(words, message["text"])
+            self.assertIn(words, message["html"])
+        self.assertIn(f"https://aca.example.com/run/{run_id}", message["text"])
+        self.assertEqual({k: self._marker(run_id)[k] for k in ("outcome", "state")}, {"outcome": "sent", "state": "failed"})
+        for _ in range(2):
+            self.assertEqual(notices.sweep(), [])
+            self._restart()
+        self.assertEqual(notices.sweep(), [])
+        self.assertEqual(len(self._notices()), 1)
+
+    def test_an_account_that_did_not_ask_is_not_told(self):
+        token, owner = self._signup(notify=False)
+        run_id = self._stopped(owner)
+        self._restart()
+        self.assertEqual(notices.sweep(), [])
+        self.assertEqual(self._marker(run_id)["outcome"], "declined")
+        self.client.post("/api/auth/notify", json={"enabled": True}, headers=self._bearer(token))
+        self.assertEqual(notices.sweep(), [])
+        self.assertEqual(self._notices(), [])
+
+    def test_a_run_another_process_still_works_on_waits_for_its_end(self):
+        """A server killed outright can leave its worker running."""
+        _, owner = self._signup()
+        run_id = self._stopped(owner, held=False)
+        worker = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sys; from pathlib import Path; from academic_agent.run_presence import working_on\n"
+             "with working_on(Path(sys.argv[1])):\n    print('working', flush=True); sys.stdin.read()",
+             str(self.outputs / run_id)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(worker.stdout.readline().strip(), "working")
+            self._restart()
+            self.assertEqual(notices.sweep(), [])
+            self.assertIsNone(self._marker(run_id))
+        finally:
+            worker.kill()
+            worker.communicate(timeout=30)
+        self.assertEqual(notices.sweep(), [run_id])
+
+    def test_a_run_that_finishes_during_the_sweep_is_told_as_completed(self):
+        _, owner = self._signup()
+        run_id = self._stopped(owner)
+        self._restart()
+        read = runs.terminal_record
+
+        def ends_after_the_read(asked):
+            record = read(asked)
+            if record is None:
+                self._end(asked)
+            return record
+
+        with patch.object(runs, "terminal_record", ends_after_the_read):
+            self.assertEqual(notices.sweep(), [])
+        self.assertIsNone(self._marker(run_id), "left for the next sweep, which reads the record")
+        self.assertEqual(notices.sweep(), [run_id])
+        (message,) = self._notices()
+        self.assertIn("Assessment finished", message["subject"])
+
+    def test_other_endings_and_runs_without_a_sign_of_a_worker_are_not_told(self):
+        _, owner = self._signup()
+        left = {
+            "cancelled, by its marker": lambda d: (d / "cancelled.marker").write_text("", encoding="utf-8"),
+            "out of time, by its error log": lambda d: (d / "error.log").write_text(
+                "Analysis timed out after 30 minutes.", encoding="utf-8"),
+            "cancelled, by its record": lambda d: self._end(d.name, state="cancelled"),
+            "out of time, by its record": lambda d: self._end(d.name, state="timeout"),
+            "damaged record": lambda d: (d / "terminal.json").write_text("{not json", encoding="utf-8"),
+            # Every run from before workers held the lock: an upgrade announces none of them.
+            "no worker's word": lambda d: (d / PRESENCE_FILENAME).unlink(),
+        }
+        for name, change in left.items():
+            with self.subTest(case=name):
+                change(self.outputs / self._stopped(owner))
+                self._restart()
+                self.assertEqual(notices.sweep(), [])
+                self.assertEqual(self._notices(), [])
+
+    def test_the_day_counts_from_the_start_of_the_run(self):
+        _, owner = self._signup()
+        now = datetime.now(UTC)
+        old = self._stopped(owner, started=now - timedelta(hours=25))
+        recent = self._stopped(owner, started=now - timedelta(hours=23))
+        self._restart()
+        self.assertEqual(notices.sweep(), [recent])
+        self.assertEqual(self._marker(old)["outcome"], "stale")
+
+    def test_a_run_stopped_before_its_first_status_is_named_by_the_topic_it_was_asked_for(self):
+        _, owner = self._signup()
+        run_id = self._stopped(owner)
+        (self.outputs / run_id / "status.json").unlink()
+        RunSpec(topic="Solid state batteries").save(self.outputs / run_id)
+        self._restart()
+        self.assertEqual(notices.sweep(), [run_id])
+        self.assertIn("Solid state batteries", self._notices()[0]["text"])
+
+    def test_a_run_stopped_before_its_sources_were_saved_is_not_promised_a_resume(self):
+        _, owner = self._signup()
+        run_id = self._stopped(owner)
+        RunSpec(topic="Solid state batteries").save(self.outputs / run_id)
+        self._restart()
+        self.assertEqual(notices.sweep(), [run_id])
+        with self.assertRaisesRegex(runs.RunNotResumable, "no intact retrieval checkpoint"):
+            runs.resume_run(run_id)
+        text = self._notices()[0]["text"]
+        self.assertIn("Where there is a checkpoint, you can resume the run from its page.", text)
+        self.assertIn("如果有检查点，可以在运行页续跑。", text)
+        self.assertNotIn("You can resume", text)
+
+
 class SwitchTests(_Case):
     def test_the_switch_is_off_until_asked_and_shows_everywhere_the_account_does(self):
         token, _ = self._signup(notify=False)
@@ -284,6 +434,8 @@ class PageTests(unittest.TestCase):
         strings = (_ROOT / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
         for key in ("account_notify", "account_notify_hint", "account_notify_on", "account_notify_off", "account_notify_failed"):
             self.assertEqual(strings.count(f"    {key}: "), 2, key)
+        self.assertIn("Nothing for a run you cancel or one that reaches its time limit.", strings)
+        self.assertIn("你自己取消的运行和达到时间上限的运行不会发。", strings)
         css = (_ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
         self.assertIn(".gate__choice", css)
 

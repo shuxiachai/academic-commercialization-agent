@@ -1057,14 +1057,23 @@ def _charge_record(run_dir: Path, day: date) -> dict | None:
     return record
 
 
+# Asking takes the worker's lock for a moment, so two threads that ask about one
+# run at the same time would each hear that a worker still has it.
+_presence_lock = threading.Lock()
+
+
 def _stopped_by_restart(run_dir: Path) -> bool:
     """Whether the run was going until a restart: no process works on it, and nothing says how it ended.
 
     The worker is asked about first. It records the end before it lets go of
     its lock, so a run that had just finished is read with its record in place.
+    The refund, the run's page and the email (api/notices.py) all ask here.
     """
-    if run_dir.name in _registry or not _started_before_server(run_dir.name) or not worker_is_gone(run_dir):
+    if run_dir.name in _registry or not _started_before_server(run_dir.name):
         return False
+    with _presence_lock:
+        if not worker_is_gone(run_dir):
+            return False
     if any((run_dir / name).exists() for name in (TERMINAL_FILENAME, _CANCEL_MARKER, "error.log")):
         return False
     try:
@@ -2928,9 +2937,9 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
                 elapsed = None
                 error = ("Run status is temporarily unreadable; the run itself may "
                          "have completed. Retry in a moment.")
-            elif _read_refund_reason(run_dir) == _REFUND_RESTART:
-                # Settled when the server started. The end of the worker's log
-                # is not a cause: any warning in it could name another one.
+            elif _read_refund_reason(run_dir) == _REFUND_RESTART or _stopped_by_restart(run_dir):
+                # The end of the worker's log is not a cause: any warning in
+                # it could name another one.
                 state = "failed"
                 error_code, error = _SERVER_RESTART_FAILURE
             else:
@@ -3363,15 +3372,27 @@ def terminal_record(run_id: str) -> TerminalRecord | None:
     return _read_terminal(run_dir_for(run_id))[0]
 
 
+def restart_failure(run_id: str) -> str | None:
+    """The cause the run's page gives when a restart stopped the run; None for every other run.
+
+    None also while a process still works on it, and for a run whose worker
+    left no sign of itself: nothing then tells a stopped run from a going one.
+    """
+    if not _is_valid_run_id(run_id) or not _stopped_by_restart(run_dir_for(run_id)):
+        return None
+    return _SERVER_RESTART_FAILURE[0]
+
+
 def topic_of(run_id: str) -> str:
-    """What the run is about, as the worker recorded it; "" until it has."""
+    """What the run is about, as the worker recorded it, or as it was asked for until then."""
     if not _is_valid_run_id(run_id):
         return ""
+    run_dir = run_dir_for(run_id)
     try:
-        topic = _read_status(run_dir_for(run_id)).get("topic")
+        topic = _read_status(run_dir).get("topic")
     except StatusUnreadable:
         return ""
-    return topic if isinstance(topic, str) else ""
+    return topic if isinstance(topic, str) and topic else _saved_topic(run_dir)
 
 
 def active_run_ids(owner: str) -> list[str]:
