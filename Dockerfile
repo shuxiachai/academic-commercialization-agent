@@ -131,4 +131,11 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker-entrypoint.sh"]
 # child of it, so tini still supervises uvicorn directly — the whole reason
 # a shell shows up here instead of the exec-form CMD used everywhere else in
 # this file is that JSON-array CMD does not expand environment variables.
-CMD ["sh", "-c", "exec uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+# Cap how long uvicorn waits for open connections on SIGTERM before entering
+# lifespan shutdown (draining the current maintenance stage and stopping live
+# assessment workers in runs.shutdown_all()). Without a bound, one stalled
+# download holds off worker cleanup until the host kills the container.
+# 10 s leaves comfortable room for ordinary requests and cold PDF renders
+# (~0.4-2.2 s locally) while preserving most of the stop window for sequential
+# worker termination (up to 5 s SIGTERM + 5 s SIGKILL per active run).
+CMD ["sh", "-c", "exec uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --timeout-graceful-shutdown 10"]

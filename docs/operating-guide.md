@@ -655,11 +655,47 @@ readiness on its own. A failed managed watchdog or failed timeout stage makes
 Shutdown attempts worker cleanup even if awaiting the supervisor raises.
 
 Process waits and cleanup run off the ASGI loop, one maintenance stage at a
-time. Graceful shutdown drains the current stage, including after repeated
-cancellation, before stopping remaining workers. No later stage is dispatched
-after that cancellation. A stuck filesystem can still delay this drain and
-the next watchdog cycle: neither shutdown duration nor check freshness has an
-SLO. See the [offline scheduling verification](results-2026-09-06-maintenance-event-loop.md).
+time. On `SIGTERM`, shutdown proceeds in order:
+
+1. **Open HTTP connections (up to 10 s):** the container starts Uvicorn with
+   `--timeout-graceful-shutdown 10` ([Dockerfile](../Dockerfile)). Uvicorn
+   stops accepting new connections and waits up to 10 s for open requests and
+   downloads to finish (ordinary requests and report PDF renders normally finish
+   well inside that window; with no open connections, shutdown moves on
+   immediately). After 10 s, Uvicorn logs one summary error line and cancels
+   remaining request tasks so a stalled download or long account export cannot
+   block application cleanup. A request whose work is already running inside a
+   worker thread cannot be cancelled from outside: it keeps running until the
+   process exits (on `SIGTERM`, Uvicorn re-raises the signal after lifespan
+   shutdown so the process ends without waiting on those request threads,
+   cutting short any unfinished thread work; on a non-signal exit, Python's
+   executor teardown still waits for `asyncio.to_thread` work).
+2. **Background maintenance drain (unbounded if storage hangs):** the lifespan
+   cancels the maintenance supervisor and drains whichever single off-loop
+   maintenance stage is in flight, including after repeated cancellation; no
+   later stage is dispatched.
+3. **Optional source locator close (only when `SOURCE_LOCATOR_ENABLED` is on):**
+   new executions are refused and in-flight locator threads are drained before
+   worker cleanup.
+4. **Live assessment workers (up to 10 s per worker, sequentially):**
+   `runs.shutdown_all()` runs even if awaiting the maintenance supervisor
+   raises. Each live worker receives `SIGTERM` with a 5 s wait, followed by
+   `SIGKILL` and up to another 5 s wait if it does not exit.
+
+Compare your host's stop-grace period (the time between `SIGTERM` and a forced
+kill) against the sum of these steps: `10 s` for open connections, plus any
+in-flight maintenance drain (and locator close if enabled), plus up to `10 s`
+per active assessment worker (default `API_MAX_CONCURRENT=2`, so up to `20 s`
+worst case if every worker ignores `SIGTERM` and needs the full kill wait, or
+much less when workers exit promptly on `SIGTERM`). What is still not
+guaranteed: a stuck filesystem can still delay the maintenance drain and the
+next watchdog cycle; neither shutdown duration nor check freshness has an SLO;
+a host with a shorter stop-grace window can still kill the process before
+cleanup finishes; and work still inside a request thread after the 10 s
+connection cutoff is terminated abruptly when the process exits on `SIGTERM`
+(cached PDF writes are published atomically via a sibling temporary file, so
+an interrupted render does not leave a corrupt cache behind). See the
+[offline scheduling verification](results-2026-09-06-maintenance-event-loop.md).
 
 Both HTTP health endpoints expose `maintenance.observed_at` (snapshot UTC time)
 and per-stage `timings`. `current_started_at`/`current_elapsed_seconds` describe

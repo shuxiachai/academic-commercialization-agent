@@ -23,6 +23,7 @@ from api import saved_source_accounting as accounting
 from api.saved_source_controller import SavedSourceController
 from api.saved_source_receipts import Binding, Journal, ReceiptError
 from tests.test_saved_source_controller import CODE, QUESTION, RUN_ID, TEXT, key, saved_registry, select
+from tests.scripted_waits import wait_for_thread_exit
 
 WIRE = "a" * 64
 RESERVATION = "0.011149312"
@@ -120,6 +121,7 @@ def test_controller_old13_exact_and_opt_in_full_projection_replay(boundary):
     old = execute(boundary.make(select, legacy=True))
     scripted = ScriptedSelector()
     value, receipt_key = boundary.make(scripted), key()
+    wait_for_thread_exit("saved-source-controller")
     first = execute(value, receipt_key)
     assert len(old) == 13 and set(first) == set(old) | {"accounting"}
     assert first["result"] == old["result"]
@@ -145,7 +147,10 @@ def test_real_claim_context_distinguishes_two_keys_with_same_question(boundary):
     """Question equality cannot replace receipt-key/fingerprint identity."""
     scripted, keys = ScriptedSelector(), [key(), key()]
     value = boundary.make(scripted)
-    replies = [execute(value, item) for item in keys]
+    replies = []
+    for item in keys:
+        wait_for_thread_exit("saved-source-controller")
+        replies.append(execute(value, item))
     assert len(scripted.contexts) == count() == 2
     left, right = scripted.contexts
     assert left.receipt_key_sha256 != right.receipt_key_sha256
