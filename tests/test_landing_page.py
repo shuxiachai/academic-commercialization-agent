@@ -262,13 +262,26 @@ def test_the_landing_does_not_say_every_claim_is_cited():
     assert "主要结论注明来源" in chinese and "自动检查" in chinese
 
 
-def test_only_english_gets_the_taller_scorecard_frame_on_a_phone():
-    """On a narrow screen the English verdict wraps under its figure and the
-    Chinese one doesn't. With one height for both, the Chinese card had 70 px
-    of nothing under its last row (#1233)."""
-    assert re.search(r"^\.landing__preview \{\s*min-height: 275px;", _CSS, re.M)
-    narrow = re.findall(r"@media \(max-width: 440px\) \{\s*([^{}]*\.landing__preview) \{ min-height: (\d+)px;", _CSS)
-    assert narrow == [(":root:not(:lang(zh)) .landing__preview", "329")]
+def test_the_waiting_scorecard_frame_is_the_card_itself_left_unseen():
+    """Fixed heights went out of date as the card grew: the English page moved
+    by up to 93 px when the scores arrived (#1327). The frame holds the card
+    instead, hidden, which takes it from a screen reader too."""
+    assert not re.search(r"\.landing__preview \{[^}]*height", _CSS)
+    assert re.search(r'^\.landing__preview\[data-state="loading"\] \.scorecard \{ visibility: hidden; \}', _CSS, re.M)
+
+
+def test_the_placeholder_scorecard_has_the_shape_of_the_samples():
+    """The unseen card is as high as the card to come only while it says the
+    same things: the overall score, the five figures and the readiness level."""
+    from api import samples
+
+    literal = re.search(r"const LANDING_PREVIEW_SHAPE = \{(.*?)\};", _APP, re.S)[1]
+    shape = {key: json.loads(value) for key, value in re.findall(r'(\w+): ("[^"]*"|[\d.]+)', literal)}
+    slug = re.search(r'const LANDING_PREVIEW_SAMPLE = "([a-z0-9-]+)";', _APP)[1]
+    scores = samples.read_sample_scores(slug)
+    assert set(shape) == {"overall_score", "trl_score", "mrl_score", "patent_strength",
+                          "market_accessibility", "evidence_confidence", "trl_label"}
+    assert shape == {key: scores[key] for key in shape}
 
 
 def test_the_scorecard_on_the_landing_is_the_run_its_caption_dates():

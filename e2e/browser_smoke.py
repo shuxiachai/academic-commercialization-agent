@@ -4586,6 +4586,54 @@ def _refill_request_budget() -> None:
         api_main._rate_buckets.clear()
 
 
+def _exercise_landing_preview_frame(browser, base_url: str) -> dict[str, int]:
+    """The landing's scorecard arrives without moving what is under it (#1327).
+
+    The scores are held back, the frame is measured, then they are let in. The
+    Chinese passes change the language while they are held, so the frame has to
+    follow it.
+    """
+    scores_path = "**/api/samples/continuous-glucose-monitoring/scores"
+    offset = """() => document.querySelector('#landing-figure-caption').getBoundingClientRect().top
+        - document.querySelector('#landing-preview').getBoundingClientRect().top"""
+    checked = 0
+    held: list[Route] = []
+    for width in (320, 390, 441, 768, 1440):
+        for language in ("en", "zh"):
+            context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": width, "height": 900})
+            try:
+                page = context.new_page()
+                held.clear()
+                # Accounts on and no session: the visitor is shown the landing.
+                page.route("**/api/access/check", lambda route: route.fulfill(
+                    status=401, json={"detail": "Sign in.", "accounts": {"enabled": True, "signup_open": True}}))
+                page.route(scores_path, lambda route: held.append(route))
+                page.goto(base_url)
+                frame = page.locator("#landing-preview")
+                expect(frame.locator(".scorecard")).to_have_count(1)
+                if language == "zh":
+                    page.locator("#landing-lang").select_option("Simplified Chinese")
+                    expect(page.locator("html")).to_have_attribute("lang", re.compile("^zh"))
+                deadline = time.monotonic() + 5
+                while not held and time.monotonic() < deadline:
+                    page.wait_for_timeout(10)
+                assert held, "The landing's read of the sample's scores was not intercepted."
+                expect(frame).to_have_attribute("data-state", "loading")
+                expect(frame.locator(".scorecard")).to_be_hidden()
+                assert frame.aria_snapshot().strip() == "", "The waiting frame is read out."
+                page.evaluate("document.fonts.ready")
+                waiting = page.evaluate(offset)
+                held.pop().continue_()
+                expect(frame).to_have_attribute("data-state", "shown")
+                expect(frame.locator(".scorecard")).to_be_visible()
+                moved = abs(page.evaluate(offset) - waiting)
+                assert moved <= 2, f"{width} px, {language}: the text under the card moved {moved} px."
+                checked += 1
+            finally:
+                context.close()
+    return {"landing_frame_cases": checked}
+
+
 def main() -> None:
     with TemporaryDirectory(prefix=".browser-smoke-", dir=PROJECT_ROOT) as temp_dir:
         output_root = Path(temp_dir) / "outputs"
@@ -4849,6 +4897,7 @@ def main() -> None:
                     audit.update(journey(browser, base_url, *args))
 
                 try:
+                    late(_exercise_landing_preview_frame)
                     late(_exercise_run_contents, contents_run_id, other_contents_run_id)
                     late(_exercise_run_page_height, sample_decision_id)
                     late(_exercise_result_print, sample_decision_id, retry_run_id)
