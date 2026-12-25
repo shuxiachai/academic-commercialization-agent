@@ -750,8 +750,8 @@ const scenarios = {
   },
   async resume_preview() {
     for (const [language, allAgain, revision] of [
-      ["English", "every step again", "service has been updated"],
-      ["Simplified Chinese", "从头重做每一步", "服务更新过"],
+      ["English", "every step again", "analysis has been updated"],
+      ["Simplified Chinese", "从头重做每一步", "分析程序更新过"],
     ]) {
       const f = fixture(new Map(), { language });
       const saved = ["retrieval", "academic", "patent", "market", "writer", "reviewer"];

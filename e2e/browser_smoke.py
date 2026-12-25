@@ -4637,7 +4637,7 @@ def _write_stopped_before_scoring(output_root: Path, owner: str) -> str:
     edge, a 300 s window asked for.
     """
     from academic_agent import llm_config, pipeline_worker
-    from academic_agent.checkpoint_runtime import pipeline_revision, retrieval_identity
+    from academic_agent.checkpoint_runtime import analysis_revision, retrieval_identity
 
     started = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=30)
     run_id = f"{started.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex}"
@@ -4646,7 +4646,7 @@ def _write_stopped_before_scoring(output_root: Path, owner: str) -> str:
     (run_dir / ".owner").write_text(owner, encoding="utf-8")
     spec = RunSpec(topic=TIME_LIMIT_TOPIC)
     spec.save(run_dir)
-    revision = pipeline_revision()
+    revision = analysis_revision()
     today = datetime.now(UTC).date()
     store = CheckpointStore(run_dir)
     store.commit(retrieval_identity(spec, revision=revision, as_of_date=today),
@@ -5078,12 +5078,12 @@ def main() -> None:
                     # The positive resume control must save an actual current
                     # checkpoint: a committed-node summary alone says nothing
                     # about whether any saved step can be reused (#945).
-                    from academic_agent.checkpoint_runtime import pipeline_revision, retrieval_identity
+                    from academic_agent.checkpoint_runtime import analysis_revision, retrieval_identity
 
                     spec = RunSpec(topic=status["topic"])
                     spec.save(output_root / runtime_id)
                     CheckpointStore(output_root / runtime_id).commit(
-                        retrieval_identity(spec, revision=pipeline_revision(), as_of_date=datetime.now(UTC).date()),
+                        retrieval_identity(spec, revision=analysis_revision(), as_of_date=datetime.now(UTC).date()),
                         json.dumps({"topic": status["topic"]}), output_format="json",
                     )
                     api_runs._write_daily_charge(output_root / runtime_id, date.today())

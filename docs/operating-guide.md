@@ -638,7 +638,8 @@ Mostly-empty lanes are listed in the issue but never alert on their own.
 request, from the same resolution the worker uses; it changes with
 `QWEN_MODEL` and is not proof that the provider serves that name.
 `/health.pipeline_revision` is the code this process serves: `git:<commit>`
-on Railway, otherwise a hash of the pipeline sources. After each passing
+on Railway, otherwise a hash of the pipeline sources. A new commit alone does
+not retire saved steps; see [checkpoint recovery](checkpoint-recovery.md). After each passing
 Tests run on `main`, the Deploy check workflow polls it for up to 30
 minutes and fails if production serves neither the merged commit nor a later
 one that contains it, so a stalled Railway deploy shows as a red run instead

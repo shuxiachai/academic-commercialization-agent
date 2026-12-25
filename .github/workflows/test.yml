@@ -448,6 +448,9 @@ jobs:
           # fails the build if the serving code depends on any of them.
           docker run --rm academic-agent:ci python -c "import api.main, academic_agent.main, academic_agent.pipeline_worker"
 
+          echo "Every file the analysis revision hashes must ship, or no saved step is ever reused"
+          docker run --rm academic-agent:ci python -c "from academic_agent.checkpoint_runtime import analysis_revision as r; assert r() == r(), r()"
+
           echo "Sample reports must ship, or /samples serves 404s"
           docker run --rm academic-agent:ci python -c "from api import samples; [samples.read_sample(s.slug) for s in samples.SAMPLES]"
 
