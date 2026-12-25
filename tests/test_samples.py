@@ -611,6 +611,21 @@ class SampleListLayoutTests(unittest.TestCase):
         self.assertIn('samples_others: "Other samples ({count})"', strings)
         self.assertIn('samples_others: "其他示例（{count}）"', strings)
 
+    def test_a_phone_names_the_sample_whose_card_is_folded_away(self):
+        # #1326: folding the list took the open sample's name off a phone's
+        # first screen. Which name, and when, is samples.js's
+        # (tests/js/samples_contents_contract.mjs, "name").
+        page = re.sub(r"<!--.*?-->", "", (_REPO / "web/samples.html").read_text(encoding="utf-8"), flags=re.S)
+        self.assertRegex(page, r'</nav>\s*<h2 class="samples__name" id="sample-name" hidden></h2>\s*<main ')
+        self.assertEqual(page.count("<h1"), 1)
+        css = (_REPO / "web/static/css/samples.css").read_text(encoding="utf-8")
+        start = css.index("@media (max-width: 767px)")
+        narrow = css[start:css.index("\n}\n", start)]
+        self.assertIn(".samples__name { display: none; }", css[:start], "a wider window's card says it")
+        self.assertRegex(narrow, r"\.samples__name \{\s*display: block;")
+        self.assertIn(".samples__intro:has(~ .samples__name:not([hidden])) p { display: none; }", narrow)
+        self.assertRegex(css[css.index("@media print"):], r"\.samples__name,[^{}]*\{\s*display: none;")
+
     def test_the_page_holds_placeholders_until_the_list_arrives(self):
         page = (_REPO / "web/samples.html").read_text(encoding="utf-8")
         listing = page[page.index('id="sample-list"'):page.index("</nav>")]

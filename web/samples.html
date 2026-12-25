@@ -87,6 +87,10 @@
     <span class="sample-card sample-card--placeholder" aria-hidden="true"></span>
   </nav>
 
+  <!-- On a phone, the name of the sample the address names: its card, which
+       says it on a wider window, is folded away (samples.js, samples.css). -->
+  <h2 class="samples__name" id="sample-name" hidden></h2>
+
   <!-- The reader is the page's main landmark, so a screen reader can jump
        to the report and a keyboard can skip to it (the link above). It is
        focusable but not in the Tab order (tabindex="-1"), so following the

@@ -21,6 +21,7 @@ import { applySamples, st as t } from "./samples_i18n.js";
 const $ = (sel) => document.querySelector(sel);
 const listNode = $("#sample-list");
 const others = $("#sample-others");
+const nameNode = $("#sample-name");
 const reader = $("#sample-reader");
 
 let samples = [];
@@ -173,6 +174,13 @@ function markReportText(node, lang) {
   return node;
 }
 
+/** Mark a sample's name with the report's language, unless it is the Chinese
+ * interface's own translation. */
+function markName(node, sample) {
+  const translated = i18n.language() === "Simplified Chinese" && typeof sample?.title_zh === "string" && sample.title_zh.trim();
+  return translated ? node : markReportText(node, reportLang(sample));
+}
+
 /* Where the address names a sample, a phone shows the list as one line above
  * its report, "Other samples (6)", and pressing it shows the cards (#1277):
  * a shared link used to open on seven cards, the report's title two screens
@@ -188,6 +196,7 @@ function foldList() {
   // An unknown name keeps the cards: they are the way on from its message.
   others.hidden = slugFromLocation() === null || current === null || samples.length < 2;
   others.textContent = t("samples_others").replace("{count}", String(samples.length - 1));
+  showName();
   // A language switch or a section link leaves the list as the reader has it;
   // another entry has it folded, unless it was left unfolded.
   if (location.pathname === foldedAt) return;
@@ -195,6 +204,17 @@ function foldList() {
   unfoldList(history.state?.list === true);
 }
 others.addEventListener("click", () => { unfoldList(!unfolded); rememberScroll(); });
+
+/** The open sample's name above its report, where the address names one:
+ * folding the list took the card that said it off a phone's first screen
+ * (#1326). Set with the list, not after the fetch, so that no other sample's
+ * name stands over a report that is loading or could not be read. The words
+ * are in a new element each time: a language mark must not outlive its name. */
+function showName() {
+  const sample = slugFromLocation() === null ? null : samples.find((item) => item.slug === current);
+  nameNode.hidden = !sample;
+  nameNode.replaceChildren(...(sample ? [markName(el("span", null, sampleTitle(sample)), sample)] : []));
+}
 
 /** Keyboard focus on the open sample's card, or on the line the list is
  * folded into. The line first: whichever of the two is not shown takes no
@@ -217,10 +237,7 @@ function paintList() {
     // list carried them. The samples run from 48.6 to 74.9; before
     // 2026-11-13 a visitor had to open each one to learn that.
     const facts = sampleFacts(sample);
-    const titleEl = el("span", "sample-card__title", sampleTitle(sample));
-    const translatedTitle = i18n.language() === "Simplified Chinese" && typeof sample?.title_zh === "string" && sample.title_zh.trim();
-    if (!translatedTitle) markReportText(titleEl, reportLang(sample));
-    card.append(titleEl);
+    card.append(markName(el("span", "sample-card__title", sampleTitle(sample)), sample));
     if (facts.verdict) {
       const verdict = el("span", "sample-card__verdict", facts.verdict);
       verdict.dataset.tone = facts.tone;

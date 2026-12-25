@@ -86,6 +86,8 @@
 /* The list in one line, on a phone whose address names a sample: samples.js
  * sets it, and the narrow block below shows it. */
 .samples__others { display: none; }
+/* The open sample's name: on a wider window its card, above, says it. */
+.samples__name { display: none; }
 .samples__list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -195,6 +197,16 @@
   }
   .samples__others[aria-expanded="true"]::before { transform: rotate(45deg); }
   .samples__others[aria-expanded="false"]:not([hidden]) + .samples__list { display: none; }
+  /* The folded card's name, in the room the introduction leaves (#1326): the
+   * brief must not start lower for it. */
+  .samples__intro:has(~ .samples__name:not([hidden])) p { display: none; }
+  .samples__name {
+    display: block;
+    margin-bottom: var(--space-3);
+    font-size: var(--text-xl);
+    line-height: var(--leading-tight);
+    overflow-wrap: anywhere;
+  }
   .sample-card {
     gap: var(--space-1);
     padding: var(--space-3);
@@ -430,6 +442,7 @@
   .samples__intro,
   .samples__others,
   .samples__list,
+  .samples__name,
   .samples__skip,
   .samples__reader > .empty-note,
   .samples__reader > .samples__retry,

@@ -1074,6 +1074,57 @@ if (scenario === "each_sample") {
     assert.equal(document.activeElement, cardOf(second), "Where the cards are shown, focus is on the chosen one");
   } else throw Error(`Unknown others variant ${variant}`);
   checks++;
+} else if (scenario === "name") {
+  // #1326: with the cards folded, a phone's first screen no longer said which sample it showed.
+  const heading = el("sample-name");
+  heading.hidden = true;  // as served: test_samples.py reads it from the page
+  const third = samples.find((sample) => sample !== first && sample !== second);
+  const shown = () => (heading.hidden ? null : heading.textContent);
+  // The name as the card has it, with the card's language mark and no other's.
+  const expectName = (sample, message) => {
+    const title = partsOf(cardOf(sample))["sample-card__title"];
+    assert.equal(shown(), title.textContent, message);
+    assert.deepEqual(heading.children.map((c) => [c.lang, c.dir]), [[title.lang, title.dir]], message);
+  };
+  if (variant === "open") {
+    await start("/samples");
+    assert.equal(shown(), null, "/samples names no sample, and its cards are shown");
+    const count = reads.length;
+    await go(pathOf(samples[0]), "", { scroll: 0 });
+    expectName(samples[0], "The same report at its own address");
+    await go("/samples", "", { scroll: 0 });
+    assert.equal(shown(), null);
+    assert.equal(reads.length, count, "Neither step reads the report again");
+    for (const value of ["Simplified Chinese", "English"]) {
+      await switchLanguage(value);
+      for (const sample of samples) { await click(sample); expectName(sample, `${sample.slug} in ${value}`); }
+    }
+    await switchLanguage("Simplified Chinese");
+    expectName(samples.at(-1), "A language switch renames the open one");
+  } else if (variant === "loading") {
+    await start(pathOf(first));
+    deferReads = true;
+    await click(second);
+    assert.deepEqual(shape(), ["skeleton"], "The report has not arrived");
+    expectName(second, "The name is the coming report's, not the last one's");
+    await click(third);
+    pendingReads.find((read) => read.slug === second.slug).release();
+    await settle();
+    expectName(third, "A slow answer for a sample already left does not bring its name back");
+  } else if (variant === "failed") {
+    await start(pathOf(first));
+    failReads = true;
+    await click(second);
+    assert.equal(article(), undefined);
+    expectName(second, "The name over the failure is that of the sample that failed");
+    await go("/samples/no-such-sample");
+    assert.equal(shown(), null, "An address that names no sample has no name to show");
+  } else if (variant === "list_failed") {
+    list = "refused";
+    await start(pathOf(first));
+    assert.equal(shown(), null, "The names come with the list");
+  } else throw Error(`Unknown name variant ${variant}`);
+  checks++;
 } else if (scenario === "first_card_is_the_decision") {
   // The one sample with a decision conclusion stood seventh, out of sight on a
   // screen 717 px wide. It is the first card and the report the page opens.
