@@ -22,7 +22,7 @@ from api import saved_source_receipt_app as api
 from api import saved_source_receipts as receipts
 from tests.test_saved_source_app import _production_absence_probe
 from tests.test_saved_source_controller import CODE, QUESTION, RUN_ID, TEXT, key, saved_registry, select
-from tests.scripted_waits import SCENARIO, STEP
+from tests.scripted_waits import SCENARIO, STEP, wait_for_thread_exit
 
 URL = f"/api/runs/{RUN_ID}/saved-source-location"
 LOOKUP = "/api/saved-source-receipts"
@@ -184,6 +184,7 @@ def test_each_actual_header_key_binds_its_own_response(boundary):
     make, _, _ = boundary
     with TestClient(make()) as client:
         for receipt_key in (key(), key()):
+            wait_for_thread_exit("saved-source-controller")
             reply = client.post(URL, json={"question": QUESTION}, headers=headers(receipt_key))
             assert reply.status_code == 200
             assert reply.json()["receipt_key_sha256"] == hashlib.sha256(receipt_key.encode("ascii")).hexdigest()
@@ -303,6 +304,7 @@ def test_same_origin_and_absent_origin_supported(boundary):
     with TestClient(make()) as client:
         for origin in (None, "http://testserver", "http://testserver:80"):
             value = headers(key(), **({"Origin": origin} if origin else {}))
+            wait_for_thread_exit("saved-source-controller")
             reply = client.post(URL, json={"question": QUESTION}, headers=value)
             assert reply.status_code == 200
     assert count() == 3
