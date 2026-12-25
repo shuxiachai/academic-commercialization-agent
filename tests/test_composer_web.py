@@ -38,6 +38,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "accepted_history_failure", "resume_rerender", "lost_acknowledgement", "malformed_history",
     "gate_pending", "gate_finished", "cross_tab_exit", "receipt_handoff", "receipt_storage_failure",
     "receipt_navigation_failure", "session_ended_on_start", "session_ended_on_plan_preview", "coded_401_not_session_ended",
+    "verified_in_another_tab", "verified_before_a_start", "verified_answer_too_late",
     "topic_field_limit", "decision_context_field_limit", "topic_too_short",
 ])
 def test_composer_delivers_one_intended_operation(scenario):

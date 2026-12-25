@@ -3,7 +3,8 @@
 The account and key forms have offline DOM contracts, but this journey joins
 the shipped page to its fetch layer: it presses Start before verification,
 attaches a paper before verification, starts without keys and on a trial,
-saves keys in the Start-opened dialog, opens verification links and resends one.
+saves keys in the Start-opened dialog, opens verification links and resends one,
+and starts from a tab whose address was verified in another one.
 
 All API replies are fulfilled in the browser. The loopback server exposes only
 the shipped static files, so no account or run is created, no mail is sent and
@@ -178,6 +179,7 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 _json(route, _accounts(state))
             elif request.method == "GET" and path == "/api/auth/me":
                 if require_session(route):
+                    audit["me"] += 1
                     _json(route, _account(state))
             elif request.method == "GET" and path == "/api/auth/keys":
                 if require_session(route):
@@ -367,6 +369,17 @@ def _close_initial_key_dialog(page: Page, copy: dict) -> None:
     expect(page.locator("#gate")).to_be_hidden()
 
 
+def _set_hidden(page: Page, hidden: bool) -> None:
+    """Put the tab away or show it; headless Chromium calls every tab visible."""
+    page.evaluate(
+        """(hidden) => {
+          Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }""",
+        hidden,
+    )
+
+
 def _start(page: Page) -> None:
     page.locator("#topic").fill(TOPIC)
     expect(page.locator("#run-btn")).to_be_enabled()
@@ -383,9 +396,11 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
     copy = COPY[locale]
     signed_in = name not in {"verify_good", "verify_expired", "verify_bad", "verify_missing", "verify_retry", "verify_retry_invalid"}
     state = {
-        "verified": name not in {"unverified", "unverified_upload", "resend_sent",
+        "verified": name not in {"unverified", "unverified_upload", "verified_other_tab",
+                                 "verified_elsewhere", "resend_sent",
                                  "resend_cooldown", "resend_verified", "verify_stored"},
-        "keys_saved": name in {"unverified", "unverified_upload", "resend_sent",
+        "keys_saved": name in {"unverified", "unverified_upload", "verified_other_tab",
+                                "verified_elsewhere", "resend_sent",
                                 "resend_cooldown", "resend_verified", "session_ended"},
         "trial_runs_left": 1 if name == "trial" else 0,
         "resend": name.removeprefix("resend_"),
@@ -393,7 +408,7 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
         "verify_invalid_after_retry": name == "verify_retry_invalid",
         "expired_session": name == "session_ended",
     }
-    audit = {"requests": [], "unexpected": [], "page_errors": []}
+    audit = {"requests": [], "me": 0, "unexpected": [], "page_errors": []}
     context = _context(browser, base, locale, signed_in=signed_in)
     _routes(context, base, audit, state)
     page = context.new_page()
@@ -406,6 +421,38 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
             _start(page)
             _toast(page, copy["unverified"])
             assert len(audit["requests"]) == before, audit["requests"]
+            assert audit["me"] == 1, "The server is asked once before the refusal"
+            expect(page.locator("#topic")).to_have_value(TOPIC)
+        elif name == "verified_other_tab":
+            _open(page, base)
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            page.locator("#topic").fill(TOPIC)
+            _set_hidden(page, True)
+            other = context.new_page()
+            other.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+            _open(other, base, f"/verify?token={GOOD_TOKEN}")
+            _toast(other, copy["verified"])
+            expect(other.locator("html")).to_have_attribute("data-boot", "ready")
+            assert audit["me"] == 0, "A hidden tab asks nothing"
+            _open_phone_sidebar(page)
+            expect(page.locator("#verify-notice")).to_be_visible()
+            _set_hidden(page, False)
+            expect(page.locator("#verify-notice")).to_be_hidden()
+            if page.viewport_size["width"] == PHONE["width"]:
+                page.keyboard.press("Escape")
+            expect(page.locator("#topic")).to_have_value(TOPIC)
+            page.locator("#run-btn").click()
+            wait_for_count(page, audit["requests"], 2, "verification and run requests")
+            _expect_run(page, base)
+            assert audit["me"] == 1, audit["me"]
+        elif name == "verified_elsewhere":
+            _open(page, base)
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            state["verified"] = True  # The link was opened on another device.
+            _start(page)
+            wait_for_count(page, audit["requests"], 1, "run requests")
+            _expect_run(page, base)
+            assert audit["me"] == 1, audit["me"]
         elif name == "unverified_upload":
             _open(page, base)
             expect(page.locator("html")).to_have_attribute("data-boot", "ready")
@@ -530,6 +577,17 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
         expected = {
             "unverified": [],
             "unverified_upload": [],
+            "verified_other_tab": [
+                {"method": "POST", "path": "/api/auth/verify", "body": {"token": GOOD_TOKEN}},
+                {"method": "POST", "path": "/api/runs", "body": {
+                    "topic": TOPIC, "language": None, "weight_profile": None,
+                    "paper_id": None, "decision_context": None,
+                }},
+            ],
+            "verified_elsewhere": [{"method": "POST", "path": "/api/runs", "body": {
+                "topic": TOPIC, "language": None, "weight_profile": None,
+                "paper_id": None, "decision_context": None,
+            }}],
             "keys_close": [],
             "keys_save": [
                 {"method": "PUT", "path": "/api/auth/keys", "body": {
@@ -603,7 +661,8 @@ def main() -> None:
         return FileResponse(PROJECT_ROOT / "web/index.html")
 
     cases = (
-        "unverified", "unverified_upload", "keys_close", "keys_save", "trial", "session_ended",
+        "unverified", "unverified_upload", "verified_other_tab", "verified_elsewhere",
+        "keys_close", "keys_save", "trial", "session_ended",
         "verify_good", "verify_expired", "verify_bad", "verify_retry", "verify_retry_invalid",
         "verify_missing", "resend_sent", "resend_cooldown", "resend_verified", "verify_stored",
     )

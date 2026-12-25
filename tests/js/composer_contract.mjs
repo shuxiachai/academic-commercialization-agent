@@ -86,7 +86,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
   globalThis.fetch = (url, options) => {
     // Access boot deliberately waits; it cannot start history/capacity timers.
     if (url === "/api/access/check") return new Promise(() => {});
-    assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/runs/running-one?intent=delete", "/api/quota"].includes(url)
+    assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/me", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/runs/running-one?intent=delete", "/api/quota"].includes(url)
       || (healthReads && url === "/health")
       || (runReads && /^\/api\/runs\/[^/?]+$/.test(url))
       || /^\/api\/runs\/[^/?]+\?intent=delete$/.test(url)
@@ -1162,8 +1162,10 @@ const scenarios = {
     unverifiedEmpty.run("accountMode = true; accountVerified = false");
     unverifiedEmpty.topic("Existing topic");
     unverifiedEmpty.get("#pdf-input").value = "C:\\fakepath\\paper.pdf";
-    await unverifiedEmpty.upload();
-    assert.equal(unverifiedEmpty.requests.length, 0, "Unverified upload sends no request");
+    const emptyUpload = unverifiedEmpty.upload();
+    unverifiedEmpty.respond(0, { verified: false }); await emptyUpload;
+    assert.deepEqual(unverifiedEmpty.requests.map(({ url }) => url), ["/api/auth/me"],
+      "Unverified upload asks whether that still holds, and sends no upload");
     assert.equal(unverifiedEmpty.run("attachedPaper"), null);
     assert.equal(unverifiedEmpty.get("#attachment").hidden, true);
     assert.equal(unverifiedEmpty.get("#attachment").children.length, 0);
@@ -1178,8 +1180,10 @@ const scenarios = {
     unverifiedAttached.topic("");
     unverifiedAttached.run("accountMode = true; accountVerified = false");
     unverifiedAttached.get("#pdf-input").value = "C:\\fakepath\\second.pdf";
-    await unverifiedAttached.upload();
-    assert.equal(unverifiedAttached.requests.length, 1, "No replacement upload request sent");
+    const attachedUpload = unverifiedAttached.upload();
+    unverifiedAttached.respond(1, { verified: false }); await attachedUpload;
+    assert.deepEqual(unverifiedAttached.requests.map(({ url }) => url), ["/api/papers", "/api/auth/me"],
+      "No replacement upload request sent");
     assert.equal(unverifiedAttached.run("attachedPaper?.paper_id"), "paper-A");
     assert.equal(unverifiedAttached.get("#attachment").hidden, false);
     assert.equal(unverifiedAttached.get("#attachment").children[0].textContent, "Paper A");
@@ -3920,6 +3924,106 @@ const scenarios = {
     assert.equal(f.get("#topic").value, "Keep this topic on preview 401", "typed topic should remain");
     assert.equal(f.get("#toasts").children.length, 1, "session_ended should toast once");
     assert.equal(f.get("#toasts").children[0].textContent, translations.msg_session_ended);
+  },
+  // #1320: the link in the email opens in another tab, and this one went on
+  // refusing a start until it was reloaded.
+  async verified_in_another_tab() {
+    const f = fixture();
+    const account = { email: "a@example.com", verified: false, keys_saved: true, trial_runs_left: 0 };
+    f.run(`authConfig = { enabled: true }; applyAccountMode(${JSON.stringify(account)})`);
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    const show = (hidden = false) => {
+      f.document.hidden = hidden;
+      f.documentEvents.visibilitychange.forEach((handler) => handler());
+    };
+    const asked = () => f.requests.filter(({ url }) => url === "/api/auth/me").length;
+    f.topic("Topic typed before the email was read");
+    show(true);
+    assert.equal(asked(), 0, "A tab that is put away asks nothing");
+    show(); show();
+    assert.equal(asked(), 1, "One question at a time");
+    f.respond(0, account); await turn();
+    assert.equal(f.get("#verify-notice").hidden, false, "Still unverified: the notice stays");
+    assert.equal(f.get("#toasts").children.length, 0, "Nothing was pressed, so nothing is said");
+    show();
+    f.requests[1].reject(new TypeError("offline")); await turn();
+    assert.equal(f.get("#verify-notice").hidden, false, "A server out of reach proves nothing");
+    show();
+    f.respond(2, { ...account, verified: true, trial_runs_left: 1 }); await turn();
+    assert.equal(f.get("#verify-notice").hidden, true);
+    assert.equal(f.run("trialPays()"), true, "The trial that waited for the address is there");
+    assert.equal(f.get("#topic").value, "Topic typed before the email was read");
+    show(true); show();
+    assert.equal(asked(), 3, "A verified account is not asked about");
+    const started = f.submit();
+    assert.equal(f.requests[3].url, "/api/runs", "The start needs no further question");
+    f.respond(3, { run_id: "accepted" }, 202); await started;
+    assert.deepEqual(f.opened, ["accepted"]);
+  },
+  async verified_before_a_start() {
+    const account = { email: "a@example.com", verified: false, keys_saved: true, trial_runs_left: 0 };
+    const signedIn = () => {
+      const f = fixture();
+      f.run(`authConfig = { enabled: true }; applyAccountMode(${JSON.stringify(account)})`);
+      f.topic("Pressed after the link was opened on a phone");
+      return f;
+    };
+    for (const preview of [false, true]) {
+      const f = signedIn();
+      f.run(`planPreviewEnabled = ${preview}`);
+      const pressed = f.submit();
+      await f.submit();
+      assert.deepEqual(f.requests.map(({ url }) => url), ["/api/auth/me"], "A second press asks nothing more");
+      f.respond(0, { ...account, verified: true });
+      while (f.requests.length < 2) await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(f.requests[1].url, preview ? "/api/plan" : "/api/runs");
+      assert.equal(JSON.parse(f.requests[1].options.body).topic, "Pressed after the link was opened on a phone");
+      assert.equal(f.get("#toasts").children.length, 0);
+      f.respond(1, { detail: "busy" }, 429, "at_capacity"); await pressed;
+      assert.equal(f.requests.filter(({ url }) => ["/api/plan", "/api/runs"].includes(url)).length, 1);
+    }
+    for (const answer of [(f) => f.respond(0, account), (f) => f.requests[0].reject(new TypeError("offline"))]) {
+      const f = signedIn();
+      f.run("planPreviewEnabled = true");
+      const pressed = f.submit();
+      answer(f); await pressed;
+      assert.equal(f.requests.length, 1, "Neither a preview nor a run is requested");
+      assert.equal(f.get("#toasts").children.at(-1).textContent, "msg_email_unverified");
+      assert.equal(f.get("#topic").value, "Pressed after the link was opened on a phone");
+      f.submit();
+      assert.equal(f.requests.length, 2, "The next press asks again");
+    }
+    // The form stays open while the server is asked.
+    const f = signedIn();
+    const pressed = f.submit();
+    f.topic("Another topic");
+    f.respond(0, { ...account, verified: true }); await pressed;
+    assert.equal(f.requests.length, 1, "A topic changed meanwhile is not started unasked");
+  },
+  async verified_answer_too_late() {
+    const account = { email: "a@example.com", verified: false, keys_saved: true, trial_runs_left: 0 };
+    const other = { ...account, email: "b@example.com" };
+    for (const next of ["handleSessionEnded()", `applyAccountMode(${JSON.stringify(other)})`]) {
+      const f = fixture();
+      f.run(`authConfig = { enabled: true }; applyAccountMode(${JSON.stringify(account)})`);
+      f.topic("Pressed by the first account");
+      const pressed = f.submit();
+      f.run(next);
+      const said = f.get("#toasts").children.length;
+      f.respond(0, { ...account, verified: true, trial_runs_left: 1 }); await pressed;
+      assert.equal(f.run("accountVerified"), false, next);
+      assert.equal(f.run("accountTrialLeft"), 0, next);
+      assert.equal(f.requests.length, 1, "Nothing is started for whoever comes next");
+      assert.equal(f.get("#toasts").children.length, said, "Nor is anything said to them");
+    }
+    // Verified meanwhile: an older "not yet" does not take it back.
+    const f = fixture();
+    f.run(`authConfig = { enabled: true }; applyAccountMode(${JSON.stringify(account)})`);
+    const asked = f.run("askVerified()");
+    f.run("accountVerified = true; accountTrialLeft = 1; paintVerifyNotice()");
+    f.respond(0, account); await asked;
+    assert.equal(f.run("accountVerified && accountTrialLeft === 1"), true);
+    assert.equal(f.get("#verify-notice").hidden, true);
   },
   async coded_401_not_session_ended() {
     const f = fixture();
