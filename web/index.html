@@ -583,7 +583,7 @@
                      the choice; the paragraph below shows only while a PDF is read
                      or attached. It used to stand under every composer. -->
                 <button type="button" class="chip-btn" id="attach-btn" title="Attach a paper (PDF)" data-i18n-title="title_attach"
-                        aria-describedby="paper-privacy-hint">
+                        aria-describedby="paper-privacy-hint paper-run-note">
                   <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                     <path d="M10.5 5.5l-4 4a1.5 1.5 0 002.1 2.1l4.2-4.2a3 3 0 00-4.2-4.2L4 7.8a4.5 4.5 0 006.4 6.4l3.3-3.3"
                           stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
@@ -637,6 +637,10 @@
               <input type="file" id="pdf-input" accept=".pdf,application/pdf" class="visually-hidden" tabindex="-1">
               <!-- Why one or two characters cannot be started. -->
               <p class="composer__privacy composer__short" id="topic-short" role="status" hidden></p>
+              <!-- Reading a paper uses one of the day's runs and starts as the
+                   file is chosen, so it is said before that, here and in the
+                   Paper button's description (app.js paintPaperRunNote). -->
+              <p class="composer__privacy" id="paper-run-note" hidden></p>
               <div class="composer__attachment" id="attachment" hidden></div>
               <!-- A verified account's first assessment(s) run on the deployment's
                    keys; said here so a newcomer is not sent for keys first. -->
@@ -1235,6 +1239,16 @@
         </label>
         <p class="gate__hint" id="settings-notify-hint"></p>
       </section>
+      <!-- One ZIP file with every report (api/account_export.py), fetched by
+           the script because the session travels in a header. The same button
+           is in the danger zone, for a copy before the account is deleted. -->
+      <section class="gate__part" id="settings-export-row" aria-labelledby="settings-export-title">
+        <h3 class="gate__section" id="settings-export-title" data-i18n="account_export_title">Your assessments</h3>
+        <p class="gate__hint" data-i18n="account_export_hint">One ZIP file with the report, scores and sources of each assessment. Assessments still running are left out.</p>
+        <button type="button" class="btn btn--secondary" id="settings-export" data-i18n="account_export">Download all my assessments</button>
+        <p class="gate__hint" id="settings-export-status" role="status" hidden></p>
+        <p class="gate__error" id="settings-export-error" role="alert" hidden></p>
+      </section>
       <section class="gate__part" aria-labelledby="settings-password-title">
         <form id="settings-password-form">
           <h3 class="gate__section" id="settings-password-title" data-i18n="account_password_title">Change password</h3>
@@ -1250,6 +1264,9 @@
         <form id="settings-delete-form">
           <h3 class="gate__section" id="settings-danger-title" data-i18n="account_danger_title">Danger zone</h3>
           <p class="gate__sub" data-i18n="account_delete_sub">Deletes this account with every assessment, uploaded paper and receipt recorded under it. This cannot be undone.</p>
+          <button type="button" class="btn btn--secondary" id="settings-delete-export" data-i18n="account_export">Download all my assessments</button>
+          <p class="gate__hint" id="settings-delete-export-status" role="status" hidden></p>
+          <p class="gate__error" id="settings-delete-export-error" role="alert" hidden></p>
           <input class="gate__input" id="settings-delete-password" type="password" autocomplete="current-password" required
                  maxlength="200" data-i18n-placeholder="account_delete_password" placeholder="Password, to confirm">
           <p class="gate__error" id="settings-delete-error" role="alert" hidden></p>

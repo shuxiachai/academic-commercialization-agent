@@ -54,6 +54,24 @@ def test_composer_delivers_one_intended_operation(scenario):
     assert f"PASS {scenario}" in result.stdout
 
 
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+@pytest.mark.parametrize("kind", ["many", "one", "none", "unread", "uncapped", "account_own_keys", "visitor_own_keys"])
+def test_the_run_a_paper_uses_is_said_before_one_is_chosen(kind, language):
+    """Only the start said it uses a run; the paper's own showed as a lower count afterwards (#1284).
+
+    `many`: 9 left, then a paper read, attached and removed. `one`: the last run, which a paper
+    would take from the assessment. `none`: nothing left to use. `unread`: the count could not
+    be read, and a paper still uses a run. `account_own_keys` counts; `uncapped` and
+    `visitor_own_keys` have no allowance.
+    """
+    node = shutil.which("node")
+    assert node, "Node is required for the paper-run seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "paper_run_note", kind, language], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS paper_run_note" in result.stdout
+
+
 def test_the_attached_papers_title_shares_its_line_with_the_remove_button_only():
     """The usage line shared it, and left the title 37 px of a phone's 390 (#1274)."""
     css = (Path(__file__).parents[1] / "web/static/css/workbench.css").read_text(encoding="utf-8")
@@ -458,7 +476,9 @@ def test_the_paper_buttons_description_is_the_privacy_notice_and_the_paragraph_s
     hidden; composer_contract.mjs paper_privacy holds when it shows."""
     index = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
     button = re.search(r'<button[^>]*id="attach-btn"[^>]*>', index)[0]
-    assert 'aria-describedby="paper-privacy-hint"' in button
+    # The run the paper uses is read out with it (#1284).
+    assert 'aria-describedby="paper-privacy-hint paper-run-note"' in button
+    assert re.search(r'<p class="composer__privacy" id="paper-run-note" hidden></p>', index)
     assert re.search(r'<span id="paper-privacy-hint" class="visually-hidden" data-i18n="paper_privacy">', index)
     assert re.search(r'<p class="composer__privacy" id="paper-privacy" data-i18n="paper_privacy" hidden>', index)
 
