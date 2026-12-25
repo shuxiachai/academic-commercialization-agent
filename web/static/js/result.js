@@ -2657,6 +2657,66 @@ function reportScrollRoot(panel) {
   return null;
 }
 
+/** The brief's place while its reads are out: a card that says what is to
+ * come, about as high as the brief will be (result.css .brief-slot). What it
+ * says is plain text and not a live region, so nothing is announced. */
+function briefPlace(progress) {
+  const slot = el("div", "brief-slot");
+  slot.dataset.reportLang = reportLanguageTag(progress.output_language) ?? "";
+  const card = el("div", "brief-slot__card");
+  card.append(el("span", "brief__title", t("brief_title")), el("span", "visually-hidden", t("page_loading")));
+  for (let line = 0; line < 3; line += 1) card.append(el("span", "skeleton brief-slot__line"));
+  slot.append(card);
+  return slot;
+}
+
+/** Put `node` in the place of `slot` and leave what the reader is looking at
+ * where it is, though the two are not equally high. `below` comes after the
+ * place and shows how far things move.
+ *
+ * A reader who has scrolled past the place gets the difference taken off the
+ * scroll position. Where that can't be done, as at the top of the page, a
+ * lower node would pull up what is in sight under it (by nearly 500 px when
+ * the scorecard can't be read), so the rest of the place stays open as a gap.
+ * It closes on a scroll that finds it, or what is under it, out of sight. A
+ * short page may not scroll that far, so it also closes when the reader has
+ * scrolled to the end. The function returned closes it at once. */
+function fillPlace(slot, node, below, lifecycle) {
+  const pane = reportScrollRoot(slot);
+  if (!pane) { slot.replaceWith(node); return null; }
+  const top = () => below.getBoundingClientRect().top;
+  // Makes the change, and answers how far it still moved what is in sight under `place`.
+  const change = (place, act) => {
+    const [box, view] = [place.getBoundingClientRect(), pane.getBoundingClientRect()];
+    const before = top();
+    act();
+    if (box.bottom > view.bottom) return 0;
+    if (box.top < view.top) pane.scrollTop += top() - before;
+    return top() - before;
+  };
+  const moved = change(slot, () => slot.replaceWith(node));
+  if (moved > -1) return null;
+  const gap = el("div", "brief-gap");
+  gap.style.height = `${-moved}px`;
+  node.after(gap);
+  let last = pane.scrollTop;
+  const onScroll = () => {
+    const [box, view] = [gap.getBoundingClientRect(), pane.getBoundingClientRect()];
+    // Downwards only: a panel that gets shorter also leaves the pane at its end.
+    const atEnd = pane.scrollTop > last && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
+    last = pane.scrollTop;
+    if (box.bottom <= view.top || box.bottom > view.bottom || atEnd) close();
+  };
+  const stop = () => pane.removeEventListener("scroll", onScroll);
+  const close = () => {
+    stop();
+    if (gap.isConnected) change(gap, () => gap.remove());
+  };
+  pane.addEventListener("scroll", onScroll, { passive: true });
+  lifecycle.dispose.push(stop);
+  return close;
+}
+
 export async function render(container, runId, progress, { tab = null, onTab = null, ownRun = null } = {}) {
   const lifecycle = beginRenderLifecycle(container);
   container.innerHTML = "";
@@ -2725,8 +2785,10 @@ export async function render(container, runId, progress, { tab = null, onTab = n
   const verdictSlot = decisionAsked(progress) && artifacts.includes("report") ? el("div", "verdict-slot") : null;
   if (verdictSlot) container.append(verdictSlot);
   // The brief needs the scorecard, the report and the sources; it fills in
-  // below once they arrive, and a run without a scorecard has none.
-  const briefSlot = progress.state === "completed" && artifacts.includes("scores") ? el("div", "brief-slot") : null;
+  // below once they arrive, in a place kept for it until then, and a run
+  // without a scorecard has none.
+  const briefSlot = progress.state === "completed" && artifacts.includes("scores") ? briefPlace(progress) : null;
+  let closeGap = null;               // for the large space under the reason why there is no brief
   if (briefSlot) container.append(briefSlot);
   if (reliability) container.append(reliability);
 
@@ -2907,21 +2969,25 @@ export async function render(container, runId, progress, { tab = null, onTab = n
 
   if (briefSlot) {
     // A failed report or sources read costs the brief a line, never the brief
-    // (null is a report that was not read, "" one that is empty); a failed scorecard read removes the slot, since there is nothing to say.
+    // (null is a report that was not read, "" one that is empty). Without a
+    // readable scorecard there is no brief, and its place says so.
+    const missing = () => {
+      closeGap = fillPlace(briefSlot, el("p", "brief-missing", t("brief_scorecard_unread")), panels, lifecycle);
+    };
     Promise.all([scoresOnce(), reportOnce().catch(() => null), hasSources ? sourcesOnce().catch(() => null) : null,
       decisionRead])
       .then(([scores, markdown, sources, decision]) => {
         const data = decisionBrief({
           scores, markdown, sources, progress, conclusion: decisionVerdict(decision, progress.output_language),
         });
-        if (!data) { briefSlot.remove(); return; }
+        if (!data) { missing(); return; }
         const node = renderDecisionBrief(data, {
           reportLang: reportLanguageTag(progress.output_language), assetNoteKey,
         });
-        briefSlot.replaceWith(node);
+        fillPlace(briefSlot, node, panels, lifecycle);
         attachCitations(node, indexOnce, { onShowInSources: hasSources ? showInSources : null });
       })
-      .catch(() => briefSlot.remove());
+      .catch(missing);
   }
 
   async function showInSources(id) {
@@ -3013,6 +3079,7 @@ export async function render(container, runId, progress, { tab = null, onTab = n
    * its reason, its run ID and its draft notice) opened part-way down, past
    * its own header. The first tab is at the strip's start anyway. */
   async function select(id, { reveal = true } = {}) {
+    closeGap?.();
     activeView = id;
     for (const tab of tabs.children) {
       const selected = tab.dataset.view === id;
