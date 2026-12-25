@@ -214,6 +214,11 @@
   font-size: 1.03125rem;
   line-height: 1.78;
   color: var(--text-secondary);
+  /* A word or an address longer than the line, such as a German compound in a
+     title or an unbroken URL in the reference list, ran off a phone's screen.
+     Broken only where it would otherwise overflow; a table still scrolls in
+     its own box, since this leaves its columns' smallest width alone. */
+  overflow-wrap: break-word;
 }
 
 .prose h1 {
@@ -904,6 +909,7 @@
   background: var(--bg-raised);
   padding: var(--space-4) var(--space-5);
   margin-bottom: var(--space-3);
+  overflow-wrap: break-word; /* it quotes the report: see .prose */
 }
 .verdict-slot { min-height: var(--space-8); margin-bottom: var(--space-3); }
 .verdict-card[data-tone="success"] { border-left-color: var(--success); }
@@ -993,6 +999,7 @@
   background: var(--bg-raised);
   padding: var(--space-4) var(--space-5);
   margin-bottom: var(--space-4);
+  overflow-wrap: break-word; /* it quotes the report: see .prose */
 }
 .brief[data-tone="success"] { border-left-color: var(--success); }
 .brief[data-tone="accent"]  { border-left-color: var(--accent); }
@@ -1067,7 +1074,7 @@
   gap: var(--space-4);
   margin-top: var(--space-3);
 }
-@media (max-width: 720px) { .brief__cards { grid-template-columns: 1fr; } }
+@media (max-width: 720px) { .brief__cards { grid-template-columns: minmax(0, 1fr); } }
 .brief__card { font-size: var(--text-sm); color: var(--text-primary); }
 .brief__text { margin: 0; }
 .brief__empty { color: var(--text-tertiary); }

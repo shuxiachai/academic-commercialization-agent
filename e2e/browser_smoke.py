@@ -2245,6 +2245,171 @@ def _exercise_run_page_height(browser, base_url: str, run_id: str) -> dict[str, 
     return {"run_page_heights": len(sizes)}
 
 
+# Sixty letters, as a German compound can have, and a Russian word as long as the line.
+LONG_WORDS = {
+    "title": "Hochtemperaturfestoxidbrennstoffzellensystemkommerzialisierung"[:60],
+    "summary": "Festoxidbrennstoffzellenhochtemperaturdichtungswerkstoffpruefung"[:60],
+    "conclusion": "Zulassungsvoraussetzungspruefungsverfahrensdokumentationspflicht"[:60],
+    "step": "Brennstoffzellenstapelherstellungslizenzvereinbarungsverhandlung"[:60],
+    "russian": "высокотемпературнотвердооксиднотопливноэлементноэнергоустановочный",
+}
+LONG_ADDRESS = "https://example.test/" + "a1b2c3d4e" * 11
+
+
+def _write_long_word_run(output_root: Path, owner: str) -> str:
+    """A run asked for a conclusion, with a word longer than a phone's line wherever its page quotes the report."""
+    words = LONG_WORDS
+    report = (
+        f"# Bewertung der Kommerzialisierung: {words['title']}\n\n"
+        "## Executive Summary\n\n"
+        f"The {words['summary']} and the {words['russian']} decide whether the cells can be sold [P1].\n\n"
+        f"In sum, the actor-specific conclusion is DEFER because the {words['conclusion']} is missing [P1].\n\n"
+        "| Measure | Material | Lifetime | Supplier | Standard | Evidence |\n"
+        "|---|---|---|---|---|---|\n"
+        f"| {words['title']} | Zirconia | 40000 hours | Fixture supplier | IEC 62282 | [P1] |\n\n"
+        "## Commercialization Opportunities\n\n"
+        f"- Sign the {words['step']} with one manufacturer [P1].\n\n"
+        "## References\n\n"
+        "[P1] Fixture patent. Fixture publisher. Published: 2026-09-18. Accessed: 2026-10-22. Type: patent. "
+        f"Credibility: high. Rationale: fixture. {LONG_ADDRESS}\n"
+    )
+    topic = "Solid oxide fuel cells with long words"
+    run_id = _write_completed_run(output_root, owner, topic=topic, report_text=report)
+    save_scores(json.dumps(samples.read_sample_scores("perovskite-silicon-tandem")), run_id, output_root)
+    context = DecisionContext(
+        asset_description="Fixture fuel cell results", target_application="Fixture power units",
+        decision_owner=DECISION_OWNER, decision_type=DECISION_TYPE,
+    )
+    RunSpec(topic=topic, decision_context=context).save(output_root / run_id)
+    status_path = output_root / run_id / "status.json"
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    status["decision_gate"] = context.gate_snapshot()
+    status_path.write_text(json.dumps(status, indent=2), encoding="utf-8")
+    return run_id
+
+
+def _exercise_long_words(browser, base_url: str, run_id: str, ordinary_ids: tuple[str, ...]) -> dict[str, int]:
+    """A word longer than a phone's line is broken, not cut off at the screen's edge (#1272).
+
+    A German report's title was 484 px wide in a column of 350 px, and the pane
+    does not scroll sideways, so the end of the word could not be read. An
+    ordinary report's lines must not move: with the rule taken away, every
+    block that then fits its column is as high as it was.
+    """
+    refused: list[str] = []
+    errors: list[str] = []
+    widths = (390, 320)
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 390, "height": 844})
+
+    def guard(route: Route) -> None:
+        request = route.request
+        if urlsplit(request.url).hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    prose = page.locator('#run-body .panel[data-view="report"] .prose')
+    try:
+        page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+        expect(page.locator(".verdict-card")).to_have_attribute("data-state", "stated")
+        page.locator('.tab[data-view="report"]').click()
+        expect(prose.locator("h1")).to_be_visible()
+        for place, word in (
+            (prose.locator("h1"), LONG_WORDS["title"]),
+            (prose, LONG_WORDS["summary"]),
+            (prose, LONG_WORDS["russian"]),
+            (prose, LONG_WORDS["step"]),
+            (prose, LONG_ADDRESS),
+            (page.locator(".brief__summary"), LONG_WORDS["summary"]),
+            (page.locator(".brief__summary"), LONG_WORDS["russian"]),
+            (page.locator('.brief__card[data-card="next"]'), LONG_WORDS["step"]),
+            (page.locator(".verdict-card__says"), LONG_WORDS["conclusion"]),
+        ):
+            expect(place).to_contain_text(word)
+        for width in widths:
+            _set_settled_width(page, width)
+            measured = page.evaluate("""words => {
+              const pane = document.querySelector("#pane-run");
+              const edge = pane.getBoundingClientRect();
+              const right = edge.left + pane.clientWidth;
+              const scrolls = node => ["auto", "scroll"].includes(getComputedStyle(node).overflowX);
+              // What scrolls sideways in its own box (a table, the tabs) is read by scrolling it.
+              const boxed = node => {
+                for (let up = node; up && up !== pane; up = up.parentElement) if (up !== node && scrolls(up)) return true;
+                return false;
+              };
+              const outside = box => box.width > 0 && (box.left < edge.left - 1 || box.right > right + 1);
+              const wide = [...pane.querySelectorAll("*")].filter(node => !boxed(node) && outside(node.getBoundingClientRect()))
+                .map(node => `${node.tagName}.${node.className} ${Math.round(node.getBoundingClientRect().width)}px`);
+              // An element's box can be narrow while its letters run past it, so the letters are measured too.
+              const cut = [], seen = {};
+              const walk = document.createTreeWalker(pane, NodeFilter.SHOW_TEXT);
+              while (walk.nextNode()) {
+                const text = walk.currentNode;
+                for (const word of words) {
+                  const at = text.data.indexOf(word);
+                  if (at < 0 || boxed(text.parentElement)) continue;
+                  const range = document.createRange();
+                  range.setStart(text, at);
+                  range.setEnd(text, at + word.length);
+                  const boxes = [...range.getClientRects()].filter(box => box.width > 0);
+                  if (!boxes.length) continue;
+                  seen[word] = (seen[word] || 0) + 1;
+                  if (boxes.some(outside)) cut.push(`${word} in ${text.parentElement.className || text.parentElement.tagName}`);
+                }
+              }
+              const table = pane.querySelector(".prose .table-wrap");
+              return { wide, cut, seen, pane: pane.clientWidth, across: pane.scrollWidth,
+                       table: table.clientWidth, columns: table.scrollWidth };
+            }""", [*LONG_WORDS.values(), LONG_ADDRESS])
+            assert not measured["wide"], f"Wider than the run's pane at {width} px: {measured}"
+            assert not measured["cut"], f"Letters past the edge of the run's pane at {width} px: {measured}"
+            assert measured["across"] <= measured["pane"], f"The run's pane is wider than the screen at {width} px: {measured}"
+            assert set(measured["seen"]) == {*LONG_WORDS.values(), LONG_ADDRESS}, measured
+            assert measured["columns"] > measured["table"], f"The table no longer scrolls in its own box at {width} px: {measured}"
+
+        compared = 0
+        for ordinary_id in ordinary_ids:
+            page.goto(f"{base_url}/run/{ordinary_id}", wait_until="domcontentloaded")
+            page.locator('.tab[data-view="report"]').click()
+            expect(prose.locator("h2").first).to_be_visible()
+            for width in widths:
+                _set_settled_width(page, width)
+                lines = page.evaluate("""() => {
+                  const blocks = [...document.querySelectorAll(
+                    "#run-body .prose :is(h1, h2, h3, h4, p, li, td, th), #run-body .brief :is(p, li), #run-body .verdict-card :is(p, li)")];
+                  const height = node => node.getBoundingClientRect().height;
+                  const before = blocks.map(height);
+                  const sheet = document.createElement("style");
+                  sheet.textContent = ".prose, .brief, .verdict-card { overflow-wrap: normal !important; }";
+                  document.head.append(sheet);
+                  const moved = [];
+                  let fits = 0;
+                  blocks.forEach((node, index) => {
+                    if (!before[index] || node.scrollWidth > node.clientWidth) return;
+                    fits += 1;
+                    if (Math.abs(height(node) - before[index]) > 0.5) moved.push(node.textContent.slice(0, 80));
+                  });
+                  sheet.remove();
+                  return { fits, moved };
+                }""")
+                assert lines["fits"] > 50, f"Too few ordinary blocks were compared at {width} px: {lines}"
+                assert not lines["moved"], f"An ordinary report wraps differently at {width} px: {lines}"
+                compared += lines["fits"]
+        assert not refused, "The long-word journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the long-word journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"refused": refused, "page_errors": errors})
+        raise
+    finally:
+        context.close()
+    return {"long_word_widths": len(widths), "ordinary_blocks_compared": compared}
+
+
 def _printed_bar_lengths(pdf: bytes, values: list[str]) -> list[float]:
     """How much of each score bar is filled on the first page of a PDF, from 0 to 1.
 
@@ -4841,6 +5006,11 @@ def main() -> None:
             sample_decision_id = _write_sample_decision_run(
                 output_root, access.owner_id("another-visitors-code"),
             )
+            long_word_id = _write_long_word_run(output_root, access.owner_id("another-visitors-code"))
+            chinese_report_id = _write_completed_run(
+                output_root, access.owner_id("another-visitors-code"), output_language="Simplified Chinese",
+                topic="特高压直流输电", report_text=samples.read_sample("uhvdc-transmission-zh"),
+            )
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
 
@@ -4851,6 +5021,7 @@ def main() -> None:
                 try:
                     late(_exercise_run_contents, contents_run_id, other_contents_run_id)
                     late(_exercise_run_page_height, sample_decision_id)
+                    late(_exercise_long_words, long_word_id, (sample_decision_id, chinese_report_id))
                     late(_exercise_result_print, sample_decision_id, retry_run_id)
                     late(_exercise_run_history, history_saved)
                     late(_exercise_run_reading_position, contents_run_id, reading_run_id)

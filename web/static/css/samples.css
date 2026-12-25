@@ -330,10 +330,6 @@
 
 /* Wide report tables scroll inside their own box, never the page. */
 .samples .table-wrap { overflow-x: auto; }
-/* Nor does a reference's address: an unbroken URL in the reference list ran
- * up to 74px past a 335px column and took the whole page sideways with it on
- * a phone. Broken only where it would otherwise overflow. */
-.samples__reader .prose { overflow-wrap: break-word; }
 
 /* Contents of the open report: a collapsible block above it, or, from the
  * width where the margin can hold it, a sticky column in the margin beside
