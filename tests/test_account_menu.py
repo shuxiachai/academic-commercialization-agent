@@ -136,15 +136,15 @@ def test_the_slots_line_starts_hidden():
     assert "display: none" in rule(".capacity[hidden], .capacity__dots[hidden]")
 
 
-def test_the_account_panel_has_three_parts_and_deleting_is_last_and_apart():
+def test_the_account_panel_has_four_parts_and_deleting_is_last_and_apart():
     panel = [node for node in TREE.tags if "account-settings" in node["inside"]]
     parts = [node for node in panel if node["tag"] == "section"]
     assert [part.get("id") or part["aria-labelledby"] for part in parts] == [
-        "settings-notify-row", "settings-password-title", "settings-danger-title"]
-    assert [part["class"] for part in parts] == ["gate__part", "gate__part", "gate__part gate__part--danger"]
+        "settings-notify-row", "settings-export-row", "settings-password-title", "settings-danger-title"]
+    assert [part["class"] for part in parts] == ["gate__part", "gate__part", "gate__part", "gate__part gate__part--danger"]
     headings = [node for node in panel if node["tag"] == "h3"]
-    assert [heading["data-i18n"] for heading in headings] == ["account_notify_title", "account_password_title",
-                                                             "account_danger_title"]
+    assert [heading["data-i18n"] for heading in headings] == ["account_notify_title", "account_export_title",
+                                                             "account_password_title", "account_danger_title"]
     for part, heading in zip(parts, headings, strict=True):
         assert part["aria-labelledby"] == heading["id"]
     assert "hidden" in parts[0], "The notice part is shown only where the deployment sends mail"
@@ -156,6 +156,11 @@ def test_the_account_panel_has_three_parts_and_deleting_is_last_and_apart():
         < order.index("settings-delete-form")
     assert order[-1] == "settings-delete-submit", "Nothing comes after deleting the account"
     assert close["tag"] == "button" and close["type"] == "button"
+    # A copy is offered again beside the deletion, before the password is typed.
+    assert order.index("settings-danger-title") < order.index("settings-delete-export") < order.index("settings-delete-password")
+    for button in ("settings-export", "settings-delete-export"):
+        assert BY_ID[button]["type"] == "button" and BY_ID[button]["data-i18n"] == "account_export"
+        assert BY_ID[f"{button}-status"]["role"] == "status" and BY_ID[f"{button}-error"]["role"] == "alert"
     # No field asks for focus, and the script gives it to the heading.
     for node in panel:
         assert "autofocus" not in node, node.get("id")

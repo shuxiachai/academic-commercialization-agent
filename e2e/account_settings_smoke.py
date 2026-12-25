@@ -3,7 +3,7 @@
 The settings forms have offline DOM contracts and their server routes have API
 tests, but this journey joins the shipped page to its fetch layer: it saves,
 changes, checks, removes and tab-holds API keys, keeps the notice preference,
-changes the password and deletes the account.
+downloads every assessment, changes the password and deletes the account.
 
 All API replies are fulfilled in the browser. The loopback server exposes only
 the shipped static files, so no account changes, provider request or mail can
@@ -13,7 +13,9 @@ English at phone width; unexpected requests fail the audit.
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -66,6 +68,10 @@ COPY = {
         "credentials": "That email and password were not accepted.",
         "network": "Cannot reach the server. Check your connection and try again.",
         "delete_unknown": "No answer came back, so the account may already be deleted. Reload the page to see whether it was.",
+        "export": "Download all my assessments",
+        "export_running": "Making the file.",
+        "export_failed": "The download failed, and no file was saved. Try again.",
+        "export_already": "A download of your assessments is already running.",
         "delete_confirm": "Delete this account and everything in it? This cannot be undone.",
     },
     "zh-CN": {
@@ -79,8 +85,28 @@ COPY = {
         "credentials": "邮箱或密码不正确。",
         "network": "连接不上服务器，请检查网络后重试。",
         "delete_unknown": "没有收到回复，账号可能已经被注销。刷新页面即可确认是否已注销。",
+        "export": "下载我的全部评估",
+        "export_running": "正在生成文件",
+        "export_failed": "下载失败，没有保存任何文件，请重试。",
+        "export_already": "你的评估正在下载中",
         "delete_confirm": "确定注销此账号并删除全部数据吗？此操作无法恢复。",
     },
+}
+
+
+def _export_file() -> bytes:
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as archive:
+        archive.writestr("2026-12-05-Fixture/report.md", "# Fixture")
+        archive.writestr("index.json", "{}")
+    return content.getvalue()
+
+
+EXPORT_FILE = _export_file()
+EXPORT_NAME = "assessments-2026-12-25.zip"
+EXPORT_HEADERS = {
+    "Content-Type": "application/zip",
+    "Content-Disposition": f'attachment; filename="{EXPORT_NAME}"',
 }
 
 
@@ -146,7 +172,7 @@ def _refusal(route: Route) -> None:
 def _audit() -> dict[str, list]:
     return {name: [] for name in (
         "login", "logout", "save", "model", "typed_check", "check", "remove", "notify",
-        "password", "password_held", "delete", "delete_held", "dialogs", "unexpected", "page_errors",
+        "password", "password_held", "export", "delete", "delete_held", "dialogs", "unexpected", "page_errors",
     )}
 
 
@@ -206,7 +232,7 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
             elif path in {
                 "/api/auth/logout", "/api/auth/me", "/api/auth/keys",
                 "/api/auth/keys/check", "/api/auth/notify", "/api/auth/password",
-                "/api/auth/delete-account", "/api/keys/check", "/api/runs",
+                "/api/auth/delete-account", "/api/auth/export", "/api/keys/check", "/api/runs",
             } and (
                 request.headers.get("authorization") != f"Bearer {SESSION_TOKEN}"
                 or not state["session_active"]
@@ -323,6 +349,16 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 else:
                     state["password"] = NEW_PASSWORD
                     route.fulfill(status=204, body="")
+            elif request.method == "GET" and path == "/api/auth/export":
+                audit["export"].append(state["export"])
+                if state["export"] == "refused":
+                    _json(route, {"detail": "A download is already running."}, status=409, code="export_running")
+                elif state["export"] == "held":
+                    state["held_export"] = route      # answered by the journey
+                else:
+                    # "cut": what the page receives when the server breaks off a file it has begun.
+                    whole = state["export"] == "whole"
+                    route.fulfill(status=200, body=EXPORT_FILE if whole else EXPORT_FILE[:40], headers=EXPORT_HEADERS)
             elif request.method == "POST" and path == "/api/auth/delete-account" and state["hold_delete"]:
                 audit["delete_held"].append(_body(request, audit))
                 route.abort()
@@ -394,6 +430,40 @@ def _assert_keys_absent(page: Page) -> None:
         assert all(key not in value for value in textarea_values), f"A full key remained in a textarea: {key}"
 
 
+def _download_everything(page: Page, audit: dict, state: dict, copy: dict) -> None:
+    """Both buttons of the Account panel: refused, broken off, and a file saved."""
+    main, beside_deletion = page.locator("#settings-export"), page.locator("#settings-delete-export")
+    for button in (main, beside_deletion):
+        _visible_text(button, copy["export"])
+    main.click()
+    error = page.locator("#settings-export-error")
+    _visible_text(error, copy["export_already"])
+    state["export"] = "cut"
+    main.click()
+    _visible_text(error, copy["export_failed"])
+    expect(main).to_be_enabled()
+
+    state["export"] = "held"
+    beside_deletion.click()
+    _visible_text(page.locator("#settings-delete-export-status"), copy["export_running"])
+    expect(main).to_be_disabled()
+    expect(beside_deletion).to_be_disabled()
+    expect(error).to_be_hidden()
+    wait_for_count(page, audit["export"], 3, "download requests")
+    with page.expect_download() as download:
+        state["held_export"].fulfill(status=200, body=EXPORT_FILE, headers=EXPORT_HEADERS)
+    assert download.value.suggested_filename == EXPORT_NAME, download.value.suggested_filename
+    with open(download.value.path(), "rb") as saved:
+        assert saved.read() == EXPORT_FILE, "The saved file must be the one that was sent."
+    expect(page.locator("#settings-delete-export-status")).to_be_hidden()
+
+    state["export"] = "whole"
+    with page.expect_download():
+        main.click()
+    expect(main).to_be_enabled()
+    assert audit["export"] == ["refused", "cut", "held", "whole"], audit["export"]
+
+
 def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
     copy = COPY[locale]
     audit = _audit()
@@ -406,6 +476,8 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         "session_active": False,
         "hold_password": False,
         "hold_delete": False,
+        "export": "refused",
+        "held_export": None,
     }
     context = browser.new_context(locale=locale, viewport=PHONE if phone else WIDE)
     _routes(context, base, audit, state)
@@ -510,6 +582,8 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         notify.check()
         wait_for_count(page, audit["notify"], 3, "notice changes")
         expect(notify).to_be_checked()
+
+        _download_everything(page, audit, state, copy)
 
         state["hold_password"] = True
         page.locator("#settings-current-password").fill(OLD_PASSWORD)
@@ -666,6 +740,7 @@ def main() -> None:
         "languages": ["en-US", "zh-CN"],
         "phone_width": PHONE["width"],
         "saved_key_sets": sum(len(audit["save"]) for audit in audits),
+        "account_downloads": sum(len(audit["export"]) for audit in audits),
         "password_attempts": sum(len(audit["password"]) for audit in audits),
         "deletion_attempts": sum(len(audit["delete"]) for audit in audits),
         "api_requests_reaching_server": len(reached_server),

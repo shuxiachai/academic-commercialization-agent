@@ -495,6 +495,23 @@ export const adminSetDisabled = (userId, password, disabled) =>
   });
 export const changePassword = (current_password, new_password) =>
   request("/api/auth/password", { ...json({ current_password, new_password }), signal: AbortSignal.timeout(20000) });
+/* Every report of the signed-in account as one ZIP file. The server sends it
+ * while it makes it and ends it after 15 minutes (api/account_export.py), so
+ * this waits as long. A download that fails after a good answer has its
+ * connection cut, and the body then fails to read. A proxy in between may
+ * still end it normally, so the 22 bytes that close a ZIP file's directory
+ * are looked for too, and a file without them is not handed on. */
+export async function exportAccount() {
+  try {
+    const { body, headers } = await request("/api/auth/export", { signal: AbortSignal.timeout(15 * 60_000) }, "blob");
+    if (!(await body.slice(-22).text()).startsWith("PK\x05\x06")) throw new Error("The file has no end.");
+    const name = /filename="([\w.-]+)"/.exec(headers.get("Content-Disposition") ?? "")?.[1];
+    return { blob: body, filename: name ?? "assessments.zip" };
+  } catch (cause) {
+    if (cause instanceof ApiError) throw cause;
+    throw new ApiError(0, "The download was interrupted.", "export_interrupted");
+  }
+}
 export const deleteAccount = (password) =>
   request("/api/auth/delete-account", { ...json({ password }), signal: AbortSignal.timeout(20000) });
 

@@ -536,6 +536,7 @@ semantic correctness of all report prose; see the
 | GET | `/api/quota` | Paid operations left today for the calling code; `null` when uncapped |
 | GET, PUT, PATCH, DELETE | `/api/auth/keys` | The signed-in account's saved API keys: whether any are saved and which (never a key), save a set in place of any saved before, change the model the saved keys are used with (`PATCH`, body `llm_model` alone), remove them |
 | POST | `/api/auth/keys/check` | Ask the providers whether they still accept the keys saved with the signed-in account; no body, the same answer and the same limit as `/api/keys/check`; 409 `no_saved_keys` when none are saved |
+| GET | `/api/auth/export` | One ZIP file with the reports of the signed-in account, sent while it is made: `report.md`, `scores.json` and `sources.json` of each run, and `index.json`; 409 `export_running` while the account has one going, 503 `export_busy` when every place is taken |
 | POST | `/api/plan` | Preview how the planner reads a topic; on the deployment's key for a code holder, on its own key set for an account; own daily cap, not a paid operation. Also returns the run-time estimate and time limit a run started now would have |
 | GET | `/api/runs/{run_id}/feedback` | The caller's own answer about a delivered report, if any. Authorized like a mutation: a code-owned run answers to its code or the admin, an ownerless run to whoever holds its URL |
 | POST | `/api/runs/{run_id}/feedback` | One click on a delivered report: did it change the reader's view (`yes`/`no`/`unsure`) and which part mattered. Fixed words, no text; one record per responder, replaced on a later answer; kept in the run's `feedback.json` for `scripts/ops_report.py`. Not a paid operation |
@@ -1496,7 +1497,8 @@ and one rate-limit bucket. A signed-in account can change its password
 papers and receipts before the account row and cannot be undone; both ask for
 the password again, and a wrong one counts toward the same lockout as a
 sign-in. A run that is still going must be cancelled before the account can
-be deleted. With mail set up (below), a forgotten password is reset from the
+be deleted. Before that, "Download all my assessments" in the same panel gives
+a copy (below). With mail set up (below), a forgotten password is reset from the
 sign-in screen by a link sent to the account's address. Without mail, a
 person who forgets their password asks the operator, who resets it
 from the console (below) or runs
@@ -1508,6 +1510,40 @@ verifies no email, so the operator is the check that the person asking owns
 the account: send the new password to the account's own address. With mail,
 verification and the self-service reset (both below) cover this; without
 it, `invite` mode is the safer default for a public URL.
+
+#### Downloading all of an account's reports
+
+`GET /api/auth/export` answers a signed-in account with one ZIP file
+(`api/account_export.py`); the Account panel offers it as "Download all my
+assessments", and again beside the deletion. An access code, or keys without
+an account, get 404 or 401. The file has:
+
+- `index.json`: every run of the account, oldest first, with its topic, date
+  (UTC), language and state, and the name of its folder and the files in it;
+- a folder for each stopped run that has a report, named from the date and the
+  topic, such as `2026-12-25-Solid-state-electrolytes`, with `report.md` (the
+  text of the page's Markdown download), `scores.json` and `sources.json` (the
+  validated sources). `missing` in the index names those the run did not write.
+
+`sources.json` is the saved file. For a run with an uploaded paper, its `A1`
+entry has the paper's title, its authors and a summary of up to 1,500
+characters written by the model, but not the paper's text. The file also has
+the search queries and why a result was turned down.
+
+Nothing else goes in: no PDFs, logs, uploaded papers, reviewer notes or
+account data, and no run ids, since an id is the permission to read its run.
+A run without a folder says why in `left_out`: `still_running`, `no_report`
+(it stopped before it had one), `damaged` (a file cannot be read, is a link,
+or is over 16 MiB) or `deleted` (while the file was being made). Runs on the
+server whose owner cannot be read are only counted, because they may be
+anyone's.
+
+The file is sent as it is made, a run at a time, and never written to disk.
+An account can have one download going and the server three; a download ends
+after 15 minutes at the latest. When the account is deleted or its session
+ends meanwhile, it stops at the next run. A download that fails or is stopped
+has its connection cut and no ZIP directory at its end, so no program opens it
+and the page says that it failed.
 
 #### What one account may do at once, and in a day
 
