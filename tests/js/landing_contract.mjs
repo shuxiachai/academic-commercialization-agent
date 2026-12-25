@@ -296,7 +296,8 @@ const scenarios = {
       "The retention period is the deployment's own, read from /health, as the key form reads it");
     // Where a picture of a scorecard used to be: the scorecard of one sample,
     // drawn by the page from that sample's own scores.
-    assert.deepEqual(f.summaries, [SCORES], "The preview is built from the sample's scores as served");
+    // The first summary drawn is the unseen one that holds the card's place.
+    assert.deepEqual(f.summaries.slice(1), [SCORES], "The preview is built from the sample's scores as served");
     assert.deepEqual(f.get("#landing-preview").children.map((node) => node.className), ["scorecard scorecard--summary"]);
     assert.equal(f.get("#landing-preview-note").hidden, true);
     assert.equal(f.get("#landing-preview").dataset.state, "shown");
@@ -443,7 +444,7 @@ const scenarios = {
     await settle();
     assert.equal(f.get("#landing-preview").children.length, 0, "Nothing is drawn into a landing nobody is looking at");
     assert.equal(f.get("#landing-preview-note").hidden, true, "...and nothing is said to have failed");
-    assert.deepEqual(f.summaries, [], "The scores are not even rendered");
+    assert.equal(f.summaries.length, 1, "The scores are not even rendered: only the placeholder was");
   },
   async early_landing_gives_way_to_the_code_card() {
     const f = fixture({ access: refused(null), hold: true });
@@ -558,7 +559,8 @@ const scenarios = {
     const waiting = fixture({ access: refused(ACCOUNTS), replies: { [PREVIEW_SCORES]: "never" } });
     await settle();
     assert.equal(waiting.get("#landing-preview-note").hidden, true, "While it is still loading, nothing is said to have failed");
-    assert.equal(waiting.get("#landing-preview").dataset.state, undefined, "...and the frame is as the markup has it");
+    assert.equal(waiting.get("#landing-preview").dataset.state, "loading", "...the frame is still waiting");
+    assert.equal(waiting.get("#landing-preview").children.length, 1, "...with the unseen card holding its place");
     waiting.get("#landing-sign-in").onclick();
     await settle();
     assert.equal(shown(waiting).gate, true, "...and nothing waits for it");
@@ -893,13 +895,14 @@ const scenarios = {
     await settle();
     const frame = f.get("#landing-preview");
     const drawn = frame.children[0];
-    assert.deepEqual(f.summaries, [SCORES]);
+    const shape = f.summaries[0];
+    assert.deepEqual(f.summaries, [shape, SCORES]);
     assert.equal(f.get("#landing-retention").textContent, "byok_retention");
     for (const [prefix, round] of [["zh:", 2], ["en:", 3]]) {
       f.speech.prefix = prefix;
       f.get("#ui-lang").listeners.change();
       await settle();
-      assert.deepEqual(f.summaries, Array(round).fill(SCORES),
+      assert.deepEqual(f.summaries, [shape, ...Array(round).fill(SCORES)],
         `The scorecard is drawn again (${prefix}), from the scores already read`);
       assert.equal(frame.children.length, 1, "...in place of the one drawn before");
       assert.notEqual(frame.children[0], drawn);
@@ -926,19 +929,23 @@ const scenarios = {
     assert.equal(missing.requests.filter((r) => r.url === PREVIEW_SCORES).length, 1);
 
     // A change of language while the scores are still on their way leaves the
-    // frame waiting, not "missing": the card is drawn once, when they arrive,
-    // in the language then in use.
+    // frame waiting, not "missing": the unseen card is drawn again, so the
+    // frame follows the new language's height.
     const late = fixture({ access: refused(ACCOUNTS), replies: { [PREVIEW_SCORES]: "late" } });
     await settle();
+    const [held] = late.get("#landing-preview").children;
     late.speech.prefix = "zh:";
     late.get("#ui-lang").listeners.change();
     await settle();
-    assert.deepEqual(late.summaries, []);
-    assert.equal(late.get("#landing-preview").dataset.state, undefined, "Untouched: the markup's \"loading\" stands");
+    const waited = late.summaries[0];
+    assert.deepEqual(late.summaries, [waited, waited]);
+    assert.notEqual(late.get("#landing-preview").children[0], held);
+    assert.equal(late.get("#landing-preview").children.length, 1);
+    assert.equal(late.get("#landing-preview").dataset.state, "loading");
     assert.equal(late.get("#landing-preview-note").hidden, true, "No word of a failure that has not happened");
     late.deliver();
     await settle();
-    assert.deepEqual(late.summaries, [SCORES]);
+    assert.deepEqual(late.summaries, [waited, waited, SCORES]);
     assert.equal(late.get("#landing-preview").dataset.state, "shown");
 
     // A deployment that keeps what it is given until it is deleted says so in
