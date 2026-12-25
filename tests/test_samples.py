@@ -588,6 +588,29 @@ class SampleListLayoutTests(unittest.TestCase):
         reader = (_REPO / "web/static/js/samples.js").read_text(encoding="utf-8")
         self.assertNotIn("scrollLeft", reader, "nothing scrolls sideways to bring a card into view")
 
+    def test_a_phone_folds_the_list_where_the_address_names_a_sample(self):
+        # #1277: the cards ran from 193 to 727 px of a phone's first screen, and
+        # the brief of the sample a link named began at 932. When the line shows
+        # is samples.js's (tests/js/samples_contents_contract.mjs, "others").
+        page = (_REPO / "web/samples.html").read_text(encoding="utf-8")
+        line = re.search(r'<button[^>]*id="sample-others"[^>]*>', page)[0]
+        for attribute in ('type="button"', 'aria-expanded="false"', 'aria-controls="sample-list"', " hidden>"):
+            self.assertIn(attribute, line)
+        css = (_REPO / "web/static/css/samples.css").read_text(encoding="utf-8")
+        start = css.index("@media (max-width: 767px)")
+        end = css.index("\n}\n", start)
+        fold = '.samples__others[aria-expanded="false"]:not([hidden]) + .samples__list { display: none; }'
+        self.assertEqual(css.count(fold), 1)
+        self.assertIn(fold, css[start:end])
+        self.assertRegex(css[start:end], r"\.samples__others \{[^}]*display: flex;[^}]*min-height: 44px;")
+        self.assertIn(".samples__others { display: none; }", css[:start], "every wider window shows the cards alone")
+        self.assertRegex(css[css.index("@media print"):], r"\.samples__others,[^{}]*\{\s*display: none;")
+        # The selector joins the two elements: nothing may come between them.
+        self.assertRegex(re.sub(r"<!--.*?-->", "", page, flags=re.S), r'id="sample-others"[^>]*></button>\s*<nav class="samples__list"')
+        strings = (_REPO / "web/static/js/samples_i18n.js").read_text(encoding="utf-8")
+        self.assertIn('samples_others: "Other samples ({count})"', strings)
+        self.assertIn('samples_others: "其他示例（{count}）"', strings)
+
     def test_the_page_holds_placeholders_until_the_list_arrives(self):
         page = (_REPO / "web/samples.html").read_text(encoding="utf-8")
         listing = page[page.index('id="sample-list"'):page.index("</nav>")]
