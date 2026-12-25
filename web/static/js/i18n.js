@@ -313,6 +313,7 @@ const STRINGS = {
     brief_next_none: "The report gives no numbered recommendation.",
     brief_next_unread: "The report could not be read just now, so its first step is not shown.",
     brief_summary_unread: "The report could not be read just now, so its summary is not shown.",
+    brief_scorecard_unread: "The scorecard could not be read when this page was opened, so the decision brief is not shown.",
     // Before the route when the report defers or says no and gives no gated plan.
     brief_next_if_proceeding: "If the decision is to proceed, the preferred route is:",
     brief_changers: "What would change this verdict",
@@ -1382,6 +1383,7 @@ const STRINGS = {
     brief_next_none: "报告没有给出编号的建议。",
     brief_next_unread: "暂时读不到报告，所以这里没有给出第一步。",
     brief_summary_unread: "暂时读不到报告，所以这里没有给出摘要。",
+    brief_scorecard_unread: "打开页面时读不到评分卡，所以这里没有给出决策简报。",
     brief_next_if_proceeding: "如果决定推进，首选路线是：",
     brief_changers: "什么会改变这个判断",
     brief_changers_assessment: "什么会改变这个判断",

@@ -1092,6 +1092,39 @@
   .scorecard__asset-note--paper, .report-score__asset-note { display: none; }
 }
 
+/* The brief's place while its scorecard, report and sources are read
+   (result.js briefPlace). Without it the tabs dropped by the height of the
+   brief when it came (#1273). A brief takes more lines the narrower the pane:
+   those of the sample reports are 460 to 550 px high in a pane of 1060 px and
+   860 to 1060 px high in one of 350 px. The two lines of max() run through the
+   middle of the heights measured from 320 to 1060 px. A report in Chinese
+   says as much in fewer lines and has a pair of its own. */
+.brief-slot {
+  --brief-height: max(82.5rem - 106cqi, 51rem - 28.5cqi);
+  container-type: inline-size;
+  margin-bottom: var(--space-4);
+}
+.brief-slot[data-report-lang^="zh"] { --brief-height: max(62rem - 70cqi, 35rem - 11cqi); }
+.brief-slot__card {
+  position: relative;      /* holds .visually-hidden, as .brief holds its sentence */
+  min-height: var(--brief-height);
+  border: 1px solid var(--border-subtle);
+  border-left-width: 3px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  padding: var(--space-4) var(--space-5);
+}
+.brief-slot__line {
+  display: block;
+  height: 14px;
+  margin-top: var(--space-4);
+  background-image: linear-gradient(90deg,
+    var(--bg-overlay) 25%, var(--bg-hover) 50%, var(--bg-overlay) 75%);
+  border-radius: var(--radius-md);
+}
+.brief-slot__line:last-child { width: 70%; }
+.brief-missing { margin-block: 0 var(--space-4); font-size: var(--text-sm); color: var(--text-secondary); }
+
 .reliability__head {
   display: flex;
   align-items: baseline;

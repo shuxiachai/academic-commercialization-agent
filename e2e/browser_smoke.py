@@ -2245,6 +2245,204 @@ def _exercise_run_page_height(browser, base_url: str, run_id: str) -> dict[str, 
     return {"run_page_heights": len(sizes)}
 
 
+def _write_late_brief_runs(output_root: Path, owner: str) -> tuple[str, str]:
+    """Two sample reports as runs with a scorecard and sources: one asked for a conclusion, one not.
+
+    The sources carry the titles of the report's own reference list, since the
+    brief names one of them and its height goes with the title's length.
+    """
+    decided = _write_sample_decision_run(output_root, owner)
+    summary = samples.sample_summary("hyperloop")
+    assert summary is not None and not summary["decision"], "The other sample must have no decision context."
+    undecided = _write_completed_run(
+        output_root, owner, topic=summary["title"], report_text=samples.read_sample("hyperloop"),
+    )
+    save_scores(json.dumps(samples.read_sample_scores("hyperloop")), undecided, output_root)
+    row = _saved_source_fixture()["market_sources"][0]
+    for run_id, slug in ((decided, "perovskite-silicon-tandem"), (undecided, "hyperloop")):
+        named = re.findall(r"^\[([APM]\d+)\] (.+?)\. ", samples.read_sample(slug), re.MULTILINE)
+        save_source_collection(json.dumps({
+            key: [{**row, "source_id": source_id, "title": title} for source_id, title in named if source_id[0] == letter]
+            for key, letter in (("academic_sources", "A"), ("patent_sources", "P"), ("market_sources", "M"))
+        }, ensure_ascii=False), run_id, output_root)
+    return decided, undecided
+
+
+def _exercise_late_brief(browser, base_url: str, run_ids: tuple[str, str]) -> dict[str, int]:
+    """The page keeps still when a run's brief comes after the rest of it, or can't be drawn (#1273).
+
+    The brief went in above the tabs once the scorecard, the report and the
+    sources had answered, and the tabs dropped by its whole height, 557 px at
+    1440 x 900. Its place is kept from the start now. The browser's own scroll
+    anchoring is off, so that what holds a reader's place is the page, as in
+    a browser without it.
+    """
+    decided, undecided = run_ids
+    refused: list[str] = []
+    errors: list[str] = []
+    held: list[Route] = []
+    late: dict[str, set[str]] = {"reads": set()}
+    page: Page | None = None
+    moves: list[int] = []
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+        elif parsed.path.startswith("/api/runs/") and parsed.path.rsplit("/", 1)[1] in late["reads"]:
+            held.append(route)
+        else:
+            route.continue_()
+
+    def answer(*, scores_fail: bool = False) -> None:
+        late["reads"] = set()
+        while held:
+            route = held.pop()
+            if scores_fail and urlsplit(route.request.url).path.endswith("/scores"):
+                route.fulfill(status=503, content_type="application/json", body='{"detail": "Late brief smoke"}')
+            else:
+                route.continue_()
+
+    def top(selector: str) -> float:
+        return page.locator(selector).evaluate("node => node.getBoundingClientRect().top")
+
+    def no_anchoring() -> None:
+        page.evaluate("""() => {
+          for (const id of ["pane-run", "run-body"]) document.getElementById(id).style.overflowAnchor = "none";
+        }""")
+
+    # The paragraph to the first line of the window; answers where it then stands.
+    to_the_top = """(node, scroller) => {
+      const pane = document.querySelector(scroller);
+      pane.scrollTop += node.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+      return node.getBoundingClientRect().top;
+    }"""
+
+    def read_to_a_paragraph(scroller: str) -> Locator:
+        """Scroll the report so that its tenth paragraph is the first line in the window."""
+        page.locator('button.tab[data-view="report"]').click()
+        paragraph = page.locator('.panel[data-view="report"] .prose p').nth(9)
+        expect(paragraph).to_be_visible()
+        paragraph.evaluate(to_the_top, scroller)
+        return paragraph
+
+    try:
+        for width, height, scroller, locale, reason in (
+            (1440, 900, "#run-body", SMOKE_LOCALE, "The scorecard could not be read"),
+            (390, 844, "#pane-run", "zh-CN", "读不到评分卡"),
+        ):
+            _refill_request_budget()
+            context = browser.new_context(locale=locale, viewport={"width": width, "height": height})
+            context.route("**/*", guard)
+            page = context.new_page()
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            slot = page.locator(".brief-slot")
+            where = f"at {width} x {height}, {locale}"
+
+            for run_id in (decided, undecided):
+                # The three answers late: the conclusion, the checks and the tabs are there.
+                late["reads"] = {"scores", "report", "sources"}
+                page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+                expect(page.locator(".tabs")).to_be_visible()
+                if run_id == decided:
+                    expect(page.locator(".verdict-card")).to_have_attribute("data-state", "stated")
+                wait_for_count(page, held, 3, "held late reads")
+                expect(slot).to_be_visible()
+                no_anchoring()
+                before = top(".tabs")
+                answer()
+                expect(page.locator(".brief")).to_be_visible()
+                expect(slot).to_have_count(0)
+                moves.append(round(abs(top(".tabs") - before)))
+                assert moves[-1] <= 60, f"The late brief moved the tabs by {moves[-1]} px {where}."
+
+                # Read past the place before the brief comes: the line at the top of the window stays.
+                late["reads"] = {"sources"}
+                page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+                wait_for_count(page, held, 1, "held late reads")
+                paragraph = read_to_a_paragraph(scroller)
+                expect(slot).to_have_count(1)
+                no_anchoring()
+                before = paragraph.evaluate("node => node.getBoundingClientRect().top")
+                answer()
+                expect(page.locator(".brief")).to_have_count(1)
+                page.evaluate(_READER_PAUSE)
+                after = paragraph.evaluate("node => node.getBoundingClientRect().top")
+                assert abs(after - before) <= 2, f"The paragraph being read moved from {before} to {after} px {where}."
+
+                # The position kept for a reload is the one after the brief came, and a late brief keeps it too.
+                left = page.locator(scroller).evaluate("node => node.scrollTop")
+                late["reads"] = {"scores", "report", "sources"}
+                page.reload(wait_until="domcontentloaded")
+                wait_for_count(page, held, 3, "held late reads")
+                answer()
+                expect(page.locator(".brief")).to_have_count(1)
+                expect(page.locator('.panel[data-view="report"] .prose')).to_be_visible()
+                page.evaluate(_READER_PAUSE)
+                back = page.locator(scroller).evaluate("node => node.scrollTop")
+                assert abs(back - left) <= 2, f"A reload with the brief late came back to {back} px, not {left} px, {where}."
+
+            # The scorecard can't be read: the reason stands in the place, nothing is left loading,
+            # and the tabs in sight do not jump up, also for a reader who has scrolled by less than
+            # the place gets lower. The space left under the reason closes when the reader goes on:
+            # to the end of the short tab the page opens on, to another tab, or down a long report.
+            for leave in ("end", "tab", "past"):
+                # In a tab of its own: the same address opened again keeps its entry's position.
+                page.close()
+                page = context.new_page()
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                slot, gap = page.locator(".brief-slot"), page.locator(".brief-gap")
+                late["reads"] = {"scores"}
+                page.goto(f"{base_url}/run/{undecided}", wait_until="domcontentloaded")
+                expect(page.locator(".tabs")).to_be_visible()
+                wait_for_count(page, held, 1, "held late reads")
+                no_anchoring()
+                if leave == "past":
+                    page.locator('button.tab[data-view="report"]').click()
+                page.locator(scroller).evaluate("node => { node.scrollTop = 40; }")
+                before = top(".tabs")
+                in_sight = slot.evaluate("node => node.getBoundingClientRect().bottom") <= height
+                assert in_sight == (width == 1440), f"The place ends {'in' if in_sight else 'below'} the window {where}."
+                answer(scores_fail=True)
+                expect(page.locator(".brief-missing")).to_contain_text(reason)
+                assert page.evaluate("""() => {
+                  const left = (selector) => document.querySelector(selector).getBoundingClientRect().left;
+                  return left(".brief-missing") === left(".reliability");
+                }"""), f"The reason stands outside the page's column {where}."
+                expect(slot).to_have_count(0)
+                expect(page.locator(".brief")).to_have_count(0)
+                page.evaluate(_READER_PAUSE)
+                expect(gap).to_have_count(1 if in_sight else 0)
+                assert not in_sight or abs(top(".tabs") - before) <= 2, f"The unread scorecard moved what is in sight {where}."
+                if leave == "end":
+                    page.locator(scroller).evaluate("node => { node.scrollTop = node.scrollHeight; }")
+                elif leave == "tab":
+                    page.locator('button.tab[data-view="report"]').click()
+                else:
+                    # The tab is open already: the scroll alone closes the space, above the window.
+                    paragraph = page.locator('.panel[data-view="report"] .prose p').nth(9)
+                    expect(paragraph).to_be_visible()
+                    before = paragraph.evaluate(to_the_top, scroller)
+                    expect(gap).to_have_count(0)
+                    after = paragraph.evaluate("node => node.getBoundingClientRect().top")
+                    assert abs(after - before) <= 2, f"Closing the space moved the paragraph from {before} to {after} px {where}."
+                expect(gap).to_have_count(0)
+                below = top(".reliability") - page.locator(".brief-missing").evaluate("node => node.getBoundingClientRect().bottom")
+                assert below <= 40, f"{below} px stay empty under the reason ({leave}) {where}."
+            context.close()
+            page = None
+        assert not refused, "The late-brief journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the late-brief journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        if page is not None:
+            capture_failure(page, {"refused": refused, "page_errors": errors, "tab_moves": moves})
+            page.context.close()
+        raise
+    return {"late_brief_runs": len(moves), "late_brief_largest_tab_move_px": max(moves)}
+
+
 def _printed_bar_lengths(pdf: bytes, values: list[str]) -> list[float]:
     """How much of each score bar is filled on the first page of a PDF, from 0 to 1.
 
@@ -4935,6 +5133,7 @@ def main() -> None:
             sample_decision_id = _write_sample_decision_run(
                 output_root, access.owner_id("another-visitors-code"),
             )
+            late_brief_ids = _write_late_brief_runs(output_root, access.owner_id("another-visitors-code"))
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
 
@@ -4946,6 +5145,7 @@ def main() -> None:
                     late(_exercise_landing_preview_frame)
                     late(_exercise_run_contents, contents_run_id, other_contents_run_id)
                     late(_exercise_run_page_height, sample_decision_id)
+                    late(_exercise_late_brief, late_brief_ids)
                     late(_exercise_result_print, sample_decision_id, retry_run_id)
                     late(_exercise_run_history, history_saved)
                     late(_exercise_run_reading_position, contents_run_id, reading_run_id)

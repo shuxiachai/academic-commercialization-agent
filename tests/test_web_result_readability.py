@@ -584,6 +584,30 @@ if (input.nested_article_language) {
     summary: summary.lang ?? null, summary_dir: summary.dir ?? null,
   };
 }
+if (input.brief_place) {
+  // The brief's place while its reads are out, and what stands there after.
+  // `scores: null` is a read of the scorecard that fails.
+  const { scores, progress } = input.brief_place;
+  let answer;
+  const reads = new Promise((resolve) => { answer = resolve; });
+  globalThis.__stubApi = {
+    getArtifact: async () => { await reads; if (scores === null) throw new Error("HTTP 503"); return scores; },
+    getReport: async () => { await reads; return "# Report\n\nText.\n"; },
+    getDecision: async () => undefined,
+    getFeedback: async () => { throw new Error("not asked"); },
+  };
+  Node.prototype.replaceWith = function (node) { this.replacement = node; };
+  const root = new Node("div");
+  await mod.render(root, "fixture", progress);
+  const slot = flat(root).find(n => n.className === "brief-slot");
+  const text = (node) => flat(node).map(n => n.textContent || n.text || "").filter(Boolean);
+  const live = (node) => flat(node).some(n => ["role", "aria-live", "aria-busy"].some(name => name in (n.attributes ?? {})));
+  out.brief_place = { report_lang: slot.dataset.reportLang, text: text(slot), live: live(slot), early: Boolean(slot.replacement) };
+  answer();
+  await new Promise(r => setTimeout(r, 20));
+  const after = slot.replacement;
+  out.brief_place.after = { classes: after.className, text: text(after), live: live(after) };
+}
 console.log(JSON.stringify(out));
 """
 
@@ -2002,6 +2026,34 @@ class DecisionBriefTests(unittest.TestCase):
     _DEFER = {"asked": True, "question": {"decision_owner": "TTO", "decision_type": "Licence"},
               "conclusion": {"status": "stated", "verdict": "DEFER", "statement": "The conclusion is DEFER.",
                              "follows": [], "items": []}}
+
+    def _brief_place(self, scores, *, language=None, output_language="English"):
+        progress = {**_PROGRESS, "artifacts": ["scores", "report"], "viewer_can_modify": False,
+                    "output_language": output_language}
+        return self._run(brief_place={"scores": scores, "progress": progress},
+                         **({"language": language} if language else {}))["brief_place"]
+
+    def test_the_briefs_place_says_what_is_to_come_and_is_never_announced(self):
+        place = self._brief_place(_SCORES)
+        self.assertFalse(place["early"])
+        self.assertEqual(place["text"], ["Decision brief", "Loading…"])
+        self.assertEqual(place["after"]["classes"], "brief")
+        self.assertFalse(place["live"] or place["after"]["live"], place)
+        # The report's language sets the place's height besides the width (result.css).
+        self.assertEqual(place["report_lang"], "en")
+        self.assertEqual(self._brief_place(_SCORES, output_language="Simplified Chinese")["report_lang"], "zh-CN")
+
+    def test_a_scorecard_that_could_not_be_read_leaves_its_reason_in_the_briefs_place(self):
+        """The place was removed without a word. A scorecard without a readable
+        overall score has no brief either."""
+        for language, reason in (
+            (None, "The scorecard could not be read when this page was opened, so the decision brief is not shown."),
+            ("Simplified Chinese", "打开页面时读不到评分卡，所以这里没有给出决策简报。"),
+        ):
+            for scores in (None, {"overall_score": "sixty"}):
+                with self.subTest(language=language, scores=scores):
+                    after = self._brief_place(scores, language=language)["after"]
+                    self.assertEqual(after, {"classes": "brief-missing", "text": [reason], "live": False})
 
     def test_a_report_that_could_not_be_read_is_not_answered_with_an_opportunity(self):
         """Under DEFER the first step is a gate. With the report's read failing
