@@ -1246,6 +1246,59 @@ const scenarios = {
     const upload = failed.upload(); failed.respond(0, { detail: "extraction failed" }, 422); await upload;
     assert.equal(failed.get("#paper-privacy").hidden, true, "a failed read leaves nothing attached");
   },
+  // Attaching a paper uses one of the day's runs and starting uses another.
+  // Only the second was said, so the first showed as a count gone down once
+  // the paper had been read (#1284).
+  async paper_run_note() {
+    const [kind, language] = process.argv.slice(3);
+    const said = {
+      English: {
+        many: "Attaching a paper uses 1 of today's runs, and starting uses another.",
+        one: "1 run left today: reading a paper would use it, and the assessment could then not start today.",
+      },
+      "Simplified Chinese": {
+        many: "上传论文会使用 1 次今日额度，开始评估再使用 1 次。",
+        one: "今日只剩 1 次额度：读取论文会用掉这一次，今天就不能再开始评估了。",
+      },
+    }[language];
+    const f = fixture(new Map(), { language });
+    const note = f.get("#paper-run-note");
+    const own = kind === "account_own_keys" || kind === "visitor_own_keys";
+    if (own) api.setByok({ provider: "qwen", llmKey: "fixture-key", model: "qwen3.8-27b", search: "tavily", searchKey: "fixture-search" });
+    else api.setAccessCode("fixture-code");
+    f.run(`quotaEnabled = ${kind !== "uncapped"}; byokMode = ${own}; accountMode = ${kind === "account_own_keys"}`);
+    const count = async (index, remaining) => {
+      const read = f.run("refreshQuota()");
+      assert.equal(f.requests[index].url, "/api/quota");
+      if (remaining === null) f.respond(index, { detail: "Daily quota is temporarily unavailable." }, 503);
+      else f.respond(index, { limit: 10, used: 10 - remaining, remaining, resets_at: "2026-12-01T00:00:00+00:00" });
+      await read;
+    };
+    if (kind === "uncapped" || kind === "visitor_own_keys") {
+      await f.run("refreshQuota()");
+      f.topic("A topic of my own");
+      assert.equal(f.requests.length, 0, "No allowance: none is asked for");
+      assert.deepEqual([note.hidden, note.textContent], [true, ""], "and no run is spoken of");
+      return;
+    }
+    await count(0, { one: 1, none: 0, unread: null }[kind] ?? 9);
+    const expected = kind === "none" ? "" : kind === "one" ? said.one : said.many;
+    assert.equal(note.textContent, expected);
+    assert.equal(note.hidden, kind === "none", "Said before a file is chosen, unless no run is left");
+    f.topic("A topic of my own");
+    assert.deepEqual([note.hidden, note.textContent], [kind === "none", expected], "Typing a topic does not change it");
+    if (kind !== "many") return;
+    const pending = f.upload();
+    assert.equal(note.hidden, true, "Not shown while a paper is read");
+    f.respond(1, paper); await pending;
+    assert.equal(f.requests[2].url, "/api/quota", "The count is read again after a paper");
+    f.respond(2, { limit: 10, used: 9, remaining: 1, resets_at: "2026-12-01T00:00:00+00:00" });
+    for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(note.hidden, true, "nor while one is attached");
+    assert.equal(note.textContent, said.one, "The button still says what replacing the paper would use");
+    f.run("clearAttachment()");
+    assert.deepEqual([note.hidden, note.textContent], [false, said.one], "Back once the paper is removed");
+  },
   async upload_during_submit() {
     const f = fixture(); f.topic("Pending assessment");
     const sent = f.submit(); const competing = f.upload();

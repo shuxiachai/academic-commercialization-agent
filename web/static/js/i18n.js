@@ -166,6 +166,9 @@ const STRINGS = {
     topic_placeholder: "perovskite solar cells for utility-scale power generation",
     attach: "Paper",
     paper_privacy: "Selected PDF text is sent to the configured model provider. The raw PDF is deleted after successful extraction; extracted metadata expires within 24 hours if no run uses it.",
+    // Under the composer before a paper is chosen (app.js paintPaperRunNote).
+    paper_uses_run: "Attaching a paper uses 1 of today's runs, and starting uses another.",
+    paper_uses_last_run: "1 run left today: reading a paper would use it, and the assessment could then not start today.",
     auto_lang: "Auto language",
     // The search preview, before the start button (app.js paintPlanLanguage); names by the menu's values.
     report_language_line: "The report will be written in {language}.",
@@ -1248,6 +1251,8 @@ const STRINGS = {
     topic_placeholder: "钙钛矿太阳能电池在公用事业级发电中的应用",
     attach: "论文",
     paper_privacy: "PDF 中选取的文本会发送给已配置的模型服务商。提取成功后立即删除原始 PDF；若未发起运行，提取元数据会在 24 小时内过期。",
+    paper_uses_run: "上传论文会使用 1 次今日额度，开始评估再使用 1 次。",
+    paper_uses_last_run: "今日只剩 1 次额度：读取论文会用掉这一次，今天就不能再开始评估了。",
     auto_lang: "自动语言",
     report_language_line: "报告将用{language}撰写。",
     report_language_change: "更改语言",
