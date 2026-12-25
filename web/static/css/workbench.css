@@ -1976,6 +1976,10 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
 .gate__part[hidden] { display: none; }
 .gate__part form { display: flex; flex-direction: column; gap: var(--space-3); }
 .gate__part .btn { justify-content: center; }
+/* The account's download, in its own part and beside the deletion: its text is
+   wider than the panel at 320px, and both stay disabled while one runs. */
+#settings-export, #settings-delete-export { white-space: normal; }
+#settings-export:disabled, #settings-delete-export:disabled { opacity: 0.6; cursor: not-allowed; }
 /* Deleting the account: last, and set apart, so it is not mistaken for the panel's purpose. */
 .gate__part--danger {
   margin-top: var(--space-2);

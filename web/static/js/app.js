@@ -3530,6 +3530,58 @@ $("#account-manage").addEventListener("click", openAccountSettings);
 // From a run that is going: where the finish email is turned on.
 $("#run-leave-notify").addEventListener("click", openAccountSettings);
 
+/* "Download all my assessments", in the Account panel and again beside the
+ * deletion. The state is kept out here because the panel can be closed and
+ * opened again while the file is being made. `place` is the button pressed:
+ * what is said about the download is said beside that one. */
+const EXPORT_BUTTONS = ["#settings-export", "#settings-delete-export"];
+let accountExport = { place: null, running: false, error: null };
+
+function paintAccountExport() {
+  for (const place of EXPORT_BUTTONS) {
+    const here = accountExport.place === place;
+    const status = $(`${place}-status`), error = $(`${place}-error`);
+    $(place).disabled = accountExport.running;
+    status.textContent = here && accountExport.running ? t("account_export_running") : "";
+    status.hidden = !status.textContent;
+    error.textContent = here && accountExport.error ? accountExport.error : "";
+    error.hidden = !error.textContent;
+  }
+}
+
+function accountExportError(err) {
+  const key = {
+    export_running: "account_export_already", export_busy: "account_export_busy",
+    rate_limited: "msg_rate_limited", session_ended: "msg_session_ended", network_unreachable: "msg_network",
+  }[err.code];
+  return t(key ?? "account_export_failed");
+}
+
+async function downloadAccount(place) {
+  if (accountExport.running) return;
+  const generation = accountGeneration;
+  accountExport = { place, running: true, error: null };
+  paintAccountExport();
+  let file = null, error = null;
+  try {
+    file = await api.exportAccount();
+  } catch (err) {
+    error = accountExportError(err);
+  }
+  // Signed out meanwhile: the file belongs to nobody who is here now.
+  if (generation !== accountGeneration) { file = null; error = null; }
+  accountExport = { place, running: false, error };
+  paintAccountExport();
+  if (file) {
+    saveBlob(file.blob, file.filename);
+    toast(t("account_export_done"), "success");
+  } else if (error && ($("#gate").hidden || $("#account-settings").hidden)) {
+    toast(error, "error");
+  }
+}
+
+for (const place of EXPORT_BUTTONS) $(place).addEventListener("click", () => downloadAccount(place));
+
 /* Account self-service: change the password, or delete the account with
  * everything recorded under it. Shown on the gate card because it is the
  * same kind of moment: the page stops and asks who you are again. Both
@@ -3547,6 +3599,8 @@ function showAccountSettings() {
   deleteForm.reset();
   passwordError.hidden = true;
   deleteError.hidden = true;
+  if (!accountExport.running) accountExport = { place: null, running: false, error: null };
+  paintAccountExport();
   $("#account-settings-email").textContent = t("account_badge").replace("{email}", accountEmail ?? "");
   panel.hidden = false;
   gate.hidden = false;
@@ -3620,6 +3674,12 @@ function showAccountSettings() {
   deleteForm.onsubmit = async (e) => {
     e.preventDefault();
     const submit = $("#settings-delete-submit");
+    if (accountExport.running) {
+      // Deleting reloads the page, and the copy being made would be lost with the account.
+      deleteError.textContent = t("account_export_wait");
+      deleteError.hidden = false;
+      return;
+    }
     if (submit.disabled || !confirm(t("account_delete_confirm"))) return;
     submit.disabled = true;
     deleteError.hidden = true;

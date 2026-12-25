@@ -44,6 +44,8 @@ SCENARIOS = (
     "the_slots_are_an_administrators_and_everyone_else_is_told_only_when_full",
     "opening_the_account_panel_does_not_put_the_cursor_in_a_password_field",
     "notice_switch", "notice_switch_refused", "notice_switch_absent_without_mail",
+    # "Download all my assessments" (tests/test_account_export.py has the route).
+    "account_export", "account_export_fails", "account_export_and_sign_out",
     # An administrator the deployment funds is not asked for keys (tests/test_admin_funded.py).
     "signed_in_admin_funded",
     # A shared run or comparison is read by whoever holds its link, with a bar

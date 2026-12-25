@@ -1235,6 +1235,16 @@
         </label>
         <p class="gate__hint" id="settings-notify-hint"></p>
       </section>
+      <!-- One ZIP file with every report (api/account_export.py), fetched by
+           the script because the session travels in a header. The same button
+           is in the danger zone, for a copy before the account is deleted. -->
+      <section class="gate__part" id="settings-export-row" aria-labelledby="settings-export-title">
+        <h3 class="gate__section" id="settings-export-title" data-i18n="account_export_title">Your assessments</h3>
+        <p class="gate__hint" data-i18n="account_export_hint">One ZIP file with the report, scores and sources of each assessment. Assessments still running are left out.</p>
+        <button type="button" class="btn btn--secondary" id="settings-export" data-i18n="account_export">Download all my assessments</button>
+        <p class="gate__hint" id="settings-export-status" role="status" hidden></p>
+        <p class="gate__error" id="settings-export-error" role="alert" hidden></p>
+      </section>
       <section class="gate__part" aria-labelledby="settings-password-title">
         <form id="settings-password-form">
           <h3 class="gate__section" id="settings-password-title" data-i18n="account_password_title">Change password</h3>
@@ -1250,6 +1260,9 @@
         <form id="settings-delete-form">
           <h3 class="gate__section" id="settings-danger-title" data-i18n="account_danger_title">Danger zone</h3>
           <p class="gate__sub" data-i18n="account_delete_sub">Deletes this account with every assessment, uploaded paper and receipt recorded under it. This cannot be undone.</p>
+          <button type="button" class="btn btn--secondary" id="settings-delete-export" data-i18n="account_export">Download all my assessments</button>
+          <p class="gate__hint" id="settings-delete-export-status" role="status" hidden></p>
+          <p class="gate__error" id="settings-delete-export-error" role="alert" hidden></p>
           <input class="gate__input" id="settings-delete-password" type="password" autocomplete="current-password" required
                  maxlength="200" data-i18n-placeholder="account_delete_password" placeholder="Password, to confirm">
           <p class="gate__error" id="settings-delete-error" role="alert" hidden></p>

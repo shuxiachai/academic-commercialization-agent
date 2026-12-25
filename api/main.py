@@ -69,7 +69,7 @@ from academic_agent.pdf_extractor import (  # noqa: E402
     extract_paper_contribution,
 )
 from api import access, accounts, identity, papers, receipts, runs  # noqa: E402  — must follow load_dotenv
-from api import account_backup, account_keys, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, samples
+from api import account_backup, account_export, account_keys, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, samples
 from api.cleanup import CleanupAudit  # noqa: E402
 from api.maintenance import MaintenanceDeferred  # noqa: E402
 from api.upload_boundary import PaperUploadBoundary, release_upload_slot  # noqa: E402
@@ -878,6 +878,8 @@ async def _security_headers(request: Request, call_next):
     response = await call_next(request)
     for name, value in _SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
+    if account_export.is_download(request.scope):
+        response.body_iterator = account_export.cut_if_broken(request.scope, response.body_iterator)
     return response
 
 
@@ -1684,6 +1686,47 @@ def auth_change_password(request: PasswordChange, http_request: Request) -> Resp
     except accounts.AccountError as exc:
         raise _account_refusal(exc) from None
     return Response(status_code=204)
+
+
+@app.get("/api/auth/export", tags=["accounts"], response_class=Response,
+         responses={
+             200: {"description": "A ZIP file, sent while it is made", "content": {"application/zip": {}}},
+             404: _refusal_response("Not signed in with an account"),
+             409: _refusal_response("A download of this account is already being made", "export_running"),
+             503: _refusal_response("No download can be started now; retry later",
+                                    "export_busy", "export_unavailable"),
+         })
+async def auth_export(http_request: Request) -> Response:
+    """Every report of the signed-in account in one ZIP file (api/account_export.py).
+
+    One folder for each stopped run that has a report, with the report as
+    Markdown, the scores and the validated sources, and `index.json`, which
+    lists every run of the account and why one has no folder. For an
+    administrator too it is their own account's runs, not everyone's.
+    """
+    user = _signed_in_account(http_request)
+    try:
+        owned = await asyncio.to_thread(account_export.owned_runs, user.owner)
+    except OSError as exc:
+        _LOGGER.exception("The runs of %s could not be listed for a download", user.owner)
+        raise HTTPException(status_code=503, detail="The assessments cannot be read at the moment. Retry later.",
+                            headers={"X-Error-Code": "export_unavailable"}) from exc
+
+    def still_signed_in() -> bool:
+        now = identity.resolve(http_request)
+        return now.user is not None and now.user.owner == user.owner
+
+    # Nothing is awaited between taking the place and answering with it, so a
+    # request that is cancelled cannot leave a place taken.
+    try:
+        return account_export.ExportResponse(user.owner, owned, datetime.now(UTC), still_signed_in)
+    except account_export.ExportRunning:
+        raise HTTPException(status_code=409, detail="A download of this account's assessments is already running. "
+                                                    "Wait until it has finished.",
+                            headers={"X-Error-Code": "export_running"}) from None
+    except account_export.ExportsBusy:
+        raise HTTPException(status_code=503, detail="Too many downloads are being made. Retry in a few minutes.",
+                            headers={"X-Error-Code": "export_busy", "Retry-After": "60"}) from None
 
 
 @app.post("/api/auth/delete-account", response_model=AccountDeleted, tags=["accounts"],
@@ -3240,10 +3283,10 @@ def get_report(
         )
     # The saved view is every byte as saved, less those notes: read the file's
     # bytes so CRLF line endings survive (a text read would normalise them to
-    # LF), and so does a byte that is not UTF-8.
-    saved = path.read_bytes().decode("utf-8", "surrogateescape")
+    # LF), and so does a byte that is not UTF-8. The account's download of all
+    # its reports has the same text from the same function.
     return Response(
-        content=without_writer_notes(saved, language).encode("utf-8", "surrogateescape"),
+        content=account_export.saved_markdown(path.read_bytes(), language),
         media_type="text/markdown; charset=utf-8",
     )
 

@@ -2457,6 +2457,71 @@ const scenarios = {
     assert.equal(f.get("#account-settings").hidden, false);
     assert.equal(f.get("#settings-notify-row").hidden, true, "Without mail there is nothing to switch on");
   },
+  async account_export() {
+    const f = await openedPanel();
+    let answer;
+    const saved = savedFiles(f);
+    exportAnswers(() => new Promise((resolve) => { answer = resolve; }));
+    const pressed = f.get("#settings-delete-export").listeners.click();
+    for (const button of ["#settings-export", "#settings-delete-export"]) {
+      assert.equal(f.get(button).disabled, true, "One download at a time, from either button");
+    }
+    assert.equal(f.get("#settings-delete-export-status").textContent, "account_export_running", "Said beside the button pressed");
+    assert.equal(f.get("#settings-export-status").hidden, true);
+    // Deleting would reload the page and lose the copy with the account.
+    await f.get("#settings-delete-form").onsubmit({ preventDefault() {} });
+    assert.equal(f.get("#settings-delete-error").textContent, "account_export_wait");
+    assert.ok(!f.requests.some((r) => r.url === "/api/auth/delete-account"));
+    // Closed and opened again, the panel still says that it is running.
+    f.get("#settings-close").onclick();
+    await f.get("#account-manage").listeners.click();
+    assert.equal(f.get("#settings-export").disabled, true);
+    assert.equal(f.get("#settings-delete-export-status").hidden, false);
+    answer(zipAnswer(ZIP_END));
+    await pressed;
+    assert.deepEqual(saved(), [[ZIP_END.length, "assessments-2026-12-25.zip"]]);
+    assert.equal(f.get("#settings-export").disabled, false);
+    assert.equal(f.get("#settings-delete-export-status").hidden, true);
+    assert.equal(f.get("#settings-delete-export-error").hidden, true);
+  },
+  async account_export_fails() {
+    const f = await openedPanel();
+    const saved = savedFiles(f);
+    const refusal = (status, code) => () => Promise.resolve(new Response(JSON.stringify({ detail: "no" }),
+      { status, headers: { "Content-Type": "application/json", "X-Error-Code": code } }));
+    for (const [answer, message] of [
+      [refusal(409, "export_running"), "account_export_already"],
+      [refusal(503, "export_busy"), "account_export_busy"],
+      [refusal(503, "export_unavailable"), "account_export_failed"],
+      [() => Promise.reject(new TypeError("offline")), "msg_network"],
+      // Broken off after a good answer: with an error, and as if it were whole.
+      [() => Promise.resolve(zipAnswer(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([80, 75])); c.error(new Error("cut")); } }))), "account_export_failed"],
+      [() => Promise.resolve(zipAnswer("PK\x03\x04 the first half of a file")), "account_export_failed"],
+    ]) {
+      exportAnswers(answer);
+      await f.get("#settings-export").listeners.click();
+      assert.equal(f.get("#settings-export-error").textContent, message);
+      assert.equal(f.get("#settings-export-error").hidden, false);
+      assert.equal(f.get("#settings-delete-export-error").hidden, true);
+      assert.equal(f.get("#settings-export").disabled, false, "It can be asked again");
+    }
+    assert.deepEqual(saved(), [], "Nothing is saved of a download that failed");
+    exportAnswers(() => Promise.resolve(zipAnswer(ZIP_END)));
+    await f.get("#settings-export").listeners.click();
+    assert.equal(f.get("#settings-export-error").hidden, true);
+    assert.equal(saved().length, 1);
+  },
+  async account_export_and_sign_out() {
+    const f = await openedPanel();
+    let answer;
+    const saved = savedFiles(f);
+    exportAnswers(() => new Promise((resolve) => { answer = resolve; }));
+    const pressed = f.get("#settings-export").listeners.click();
+    f.run("accountGeneration++");
+    answer(zipAnswer(ZIP_END));
+    await pressed;
+    assert.deepEqual(saved(), [], "The file is not handed to whoever is here next");
+  },
   async logout_without_accounts_reloads() {
     const f = fixture({ access: { status: 200, body: { ok: true } } });
     await settle();
@@ -2466,6 +2531,28 @@ const scenarios = {
     assert.deepEqual(f.navigations, []);
   },
 };
+
+// The bytes a ZIP file ends with; one with nothing in it is only them.
+const ZIP_END = `PK\x05\x06${"\0".repeat(18)}`;
+function zipAnswer(body) {
+  return new Response(body, { headers: { "Content-Type": "application/zip",
+    "Content-Disposition": 'attachment; filename="assessments-2026-12-25.zip"' } });
+}
+function exportAnswers(answer) {
+  globalThis.fetch = ((inner) => (url, options) => url === "/api/auth/export" ? answer() : inner(url, options))(globalThis.fetch);
+}
+function savedFiles(f) {
+  f.run("globalThis.savedFiles = []; saveBlob = (blob, name) => { savedFiles.push([blob.size, name]); }");
+  return () => JSON.parse(f.run("JSON.stringify(savedFiles)"));
+}
+async function openedPanel() {
+  const f = fixture({ access: { status: 200, body: { ok: true, account: ACCOUNT, accounts: ACCOUNTS } } });
+  await settle();
+  f.get("#byok-skip").onclick();
+  await settle();
+  await f.get("#account-manage").listeners.click();
+  return f;
+}
 
 const run = scenarios[scenario];
 if (!run) throw new Error(`Unknown scenario ${scenario}`);
