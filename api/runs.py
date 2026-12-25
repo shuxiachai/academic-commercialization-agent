@@ -1970,6 +1970,24 @@ def _run_started_at(run_id: str) -> datetime | None:
         return None
 
 
+def deletes_after(run_id: str, retention_days: int | None = None) -> datetime | None:
+    """The time after which prune_expired_runs() deletes this run, or None.
+
+    None where runs are not deleted. The reads and the cleanup both take the
+    time from here, so a page cannot name a day the cleanup does not keep to.
+    It is a "not before": the run goes with the first cleanup after it.
+    """
+    days = RUN_RETENTION_DAYS if retention_days is None else retention_days
+    started = _run_started_at(run_id)
+    if days <= 0 or started is None:
+        return None
+    try:
+        return started + timedelta(days=days)
+    except OverflowError:
+        # A limit that ends after the last year a date can hold deletes nothing.
+        return None
+
+
 def _started_before_server(run_id: str) -> bool:
     started = _run_started_at(run_id)
     return started is not None and started < _SERVER_STARTED_AT
@@ -3264,7 +3282,7 @@ def prune_expired_runs(retention_days: int | None = None, *, cleanup: CleanupAud
         audit.state = "disabled"
         return []
 
-    cutoff = datetime.now(UTC) - timedelta(days=days)
+    now = datetime.now(UTC)
     with _registry_lock:
         live = {rid for rid, h in _registry.items() if _occupies_slot(rid, h)}
 
@@ -3284,14 +3302,11 @@ def prune_expired_runs(retention_days: int | None = None, *, cleanup: CleanupAud
         if not S_ISDIR(metadata.st_mode):
             audit.skip("unrelated")
             continue
-        try:
-            stamp = datetime.strptime(
-                directory.name.split("-")[0], "%Y%m%dT%H%M%SZ"
-            ).replace(tzinfo=UTC)
-        except ValueError:
+        if _run_started_at(directory.name) is None:
             audit.skip("unrelated")
             continue
-        if stamp >= cutoff:
+        expires = deletes_after(directory.name, days)
+        if expires is None or now <= expires:
             audit.skip("fresh")
             continue
         try:
@@ -3417,6 +3432,7 @@ def list_runs(limit: int = 50, owner: str | None = None, offset: int = 0) -> tup
             "state": projection["state"],
             "topic": projection["topic"] or "—",
             "started_at": _started_at(d.name),
+            "deletes_after": deletes_after(d.name),
             # Do not re-read the raw status after get_state handled a storage
             # fault: that second read used to turn one bad row into HTTP 500
             # for the entire owner's history. The same snapshot owns duration.

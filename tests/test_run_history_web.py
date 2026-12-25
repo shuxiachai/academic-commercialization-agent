@@ -38,6 +38,8 @@ _SCRIPT = Path(__file__).with_name("js") / "sidebar_history_contract.mjs"
     "row_focus",
     # A topic is marked with the language its characters settle (topic.js).
     "topic_language",
+    # A run in its last 14 days says when it is deleted (run.js deletion).
+    "deletion_marks",
 ])
 def test_the_rail_reads_and_searches_the_whole_history(scenario):
     node = shutil.which("node")

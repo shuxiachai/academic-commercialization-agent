@@ -862,6 +862,22 @@ function reportDownloads(topic = null) {
   });
 }
 
+/* When the run on screen is deleted (run.js deletion): a quiet line under its
+ * header, or in its last 14 days a notice with the downloads this page offers
+ * anyway, the same for its owner and a reader of its link. */
+function paintDeletion(state, facts) {
+  const ends = runView.deletion({ deletes_after: facts?.deletes_after, state });
+  timingLine("#run-kept", ends && !ends.soon ? t("run_kept_until").replace("{date}", ends.date) : "");
+  const notice = $("#run-expiry");
+  notice.innerHTML = "";
+  notice.hidden = !ends?.soon;
+  if (notice.hidden) return;
+  const downloads = state === "completed" ? reportDownloads(facts.topic) : [];
+  const text = document.createElement("span");
+  text.textContent = t(downloads.length ? "run_deleted_after_download" : "run_deleted_after").replace("{date}", ends.date);
+  notice.append(text, ...downloads);
+}
+
 /* Runs whose cancel has been sent and not yet seen to take effect.
  *
  * Every poll repaints a run's actions, and the server takes a few seconds to
@@ -1015,6 +1031,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   // way in.
   $("#run-shared").hidden = canModify || viewerMode;
   paintPdfDownloadError(facts?.topic);
+  paintDeletion(state, facts);
 
   if (viewerMode) {
     // Someone else's run: read it, keep it, pass it on. Nothing that changes
@@ -1414,6 +1431,7 @@ function showGone() {
   stopClock();
   failedPdfRun = null;
   paintPdfDownloadError();
+  paintDeletion();
   // Nothing left to follow, and the retention period it quotes is already read.
   activeRunSettled = true;
   $("#run-head").hidden = true;
@@ -1917,6 +1935,7 @@ function readTabRuns(entries) {
       return {
         run_id, topic: status.topic || topic, state: status.state,
         started_at: _startedAtFromRunId(run_id),
+        deletes_after: status.deletes_after,
         // The run this one continues, so the list shows the two as one (sidebar.js grouped).
         resumed_from: status.lineage?.earlier?.[0]?.run_id ?? null,
       };

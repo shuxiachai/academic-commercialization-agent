@@ -150,8 +150,8 @@ const i18n = await import(process.argv[2]);
 i18n.setLanguage(process.argv[3]);
 const fs = await import("node:fs");
 const read = (path) => fs.readFileSync(path, "utf8").replace(/^import .*;\\r?\\n/gm, "").replace(/export /g, "");
-// sidebar.js imports markTopicLanguage from topic.js, which sits beside it.
-const source = `${read(process.argv[4].replace(/sidebar\\.js$/, "topic.js"))}\\n${read(process.argv[4])}`;
+// sidebar.js imports markTopicLanguage from topic.js and deletion from run.js, which sit beside it.
+const source = `${read(process.argv[4].replace(/sidebar\\.js$/, "run.js"))}\\n${read(process.argv[4].replace(/sidebar\\.js$/, "topic.js"))}\\n${read(process.argv[4])}`;
 class Element {
   constructor() { Object.assign(this, { children: [], dataset: {}, hidden: false, textContent: "", listeners: {} }); }
   set innerHTML(_v) { this.children = []; } append(...n) { this.children.push(...n); }

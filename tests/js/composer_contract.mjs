@@ -527,7 +527,7 @@ const scenarios = {
         accessCodeClearConflict:()=>false};`);
     const actualSidebar = fs.readFileSync(new URL('../../web/static/js/sidebar.js', import.meta.url),'utf8')
       .replace(/^import .*;\r?\n/gm,'').replace(/export /g,'');
-    f.run(`sidebar=(()=>{const locale=i18n.locale;${actualSidebar};return {render,refresh,loading,prefetch,forgetPrefetch};})()`);
+    f.run(`sidebar=(()=>{const locale=i18n.locale,deletion=runView.deletion;${actualSidebar};return {render,refresh,loading,prefetch,forgetPrefetch};})()`);
     if (mode === 'byok') f.run('byokMode=true');
     const old = f.run('refreshSidebar()');
     const rows = () => f.get('#runlist').children.filter(el=>el.className==='runitem-row')

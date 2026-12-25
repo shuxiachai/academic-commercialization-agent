@@ -650,6 +650,12 @@ _STARTED_WITH_SEARCH_PLAN_DESCRIPTION = (
 )
 
 
+_DELETES_AFTER_DESCRIPTION = (
+    "The time after which this deployment deletes the run, by the rule its cleanup follows; the run goes with the "
+    "first cleanup after it. The same for every reader. Null where the deployment deletes no runs."
+)
+
+
 class RunProgress(BaseModel):
     """Everything a client needs to render live progress in one request.
 
@@ -665,6 +671,7 @@ class RunProgress(BaseModel):
                     "(a keys-only run): its id is then the only credential, and the server cannot say whose it is. "
                     "For a page to hide what would be refused; it is not the boundary, the requests are guarded themselves.",
     )
+    deletes_after: AwareDatetime | None = Field(default=None, description=_DELETES_AFTER_DESCRIPTION)
     continued_by: str | None = Field(
         default=None,
         description="The newest run that was resumed from this one, for a run that stopped. Told only to a caller "
@@ -908,6 +915,7 @@ class RunStatus(BaseModel):
                     "(a keys-only run): its id is then the only credential, and the server cannot say whose it is. "
                     "For a page to hide what would be refused; it is not the boundary, the requests are guarded themselves.",
     )
+    deletes_after: AwareDatetime | None = Field(default=None, description=_DELETES_AFTER_DESCRIPTION)
     continued_by: str | None = Field(
         default=None,
         description="The newest run that was resumed from this one, for a run that stopped. Told only to a caller "
@@ -1135,6 +1143,7 @@ class RunSummary(BaseModel):
     state: RunState
     topic: str
     started_at: str
+    deletes_after: AwareDatetime | None = Field(default=None, description=_DELETES_AFTER_DESCRIPTION)
     duration: str
     resumed_from: str | None = Field(
         default=None,

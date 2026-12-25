@@ -88,6 +88,8 @@ SCENARIOS = (
     "more_is_a_menu_with_the_account_menus_keys",
     "a_pdf_read_that_times_out_clears_busy_and_can_be_retried",
     "a_signed_in_reader_of_someone_elses_run_is_told_so_and_offered_no_owner_action",
+    # When a deployment deletes the run (tests/test_run_deletion_date.py).
+    "the_page_says_when_a_run_is_deleted_and_puts_its_downloads_beside_the_notice",
     "what_the_server_says_decides_and_a_run_with_no_owner_is_this_tabs_or_not",
     # What a reader of a shared link is shown: a header for them, and a page
     # that says so when the run is gone (tests/test_shared_link_pages.py).
