@@ -45,8 +45,12 @@ class Element {
     walk(this);
     return found;
   }
+  closest(selector) { return this.className.split(" ").includes(selector.slice(1)) ? this : null; }
   scrollIntoView() { this.scrolledTo++; }
   focus(options) {
+    // What is not shown does not take focus, as in a browser (scenario "others").
+    if (folded() && this.className === "sample-card") return;
+    if (this === elements["sample-others"] && !lineShown()) return;
     this.focused++;
     this.focusOptions.push(options);
     document.activeElement = this;
@@ -59,6 +63,11 @@ class Element {
 // Only ids the served page really has: a renamed element must fail here.
 const elements = Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
 const el = (id) => { assert(elements[id], `Missing DOM #${id}`); return elements[id]; };
+// samples.css, under 768 px: the line "Other samples" shows where the script
+// un-hides it, and the list under it is folded until the line says expanded.
+const phone = scenario === "others" && variant !== "wide";
+const lineShown = () => phone && !el("sample-others").hidden;
+const folded = () => lineShown() && el("sample-others").attributes["aria-expanded"] === "false";
 const windowListeners = {};
 const stored = new Map();
 const media = { matches: scenario !== "narrow", listeners: [] };
@@ -975,6 +984,95 @@ if (scenario === "each_sample") {
   pendingReads.find((read) => read.slug === delayed.slug).release();
   await settle();
   assert.equal(document.activeElement, control, "A report arriving later does not steal focus from another control");
+  checks++;
+} else if (scenario === "others") {
+  // #1277: a link to one sample opened a phone on the cards of all of them.
+  const line = el("sample-others");
+  const expanded = () => line.attributes["aria-expanded"];
+  line.hidden = true;  // as served: test_samples.py reads it from the page
+  if (variant === "named") {
+    await start(pathOf(second));
+    assert.equal(line.hidden, false, "The address names a sample");
+    assert.equal(expanded(), "false", "and the list starts folded");
+    assert.equal(line.textContent, `Other samples (${samples.length - 1})`);
+    assert.equal(cards().length, samples.length, "Every card is under the line, the open one too");
+    line.fire("click");
+    assert.equal(expanded(), "true", "Pressing the line shows the cards, and it says so");
+    await switchLanguage("Simplified Chinese");
+    assert.equal(line.textContent, `其他示例（${samples.length - 1}）`);
+    assert.equal(expanded(), "true", "A language switch leaves the list as it was");
+    await go(pathOf(second), "#section-2");
+    assert.equal(expanded(), "true", "and so does a link to a section");
+    line.fire("click");
+    assert.equal(expanded(), "false", "Pressing again folds it");
+  } else if (variant === "list") {
+    await start("/samples");
+    assert.equal(line.hidden, true, "/samples shows its cards, with no line above them");
+    // The first sample is on screen at /samples too: opening it adds an entry
+    // of its own, and Back changes the list without reading the report again.
+    cardOf(opened).focus();
+    await click(opened);
+    assert.equal(line.hidden, false);
+    assert(folded());
+    assert.equal(document.activeElement, line);
+    const count = reads.length;
+    await go("/samples", "", { scroll: 0 });
+    assert.equal(line.hidden, true, "Back to /samples shows the cards again");
+    assert.equal(document.activeElement, cardOf(opened), "with focus on the open one, as its line is gone");
+    await go(pathOf(opened), "", { scroll: 0 });
+    assert(folded(), "Forward folds them");
+    assert.equal(document.activeElement, line);
+    assert.equal(reads.length, count, "The report on screen is not read again");
+  } else if (variant === "choose") {
+    await start(pathOf(first));
+    line.fire("click");
+    cardOf(second).focus();
+    await click(second);
+    assert.equal(location.pathname, pathOf(second));
+    assert(folded(), "Choosing a card folds the list again");
+    assert.equal(document.activeElement, line, "Its card is not shown, so focus is on the line, not lost");
+    assert.deepEqual(line.focusOptions.at(-1), { preventScroll: true });
+    // The card of the sample already open folds the list too.
+    line.fire("click");
+    await click(second);
+    assert(folded());
+    await go(pathOf(first), "", { scroll: 0 });
+    assert(folded(), "Back to the sample before: folded");
+    expectContents(first);
+  } else if (variant === "position") {
+    // The position of an entry counts from under the cards when they are
+    // shown, so the entry carries that as well (#698).
+    await start(pathOf(first));
+    assert.deepEqual(entryState, { scroll: 0 });
+    line.fire("click");
+    assert.deepEqual(entryState, { scroll: 0, list: true });
+    scrollsTo(4000);
+    await written();
+    assert.deepEqual(entryState, { scroll: 4000, list: true });
+    await go(pathOf(second), "", {});
+    assert(folded(), "A new entry starts folded");
+    await go(pathOf(first), "", { scroll: 4000, list: true });
+    assert.equal(expanded(), "true", "Back finds the list as it was left");
+    assert.deepEqual(moves, [{ top: 4000, behavior: "instant" }]);
+    line.fire("click");
+    assert.deepEqual(entryState, { scroll: 4000 });
+  } else if (variant === "unknown") {
+    await start("/samples/no-such-sample");
+    assert.equal(reader().textContent, "No sample with that name.");
+    assert.equal(line.hidden, true, "The cards are the way on from that message");
+  } else if (variant === "failed") {
+    list = "refused";
+    await start(pathOf(first));
+    assert.deepEqual(reader().children.map((c) => c.textContent), ["The sample list could not be loaded.", "Try again"]);
+    assert.equal(line.hidden, true, "No line for a list that did not come");
+    await switchLanguage("Simplified Chinese");
+    assert.equal(line.hidden, true);
+  } else if (variant === "wide") {
+    await start(pathOf(first));
+    cardOf(second).focus();
+    await click(second);
+    assert.equal(document.activeElement, cardOf(second), "Where the cards are shown, focus is on the chosen one");
+  } else throw Error(`Unknown others variant ${variant}`);
   checks++;
 } else if (scenario === "first_card_is_the_decision") {
   // The one sample with a decision conclusion stood seventh, out of sight on a

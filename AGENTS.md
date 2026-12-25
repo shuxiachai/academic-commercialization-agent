@@ -62,6 +62,10 @@ what CI will say.
   totals after the batch differ by about three at most. Label by real
   difficulty, never to even the counts; if suitable topics run short, say how
   far short and why rather than forcing it.
+- **Skip a problem an issue already covers.** Before writing issues, search
+  the open and closed issues and the open pull requests; do not report or file
+  again what is already there, including what was closed as not planned. If a
+  fixed problem has come back, that is a new issue: cite the old one's number.
 - **Reply to the user in Chinese.** The code, comments, and commit messages
   stay in English.
 

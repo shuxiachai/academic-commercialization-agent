@@ -5,8 +5,9 @@ routes, answers /api/papers (with AUXILIARY_FIXTURE) and /api/runs in
 Chromium, and exercises keyboard file picking, held extraction locks and
 drop-during-extraction refusals, topic suggestion vs keeping a typed topic,
 non-PDF drop refusal, 413 keeping vs clearing attachments, 429 rate_limited
-handling, Remove paper, and POST /api/runs paper_id inclusion across English,
-Chinese, and 390 px viewport width.
+handling, what was read from the paper and the usage line in their folds,
+Remove paper, and POST /api/runs paper_id inclusion across English, Chinese,
+and 390 px viewport width.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from e2e.smoke_report import capture_failure
 ACCESS_CODE = "fixture-paper-code"
 PDF_BYTES = list(b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n")
 DOCX_BYTES = list(b"PK\x03\x04fixture-docx")
+CORE_WITH_MARKUP = "A <b>sulfide</b> electrolyte <img src=x onerror=alert(1)>"
 PHONE = {"width": 390, "height": 844}
 WIDE = {"width": 1280, "height": 800}
 
@@ -42,6 +44,9 @@ COPY = {
         "rate_limited": "Too many requests. Wait briefly before trying again.",
         "aux_scope": "Auxiliary LLM only",
         "aux_tokens": "Observed tokens: 12",
+        "reading_fold": "What was read from the paper",
+        "tech_fold": "Technical details",
+        "nothing_found": "Nothing found.",
     },
     "zh-CN": {
         "reading": "正在读取 paper.pdf…",
@@ -53,6 +58,9 @@ COPY = {
         "rate_limited": "请求过于频繁，请稍等片刻后再试。",
         "aux_scope": "仅辅助 LLM",
         "aux_tokens": "已观测 token: 12",
+        "reading_fold": "从论文读到的内容",
+        "tech_fold": "技术信息",
+        "nothing_found": "没有找到。",
     },
 }
 
@@ -178,6 +186,9 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         attachment = page.locator("#attachment")
         latest_toast = page.locator("#toasts .toast").last
         remove_btn = page.locator(f'#attachment button[aria-label="{copy["remove_paper"]}"]')
+        reading_fold = attachment.locator("details").filter(has_text=copy["reading_fold"])
+        tech_fold = attachment.locator("details").filter(has_text=copy["tech_fold"])
+        read_values = reading_fold.locator("dd")
 
         # 1. Keyboard Tab from topic -> Attach, Enter opens file chooser; reply is held.
         topic.focus()
@@ -203,6 +214,10 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
             "paper_id": "paper-1",
             "title": "Solid-State Battery Electrolyte",
             "commercialization_topic": "Solid-state sulfide electrolyte commercialization",
+            "core_contribution": CORE_WITH_MARKUP,
+            "application_domain": "Electric vehicles",
+            "key_metrics": ["12 mS/cm", "1000 h"],
+            "delta_from_prior": "",
             "auxiliary_usage": AUXILIARY_FIXTURE,
         })
         expect(attachment).to_contain_text("Solid-State Battery Electrolyte")
@@ -214,6 +229,29 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(attach_btn).to_be_enabled()
         expect(run_btn).to_be_enabled()
 
+        # What was read from the paper, folded and opened from the keyboard; a
+        # value with markup in it is shown as text. The usage line is in a fold
+        # of its own, so the title has the row beside the remove button (#1274).
+        expect(read_values.first).to_be_hidden()
+        expect(tech_fold.locator("p")).to_be_hidden()
+        remove_btn.focus()
+        page.keyboard.press("Tab")
+        expect(reading_fold.locator("summary")).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(read_values).to_have_text([CORE_WITH_MARKUP, "Electric vehicles", "12 mS/cm1000 h", copy["nothing_found"]])
+        expect(read_values.first).to_be_visible()
+        expect(reading_fold.locator("b, img")).to_have_count(0)
+        assert attachment.locator(":scope > span").evaluate("title => title.getBoundingClientRect().width") >= 200
+        if phone:
+            page.set_viewport_size({"width": 320, "height": PHONE["height"]})
+            assert page.evaluate(
+                "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+            ), "The attached paper scrolls the page sideways at 320 px."
+            page.set_viewport_size(PHONE)
+        reading_fold.locator("summary").focus()
+        page.keyboard.press("Enter")
+        expect(read_values.first).to_be_hidden()
+
         # 4. Dropping a PDF on #composer when topic is already typed keeps the typed topic.
         topic.fill("Existing typed topic")
         _drop_file(page, "drop-replace.pdf", "application/pdf", PDF_BYTES)
@@ -222,9 +260,11 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
             "paper_id": "paper-2",
             "title": "Perovskite Tandem Absorber",
             "commercialization_topic": "Suggested replacement topic",
+            "core_contribution": "A second reading",
             "auxiliary_usage": AUXILIARY_FIXTURE,
         })
         expect(attachment).to_contain_text("Perovskite Tandem Absorber")
+        expect(read_values.first).to_have_text("A second reading")
         expect(topic).to_have_value("Existing typed topic")
         expect(latest_toast).to_have_text(copy["attached"])
 
@@ -244,6 +284,7 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         _json(audit["paper_posts"][2], {"detail": "Payload too large."}, status=413)
         expect(attachment).to_be_visible()
         expect(attachment).to_contain_text("Perovskite Tandem Absorber")
+        expect(read_values.first).to_have_text("A second reading")
         expect(remove_btn).to_be_visible()
         expect(latest_toast).to_have_text(copy["too_large"])
 

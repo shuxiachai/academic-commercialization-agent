@@ -924,7 +924,7 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
         page.emulate_media(media="print", color_scheme="dark")
         # The brief and the scorecard are the page's reading of the run; paper
         # carries the report as the pipeline wrote it, as it did before them.
-        for selector in (".samples__head", ".samples__intro", ".samples__list",
+        for selector in (".samples__head", ".samples__intro", ".samples__others", ".samples__list",
                          ".samples__reader > .empty-note", ".samples__toc", ".samples__download",
                          ".samples__context", ".samples__reader > .verdict-card",
                          ".samples__reader > .brief", ".samples__scorecard", ".samples__next",
@@ -1309,6 +1309,7 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
     slugs = [item["slug"] for item in listed.json()]
     assert len(slugs) >= 2, "The contents journey needs two samples."
     reads: list[str] = []
+    others = page.locator("#sample-others")
 
     def record_read(request) -> None:
         path = urlsplit(request.url).path
@@ -1329,8 +1330,12 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
         page load: the whole smoke shares one loopback rate-limit bucket
         (API_RATE_LIMIT_PER_MINUTE), and reloading the page per sample spent
         enough of it to turn later steps' requests into 429s. It presses Enter
-        on the card and checks focus stays on the redrawn card (#603)."""
+        on the card and checks focus stays on the redrawn card (#603), or, on a
+        phone, on the line the list folds into again (#1277)."""
         slug = slugs[index]
+        if others.is_visible() and others.get_attribute("aria-expanded") == "false":
+            others.focus()
+            page.keyboard.press("Enter")
         card = page.locator(".samples__list .sample-card").nth(index)
         card.focus()
         page.keyboard.press("Enter")
@@ -1338,7 +1343,12 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
         shown()
         selected = page.locator('.samples__list .sample-card[aria-current="page"]')
         expect(selected).to_have_attribute("href", f"/samples/{slug}")
-        expect(selected).to_be_focused()
+        if others.is_visible():
+            expect(others).to_have_attribute("aria-expanded", "false")
+            expect(selected).to_be_hidden()
+            expect(others).to_be_focused()
+        else:
+            expect(selected).to_be_focused()
         return slug
 
     def state(slug: str, label: str = "Contents") -> dict:
@@ -1496,9 +1506,46 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
             _tab_to_later_chip(page, reader_toc, article="#sample-reader > article.prose", scroller=None, section=section)
         page.emulate_media(reduced_motion="no-preference")
 
-        # Narrow: a closed block above the report, opened from the keyboard.
+        # #1277: a phone that follows a link to one sample gets its brief on the
+        # first screen, not the cards of every sample. The list is one line that
+        # opens from the keyboard and says whether it is open; /samples has the
+        # cards and no line, through Back and Forward too.
+        cards = page.locator(".samples__list .sample-card")
+        expect(others).to_be_hidden()
         page.set_viewport_size({"width": 390, "height": 844})
+        load("hyperloop")
+        for language, line in (("Simplified Chinese", "其他示例（{}）"), ("English", "Other samples ({})")):
+            page.select_option("#ui-lang", language)
+            expect(others).to_have_text(line.format(len(slugs) - 1))
+            expect(page.locator("#sample-reader > .brief")).to_be_visible()
+            brief_top = page.evaluate(
+                "() => document.querySelector('#sample-reader > .brief').getBoundingClientRect().top + window.scrollY")
+            assert brief_top < 844, f"The brief of a named sample starts at {brief_top} px of a phone's screen in {language}."
+        expect(cards.first).to_be_hidden()
+        others.focus()
+        for expanded in ("true", "false"):
+            page.keyboard.press("Enter")
+            expect(others).to_have_attribute("aria-expanded", expanded)
+            expect(cards).to_have_count(len(slugs))
+            expect(cards.last).to_be_visible(visible=expanded == "true")
+        response = page.goto(f"{base_url}/samples", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The sample list did not load."
+        shown()
+        expect(others).to_be_hidden()
         show(0)
+        page.go_back()
+        page.wait_for_function("() => location.pathname === '/samples'")
+        expect(cards.first).to_be_visible()
+        expect(others).to_be_hidden()
+        page.go_forward()
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{slugs[0]}")
+        expect(cards.first).to_be_hidden()
+        page.go_back()
+        page.wait_for_function("() => location.pathname === '/samples'")
+        expect(cards.first).to_be_visible()
+
+        # Narrow: a closed block above the report, opened from the keyboard,
+        # at /samples, which shows the first sample under every card.
         narrow = state(slugs[0])
         assert not narrow["open"], "The contents start closed above a narrow report."
         # Every card on the first screen, none past the edge and nothing that
