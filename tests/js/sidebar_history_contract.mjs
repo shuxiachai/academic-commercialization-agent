@@ -8,11 +8,11 @@ import fs from "node:fs";
 
 process.env.TZ = "UTC";
 
-// sidebar.js imports markTopicLanguage from topic.js; the shipped helper is
-// put in front of it, as the import would provide it.
+// sidebar.js imports markTopicLanguage from topic.js and deletion from run.js;
+// the shipped helpers are put in front of it, as the imports would provide them.
 const read = (name) => fs.readFileSync(new URL(`../../web/static/js/${name}`, import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
-const source = `${read("topic.js")}\n${read("sidebar.js")}`;
+const source = `${read("run.js")}\n${read("topic.js")}\n${read("sidebar.js")}`;
 
 class Element {
   constructor() { Object.assign(this, { children: [], dataset: {}, hidden: false, textContent: "", listeners: {} }); }
@@ -124,6 +124,22 @@ const scenarios = {
     const rows = flat(chain.list).filter((node) => node.className?.startsWith?.("runitem-row"));
     assert.deepEqual(rows.map((row) => [row.className, marked(row)]),
       [["runitem-row", "zh"], ["runitem-row runitem-row--earlier", undefined]]);
+  },
+  // Only a run in its last 14 days carries its date, in the row's own text.
+  async deletion_marks() {
+    const inDays = (days) => new Date(Date.now() + days * 86_400_000).toISOString();
+    const history = [{ ...run(0), deletes_after: inDays(80) }, { ...run(1), deletes_after: inDays(10) },
+      { ...run(2), deletes_after: null }, { ...run(3), state: "running", deletes_after: inDays(10) },
+      { ...run(4), state: "unknown", deletes_after: inDays(10) }];
+    const h = harness(history, { run_row_deleted_after: "Deleted after {date}" });
+    await h.refresh();
+    const marks = h.list.children.filter((node) => node.className === "runitem-row")
+      .map((row) => flat(row.children[0]).find((node) => node.className === "runitem__expiry")?.textContent);
+    const date = new Date(inDays(10)).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    assert.deepEqual(marks, [undefined, `Deleted after ${date}`, undefined, undefined, `Deleted after ${date}`]);
+    // An unknown run's row is named by its label, so the label says it as well.
+    const unknown = flat(h.list).find((node) => node.dataset.runId === "run-0004");
+    assert.ok(unknown.attributes["aria-label"].endsWith(`Deleted after ${date}`));
   },
   async states() {
     const states = ["running", "completed", "failed", "cancelled", "timeout"];

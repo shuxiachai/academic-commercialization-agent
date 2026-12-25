@@ -2025,8 +2025,11 @@ running server job or the persisted report.
 Raw uploaded PDFs are deleted after successful extraction; unsuccessful uploads
 without an accepted paper ID are discarded. Derived metadata and reports remain
 subject to retention. Retention uses run timestamps rather than directory mtime,
-does not delete live runs, and is visible in the UI. Avoid sharing capability
-links or extracted private material unintentionally.
+does not delete live runs, and is visible in the UI: a run's page and its shared
+link say until when it is kept, and in its last 14 days they and its row in the
+list say when it will be deleted (`deletes_after` in the reads, null without a
+limit). Avoid sharing capability links or extracted private material
+unintentionally.
 
 Upload preprocessing has a separate two-slot, single-process limit. Before
 multipart parsing, the entire request is capped at 51 MiB (50 MiB PDF plus

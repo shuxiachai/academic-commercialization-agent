@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI, Request
@@ -39,6 +40,7 @@ COPY = {
         "search_one": "1 run matches",
         "search_many": "{count} runs match",
         "no_match": "No run matches",
+        "deleted_after": r"Deleted after \d{1,2} [A-Z][a-z]+ \d{4}",
     },
     "zh-CN": {
         "show_more": "显示更多（还有 {left} 条更早的）",
@@ -47,6 +49,7 @@ COPY = {
         "search_one": "找到 1 条匹配运行",
         "search_many": "找到 {count} 条匹配运行",
         "no_match": "没有匹配的运行",
+        "deleted_after": r"\d{4} 年 \d{1,2} 月 \d{1,2} 日之后删除",
     },
 }
 
@@ -66,6 +69,9 @@ def _build_runs(total: int = TOTAL_RUNS) -> list[dict]:
             "state": "completed",
             "started_at": "2025-11-30T10:00:00Z",
         })
+    # The first run is in its last 14 days, the second is not.
+    for run, days in zip(runs, (10, 80), strict=False):
+        run["deletes_after"] = (datetime.now(UTC) + timedelta(days=days)).isoformat()
     return runs
 
 
@@ -140,6 +146,22 @@ def _open_mobile_sidebar_if_needed(page: Page) -> None:
     if mobile_menu.is_visible() and mobile_menu.get_attribute("aria-expanded") != "true":
         mobile_menu.click()
         expect(mobile_menu).to_have_attribute("aria-expanded", "true")
+
+
+def _expect_the_last_days_marked(page: Page, deleted_after: str) -> None:
+    """At 390 px the run in its last 14 days says so in its button's name, whole; no other row does."""
+    page.set_viewport_size(PHONE)
+    _open_mobile_sidebar_if_needed(page)
+    marks = page.locator("#runlist .runitem__expiry")
+    expect(marks).to_have_count(1)
+    expect(page.locator("#runlist").get_by_role("button", name=re.compile(rf"assessment 000.*{deleted_after}"))).to_have_count(1)
+    marks.scroll_into_view_if_needed()
+    seen = marks.evaluate("""mark => {
+      const box = mark.getBoundingClientRect(), list = document.querySelector("#runlist").getBoundingClientRect();
+      return [box.left >= list.left && box.right <= list.right, mark.scrollWidth <= mark.clientWidth + 1 || !mark.clientWidth,
+        document.documentElement.scrollWidth <= innerWidth];
+    }""")
+    assert seen == [True, True, True], f"The mark is cut or widens the page at 390 px: {seen}"
 
 
 def _expect_only_the_list_to_scroll(page: Page) -> None:
@@ -254,6 +276,10 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(run_items.first).to_contain_text(HYPERLOOP_OLDER_TOPIC)
         expect(failed).to_be_hidden()
         assert audit["runs_requests"] == [(200, 0), (200, 200), (200, 400)], audit["runs_requests"]
+
+        search.press("Escape")
+        expect(run_items).to_have_count(150)
+        _expect_the_last_days_marked(page, copy["deleted_after"])
 
         # Search terms never leak into any request URL, query string, or body.
         leaked = [

@@ -1296,6 +1296,24 @@ export function runStartedAt(runId) {
   return Number.isNaN(when.getTime()) ? null : when;
 }
 
+const DELETION_NOTICE_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * When a run is deleted, for its page and its row in the list: null, or
+ * { soon, date }. `deletes_after` is the server's (runs.deletes_after), null
+ * where nothing is deleted; `soon` is its last 14 days. A run still going is
+ * not deleted however old it is. The day is the one the moment itself falls
+ * on in the reader's time zone, so never a later one.
+ */
+export function deletion({ deletes_after, state } = {}, now = Date.now()) {
+  const when = typeof deletes_after === "string" ? new Date(deletes_after) : null;
+  if (!when || Number.isNaN(when.getTime()) || state === "running") return null;
+  const day = when.toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
+  // Chinese dates come without the spaces the page's own sentences put around numbers.
+  const date = locale().startsWith("zh") ? day.replace(/(\d+)([年月日])/g, "$1 $2").replace(/([年月])(\d)/g, "$1 $2") : day;
+  return { soon: when.getTime() - now <= DELETION_NOTICE_MS, date };
+}
+
 /**
  * The header a reader of someone else's run is shown: when it was assessed,
  * on which model, and how long it took. The header under the title was

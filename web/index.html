@@ -882,9 +882,13 @@
             <span id="run-leave-text"></span>
             <button type="button" class="gate__switch" id="run-leave-notify" hidden></button>
           </p>
+          <!-- Where the deployment deletes runs: until when this one is kept
+               (app.js paintDeletion). In its last 14 days #run-expiry says it. -->
+          <p class="run-outcome" id="run-kept" hidden></p>
         </div>
         <div class="pane__actions" id="run-actions"></div>
       </header>
+      <div class="run-expiry" id="run-expiry" role="note" hidden></div>
       <p class="run-shared" id="run-download-error" role="alert" hidden></p>
       <!-- For a signed-in reader of someone else's run (app.js paintActions):
            the run's link opens for whoever holds it, and the reads say
