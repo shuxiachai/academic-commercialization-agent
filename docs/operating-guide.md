@@ -823,6 +823,9 @@ card leave them out too; the saved file keeps them.
 In v23, under the summary score, a run that was given an asset reads that the
 score rates the technology in the topic, not the asset described for that run;
 the scorer was never given the asset.
+In v24, code with a character that Courier does not have, such as Chinese, is
+set in the report's own face, in the text and in a code block; it was printed
+as black boxes. Other code is still set in Courier.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
