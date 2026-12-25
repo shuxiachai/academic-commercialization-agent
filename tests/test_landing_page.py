@@ -340,8 +340,8 @@ def test_the_card_is_served_in_its_sign_in_mode():
     form = form[:form.index("</form>")]
     for element in ("account-sub", "account-sub-trial", "account-legal"):
         assert re.search(rf'<p class="gate__(?:sub|hint)" id="{element}"[^>]*\shidden>', form), element
-    assert re.search(r'id="account-password"[^>]*autocomplete="current-password"[^>]*'
-                     r'data-i18n-placeholder="account_password_plain" placeholder="Password">', form, re.S)
+    assert re.search(r'<label [^>]*for="account-password"[^>]*data-i18n="account_password_plain">Password</label>', form)
+    assert re.search(r'id="account-password"[^>]*autocomplete="current-password"', form)
     english, chinese = _STRINGS.split('"Simplified Chinese": {', 1)
     assert '    account_password_plain: "Password",' in english
     assert '    account_password_plain: "密码",' in chinese

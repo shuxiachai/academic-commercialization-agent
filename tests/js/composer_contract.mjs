@@ -3223,9 +3223,11 @@ const scenarios = {
     f.run('showGate()');
     const hint = f.get('#account-invite-hint');
     assert.equal(f.get('#account-invite').hidden, true, 'Signing in asks for no invite code');
+    assert.equal(f.get('#account-invite-label').hidden, true, 'and names none');
     assert.equal(hint.hidden, true);
     f.get('#account-toggle').onclick();
     assert.equal(f.get('#account-invite').hidden, false);
+    assert.equal(f.get('#account-invite-label').hidden, false);
     assert.equal(hint.hidden, false);
     if (kind === 'none') {
       assert.deepEqual(hint.children, ['account_invite_hint_ask']);

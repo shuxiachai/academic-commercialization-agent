@@ -4849,17 +4849,17 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     $("#account-legal").hidden = !creating;
     const password = $("#account-password");
     password.autocomplete = creating ? "new-password" : "current-password";
-    // The key travels on the element, so a change of language repaints the
-    // placeholder of the mode the card is in (i18n.apply).
-    password.dataset.i18nPlaceholder = creating ? "account_password_placeholder" : "account_password_plain";
-    password.placeholder = t(password.dataset.i18nPlaceholder);
+    say($("#account-password-label"), creating ? "account_password_placeholder" : "account_password_plain");
     // Invite mode asks up front; a reserved address asks after the server
     // says so (invite_required), so the field stays hidden until needed.
     const inviteShown = creating && (authConfig?.signup === "invite" || inviteNeeded);
-    $("#account-invite").hidden = !inviteShown;
-    paintInviteHint(inviteShown);
+    showInvite(inviteShown);
     syncBack();
     $("#account-email-input").focus();
+  };
+  const showInvite = (shown) => {
+    $("#account-invite-label").hidden = $("#account-invite").hidden = !shown;
+    paintInviteHint(shown);
   };
   const showCode = () => {
     accountForm.hidden = true;
@@ -5055,8 +5055,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
         accountError.hidden = false;
         if (err.code === "invite_required") {
           inviteNeeded = true;
-          $("#account-invite").hidden = false;
-          paintInviteHint(true);
+          showInvite(true);
           $("#account-invite").focus();
         } else {
           $("#account-password").select();
