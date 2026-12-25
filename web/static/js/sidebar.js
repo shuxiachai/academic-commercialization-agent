@@ -241,7 +241,7 @@ export function render(container, runs, {
     const lasted = lastedText(run.duration);
     label.textContent = !earlier ? (run.topic || run.run_id)
       : lasted ? t("run_earlier_row").replace("{state}", stateWord).replace("{duration}", lasted) : stateWord;
-    // The rail truncates aggressively, so the full topic lives in the title.
+    // The rail cuts a topic after its second line, so the full topic lives in the title.
     item.title = subject;
 
     // Only ever present for an admin request (api/access.py owner_label) —
@@ -268,7 +268,7 @@ export function render(container, runs, {
       text.className = "runitem__text";
       text.append(label);
       if (owner && time) {
-        // One second line for both, so an admin's shared-topic row stays two lines.
+        // One line for both, so an admin's shared-topic row grows by one line, not two.
         const meta = document.createElement("span");
         const separator = document.createElement("span");
         separator.textContent = " · ";
@@ -277,7 +277,6 @@ export function render(container, runs, {
       } else {
         text.append(owner || time);
       }
-      item.className = "runitem runitem--owned";
       item.append(dot, text);
     } else {
       item.append(dot, label);
