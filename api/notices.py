@@ -16,6 +16,12 @@ that ended more than a day before a sweep saw them are marked without a
 message: a deployment that was down for a week should not greet its return
 with a week of mail, and the run page said what happened.
 
+A run that a restart of the server stopped has no record of its end. It is
+announced as failed, with the cause its page gives (runs.restart_failure),
+once no process works on it any more. It has no time of ending either, so its
+day counts from its start: the run ended after that, so the message is never
+later than for a run with a record, and another restart does not move it.
+
 Only completed and failed runs are announced. A run the person cancelled is
 nobody's news, and a timeout is a failure the operator is already told of.
 The message carries the run's topic, which the account typed itself, and
@@ -73,28 +79,34 @@ def sweep(*, now: datetime | None = None) -> list[str]:
         if not accounts.is_user_owner(owner):
             continue
         record = runs.terminal_record(run_id)
-        if record is None:
+        if record is not None:
+            state, cause, ended, minutes = record.state, None, record.ended_at, record.elapsed_seconds // 60
+        else:
+            # Still going, just ended (the next sweep reads its record), or stopped by a restart.
+            cause = runs.restart_failure(run_id)
+            if cause is None or started is None:
+                continue
+            state, ended, minutes = "failed", started, None
+        if state not in ANNOUNCED:
+            _mark(run_dir, "skipped", state)
             continue
-        if record.state not in ANNOUNCED:
-            _mark(run_dir, "skipped", record.state)
-            continue
-        if moment - record.ended_at > WINDOW:
-            _mark(run_dir, "stale", record.state)
+        if moment - ended > WINDOW:
+            _mark(run_dir, "stale", state)
             continue
         user = accounts.user_by_id(_user_id(owner))
         if user is None or not user.notify_done:
-            _mark(run_dir, "declined", record.state)
+            _mark(run_dir, "declined", state)
             continue
         link = f"{mail.public_url()}/run/{run_id}"
         subject, text, body = mail.run_notice_message(
-            link, topic=runs.topic_of(run_id), state=record.state, minutes=record.elapsed_seconds // 60)
+            link, topic=runs.topic_of(run_id), state=state, minutes=minutes, cause=cause)
         try:
             mail.send(user.email, subject, text, body)
         except mail.MailError as exc:
-            _mark(run_dir, "failed", record.state)
+            _mark(run_dir, "failed", state)
             _LOGGER.warning("Run notice for account %d about %s not sent: %s", user.id, run_id, exc)
             continue
-        _mark(run_dir, "sent", record.state)
+        _mark(run_dir, "sent", state)
         announced.append(run_id)
     return announced
 

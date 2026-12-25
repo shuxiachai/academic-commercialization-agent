@@ -1871,13 +1871,15 @@ newest run directories each cycle and, for a run that has ended since the
 last sweep and belongs to an account that asked, sends one message to that
 account's address: the run's topic, whether it completed or failed, how
 long it took, and its link. A run the person cancelled, or that timed out,
-is not announced. Each run directory is decided once and marked
-(`.notice`), so a restart repeats nothing and an account that turns the
-notice on later is not told about older runs; a run that ended more than a
-day before a sweep saw it is marked without a message, so a deployment that
-was down does not return with a backlog of mail. A message that cannot be
-sent is logged by account id and not retried; the run page is the same
-either way. The messages count toward `MAIL_PER_DAY`.
+is not announced. A run that a server restart stopped is announced as
+failed, with that cause, once its worker process is gone. Each run
+directory is decided once and marked (`.notice`), so a restart repeats
+nothing and an account that turns the notice on later is not told about
+older runs; a run that ended more than a day before a sweep saw it is
+marked without a message, so a deployment that was down does not return
+with a backlog of mail. A run stopped by a restart has no recorded end, so
+its day counts from its start. A message that cannot be sent is logged by
+account id and not retried; the run page is the same either way. The messages count toward `MAIL_PER_DAY`.
 
 ### Run history in the page
 

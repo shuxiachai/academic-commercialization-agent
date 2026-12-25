@@ -200,15 +200,17 @@ def reset_message(link: str, *, minutes: int = 60) -> tuple[str, str, str]:
     return subject, text, html_body
 
 
-def run_notice_message(link: str, *, topic: str, state: str, minutes: int | None = None) -> tuple[str, str, str]:
+def run_notice_message(link: str, *, topic: str, state: str, minutes: int | None = None,
+                       cause: str | None = None) -> tuple[str, str, str]:
     """(subject, text, html) telling an account that one of its runs has ended.
 
     The topic is the account's own words, cut to a line and escaped for the
     card; the link is the run's capability, sent to the account's address
     and nowhere else. A finished run gets the report; a failed one gets the
-    run page, which says why and offers the checkpoint. The last line says
-    how to stop these, since an opt-in that cannot be undone from the
-    message is a complaint waiting to happen.
+    run page, which says why and offers the checkpoint. For a run that a
+    restart of the server stopped (`cause`) the message says so itself. The
+    last line says how to stop these, since an opt-in that cannot be undone
+    from the message is a complaint waiting to happen.
     """
     host = _service_host()
     shown = " ".join(topic.split()) or "—"
@@ -225,9 +227,16 @@ def run_notice_message(link: str, *, topic: str, state: str, minutes: int | None
     else:
         title = ("评估未完成", "Assessment did not finish")
         subject = f"评估未完成 / Assessment did not finish · {host}" if host else "评估未完成 / Assessment did not finish"
-        body_zh = f"你在 {{host}} 发起的评估「{{topic}}」未能完成{took_zh}。打开运行页可以看到原因；如果有检查点，可以从那里续跑。"
-        body_en = (f"Your assessment at {{host}}, “{{topic}}”, did not finish{took_en}. The run page says why; "
-                   "where there is a checkpoint, it can resume from there.")
+        if cause == "server_restart":
+            body_zh = ("你在 {host} 发起的评估「{topic}」未能完成：运行期间服务器重启，这次运行被中断。"
+                       "这不是你的题目或 Key 的问题。如果有检查点，可以在运行页续跑。")
+            body_en = ("Your assessment at {host}, “{topic}”, did not finish: the server restarted while it was "
+                       "going, which stopped it. Your topic and keys did not cause this. Where there is a "
+                       "checkpoint, you can resume the run from its page.")
+        else:
+            body_zh = f"你在 {{host}} 发起的评估「{{topic}}」未能完成{took_zh}。打开运行页可以看到原因；如果有检查点，可以从那里续跑。"
+            body_en = (f"Your assessment at {{host}}, “{{topic}}”, did not finish{took_en}. The run page says why; "
+                       "where there is a checkpoint, it can resume from there.")
         button = ("查看运行", "Open the run")
     note = ("不想再收到这类邮件？在账号面板里关掉“评估结束后发邮件给我”即可。",
             "To stop these messages, turn off the notice in the Account panel.")
