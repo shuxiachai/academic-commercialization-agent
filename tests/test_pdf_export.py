@@ -458,6 +458,58 @@ class StoryStructureTests(unittest.TestCase):
         self.assertTrue(any("Courier" in t for t in _texts(_story("Use `run()` here."))))
 
 
+class CodeFontTests(unittest.TestCase):
+    """Chinese inside backquotes was printed as black boxes: code was always
+    set in Courier, which has no Chinese characters (#1328)."""
+
+    REPORT = (
+        "# 报告\n\n材料是 `钙钛矿` 薄膜，**`加粗码`** 也在。\n\n- 列表 `晶硅` 一项，达到 `TRL 等级` 要求\n\n"
+        "| 项目 | 值 |\n|---|---|\n| 单元 | `碲化镉` |\n\n```\n代码块 = run()\n```\n"
+    )
+
+    def _faces(self, markdown: str, body_font: str) -> dict[str, tuple[str, float]]:
+        """The face and size each piece of text is drawn in."""
+        story = markdown_to_story(markdown, _build_styles(body_font))
+        cells = [cell for part in story if isinstance(part, Table) for row in part._cellvalues for cell in row]
+        return {frag.text.strip(): (frag.fontName, frag.fontSize)
+                for part in [*story, *cells] if isinstance(part, Paragraph) for frag in part.frags}
+
+    def test_code_courier_cannot_set_is_in_the_body_font_at_the_size_of_code(self):
+        pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+        faces = self._faces(self.REPORT, "STSong-Light")
+        for code in ("钙钛矿", "加粗码", "晶硅", "TRL 等级", "碲化镉", "代码块 = run()"):
+            with self.subTest(code=code):
+                self.assertEqual(faces[code], ("STSong-Light", 8))
+
+    def test_code_courier_can_set_stays_in_courier_beside_chinese(self):
+        pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+        faces = self._faces("调用 `run()` 处理 `钙钛矿`。\n\n```\nx = 5 µm\n```\n", "STSong-Light")
+        self.assertEqual(faces["run()"], ("Courier", 8))
+        self.assertEqual(faces["x = 5 µm"], ("Courier", 8))
+        self.assertEqual(faces["钙钛矿"], ("STSong-Light", 8))
+
+    def test_code_in_an_english_report_is_in_courier(self):
+        faces = self._faces("Use `run()` here.\n\n- item `a_b`\n\n| A |\n|---|\n| `c()` |\n\n```\nx = 1\n```\n",
+                            _FALLBACK_FONT)
+        for code in ("run()", "a_b", "c()", "x = 1"):
+            with self.subTest(code=code):
+                self.assertEqual(faces[code], ("Courier", 8))
+
+    def test_chinese_code_is_in_the_text_of_the_pdf_where_a_font_is_installed(self):
+        if _resolve_font("Simplified Chinese") != _EMBEDDED_FONT_NAME:
+            self.skipTest("no embedded CJK face on this host")
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = _generate_pdf(self.REPORT, Path(folder), "Simplified Chinese")
+            document = pdfium.PdfDocument(pdf.read_bytes())
+            try:
+                text = document[0].get_textpage().get_text_range()
+            finally:
+                document.close()
+        for code in ("钙钛矿", "加粗码", "晶硅", "TRL 等级", "碲化镉", "代码块 = run()"):
+            with self.subTest(code=code):
+                self.assertIn(code, text)
+
+
 class StoryEscapingTests(unittest.TestCase):
     """Bare &, < and > must be escaped or reportlab's XML parser rejects them."""
 

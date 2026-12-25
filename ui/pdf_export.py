@@ -107,7 +107,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: worker cut them are left out, here and in the decision card's reading.
 #: v23: under the summary score, where a run was given an asset, the first
 #: page says the score rates the technology in the topic, not that asset.
-DISPLAY_MARK = "report-display:v23"
+#: v24: code with a character that Courier does not have, such as Chinese, is
+#: set in the report's own face, where it was a row of black boxes.
+DISPLAY_MARK = "report-display:v24"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
@@ -282,6 +284,22 @@ def _drawable(text: str, font_name: str = "") -> str:
     marked = _EXPONENT.sub(lambda run: "^" + run.group(), text)
     table = _UNICODE_FIX_KEEP_EM_DASH if _font_has(font_name, "—") else _UNICODE_FIX
     return marked.translate(_SUPERSCRIPT_SIGNS).translate(table)
+
+
+def _code_font(text: str, body_font: str) -> str:
+    """The face for a piece of code: Courier when it has every character, else the body's.
+
+    Courier is a built-in face with the Windows Latin characters only, so
+    Chinese code was printed as black boxes. Beside Helvetica, which has no
+    more characters than Courier, code stays in Courier.
+    """
+    if body_font == _FALLBACK_FONT:
+        return "Courier"
+    try:
+        text.encode("cp1252")
+    except UnicodeEncodeError:
+        return body_font
+    return "Courier"
 
 
 def _resolve_font(output_language: str) -> str:
@@ -748,8 +766,6 @@ def _make_story_parser(
                 self._write("<b>")
             elif tag in ("em", "i"):
                 self._write("<i>")
-            elif tag == "code":
-                self._write("<font face='Courier' size='8'>")
             elif tag == "br":
                 self._write("<br/>")
             elif tag == "a":
@@ -791,8 +807,6 @@ def _make_story_parser(
                 self._write("</b>")
             elif tag in ("em", "i"):
                 self._write("</i>")
-            elif tag == "code":
-                self._write("</font>")
             elif tag == "pre":
                 self._flush_block(styles["Mono"])
             elif tag in ("td", "th"):
@@ -809,6 +823,16 @@ def _make_story_parser(
             # Skip whitespace-only text between structural table tags
             if top in ("table", "tbody", "thead", "tr", "ul", "ol"):
                 return
+            if "code" not in self._stk:
+                self._write_data(data)
+                return
+            # The face depends on the characters, so the tag waits for them.
+            face = _code_font(_drawable(data, styles["font"]), styles["font"])
+            self._write(f"<font face='{face}' size='8'>")
+            self._write_data(data)
+            self._write("</font>")
+
+        def _write_data(self, data: str) -> None:
             # Escape & < > so reportlab's XML parser doesn't mis-read them
             # as entity/tag markup. Inline <b>/<i> tags added by
             # handle_starttag are written directly and must NOT be escaped.
