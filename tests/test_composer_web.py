@@ -444,6 +444,28 @@ def test_the_run_heading_takes_its_direction_from_its_topic():
     assert 'dir="auto"' in heading
 
 
+def test_the_composer_says_six_agents_assess_the_sources():
+    """#1282: a run shows source collection followed by four agent steps (six agents
+    in all), so calling what follows retrieval 'a six-stage workflow' miscounted."""
+    root = Path(__file__).resolve().parents[1]
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+    i18n = (root / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
+    english = (
+        "Sources are retrieved and validated before six AI agents assess "
+        "commercialization potential. Reports show references, evidence gaps, "
+        "and applicability limits."
+    )
+    chinese = "系统先检索并校验来源，再由六个 AI 智能体评估商业化潜力。报告展示引用、证据缺口与适用范围。"
+    for forbidden in ("six-stage", "六阶段"):
+        assert forbidden not in index
+        assert forbidden not in i18n
+    sub = re.search(r'<p class="compose__sub" data-i18n="compose_sub">(.*?)</p>', index, re.S)
+    assert sub is not None
+    assert " ".join(sub.group(1).split()) == english
+    assert f'compose_sub: "{english}"' in i18n
+    assert f'compose_sub: "{chinese}"' in i18n
+
+
 @pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
 @pytest.mark.parametrize("kind", ["cancel", "cancel_left", "cancel_moved", "cancel_terminal",
                                  "delete", "delete_list", "delete_other", "delete_left", "delete_done", "delete_refused"])
