@@ -312,7 +312,7 @@ class ResumeEstimateTests(_Root):
             snapshot = run_dir / runs.RESUME_SNAPSHOT_DIRECTORY
             (snapshot / "checkpoints").mkdir(parents=True)
             if not cold:
-                from academic_agent.checkpoint_runtime import TASK_NODES, pipeline_revision, retrieval_identity
+                from academic_agent.checkpoint_runtime import TASK_NODES, analysis_revision, retrieval_identity
                 from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, ModelIdentity, hash_text
                 from academic_agent.run_spec import RunSpec
 
@@ -320,7 +320,7 @@ class ResumeEstimateTests(_Root):
                 # estimate control must actually have a reusable prefix.
                 spec = RunSpec(topic="Resume estimate fixture")
                 CheckpointStore(snapshot).commit(
-                    retrieval_identity(spec, revision=pipeline_revision(), as_of_date=datetime.now(UTC).date()),
+                    retrieval_identity(spec, revision=analysis_revision(), as_of_date=datetime.now(UTC).date()),
                     '{"topic": "Resume estimate fixture"}', output_format="json",
                 )
                 if other_model:
@@ -330,7 +330,7 @@ class ResumeEstimateTests(_Root):
                         CheckpointStore(snapshot).commit(CheckpointIdentity(
                             node_id=node, input_sha256=hash_text("input"), evidence_sha256=hash_text("evidence"),
                             config_sha256=hash_text("config"), upstream_sha256={},
-                            pipeline_revision=pipeline_revision(), as_of_date=datetime.now(UTC).date(),
+                            pipeline_revision=analysis_revision(), as_of_date=datetime.now(UTC).date(),
                             model=ModelIdentity(provider="deepseek", model="model-a"),
                         ), f"# {node}\n", output_format="markdown")
                     runs._write_launch_model(run_dir, "model-b")
