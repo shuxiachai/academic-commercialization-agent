@@ -4359,6 +4359,8 @@ async function decideAccess() {
     authConfig = access?.accounts ?? null;
     if (access?.account) {
       applyAccountMode(access.account);
+      // Not over a run or a comparison: a report is read without keys.
+      if (sharedPath()) return;
       // Not for an account about to use its trial: the keys card would be the
       // first thing a newcomer sees, in front of the one run that needs none.
       if (!accountHasKeys() && !operatorPays() && !trialPays()) await showGate(null, { keysOnly: true });
