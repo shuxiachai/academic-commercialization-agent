@@ -1380,6 +1380,11 @@
 /* Each run's figures start under its card's text; the difference keeps to the right edge. */
 .compare__table .compare__delta, .compare__table thead th:last-child { text-align: right; }
 .compare__row--overall th, .compare__row--overall td { font-weight: 600; color: var(--text-primary); }
+.compare__profile-row td, .compare__profile-note-row td { white-space: normal; }
+.compare__profile-row td[data-unknown] { overflow-wrap: anywhere; }
+.compare__table .compare__profile-note-row td { text-align: left; }
+.compare__profile-note { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); }
+
 .compare__delta[data-sign="up"]   { color: var(--success); }
 .compare__delta[data-sign="down"] { color: var(--danger); }
 .compare__delta[data-sign="same"] { color: var(--text-tertiary); }
@@ -1401,7 +1406,7 @@
   .compare__corner { display: none; }
   .compare__table { table-layout: auto; }
   .compare__col--label, .compare__col--run, .compare__col--delta { width: auto; }
-  .compare__table th, .compare__table td { padding-inline: var(--space-3); }
+  .compare__table th, .compare__table td { padding-inline: var(--space-2); }
   .compare__table td { text-align: right; }
   /* The figures keep to the right of their column here, so their headings do
      too, each on one line; the first column's stays on the left. */

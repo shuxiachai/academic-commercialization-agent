@@ -242,7 +242,8 @@ const scenarios = {
     const opened = [];
     compare.render(container, compare.comparison(run(A, "completed", SCORES_A), run(B, "completed", SCORES_B)),
       { onOpen: (id) => opened.push(id) });
-    const cells = container.all((n) => n.tag === "td").map((n) => n.textContent);
+    const cells = container.all((n) => n.tag === "tr" && !n.className.startsWith("compare__profile-"))
+      .flatMap((row) => row.children.filter((n) => n.tag === "td")).map((n) => n.textContent);
     assert.deepEqual(cells.slice(0, 6), ["48.6", "61.2", "+12.6", "5 / 9", "6 / 9", "+1"]);
     const deltas = container.all((n) => n.className.includes("compare__delta"));
     assert.deepEqual(deltas.map((n) => n.dataset.sign), ["up", "up", "same", "up", "up"]);
@@ -624,6 +625,101 @@ const scenarios = {
     assert.deepEqual(other.compare_summary.cells.map(marks), [[undefined, undefined], ["ar", "rtl"]]);
     assert.deepEqual(rows(on(A, SCORES_A, REPORT, "Klingon"), on(B, SCORES_B, REPORT, "constructor"))
       .compare_summary.cells.map(marks), [[undefined, undefined], [undefined, undefined]]);
+  },
+  async scoring_profiles() {
+    Object.assign(globalThis.document, { querySelectorAll: () => [], documentElement: {} });
+    const i18n = await import("../../web/static/js/i18n.js");
+    const loaded = async (id, sources) => {
+      globalThis.fetch = async (url) => {
+        const path = String(url);
+        if (path.endsWith("/sources")) return sources instanceof Error
+          ? Promise.reject(sources) : response(200, sources);
+        if (path.endsWith("/scores")) return response(200, SCORES_A);
+        if (path.includes("/report?")) return response(200, REPORT);
+        return response(200, { state: "completed", topic: "Same topic" });
+      };
+      return compare.load(id);
+    };
+    const cases = [
+      [{ weight_profile: "industrial" }, { weight_profile: "biomedical" }, true,
+        ["Industrial", "Biomedical"], ["工业制造", "生物医药"]],
+      [{ weight_profile: "material_science" }, { weight_profile: "clean_tech" }, true,
+        ["Materials", "Clean tech"], ["材料", "清洁技术"]],
+      [{ weight_profile: "software_ai" }, { weight_profile: "software_ai" }, false,
+        ["Software / AI", "Software / AI"], ["软件 / AI", "软件 / AI"]],
+      [{}, { weight_profile: "materials_future" }, false,
+        ["Not recorded", "Unrecognized profile (materials_future)"], ["未记录", "无法识别的领域（materials_future）"]],
+      [new Error("offline"), { weight_profile: "clean_tech" }, false,
+        ["Could not be read", "Clean tech"], ["无法读取", "清洁技术"]],
+    ];
+    for (const [leftSources, rightSources, different, english, chinese] of cases) {
+      const left = await loaded(A, leftSources);
+      const right = await loaded(B, rightSources);
+      await Promise.all([left.profile, right.profile]);
+      for (const [language, labels, title, notice] of [
+        ["English", english, "Scoring profile", "These two scores use different weights, so part of the difference comes from the weights and not from the ratings. Compare the single dimensions instead."],
+        ["Simplified Chinese", chinese, "评分所用的领域", "两个总分使用的权重不同，差值有一部分来自权重，而不是评级。请对照各项评级。"],
+      ]) {
+        i18n.setLanguage(language);
+        const box = new Element("div");
+        compare.render(box, compare.comparison(left, right));
+        await Promise.resolve();
+        const row = box.find((n) => n.className === "compare__profile-row");
+        assert.ok(row, "a profile row is shown");
+        assert.deepEqual(row.children.slice(0, 3).map((n) => n.textContent), [title, ...labels]);
+        const notes = box.all((n) => n.className === "compare__profile-note" && !n.hidden);
+        assert.deepEqual(notes.map((n) => n.textContent), different ? [notice] : []);
+        const overall = box.find((n) => n.className === "compare__row--overall");
+        assert.deepEqual(overall.children.slice(1).map((n) => n.textContent), ["48.6", "48.6", "0"],
+          "profiles do not change scores or differences");
+      }
+    }
+    i18n.setLanguage("English");
+    const unfinished = { ...await loaded(A, { weight_profile: "industrial" }),
+      status: { state: "failed" } };
+    const other = await loaded(B, { weight_profile: "biomedical" });
+    await Promise.all([unfinished.profile, other.profile]);
+    const box = new Element("div");
+    compare.render(box, compare.comparison(unfinished, other));
+    await Promise.resolve();
+    assert.equal(box.find((n) => n.className === "compare__profile-note").hidden, true,
+      "a run without a score cannot establish a difference between scores");
+  },
+  async late_scoring_profiles() {
+    let release;
+    const delayed = new Promise((resolve) => { release = resolve; });
+    const seen = [];
+    globalThis.fetch = async (url) => {
+      const path = String(url);
+      seen.push(path);
+      if (path.endsWith("/sources")) return path.includes(A) ? delayed : response(200, { weight_profile: "industrial" });
+      if (path.endsWith("/scores")) return response(200, SCORES_A);
+      if (path.includes("/report?")) return response(200, REPORT);
+      return response(200, { state: "completed", topic: "Same topic" });
+    };
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(Error("profile blocked the table")), 1000).unref());
+    const [left, right] = await Promise.race([Promise.all([compare.load(A), compare.load(B)]), timeout]);
+    assert.ok(seen.includes(`/api/runs/${A}/sources`), "the sources read was started");
+    const box = new Element("div");
+    compare.render(box, compare.comparison(left, right));
+    await Promise.resolve();
+    assert.ok(box.find((n) => n.className === "compare__row--overall"), "scores are drawn before sources arrive");
+    const oldRow = box.find((n) => n.className === "compare__profile-row");
+    assert.ok(oldRow);
+    assert.equal(oldRow.children[1].textContent, "Loading…");
+    assert.equal(oldRow.children[2].textContent, "Industrial");
+    // Draw a different pair before the first sources request returns. The old
+    // response may update its detached row but cannot change the current pair.
+    const replacement = { ...left, id: "other", profile: Promise.resolve({ state: "recorded", name: "clean_tech" }) };
+    compare.render(box, compare.comparison(replacement, right));
+    await Promise.resolve();
+    const current = box.find((n) => n.className === "compare__profile-row");
+    release(response(200, { weight_profile: "biomedical" }));
+    await left.profile;
+    await Promise.resolve();
+    assert.deepEqual(current.children.slice(1, 3).map((n) => n.textContent), ["Clean tech", "Industrial"]);
+    assert.equal(box.find((n) => n.className === "compare__profile-note").textContent,
+      "These two scores use different weights, so part of the difference comes from the weights and not from the ratings. Compare the single dimensions instead.");
   },
   async loads_the_decision_only_when_asked() {
     // The reads the comparison makes, through the shipped api.js and a scripted fetch.
