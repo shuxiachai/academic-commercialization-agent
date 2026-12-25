@@ -726,6 +726,11 @@ def test_the_landing_answers_six_questions_and_each_answer_is_already_written_do
     assert "the model provider could not be reached" in run_en
     assert "could not be reached" in a6 and "does not count toward today's runs" in a6
     assert "up to three such runs a day per account" in a6
+    # The other one: a restart that stopped the run, with a limit of its own.
+    assert runs.RESTART_REFUNDS_PER_DAY == 3
+    assert "the server restarted while it was going" in run_en
+    assert "a restart of this service stopped does not count either, also up to three a day per account" in a6
+    assert "被本服务重启打断的运行同样不计入，每个账户每天也最多 3 次" in a6_zh
     assert "连不上模型服务" in a6_zh and "这样不计入的运行，每个账户每天最多 3 次" in a6_zh
 
     # Each question is a control a finger can press.

@@ -20,7 +20,10 @@ the cap off exactly when the path is worst.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import subprocess
+import sys
 import unittest
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -28,8 +31,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from academic_agent import pipeline_worker
+from academic_agent.run_presence import PRESENCE_FILENAME, worker_is_gone, working_on
 from academic_agent.run_terminal import TerminalRecord, UsageAccounting, commit_terminal_record
-from api import runs
+from api import accounts, main, runs
 
 OWNER, OTHER = "code-owner-a", "code-owner-b"
 UNREACHABLE = "Connection error."
@@ -256,6 +260,186 @@ class RefundNeverBreaksTheReapTests(_Ledger):
         with patch.object(runs, "_read_terminal", side_effect=RuntimeError("boom")):
             self.assertEqual(runs.active_count(), 0)
         self.assertEqual(self._used(), 1)
+
+
+class RestartRefundTests(_Ledger):
+    """A run stopped by a restart kept the day's unit: its refund needed a
+    record of how the run ended, and a restart leaves none (#1317)."""
+
+    def setUp(self):
+        super().setUp()
+        self._restarted()
+
+    def _restarted(self):
+        """The same outputs under a new process: nothing is remembered but the files."""
+        runs._registry.clear()
+        runs._daily_counts.clear()
+        runs._daily_date = None
+        started = patch.object(runs, "_SERVER_STARTED_AT", datetime.now(UTC) + timedelta(seconds=2))
+        started.start()
+        self.addCleanup(started.stop)
+
+    def _going_run(self, *, owner=OWNER, charged=True, status=None, held=True):
+        """A charged run whose worker has gone and left no word of its end."""
+        self._number += 1
+        run_id = f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{self._number:032x}"
+        run_dir = self.root / run_id
+        run_dir.mkdir()
+        if owner is not None:
+            (run_dir / ".owner").write_text(owner, encoding="utf-8")
+        charged_on = None
+        if charged:
+            with runs._registry_lock:
+                charged_on = runs._admit_paid_operation_locked(owner=owner, byok=False)
+        runs._write_daily_charge(run_dir, charged_on)
+        (run_dir / "status.json").write_text(
+            json.dumps(status or {"stage": "Agent 2", "done": False}), encoding="utf-8")
+        if held:
+            with working_on(run_dir):
+                pass
+        return run_id, run_dir
+
+    def test_a_stopped_run_is_given_back_once_and_says_why(self):
+        run_id, run_dir = self._going_run()
+        # What the worker last logged is not why it stopped.
+        (run_dir / "process.log").write_text("[search] a source timed out, skipped", encoding="utf-8")
+        self._going_run(charged=False)
+        self._ended_run(error="ValueError: unexpected")
+        self.assertEqual(self._used(), 2)
+
+        self._restarted()
+        self.assertEqual(runs.refund_restarted_runs(), [run_id])
+        self.assertEqual(self._used(), 1)
+        state = runs.get_state(run_id)
+        self.assertEqual((state["state"], state["error_code"]), ("failed", "server_restart"))
+        self.assertEqual((state["daily_charge"], state["daily_charge_reason"]), ("refunded", "server_restart"))
+
+        for _ in range(2):
+            self._restarted()
+            self.assertEqual(runs.refund_restarted_runs(), [])
+            self.assertEqual(self._used(), 1)
+
+    def test_a_trial_goes_back_with_it_once(self):
+        run_id, run_dir = self._going_run(owner="user-7")
+        runs.mark_trial(run_id, user_id=7, day="2026-12-25")
+        with patch.object(accounts, "release_trial") as release:
+            self._restarted()
+            runs.refund_restarted_runs()
+            self._restarted()
+            runs.refund_restarted_runs()
+        release.assert_called_once_with(accounts.TrialClaim(user_id=7, day="2026-12-25"))
+        self.assertTrue(json.loads((run_dir / ".trial").read_text(encoding="utf-8"))["released"])
+
+    def test_nothing_else_is_given_back(self):
+        yesterday = datetime.now(UTC).date() - timedelta(days=1)
+        kept = {
+            "yesterday's": lambda d: runs._write_daily_charge(d, yesterday),
+            "cancelled, by its marker": lambda d: (d / "cancelled.marker").write_text("", encoding="utf-8"),
+            "failed, by its status": lambda d: (d / "status.json").write_text(
+                json.dumps({"done": True, "error": "ValueError: x"}), encoding="utf-8"),
+            "finished, by its status": lambda d: (d / "status.json").write_text(
+                json.dumps({"done": True}), encoding="utf-8"),
+            "out of time, by its error log": lambda d: (d / "error.log").write_text(
+                "Analysis timed out after 30 minutes.", encoding="utf-8"),
+            "damaged status": lambda d: (d / "status.json").write_text("{not json", encoding="utf-8"),
+            "damaged end": lambda d: (d / "terminal.json").write_text("{not json", encoding="utf-8"),
+            "damaged charge": lambda d: (d / ".daily_charge").write_text("{not json", encoding="utf-8"),
+            "damaged owner": lambda d: (d / ".owner").write_text("", encoding="utf-8"),
+            "no worker's word": lambda d: (d / PRESENCE_FILENAME).unlink(),
+        }
+        for number, (name, damage) in enumerate(kept.items(), 1):
+            with self.subTest(case=name):
+                _, run_dir = self._going_run()
+                damage(run_dir)
+                before = (run_dir / ".daily_charge").read_text(encoding="utf-8")
+                self._restarted()
+                self.assertEqual(runs.refund_restarted_runs(), [])
+                self.assertEqual(self._used(), number)
+                self.assertEqual((run_dir / ".daily_charge").read_text(encoding="utf-8"), before)
+
+    def test_a_recorded_end_or_no_charge_gives_nothing_back(self):
+        for state in ("completed", "failed", "cancelled", "timeout"):
+            _, run_dir = self._ended_run(state=state, error=None)
+            with working_on(run_dir):
+                pass
+            run_dir.rename(self.root / f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{self._number:032x}")
+        self._going_run(charged=False)
+        self._restarted()
+        self.assertEqual(runs.refund_restarted_runs(), [])
+        self.assertEqual(self._used(), 4)
+
+    def test_a_run_of_this_server_is_not_touched(self):
+        run_id, _ = self._going_run()
+        with patch.object(runs, "_SERVER_STARTED_AT", datetime.now(UTC) - timedelta(minutes=1)):
+            self.assertEqual(runs.refund_restarted_runs(), [])
+        runs._registry[run_id] = runs._Handle(run_id=run_id, topic="t", proc=_Exited(), owner=OWNER)
+        self.assertEqual(runs.refund_restarted_runs(), [])
+
+    def test_a_run_another_process_works_on_waits_for_it(self):
+        """A server killed outright can leave its worker running."""
+        run_id, run_dir = self._going_run(held=False)
+        worker = subprocess.Popen(
+            [sys.executable, "-c",
+             "import sys; from pathlib import Path; from academic_agent.run_presence import working_on\n"
+             "with working_on(Path(sys.argv[1])):\n    print('working', flush=True); sys.stdin.read()",
+             str(run_dir)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(worker.stdout.readline().strip(), "working")
+            self.assertFalse(worker_is_gone(run_dir))
+            self._restarted()
+            self.assertEqual(runs.refund_restarted_runs(), [])
+        finally:
+            worker.kill()
+            worker.communicate(timeout=30)
+        self.assertTrue(worker_is_gone(run_dir), "the lock goes with the process, however it ends")
+        self.assertEqual(runs.refund_restarted_runs(), [run_id])
+
+    def test_the_limit_holds_across_restarts_and_owners(self):
+        given = []
+        for _ in range(5):
+            _, run_dir = self._going_run()
+            self._restarted()
+            runs.refund_restarted_runs()
+            given.append(runs._read_daily_charge(run_dir))
+        self.assertEqual(given, ["refunded"] * runs.RESTART_REFUNDS_PER_DAY + ["charged"] * 2)
+        self.assertEqual(self._used(), 2)
+        other_id, _ = self._going_run(owner=OTHER)
+        self._restarted()
+        self.assertEqual(runs.refund_restarted_runs(), [other_id])
+
+    def test_a_stop_between_the_two_writes_leaves_it_charged(self):
+        _, run_dir = self._going_run()
+        self._restarted()
+        with patch.object(runs, "_refund_daily_charge_locked", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                runs.refund_restarted_runs()
+        self._restarted()
+        self.assertEqual(runs.refund_restarted_runs(), [])
+        self.assertEqual(self._used(), 1)
+
+    def test_what_cannot_be_written_keeps_the_charge(self):
+        _, run_dir = self._going_run()
+        self._restarted()
+        with patch.object(runs, "_write_daily_ledger_locked", side_effect=runs.PaidLedgerUnavailable("disk")):
+            self.assertEqual(runs.refund_restarted_runs(), [])
+        self.assertEqual(runs._read_daily_charge(run_dir), "charged")
+        with patch.object(runs, "_write_daily_charge", side_effect=OSError("disk")):
+            self.assertEqual(runs.refund_restarted_runs(), [])
+        self.assertEqual(self._used(), 1)
+        (self.root / ".paid-operation-ledger.json").write_text("{not json", encoding="utf-8")
+        self._restarted()
+        self.assertEqual(runs.refund_restarted_runs(), [])
+
+    def test_the_server_does_it_before_its_first_answer(self):
+        run_id, _ = self._going_run()
+        self._restarted()
+
+        async def start():
+            async with main._lifespan(main.app):
+                return runs.get_state(run_id)["daily_charge"]
+
+        self.assertEqual(asyncio.run(start()), "refunded")
 
 
 class ChargeMarkerReasonTests(unittest.TestCase):

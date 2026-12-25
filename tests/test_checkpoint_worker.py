@@ -20,6 +20,7 @@ from academic_agent.evidence import (
     EvidenceReport,
     EvidenceSource,
 )
+from academic_agent.run_presence import worker_is_gone
 from academic_agent.run_spec import RESUME_SNAPSHOT_DIRECTORY
 from academic_agent.source_pipeline import SourceCollection
 
@@ -229,6 +230,8 @@ def test_restarted_worker_reuses_all_nodes_after_parent_directory_disappears(
     source_directory = _run_worker(tmp_path, source_id, source_collection, source_crew)
 
     assert source_crew.executed == list(TASK_NODES)
+    # The lock a restarted server reads (#1317): left behind, and held by nobody.
+    assert worker_is_gone(source_directory)
     for node in ("retrieval", *TASK_NODES):
         assert (source_directory / "checkpoints" / node / "manifest.json").is_file()
 
