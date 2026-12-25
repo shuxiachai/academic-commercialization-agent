@@ -928,7 +928,7 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
                          ".samples__reader > .empty-note", ".samples__toc", ".samples__download",
                          ".samples__context", ".samples__reader > .verdict-card",
                          ".samples__reader > .brief", ".samples__scorecard", ".samples__next",
-                         ".samples__neighbours"):
+                         ".samples__neighbours", ".samples__name"):
             expect(page.locator(selector)).to_be_hidden()
         expect(notice).to_be_visible()
         expect(report).to_be_visible()
@@ -1306,7 +1306,8 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
     """
     listed = page.request.get(f"{base_url}/api/samples")
     assert listed.status == 200, "The sample catalog did not answer."
-    slugs = [item["slug"] for item in listed.json()]
+    catalog = listed.json()
+    slugs = [item["slug"] for item in catalog]
     assert len(slugs) >= 2, "The contents journey needs two samples."
     reads: list[str] = []
     others = page.locator("#sample-others")
@@ -1511,7 +1512,9 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
         # opens from the keyboard and says whether it is open; /samples has the
         # cards and no line, through Back and Forward too.
         cards = page.locator(".samples__list .sample-card")
+        name = page.locator("#sample-name")
         expect(others).to_be_hidden()
+        expect(name).to_be_hidden()
         page.set_viewport_size({"width": 390, "height": 844})
         load("hyperloop")
         for language, line in (("Simplified Chinese", "其他示例（{}）"), ("English", "Other samples ({})")):
@@ -1521,6 +1524,44 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
             brief_top = page.evaluate(
                 "() => document.querySelector('#sample-reader > .brief').getBoundingClientRect().top + window.scrollY")
             assert brief_top < 844, f"The brief of a named sample starts at {brief_top} px of a phone's screen in {language}."
+
+        # #1326: that screen no longer said which sample it was. Each says its
+        # name, as its card does, in the room the introduction leaves: without
+        # the name the introduction is back, and the brief must not have
+        # started higher then.
+        named_screen = """() => {
+            const name = document.querySelector("#sample-name");
+            const { top, bottom } = name.getBoundingClientRect();
+            const brief = () => document.querySelector("#sample-reader > .brief").getBoundingClientRect().top;
+            const named = brief();
+            name.hidden = true;
+            const introduced = document.querySelector(".samples__intro p").getClientRects().length > 0;
+            const unnamed = brief();
+            name.hidden = false;
+            return { top: top + window.scrollY, bottom: bottom + window.scrollY, named, unnamed, introduced,
+                headings: [...document.querySelectorAll("h1")].filter((h1) => !h1.closest("article.prose")).length };
+        }"""
+        for language, translated in (("Simplified Chinese", True), ("English", False)):
+            page.select_option("#ui-lang", language)
+            for index, item in enumerate(catalog):
+                slug = show(index)
+                expect(name).to_have_text((translated and item.get("title_zh")) or item["title"])
+                screen = page.evaluate(named_screen)
+                assert 0 <= screen["top"] and screen["bottom"] <= 844, (slug, language, screen)
+                assert screen["introduced"] and screen["named"] <= screen["unnamed"], (slug, language, screen)
+                assert screen["headings"] == 1, (slug, language, screen)
+            _assert_heading_outline(page, f"named sample on a phone in {language}")
+        # The link to the next sample leads to its name, and Back to this one's.
+        show(0)
+        page.locator("#sample-reader > .samples__neighbours a").last.click()
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{slugs[1]}")
+        shown()
+        expect(name).to_have_text(catalog[1]["title"])
+        expect(name).to_be_in_viewport(ratio=1)
+        page.go_back()
+        page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{slugs[0]}")
+        shown()
+        expect(name).to_have_text(catalog[0]["title"])
         expect(cards.first).to_be_hidden()
         others.focus()
         for expanded in ("true", "false"):
@@ -1532,6 +1573,7 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
         assert response is not None and response.ok, "The sample list did not load."
         shown()
         expect(others).to_be_hidden()
+        expect(name).to_be_hidden()
         show(0)
         page.go_back()
         page.wait_for_function("() => location.pathname === '/samples'")
