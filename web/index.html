@@ -583,7 +583,7 @@
                      the choice; the paragraph below shows only while a PDF is read
                      or attached. It used to stand under every composer. -->
                 <button type="button" class="chip-btn" id="attach-btn" title="Attach a paper (PDF)" data-i18n-title="title_attach"
-                        aria-describedby="paper-privacy-hint">
+                        aria-describedby="paper-privacy-hint paper-run-note">
                   <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                     <path d="M10.5 5.5l-4 4a1.5 1.5 0 002.1 2.1l4.2-4.2a3 3 0 00-4.2-4.2L4 7.8a4.5 4.5 0 006.4 6.4l3.3-3.3"
                           stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
@@ -637,6 +637,10 @@
               <input type="file" id="pdf-input" accept=".pdf,application/pdf" class="visually-hidden" tabindex="-1">
               <!-- Why one or two characters cannot be started. -->
               <p class="composer__privacy composer__short" id="topic-short" role="status" hidden></p>
+              <!-- Reading a paper uses one of the day's runs and starts as the
+                   file is chosen, so it is said before that, here and in the
+                   Paper button's description (app.js paintPaperRunNote). -->
+              <p class="composer__privacy" id="paper-run-note" hidden></p>
               <div class="composer__attachment" id="attachment" hidden></div>
               <!-- A verified account's first assessment(s) run on the deployment's
                    keys; said here so a newcomer is not sent for keys first. -->

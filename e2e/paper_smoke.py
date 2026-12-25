@@ -6,13 +6,14 @@ Chromium, and exercises keyboard file picking, held extraction locks and
 drop-during-extraction refusals, topic suggestion vs keeping a typed topic,
 non-PDF drop refusal, 413 keeping vs clearing attachments, 429 rate_limited
 handling, what was read from the paper and the usage line in their folds,
-Remove paper, and POST /api/runs paper_id inclusion across English, Chinese,
+Remove paper, the line saying which run a paper uses, and POST /api/runs paper_id inclusion across English, Chinese,
 and 390 px viewport width.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -47,6 +48,8 @@ COPY = {
         "reading_fold": "What was read from the paper",
         "tech_fold": "Technical details",
         "nothing_found": "Nothing found.",
+        "run_note": "Attaching a paper uses 1 of today's runs, and starting uses another.",
+        "last_run_note": "1 run left today: reading a paper would use it, and the assessment could then not start today.",
     },
     "zh-CN": {
         "reading": "正在读取 paper.pdf…",
@@ -61,6 +64,8 @@ COPY = {
         "reading_fold": "从论文读到的内容",
         "tech_fold": "技术信息",
         "nothing_found": "没有找到。",
+        "run_note": "上传论文会使用 1 次今日额度，开始评估再使用 1 次。",
+        "last_run_note": "今日只剩 1 次额度：读取论文会用掉这一次，今天就不能再开始评估了。",
     },
 }
 
@@ -108,12 +113,12 @@ def _routes(context, base: str, audit: dict) -> None:
                 route.abort()
             elif request.method == "GET" and path == "/api/access/check":
                 if request.headers.get("x-access-code") == ACCESS_CODE:
-                    _json(route, {"ok": True, "plan_preview": False, "daily_quota": False})
+                    _json(route, {"ok": True, "plan_preview": False, "daily_quota": True})
                 else:
                     _json(route, {"detail": "Access code required."}, status=401)
             elif request.method == "GET" and path == "/api/quota":
                 if request.headers.get("x-access-code") == ACCESS_CODE:
-                    _json(route, {"limit": 10, "used": 0, "remaining": 10})
+                    _json(route, {"limit": 10, "used": 10 - audit["runs_left"], "remaining": audit["runs_left"]})
                 else:
                     _json(route, {"detail": "Access code required."}, status=401)
             elif request.method == "GET" and path == "/api/runs":
@@ -156,7 +161,8 @@ def _routes(context, base: str, audit: dict) -> None:
 
 def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
     copy = COPY[locale]
-    audit: dict[str, list] = {
+    audit: dict = {
+        "runs_left": 9,
         "paper_posts": [],
         "run_posts": [],
         "unexpected": [],
@@ -190,6 +196,19 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         tech_fold = attachment.locator("details").filter(has_text=copy["tech_fold"])
         read_values = reading_fold.locator("dd")
 
+        # 0. The run a paper uses is said before a file is chosen, under the topic
+        # and in the Paper button's description, and wraps on a phone (#1284).
+        run_note = page.locator("#paper-run-note")
+        expect(run_note).to_be_visible()
+        expect(run_note).to_have_text(copy["run_note"])
+        expect(attach_btn).to_have_accessible_description(re.compile(re.escape(copy["run_note"])))
+        if phone:
+            for width in (320, PHONE["width"]):
+                page.set_viewport_size({"width": width, "height": PHONE["height"]})
+                assert page.evaluate(
+                    "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+                ), f"The line on the run a paper uses scrolls the page sideways at {width} px."
+
         # 1. Keyboard Tab from topic -> Attach, Enter opens file chooser; reply is held.
         topic.focus()
         page.keyboard.press("Tab")
@@ -201,6 +220,8 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         _wait_requests(page, audit["paper_posts"], 1)
         expect(attachment).to_be_visible()
         expect(attachment).to_contain_text(copy["reading"])
+        expect(run_note).to_be_hidden()
+        audit["runs_left"] = 1  # what the count read after this paper says
         expect(attach_btn).to_be_disabled()
         expect(run_btn).to_be_disabled()
 
@@ -224,6 +245,7 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(attachment).to_contain_text(copy["aux_scope"])
         expect(attachment).to_contain_text(copy["aux_tokens"])
         expect(remove_btn).to_be_visible()
+        expect(run_note).to_be_hidden()
         expect(topic).to_have_value("Solid-state sulfide electrolyte commercialization")
         expect(latest_toast).to_have_text(copy["attached"])
         expect(attach_btn).to_be_enabled()
@@ -291,6 +313,9 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         # 7. Removing the paper and submitting a run sends POST /api/runs with paper_id=None.
         remove_btn.click()
         expect(attachment).to_be_hidden()
+        # The one run left would go on the paper, and none on the assessment.
+        expect(run_note).to_be_visible()
+        expect(run_note).to_have_text(copy["last_run_note"])
         run_btn.click()
         _wait_requests(page, audit["run_posts"], 1)
         assert audit["run_posts"][0].request.post_data_json["paper_id"] is None

@@ -2164,6 +2164,26 @@ function paintTopicShort(short) {
   topic.setAttribute("aria-describedby", note.hidden ? "topic-count" : "topic-count topic-short");
 }
 
+/* Whether what this reader starts is counted against a daily allowance: an
+ * account's always is, a visitor's on their own keys never. */
+function allowanceApplies() {
+  return quotaEnabled && !(byokMode && !accountMode);
+}
+
+/* Reading a paper uses one of the day's runs (api/main.py reserves a paid
+ * operation for it), and choosing the file starts the reading, so the cost is
+ * said before that. The text stays in place while a paper is read or attached
+ * and only the line is hidden: it is also the Paper button's description, and
+ * replacing the paper uses another run. */
+function paintPaperRunNote() {
+  const note = $("#paper-run-note");
+  const left = lastQuota?.remaining;
+  const text = !allowanceApplies() || left <= 0 ? ""
+    : t(left === 1 ? "paper_uses_last_run" : "paper_uses_run");
+  note.textContent = text;
+  note.hidden = !text || extracting || Boolean(attachedPaper);
+}
+
 function syncComposer() {
   // The account's own assessment is going: a preview, a start or an upload
   // now would be refused (paintActiveRun says why beside the button).
@@ -2192,6 +2212,7 @@ function syncComposer() {
   // What happens to a PDF's text, while there is a PDF: being read, or
   // attached. Before one is chosen it is the Paper button's description.
   $("#paper-privacy").hidden = !(extracting || attachedPaper);
+  paintPaperRunNote();
   paintRerunNote();
   // Keep the submitted payload stable in the visible composer as well. The
   // handler guard still matters for programmatic submits and queued events.
@@ -2462,6 +2483,7 @@ function paintQuota() {
   el.textContent = summary.text;
   el.title = summary.title;
   el.classList?.toggle("composer__quota--empty", summary.exhausted);
+  paintPaperRunNote();
   paintPlanStartNote();
 }
 
@@ -2645,7 +2667,7 @@ function paintPlanStartNote() {
   if (!note || !planState) return;
   const { time, quota, title } = runView.planStartNote({
     eta: planState.eta, limitSeconds: planState.limit, quota: lastQuota,
-    quotaApplies: quotaEnabled && !(byokMode && !accountMode), ownKeys: accountMode && accountHasKeys(),
+    quotaApplies: allowanceApplies(), ownKeys: accountMode && accountHasKeys(),
   });
   note.innerHTML = "";
   for (const [id, text] of [["plan-start-time", time], ["plan-start-quota", quota]]) {
