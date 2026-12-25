@@ -597,8 +597,17 @@ def _plan_wait_journey(browser, base: str) -> int:
             # The midpoint (1,845 s), not only the upper end, exceeds the limit.
             "run_eta": {"remaining_seconds": 1845, "low_seconds": 1700, "high_seconds": 1990, "basis_runs": 19,
                         "basis": "stages", "overdue": False, "few_sample_stages": ["review"]},
-            "time_limit_seconds": 1800})
+            "time_limit_seconds": 1800, "report_language": "English"})
         expect(page.locator("#plan-topic")).to_have_value("hyperloop freight transport")
+        # The report's language, before the start: one press reaches the menu, and
+        # what is chosen there is named without another preview (#1314).
+        said = page.locator("#plan-language > span")
+        expect(said).to_have_text("The report will be written in English.")
+        page.locator("#plan-language-change").click()
+        expect(page.locator("#language")).to_be_focused()
+        page.keyboard.press("Escape")
+        page.locator("#language").select_option("German")
+        expect(said).to_have_text("The report will be written in German.")
         expect(wait).to_have_count(0)
         expect(page.locator("#plan-start-time")).to_have_text(
             "Takes about 28–34 min (few runs here have finished these steps yet, so the range is widened)"
@@ -610,6 +619,7 @@ def _plan_wait_journey(browser, base: str) -> int:
         expect(page.locator("#plan-start-time")).to_have_text(
             "预计用时约 28–34 分钟（本站完成过这些步骤的运行还少，区间已放宽） · 按以往的运行估计，可能接近 30 分钟时限")
         expect(page.locator("#plan-start-quota")).to_have_text("使用 1 次今日额度（当前剩 2 次）")
+        expect(said).to_have_text("报告将用德文撰写。")
         # A phone: the note goes under the buttons, and nothing is wider than the screen.
         page.set_viewport_size({"width": 375, "height": 812})
         note, start = page.locator("#plan-start-note").bounding_box(), page.locator("#plan-start").bounding_box()
@@ -617,6 +627,7 @@ def _plan_wait_journey(browser, base: str) -> int:
         widths = page.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]")
         assert widths[0] <= widths[1], f"the page scrolls sideways at phone width: {widths}"
         assert not posts, "Nothing was started"
+        assert len(previews) == 2, "Another language asks for no new preview"
         assert not errors, errors
         assert not unexpected, unexpected
         return len(previews)

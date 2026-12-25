@@ -2055,6 +2055,8 @@ let planState = null;
 let planWaiting = null;
 // The note beside the button that starts the run, while the panel has one.
 let planStartNote = null;
+// The line naming the report's language, while the panel has one.
+let planLanguage = null;
 // The alias and part lists of the open preview, redrawn as the phrase is typed.
 let planLists = null;
 // Paid operations left today: shown when the deployment advertises a cap.
@@ -2370,7 +2372,7 @@ async function previewPlan(submittedTopic) {
     const plan = await asked;
     // How long a run takes and the limit it would have, for beside the start
     // button; undefined from a server that sends neither.
-    const timing = { eta: plan?.run_eta, limit: plan?.time_limit_seconds };
+    const timing = { eta: plan?.run_eta, limit: plan?.time_limit_seconds, language: plan?.report_language };
     next = plan?.planned === false
       ? { topic: submittedTopic, failure: runView.planFailure(plan, submittedTopic, own), plan: null, ...timing }
       : plan?.resolved
@@ -2412,6 +2414,7 @@ function hidePlan() {
   stopPlanWait();
   planState = null;
   planStartNote = null;
+  planLanguage = null;
   planLists = null;
   planPanel.hidden = true;
   planPanel.innerHTML = "";
@@ -2523,6 +2526,14 @@ function renderPlan() {
     planLists = null;
   }
 
+  planLanguage = null;
+  if (planState.failure !== "unresolved" && planState.language) {
+    planLanguage = planNode("p", "plan-panel__language");
+    planLanguage.id = "plan-language";
+    planPanel.append(planLanguage);
+    paintPlanLanguage();
+  }
+
   const actions = planNode("div", "plan-panel__actions");
   if (planState.failure !== "unresolved") {
     const start = planNode("button", "btn btn--primary", label(planState.plan ? "start" : "start_without"));
@@ -2613,6 +2624,37 @@ function paintPlanStartNote() {
   note.hidden = !time && !quota;
   note.title = title;
 }
+
+/* Before the button that starts the run: the language the report will be in.
+ * Left on "Auto language" that is the server's answer for this topic, and it is
+ * English for a topic in German or French (language.py detect_language), which
+ * the reader otherwise learned from the finished report. A language chosen in
+ * the menu is named instead, so the line always says what Start will send. */
+function paintPlanLanguage() {
+  if (!planLanguage || !planState) return;
+  // The API names Chinese by its script; the menu has one Chinese.
+  const value = $("#language").value || planState.language.replace(/^(Simplified|Traditional) /, "");
+  const key = `report_language_${value}`;
+  const name = t(key);
+  planLanguage.innerHTML = "";
+  // A language this page has no name for: better no line than a key in it.
+  planLanguage.hidden = name === key;
+  if (planLanguage.hidden) return;
+  const change = planNode("button", "gate__switch", t("report_language_change"));
+  change.type = "button";
+  change.id = "plan-language-change";
+  change.addEventListener("click", openLanguageMenu);
+  planLanguage.append(planNode("span", null, t("report_language_line").replace("{language}", name)), change);
+}
+
+function openLanguageMenu() {
+  const menu = $("#language");
+  menu.focus();
+  // Opens the choices where the browser can; elsewhere the menu has the focus.
+  try { menu.showPicker?.(); } catch { /* focus is enough */ }
+}
+
+$("#language").addEventListener("change", paintPlanLanguage);
 
 async function startFromPlan() {
   if (!planState || submitting) return;

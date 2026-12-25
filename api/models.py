@@ -190,6 +190,11 @@ class PlanPreview(BaseModel):
         description="The time limit a run started now on the same keys would be given: longer for a model "
                     "known to run only in thinking mode, which this preview's own request may just have "
                     "shown. Beside run_eta, so the page can say when the range reaches it.")
+    report_language: str | None = Field(
+        default=None,
+        description="The language the report of a run started on this topic is written in when no "
+                    "`language` is sent with the start, by the same detection the run makes: from the "
+                    "script of the topic, so English for every topic in Latin letters.")
 
 
 class FeedbackRequest(BaseModel):

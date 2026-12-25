@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pytest
 
+from academic_agent.language import detect_language, get_lang_info
+
 _ROOT = Path(__file__).resolve().parents[1]
 _WEB = _ROOT / "web"
 _INDEX = (_WEB / "index.html").read_text(encoding="utf-8")
@@ -672,6 +674,21 @@ def test_the_landing_answers_six_questions_and_each_answer_is_already_written_do
     assert "English and Simplified Chinese" in english["landing_faq_a2"]
     automatic = re.search(r'auto_lang: "([^"]+)"', _STRINGS)[1]
     assert f"“{automatic}”" in english["landing_faq_a2"], "the option's own name"
+    # What "Auto language" does is what the run's own detection does (#1314).
+    detected = {"Chinese": "固态电池", "Japanese": "全固体電池の用途", "Korean": "전고체 배터리",
+                "Arabic": "بطاريات الحالة الصلبة", "Russian": "Твердотельные аккумуляторы"}
+    follows, in_english = english["landing_faq_a2"].split("it follows a topic in ", 1)[1].split(", and is in English for ", 1)
+    assert sorted(re.findall(r"[A-Z]\w+", follows)) == sorted(detected)
+    for name, topic in detected.items():
+        assert name in get_lang_info(detect_language(topic))["name"], name
+    assert in_english == "a topic in Latin letters, such as German or French."
+    for topic in ("Festkörperbatterien für Elektrofahrzeuge", "Batteries à l'état solide"):
+        assert detect_language(topic) == "en", topic
+    automatic_zh = re.findall(r'auto_lang: "([^"]+)"', _STRINGS)[1]
+    said_zh = chinese["landing_faq_a2"].split(f"保持“{automatic_zh}”时，", 1)[1]
+    follows_zh, in_english_zh = said_zh.split("主题的报告使用主题的语言；", 1)
+    assert re.split("、|或", follows_zh) == ["中文", "日语", "韩语", "阿拉伯语", "俄语"]
+    assert in_english_zh == "用拉丁字母书写的主题（例如德语或法语），报告用英语撰写。"
 
     # 3. Decision context: the four starred fields, and what the form's own line says of them.
     labels = [re.search(rf'    {key}: "([^"*]+) \*"', _STRINGS)[1].lower()
