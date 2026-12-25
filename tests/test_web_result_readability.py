@@ -564,7 +564,16 @@ if (input.run_reader) {
     brief_asset_note: briefNode ? flat(briefNode).find(n => n.className === "brief__asset-note")?.textContent ?? null : null,
     scorecard_shown: Boolean(flat(panel).find(n => n.className === "scorecard")),
     scorecard_asset_note: flat(panel).find(n => n.className === "scorecard__asset-note")?.textContent ?? null,
+    scorecard_paper_note: flat(panel).find(n => n.className === "scorecard__asset-note scorecard__asset-note--paper")?.textContent ?? null,
   };
+  const reportTab = flat(root).find(n => n.tagName === "BUTTON" && n.dataset.view === "report");
+  if (reportTab) {
+    await reportTab.listeners.click();
+    await new Promise(r => setTimeout(r, 0));
+    const report = flat(root).find(n => n.className === "panel" && n.dataset.view === "report");
+    out.run_reader.report_line_shown = Boolean(flat(report).find(n => n.className === "report-score"));
+    out.run_reader.report_paper_note = flat(report).find(n => n.className === "report-score__asset-note")?.textContent ?? null;
+  }
 }
 if (input.nested_article_language) {
   const summary = {};
@@ -1793,8 +1802,16 @@ class DecisionBriefTests(unittest.TestCase):
             self.assertTrue(shown["brief_shown"], own_run)
             self.assertEqual(shown["brief_asset_note"], expected, own_run)
             # The brief took the line, so the scorecard below the same score
-            # does not repeat it.
+            # does not repeat it on the screen.
             self.assertIsNone(shown["scorecard_asset_note"], own_run)
+            # The brief is left out on paper: the scorecard and the report's
+            # score line each keep a copy for the printed page.
+            self.assertEqual(shown["scorecard_paper_note"], expected, own_run)
+            self.assertEqual(shown["report_paper_note"], expected, own_run)
+        without = self._run(run_reader={"progress": {**completed, "decision_gate": None}})["run_reader"]
+        self.assertTrue(without["report_line_shown"])
+        for key in ("scorecard_asset_note", "scorecard_paper_note", "report_paper_note"):
+            self.assertIsNone(without[key], key)
         # Where no brief is drawn (a stopped run with a scorecard), the card
         # itself carries the line, with the same reader-based wording.
         stopped = {**completed, "state": "failed", "artifacts": ["scores"], "viewer_can_modify": False}
