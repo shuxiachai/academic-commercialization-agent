@@ -20,6 +20,17 @@ const record = value => value !== null && typeof value === "object" && !Array.is
 
 const number = (value, max) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max;
 
+// These are the choices in the profile menu. An unfamiliar name is still
+// shown from the record, but cannot establish which weights the score used.
+const PROFILE_NAMES = new Set(["industrial", "material_science", "biomedical", "clean_tech", "software_ai"]);
+
+function scoringProfile(sources) {
+  if (!record(sources)) return { state: "unreadable" };
+  const name = sources.weight_profile;
+  if (typeof name !== "string" || !name.trim()) return { state: "not_recorded" };
+  return { state: PROFILE_NAMES.has(name) ? "recorded" : "unknown", name };
+}
+
 /** When a run started, from its id: 20261021T022241Z-… is the start in UTC. */
 export function startedAt(runId) {
   const match = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z-/.exec(String(runId ?? ""));
@@ -53,6 +64,9 @@ export function pickerOrder(runs, runId, topic = null) {
 /** Everything the comparison reads about one run. Reads only; any read that
  * fails leaves that part empty and the rest still compares. */
 export async function load(runId) {
+  // Sources can be much larger than the scorecard. Start this read now,
+  // keeping its promise separate so the rest of the comparison can render.
+  const profile = api.getArtifact(runId, "sources").then(scoringProfile, () => ({ state: "unreadable" }));
   const reading = api.getRun(runId).catch(() => null);
   // The report's conclusion is read only for a run that was asked for one.
   // `undefined` is a read that failed, which the row says; null is no row.
@@ -64,7 +78,7 @@ export async function load(runId) {
     api.getReport(runId).catch(() => ""),
     deciding,
   ]);
-  return { id: runId, status, decision,
+  return { id: runId, status, decision, profile,
     scores: record(scores) ? scores : null, markdown: typeof markdown === "string" ? markdown : "" };
 }
 
@@ -109,6 +123,7 @@ function side(run) {
   const models = [...new Set((status.usage?.agents ?? []).map(a => a?.model).filter(Boolean))];
   return {
     id: run.id,
+    profile: run.profile,
     topic: typeof status.topic === "string" && status.topic ? status.topic : run.id,
     // Whether `topic` is the run's topic or its id standing in for one.
     named: typeof status.topic === "string" && status.topic.trim() !== "",
@@ -271,6 +286,47 @@ const quote = (text) => (text ? shortCitations(text) : null);
 const nextText = (brief) => (brief.next
   ? { label: t(nextStepLabel(brief.nextKind)), text: quote(brief.next), whole: quote(brief.nextWhole) } : null);
 
+/** Draw each profile as its own read completes. The nodes belong to this
+ * rendering only, so a reply for a previous pair can update only detached
+ * nodes after the comparison has been replaced. */
+function profileRows(body, sides) {
+  const row = el("tr", "compare__profile-row");
+  row.append(el("th", "", t("aria_profile")));
+  const cells = sides.map(() => el("td", "", t("compare_profile_loading")));
+  row.append(...cells, el("td"));
+  const noteRow = el("tr", "compare__profile-note-row");
+  const noteCell = el("td");
+  noteCell.colSpan = 4;
+  const note = el("p", "compare__profile-note");
+  note.setAttribute("role", "note");
+  noteRow.hidden = true;
+  note.hidden = true;
+  noteCell.append(note);
+  noteRow.append(noteCell);
+  body.append(noteRow, row);
+
+  const profiles = [null, null];
+  sides.forEach((side, index) => {
+    Promise.resolve(side.profile ?? { state: "not_recorded" }).then(profile => {
+      profiles[index] = profile;
+      if (profile.state === "recorded") cells[index].textContent = t(`profile_${profile.name}`);
+      else if (profile.state === "unknown") {
+        cells[index].dataset.unknown = "true";
+        cells[index].textContent = t("compare_profile_unknown").replace("{profile}", () => profile.name);
+      } else cells[index].textContent = t(profile.state === "unreadable"
+        ? "compare_profile_unreadable" : "compare_profile_not_recorded");
+      // A missing or unfamiliar profile cannot establish that the weights
+      // differ, even when the other profile is known.
+      if (sides.every(side => side.overall !== null) && profiles.every(item => item?.state === "recorded")
+          && profiles[0].name !== profiles[1].name) {
+        note.textContent = t("compare_profile_weights_differ");
+        note.hidden = false;
+        noteRow.hidden = false;
+      }
+    });
+  });
+}
+
 export function render(container, model, { onOpen = () => {} } = {}) {
   container.innerHTML = "";
   if (model.same) {
@@ -313,6 +369,7 @@ export function render(container, model, { onOpen = () => {} } = {}) {
     }
     tr.append(diff);
     body.append(tr);
+    if (row.key === "overall_score") profileRows(body, model.sides);
   }
   table.append(body);
   const wrap = el("div", "table-wrap");
