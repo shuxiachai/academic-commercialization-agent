@@ -2653,6 +2653,51 @@ function clearAttachment() {
   syncComposer();
 }
 
+/* What the model read from the paper goes into the run, so it can be checked
+ * before the run is paid for (#1274). paintAttachment puts it in a fold. */
+const PAPER_FIELDS = ["core_contribution", "application_domain", "key_metrics", "delta_from_prior"];
+
+function paperReading(paper) {
+  const list = document.createElement("dl");
+  list.className = "attachment__fields";
+  for (const field of PAPER_FIELDS) {
+    const name = document.createElement("dt");
+    name.textContent = t(`paper_${field}`);
+    const value = document.createElement("dd");
+    const found = [paper[field]].flat().filter((text) => typeof text === "string" && text.trim());
+    // Plain text, whatever the paper or the model put in it, and in the
+    // language its characters settle, as a run's topic is.
+    if (!found.length) value.textContent = t("paper_nothing_found");
+    else if (field === "key_metrics") {
+      const figures = document.createElement("ul");
+      figures.append(...found.map((text) => {
+        const figure = document.createElement("li");
+        figure.textContent = text;
+        return markTopicLanguage(figure, text);
+      }));
+      value.append(figures);
+    } else {
+      value.textContent = found[0];
+      markTopicLanguage(value, found[0]);
+    }
+    list.append(name, value);
+  }
+  return list;
+}
+
+function attachmentFold(label, text, ...rest) {
+  const fold = document.createElement("details");
+  fold.className = "attachment__fold";
+  const summary = document.createElement("summary");
+  summary.textContent = label;
+  const line = document.createElement("p");
+  line.textContent = text;
+  fold.append(summary, line, ...rest);
+  return fold;
+}
+
+let attachmentFolds = [];
+
 function paintAttachment(paper, { suggestTopic = true } = {}) {
   attachment.hidden = false;
   attachment.removeAttribute("data-loading");
@@ -2680,11 +2725,11 @@ function paintAttachment(paper, { suggestTopic = true } = {}) {
     if (returnFocus && !attachBtn.disabled) attachBtn.focus();
   });
 
-  attachment.append(title, remove);
-  const usage = document.createElement("span");
-  usage.textContent = runView.auxiliarySummary(paper.auxiliary_usage);
-  usage.title = usage.textContent;
-  attachment.append(usage);
+  attachmentFolds = [
+    attachmentFold(t("paper_reading"), t("paper_reading_note"), paperReading(paper)),
+    attachmentFold(t("paper_tech"), runView.auxiliarySummary(paper.auxiliary_usage)),
+  ];
+  attachment.append(title, remove, ...attachmentFolds);
   attachBtn.dataset.active = "true";
 
   // Suggest a topic only for an empty composer. The user's existing topic
@@ -2693,6 +2738,16 @@ function paintAttachment(paper, { suggestTopic = true } = {}) {
     topic.value = paper.commercialization_topic;
     syncComposer();
   }
+}
+
+/** The attached paper in the language just chosen, with its folds as the
+ * reader has them. While another PDF is read, its row is on screen instead. */
+function repaintAttachment() {
+  if (!attachedPaper || extracting) return;
+  const open = attachmentFolds.map((fold) => fold.open);
+  paintAttachment(attachedPaper, { suggestTopic: false });
+  attachmentFolds.forEach((fold, index) => { fold.open = open[index]; });
+  syncComposer();  // the remove button is a new one, and disabled while a run is sent
 }
 
 async function uploadPaper(file) {
@@ -5225,6 +5280,7 @@ langSelect.addEventListener("change", () => {
   if (landingShotShown) paintLandingShot();
   paintTrialNote();
   paintRerunNote();
+  repaintAttachment();
   localizeSourceLocatorLink();
   renderPlan();
   paintPlanWait();
