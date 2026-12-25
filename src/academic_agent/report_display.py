@@ -498,8 +498,8 @@ REPORT_HEADINGS: tuple[str, ...] = (
     "## Evidence Limitations",
     "## References",
 )
-# The nine in each language a report can be asked for: the eleven the topic's
-# language is detected among (language.LANGUAGE_REGISTRY) and Hindi, which the
+# The nine in each language a report can be asked for: the twelve the topic's
+# language is detected among (language.LANGUAGE_REGISTRY), with every one the
 # page's menu offers. The title is the product's name in that language.
 #
 # Simplified Chinese is the wording the model itself chose most often in the

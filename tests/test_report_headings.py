@@ -129,7 +129,7 @@ def test_every_language_has_the_nine_with_their_marks_and_numbers(name):
 
 
 def test_the_table_has_every_language_a_report_can_be_asked_for():
-    """The eleven a topic's language is detected among, and every choice in
+    """The twelve a topic's language is detected among, and every choice in
     the page's menu. The worker turns the menu's "Chinese" into "Simplified
     Chinese" (pipeline_worker._UI_TO_API_LANG)."""
     detected = {info["name"] for info in language.LANGUAGE_REGISTRY.values()} - {"English"}

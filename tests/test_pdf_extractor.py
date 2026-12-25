@@ -139,6 +139,15 @@ class DetectPaperLanguageTests(unittest.TestCase):
         text = "Данная работа предлагает новый подход к моделированию." * 20
         self.assertEqual(_detect_paper_language(text), "ru")
 
+    def test_hindi_text_returns_hi_and_has_its_instruction(self):
+        text = "यह शोधपत्र मशीन लर्निंग के लिए एक नई विधि प्रस्तुत करता है।" * 20
+        self.assertEqual(_detect_paper_language(text), "hi")
+        self.assertIn("in Hindi to match the paper", pdf_extractor._LANG_INSTRUCTIONS["hi"])
+
+    def test_an_english_text_that_quotes_hindi_stays_english(self):
+        text = "This paper presents a graphene membrane (झिल्ली) for the desalination of seawater at low pressure. " * 20
+        self.assertEqual(_detect_paper_language(text), "en")
+
 
 # ---------------------------------------------------------------------------
 # paper_to_evidence_source

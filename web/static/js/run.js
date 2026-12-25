@@ -1643,10 +1643,10 @@ export function planStartNote({ eta, limitSeconds, quota = null, quotaApplies = 
 }
 
 // The code points language.py's _detect_script reads as Korean, Japanese,
-// Chinese, Arabic or Russian. A run stops before searching a phrase with any
+// Chinese, Arabic, Russian or Hindi. A run stops before searching a phrase with any
 // of them (topic_not_translated), and the stop still counts as the day's run;
 // said here, before the run is started, it costs nothing.
-const NON_ENGLISH_SCRIPT_RE = /[\u0400-\u052F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u1100-\u11FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/u;
+const NON_ENGLISH_SCRIPT_RE = /[\u0400-\u052F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u097F\u1100-\u11FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/u;
 
 /** The planLabel key for a preview with no reading (POST /api/plan planned false).
  * A failed request is said as one, not as a model that did not answer; and for

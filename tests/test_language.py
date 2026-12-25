@@ -38,6 +38,22 @@ def test_detect_korean():
     assert detect_language("고체 리튬 배터리의 상업화") == "ko"
 
 
+@pytest.mark.parametrize("topic", [
+    "समुद्री जल विलवणीकरण के लिए ग्राफीन झिल्ली",
+    "PEM इलेक्ट्रोलाइज़र",
+])
+def test_detect_hindi(topic):
+    assert detect_language(topic) == "hi"
+    assert get_lang_info(detect_language(topic)) == {"gl": "in", "hl": "hi", "name": "Hindi", "patent_cc": ""}
+
+
+@pytest.mark.parametrize("text, code", [
+    ("钙钛矿", "zh-cn"), ("ペロブスカイト", "ja"), ("배터리", "ko"), ("بطارية", "ar"), ("батарея", "ru"),
+])
+def test_devanagari_comes_after_the_other_scripts(text, code):
+    assert detect_language(f"झिल्ली {text}") == code
+
+
 def test_detect_english():
     result = detect_language("perovskite solar cells for building-integrated photovoltaics")
     assert result == "en"
