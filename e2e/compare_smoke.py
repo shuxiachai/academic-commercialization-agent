@@ -83,7 +83,7 @@ _PHONE_ALIGNMENT = """() => {
     return { left: box.left, right: box.right, lines: lines.size };
   };
   const table = document.querySelector("#compare-body .compare__table");
-  const rows = Array.from(table.querySelectorAll("tbody tr"));
+  const rows = Array.from(table.querySelectorAll("tbody tr:not(.compare__profile-row):not(.compare__profile-note-row)"));
   const headings = Array.from(table.querySelectorAll("thead th"), (th, index) => ({
     name: th.textContent, ...text(th),
     rows: rows.map(row => text(row.children[index])),
@@ -278,6 +278,96 @@ def _exercise_compare(browser, base_url: str, runs: list[tuple[str, str, float]]
     return {"compare_history_steps": 8, "compare_refused_requests": len(refused)}
 
 
+def _hold_first_request(held: list[Route]):
+    """Hold one request while allowing later reads of the same URL through."""
+    first = True
+
+    def handle(route: Route) -> None:
+        nonlocal first
+        if first:
+            first = False
+            held.append(route)
+        else:
+            route.continue_()
+
+    return handle
+
+
+def _exercise_profiles(browser, base_url: str, runs: list[tuple[str, str, float]], unknown_id: str) -> None:
+    """Profiles arrive independently, survive printing, and belong to the current pair."""
+    a, b, c = runs
+    notice = ("These two scores use different weights, so part of the difference comes from the weights "
+              "and not from the ratings. Compare the single dimensions instead.")
+    for language in ("English", "Simplified Chinese"):
+        chinese = language == "Simplified Chinese"
+        for viewport in (PHONE, {"width": 1440, "height": 900}):
+            refused: list[str] = []
+            held: list[Route] = []
+            context = _context(browser, refused, viewport=viewport, language=language)
+            page = context.new_page()
+            responses = []
+            page.on("response", lambda response, collected=responses: collected.append(response))
+            context.route(f"**/api/runs/{a[0]}/sources", _hold_first_request(held))
+            row = page.locator(".compare__profile-row")
+            note = page.locator(".compare__profile-note")
+            industrial = "工业制造" if chinese else "Industrial"
+            biomedical = "生物医药" if chinese else "Biomedical"
+            try:
+                page.goto(f"{base_url}/compare/{a[0]}/{b[0]}", wait_until="domcontentloaded")
+                expect(page.locator(".compare__row--overall")).to_be_visible()
+                expect(row.locator("td").nth(0)).to_have_text("正在读取……" if chinese else "Loading…")
+                expect(row.locator("td").nth(1)).to_have_text(biomedical)
+                expect(note).to_be_hidden()
+                assert len(held) == 1, "The first sources read was not held."
+
+                # Swap before the old sources response arrives. A deliberately
+                # different old response must never appear in the new pair.
+                page.locator("#compare-swap").click()
+                expect(row.locator("td").nth(0)).to_have_text(biomedical)
+                expect(row.locator("td").nth(1)).to_have_text(industrial)
+                expect(note).to_have_text(
+                    "两个总分使用的权重不同，差值有一部分来自权重，而不是评级。请对照各项评级。" if chinese else notice)
+                expect(note).to_be_visible()
+                expect(note).to_have_css("text-align", "left")
+                with page.expect_response(f"**/api/runs/{a[0]}/sources") as response:
+                    held.pop().fulfill(status=200, json={"weight_profile": "clean_tech"})
+                response.value.body()
+                page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                expect(row.locator("td").nth(1)).to_have_text(industrial)
+                page.emulate_media(media="print")
+                expect(row).to_be_visible()
+                expect(note).to_be_visible()
+                page.emulate_media(media="screen")
+
+                # A shared profile has no weights warning. Missing and unknown
+                # records are each shown without asserting a difference.
+                page.goto(f"{base_url}/compare/{a[0]}/{c[0]}", wait_until="domcontentloaded")
+                expect(row.locator("td").nth(0)).to_have_text(industrial)
+                expect(row.locator("td").nth(1)).to_have_text(industrial)
+                expect(note).to_be_hidden()
+                page.goto(f"{base_url}/compare/{a[0]}/{unknown_id}", wait_until="domcontentloaded")
+                expect(row.locator("td").nth(1)).to_have_text(
+                    "无法识别的领域（future_profile）" if chinese else "Unrecognized profile (future_profile)")
+                expect(note).to_be_hidden()
+                context.route(f"**/api/runs/{c[0]}/sources", lambda route: route.fulfill(
+                    status=200, headers={"content-type": "application/json"}, body="{}"))
+                page.goto(f"{base_url}/compare/{a[0]}/{c[0]}", wait_until="domcontentloaded")
+                expect(row.locator("td").nth(1)).to_have_text("未记录" if chinese else "Not recorded")
+                expect(note).to_be_hidden()
+                context.route(f"**/api/runs/{c[0]}/sources", lambda route: route.abort())
+                page.reload(wait_until="domcontentloaded")
+                expect(row.locator("td").nth(1)).to_have_text("无法读取" if chinese else "Could not be read")
+                expect(note).to_be_hidden()
+                _expect_no_sideways_scroll(page, f"with profiles at {viewport['width']} px", inside=True)
+                assert not refused, "The profile journey attempted a refused request: " + ", ".join(refused)
+            except Exception as exc:  # noqa: BLE001 - include source response diagnostics
+                source_responses = [(response.status, response.url) for response in responses
+                                    if response.url.endswith("/sources")]
+                raise AssertionError(f"Profile journey failed; source responses: {source_responses}") from exc
+            finally:
+                context.close()
+
+
 def _exercise_focus_in_chinese(browser, base_url: str, a: tuple[str, str, float], b: tuple[str, str, float]) -> None:
     """The same keys in Chinese, then Back to run A with the run's read held."""
     refused: list[str] = []
@@ -398,11 +488,18 @@ def main() -> None:
     with TemporaryDirectory(prefix="compare-smoke-") as temp_dir:
         output_root = Path(temp_dir) / "outputs"
         app, access = _configure_isolated_app(output_root)
+        # This browser journey deliberately opens many comparisons in one
+        # minute. The production request limiter is covered separately.
+        from api import main as api_main
+        api_main._RATE_LIMIT_REQUESTS = 10_000
         owner = access.owner_id(ACCESS_CODE)
         runs = []
         for topic, overall in zip(TOPICS, OVERALL, strict=True):
             run_id = _write_completed_run(output_root, owner, topic=topic)
             save_scores(_scores(overall), run_id, output_root)
+            profile = ("industrial", "biomedical", "industrial")[len(runs)]
+            (output_root / run_id / "validated_sources.json").write_text(
+                json.dumps({"weight_profile": profile}), encoding="utf-8")
             runs.append((run_id, topic, overall))
         with _serve(app) as base_url, sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
@@ -411,6 +508,9 @@ def main() -> None:
                 _exercise_focus_in_chinese(browser, base_url, runs[0], runs[1])
                 level_id = _write_completed_run(output_root, owner, topic=LEVEL_TOPIC)
                 save_scores(_scores(OVERALL[0]), level_id, output_root)
+                (output_root / level_id / "validated_sources.json").write_text(
+                    json.dumps({"weight_profile": "future_profile"}), encoding="utf-8")
+                _exercise_profiles(browser, base_url, runs, level_id)
                 narrow = _exercise_narrow(browser, base_url, runs[0], runs[1], (level_id, LEVEL_TOPIC, OVERALL[0]))
             finally:
                 browser.close()
