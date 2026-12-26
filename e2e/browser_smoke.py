@@ -216,6 +216,40 @@ def _expect_open_tab(page: Page, view: str) -> None:
     expect(page.locator("#run-body .panels > .panel:visible")).to_have_count(1)
 
 
+def _check_reliability_columns(page: Page) -> None:
+    """Long check names must not shift the result column or wrap (#1388)."""
+    panel = page.locator("#run-body > details.reliability")
+    was_open = panel.evaluate("el => { const previous = el.open; el.open = true; return previous; }")
+    viewport = page.viewport_size
+    try:
+        expect(panel.locator('[data-check="review"]')).to_be_visible()
+        expect(panel.locator('[data-check="authority"]')).to_be_visible()
+        page.evaluate("document.fonts.ready")
+        for media, width in (("screen", 1440), ("screen", 1024), ("screen", 820),
+                             ("print", 794), ("screen", 640), ("screen", 390)):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.emulate_media(media=media)
+            rows = panel.locator(".reliability__row").evaluate_all("""items => items.map(item => {
+                const label = item.querySelector('.reliability__label');
+                const detail = item.querySelector('.reliability__detail').getBoundingClientRect();
+                const text = document.createRange();
+                text.selectNodeContents(label);
+                return {left: detail.left, below: detail.top >= label.getBoundingClientRect().bottom,
+                        lines: text.getClientRects().length};
+            })""")
+            if width <= 640:
+                assert all(row["below"] for row in rows), (media, width, rows)
+            else:
+                assert all(not row["below"] and row["lines"] == 1 for row in rows), (media, width, rows)
+                starts = [row["left"] for row in rows]
+                assert max(starts) - min(starts) <= 1, (media, width, starts)
+    finally:
+        page.emulate_media(media="screen")
+        if viewport is not None:
+            page.set_viewport_size(viewport)
+        panel.evaluate("(el, open) => el.open = open", was_open)
+
+
 def _exercise_sources_panel(page: Page, collection: dict, *, chinese: bool) -> None:
     """Assert real DOM, native keyboard behavior and full saved text on both UIs."""
     panel = page.locator('.panel[data-view="sources"]')
@@ -4296,6 +4330,7 @@ def _exercise_browser(
                     starter = page.locator("#starters .starter").first
                     expect(starter).to_have_text("电动汽车用固态电池")
                     expect(starter).to_have_attribute("data-topic", "电动汽车用固态电池")
+                _check_reliability_columns(page)
                 before_sources = source_requests
                 if not chinese:
                     page.locator('button.tab[data-view="sources"]').click()

@@ -1184,10 +1184,25 @@
 
 .reliability__row {
   display: grid;
-  grid-template-columns: minmax(150px, max-content) 1fr;
+  grid-template-columns: 14em minmax(0, 1fr);
   gap: var(--space-4);
   align-items: baseline;
   font-size: var(--text-sm);
+}
+
+/* Share the longest label's width. Older browsers keep the fixed column above. */
+@supports (grid-template-columns: subgrid) {
+  @media (min-width: 641px) {
+    .reliability__rows {
+      grid-template-columns: minmax(150px, max-content) minmax(0, 1fr);
+      column-gap: var(--space-4);
+    }
+
+    .reliability__row {
+      grid-column: 1 / -1;
+      grid-template-columns: subgrid;
+    }
+  }
 }
 
 .reliability__label { color: var(--text-tertiary); }
