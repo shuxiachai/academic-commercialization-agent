@@ -42,7 +42,7 @@ from fastapi.testclient import TestClient
 
 from academic_agent import checkpoint_runtime, llm_config, pipeline_worker
 from academic_agent.checkpoint_runtime import TASK_NODES, pipeline_revision, retrieval_identity
-from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, hash_text
+from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, ModelIdentity, hash_text
 from academic_agent.llm_config import RunDeadlineExceeded, configure_llm_deadline, create_llm
 from academic_agent.run_spec import RunSpec
 from academic_agent.run_terminal import TerminalRecord, UsageAccounting, commit_terminal_record
@@ -294,7 +294,9 @@ def test_the_page_wires_both_in():
 # ── A resumed run's first read ───────────────────────────────────────────────
 
 
-def _committed_parent(root: Path, *, revision: str | None = None, nodes=SAVED) -> tuple[str, RunSpec]:
+def _committed_parent(root: Path, *, revision: str | None = None, nodes=SAVED,
+                      model: str | None = None) -> tuple[str, RunSpec]:
+    """A stopped run with `nodes` saved; `model` is the name its steps record, None for a step with none."""
     # Each parent its own ID: a test that makes two in the same second must not collide.
     run_id = f"{(datetime.now(UTC) - timedelta(minutes=30)).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex}"
     run_dir = root / run_id
@@ -310,7 +312,7 @@ def _committed_parent(root: Path, *, revision: str | None = None, nodes=SAVED) -
         store.commit(CheckpointIdentity(
             node_id=node, input_sha256=hash_text("input"), evidence_sha256=hash_text("evidence"),
             config_sha256=hash_text("config"), upstream_sha256={}, pipeline_revision=revision,
-            as_of_date=today, model=None,
+            as_of_date=today, model=ModelIdentity(provider="deepseek", model=model) if model else None,
         ), f"# {node}\n", output_format="markdown")
     now = datetime.now(UTC)
     (run_dir / "status.json").write_text(json.dumps({"stage": "Error", "done": True, "error": _refusal_text(),
@@ -336,11 +338,11 @@ def client(output_root, monkeypatch):
     runs._registry.clear()
 
 
-def _resume(client, parent: str) -> str:
+def _resume(client, parent: str, keys: dict | None = None) -> str:
     process = MagicMock()
     process.poll.return_value = None     # the worker is alive and has written nothing yet
     with patch("api.runs.subprocess.Popen", return_value=process):
-        accepted = client.post(f"/api/runs/{parent}/resume", json={})
+        accepted = client.post(f"/api/runs/{parent}/resume", json=keys or {})
     assert accepted.status_code == 202, accepted.text
     return accepted.json()["run_id"]
 
@@ -405,3 +407,111 @@ def test_only_the_saved_prefix_is_expected(client, output_root):
     child = _resume(client, parent)
     assert client.get(f"/api/runs/{child}/progress").json()["resume_expected"] == {
         "reused_nodes": ["retrieval", "academic", "patent"]}
+
+
+# ── A resume on another model ────────────────────────────────────────────────
+#
+# A saved step can be reused only by the model that made it (CheckpointIdentity
+# binds the model, and the worker refuses the step with `identity.model`).
+# Until 2026-12-26 the expectation was made from the saved steps, the revision
+# and the day alone: a run with everything saved but the scoring, resumed on
+# another model, showed four stages reused and then took three of them back.
+
+RETRIEVAL_ONLY = {"reused_nodes": ["retrieval"]}
+OWN_KEYS = {"llm_provider": "deepseek", "llm_api_key": "sk-own-0123456789abcdef", "tavily_api_key": "tvly-own-0123"}
+
+
+def _deployment_model(monkeypatch, model: str) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-deployment-0123456789abcdef")
+    monkeypatch.setenv("DEEPSEEK_MODEL", model)
+
+
+def _worker_says(root: Path, child: str, parent: str, *, stage: str, model: str, reused=("retrieval",),
+                 next_node: str = "academic") -> None:
+    (root / child / "status.json").write_text(json.dumps({
+        "stage": stage, "topic": TOPIC, "llm_model": model,
+        "recovery": {"state": "reused", "source_run_id": parent, "reused_nodes": list(reused),
+                     "next_node": next_node, "inspections": {}},
+    }), encoding="utf-8")
+
+
+def test_a_resume_on_another_model_expects_only_the_search_results(client, output_root, monkeypatch, page):
+    _deployment_model(monkeypatch, "model-b")
+    parent, _spec = _committed_parent(output_root, model="model-a")
+    child = _resume(client, parent)
+    for path in (f"/api/runs/{child}", f"/api/runs/{child}/progress"):
+        assert client.get(path).json()["resume_expected"] == RETRIEVAL_ONLY, path
+    first = client.get(f"/api/runs/{child}/progress").json()
+
+    # The worker's first status names its model and the retrieval it has checked.
+    _worker_says(output_root, child, parent, stage="Source Collection & Validation", model="model-b")
+    checked = client.get(f"/api/runs/{child}/progress").json()
+    assert checked["resume_expected"] == RETRIEVAL_ONLY
+    # From then on its word is enough: the launch record is not needed again.
+    (output_root / child / runs._LAUNCH_MODEL_FILE).unlink()
+    assert client.get(f"/api/runs/{child}/progress").json()["resume_expected"] == RETRIEVAL_ONLY
+
+    # It starts at the evidence, and its own word replaces the expectation.
+    _worker_says(output_root, child, parent, stage="Phase 1 — Evidence Collection", model="model-b")
+    started = client.get(f"/api/runs/{child}/progress").json()
+    assert started["resume_expected"] is None
+
+    moments = page(*[
+        [EN, "stageStates", [body["stage"], body["state"], [], body["recovery"], body["resume_expected"]]]
+        for body in (first, checked, started)
+    ])
+    marks = [[stage["state"] for stage in moment] for moment in moments]
+    assert marks[0] == marks[1] == ["reused"] + ["pending"] * 4
+    assert marks[2] == ["reused", "active"] + ["pending"] * 3
+    # No step is marked reused and then taken back.
+    for earlier, later in zip(marks, marks[1:], strict=False):
+        assert all(after == "reused" for before, after in zip(earlier, later, strict=True) if before == "reused")
+
+
+@pytest.mark.parametrize("saved_as", ["model-a", "deepseek/model-a", " Model-A "])
+def test_a_resume_on_the_same_model_expects_what_it_did_before(client, output_root, monkeypatch, page, saved_as):
+    """The provider in front, the case and the spaces are a name's form, not another model."""
+    _deployment_model(monkeypatch, "model-a")
+    parent, _spec = _committed_parent(output_root, model=saved_as)
+    child = _resume(client, parent)
+    for path in (f"/api/runs/{child}", f"/api/runs/{child}/progress"):
+        assert client.get(path).json()["resume_expected"] == {"reused_nodes": SAVED}, path
+    _worker_says(output_root, child, parent, stage="Source Collection & Validation", model="model-a")
+    body = client.get(f"/api/runs/{child}/progress").json()
+    assert body["resume_expected"] == {"reused_nodes": SAVED}
+    (marks,) = page([EN, "stageStates", [body["stage"], body["state"], [], body["recovery"], body["resume_expected"]]])
+    assert [stage["state"] for stage in marks] == ["reused"] * 4 + ["pending"]
+
+
+def test_a_resume_on_the_readers_own_keys_is_compared_by_their_model(client, output_root):
+    parent, _spec = _committed_parent(output_root, model="model-a")
+    for model, expected in (("model-b", RETRIEVAL_ONLY), ("model-a", {"reused_nodes": SAVED})):
+        child = _resume(client, parent, {**OWN_KEYS, "llm_model": model})
+        assert client.get(f"/api/runs/{child}/progress").json()["resume_expected"] == expected, model
+        # Only the name is recorded: no key reaches the run's directory.
+        record = (output_root / child / runs._LAUNCH_MODEL_FILE).read_text(encoding="utf-8")
+        assert json.loads(record) == {"model": model}
+        for written in (output_root / child).rglob("*"):
+            if written.is_file():
+                text = written.read_text(encoding="utf-8", errors="replace")
+                assert OWN_KEYS["llm_api_key"] not in text and OWN_KEYS["tavily_api_key"] not in text, written.name
+        runs._registry.clear()   # one run at a time on a reader's own keys
+
+
+def test_a_model_that_is_not_on_record_changes_nothing(client, output_root, monkeypatch):
+    """Without both names nothing says the model changed: the expectation is the one from before."""
+    _deployment_model(monkeypatch, "model-b")
+    # An older run: its saved steps name no model.
+    parent, _spec = _committed_parent(output_root)
+    child = _resume(client, parent)
+    assert client.get(f"/api/runs/{child}/progress").json()["resume_expected"] == {"reused_nodes": SAVED}
+
+    # A resume with no launch record (started before the record existed, or
+    # the record could not be written), whose worker has not spoken yet.
+    parent, _spec = _committed_parent(output_root, model="model-a")
+    child = _resume(client, parent)
+    (output_root / child / runs._LAUNCH_MODEL_FILE).unlink()
+    assert client.get(f"/api/runs/{child}/progress").json()["resume_expected"] == {"reused_nodes": SAVED}
+    (output_root / child / runs._LAUNCH_MODEL_FILE).write_text("not json", encoding="utf-8")
+    assert client.get(f"/api/runs/{child}/progress").json()["resume_expected"] == {"reused_nodes": SAVED}

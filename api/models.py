@@ -474,7 +474,8 @@ _RESUME_EXPECTED_DESCRIPTION = (
     "For a resumed run whose worker has not yet said where it starts: the parent's checkpoints it is "
     "expected to reuse. An expectation, not a validation: `recovery` is the worker's word and replaces "
     "it once the run's stage is the one it really starts in (before that, `recovery` names at most the "
-    "retrieval the worker has checked). Null otherwise."
+    "retrieval the worker has checked). A saved step is expected only on the model that made it: "
+    "after a change of model, only the retrieval. Null otherwise."
 )
 
 

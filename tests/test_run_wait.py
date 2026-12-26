@@ -302,7 +302,7 @@ class ResumeEstimateTests(_Root):
     read as the first one.
     """
 
-    def _running(self, stage: str, *, resume: bool, cold: bool = False):
+    def _running(self, stage: str, *, resume: bool, cold: bool = False, other_model: bool = False):
         for durations in EtaTests.THREE:
             self._finished(durations)
         run_id = "20261022T090000Z-" + "d" * 32
@@ -312,8 +312,8 @@ class ResumeEstimateTests(_Root):
             snapshot = run_dir / runs.RESUME_SNAPSHOT_DIRECTORY
             (snapshot / "checkpoints").mkdir(parents=True)
             if not cold:
-                from academic_agent.checkpoint_runtime import pipeline_revision, retrieval_identity
-                from academic_agent.checkpoints import CheckpointStore
+                from academic_agent.checkpoint_runtime import TASK_NODES, pipeline_revision, retrieval_identity
+                from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, ModelIdentity, hash_text
                 from academic_agent.run_spec import RunSpec
 
                 # A snapshot directory alone is a cold resume. The delayed
@@ -323,6 +323,17 @@ class ResumeEstimateTests(_Root):
                     retrieval_identity(spec, revision=pipeline_revision(), as_of_date=datetime.now(UTC).date()),
                     '{"topic": "Resume estimate fixture"}', output_format="json",
                 )
+                if other_model:
+                    # Everything but the scoring was saved on model-a, and
+                    # the resume was launched on model-b.
+                    for node in TASK_NODES[:5]:
+                        CheckpointStore(snapshot).commit(CheckpointIdentity(
+                            node_id=node, input_sha256=hash_text("input"), evidence_sha256=hash_text("evidence"),
+                            config_sha256=hash_text("config"), upstream_sha256={},
+                            pipeline_revision=pipeline_revision(), as_of_date=datetime.now(UTC).date(),
+                            model=ModelIdentity(provider="deepseek", model="model-a"),
+                        ), f"# {node}\n", output_format="markdown")
+                    runs._write_launch_model(run_dir, "model-b")
         now = datetime.now(UTC)
         (run_dir / "status.json").write_text(json.dumps({
             "stage": stage, "done": False, "topic": "t",
@@ -339,6 +350,15 @@ class ResumeEstimateTests(_Root):
 
     def test_a_resume_with_expected_reuse_in_its_first_stage_has_no_estimate(self):
         self.assertIsNone(self._running(STAGES[0], resume=True))
+
+    def test_a_resume_on_another_model_in_its_first_stage_has_no_estimate(self):
+        """Only the search results are reused, and the search is not run again: no whole-run estimate."""
+        self.assertIsNone(self._running(STAGES[0], resume=True, other_model=True))
+
+    def test_a_resume_on_another_model_is_told_the_run_from_the_evidence_on(self):
+        estimate = self._running(STAGES[1], resume=True, other_model=True)
+        # Evidence 300 to 320 with two seconds gone, report 120 to 140, review 90 to 100, scoring 30 to 40.
+        self.assertTrue(536 <= estimate["low_seconds"] <= 538 and 596 <= estimate["high_seconds"] <= 598, estimate)
 
     def test_a_cold_resume_in_its_first_stage_is_told_the_whole_run(self):
         """An empty snapshot has nothing to reuse, so waiting cannot refine its starting stage (#945)."""
