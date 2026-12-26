@@ -348,6 +348,7 @@ function showCompose() {
   stopFollowing();
   activeRunId = null;
   paintActiveRun();
+  invalidateResumeNote();
   syncSourceLocatorLink();
   showPane("compose");
   document.title = currentTitle();
@@ -366,6 +367,8 @@ function showRun(runId) {
   activeRunId = runId;
   // The line about a run in progress is not shown on that run's own page.
   paintActiveRun();
+  invalidateResumeNote();
+  savedResumeModel = { runId: null, pending: null, known: false, model: null };
   syncSourceLocatorLink();
   showPane("run");
   refreshSidebar();
@@ -1026,6 +1029,10 @@ function resumeOffer(progress) {
 }
 
 function paintActions(state, checkpointing = null, canModify = true, facts = null) {
+  // Any saved-key lookup in flight belongs to the controls being replaced.
+  // A late answer must not write into the next run, or back into this one
+  // after the server stopped offering Resume.
+  invalidateResumeNote();
   const actions = $("#run-actions");
   // A poll replaces this button even while Cancel is awaiting its reply.
   // Preserve the reader's place only if it is still on this run's Cancel;
@@ -1041,7 +1048,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   actions.innerHTML = "";
   // What the run's record says, for the choice of main action below. Without
   // it (a run first seen by its state alone) the page offers what it always did.
-  lastActionFacts = { state, checkpointing, canModify, facts };
+  lastActionFacts = { state, checkpointing, canModify, facts, runId: activeRunId, canResume: false };
   $("#run-advice").hidden = true;
   $("#run-resume-note").hidden = true;
   // Said under the header to a signed-in reader of someone else's run. An
@@ -1120,6 +1127,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   }
 
   const canResume = offersResume(state, checkpointing, canModify);
+  lastActionFacts.canResume = canResume;
   // Which action is the main one depends on why the run stopped and on whose
   // keys paid (run.js failureGuide, and the table it reads). Resuming a run whose model cannot do
   // the step repeats the failure for another of the day's runs.
@@ -1300,6 +1308,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
  * model the page cannot learn is left out of the sentence. */
 let lastActionFacts = null;
 let deploymentModel = null;
+let resumeQuotaKnown = false;
 // From the same health reading: the operator's published contact (paintRunHelp)
 // and how long the newest completed runs here took (paintRunTimes).
 let deploymentContact = null;
@@ -1309,6 +1318,7 @@ let healthFactsKnown = false;
 function noteHealthFacts(reading) {
   const { llm_model, contact, run_minutes } = reading ?? {};
   // The model a run the deployment pays for would use now (paintResumeNote).
+  const previousDeploymentModel = deploymentModel;
   deploymentModel = typeof llm_model === "string" && llm_model ? llm_model : null;
   deploymentContact = typeof contact === "string" && contact.trim() ? contact.trim() : null;
   const { low, high, runs } = run_minutes ?? {};
@@ -1316,6 +1326,9 @@ function noteHealthFacts(reading) {
   healthFactsKnown = true;
   paintRunTimes();
   if (runHelpFacts && !$("#run-help").hidden) paintRunHelp(runHelpFacts);
+  if (deploymentModel !== previousDeploymentModel) {
+    repaintResumeNoteIfCurrentRun("deployment");
+  }
 }
 
 /* "Here, the last 10 completed assessments took 5 to 25 minutes each."
@@ -1345,11 +1358,29 @@ function learnHealthFacts() {
   api.health().then(noteHealthFacts).catch(() => { healthFactsAsked = false; });
 }
 let resumeNoteAsked = 0;
+function invalidateResumeNote() {
+  resumeNoteAsked += 1;
+}
+
+function currentResumeFacts() {
+  if (!activeRunId || lastActionFacts?.runId !== activeRunId || lastActionFacts?.canResume !== true) return null;
+  return lastActionFacts;
+}
+
+function repaintResumeNoteIfCurrentRun(fundedBy = null) {
+  const current = currentResumeFacts();
+  if (!current || (fundedBy && current.facts?.funded_by !== fundedBy)) return;
+  paintResumeNote();
+}
+
 // The two models the note on screen was written from, for the toast.
 let resumeModels = { model: null, ranOn: null };
+let savedResumeModel = { runId: null, pending: null, known: false, model: null };
 async function paintResumeNote() {
   const asked = ++resumeNoteAsked;
-  const { checkpointing, facts } = lastActionFacts ?? {};
+  const current = currentResumeFacts();
+  if (!current) return;
+  const { checkpointing, facts, runId } = current;
   const note = $("#run-resume-note");
   const say = (model) => {
     resumeModels = { model, ranOn: runView.runModel(facts?.usage) };
@@ -1359,20 +1390,40 @@ async function paintResumeNote() {
       ...resumeModels, error_code: facts?.error_code ?? null,
       funded_by: facts?.funded_by ?? null,
     });
-    note.textContent = text;
-    note.hidden = !text;
+    if (note.textContent !== text) note.textContent = text;
+    if (note.hidden !== !text) note.hidden = !text;
   };
   let model = null;
   let tab = null;
   try { tab = api.getByok(); } catch { tab = null; }
   if (facts?.funded_by === "deployment") model = deploymentModel;
   else if (tab?.model) model = tab.model;
+  else if (facts?.funded_by === "own_keys" && accountMode && accountKeysSaved) {
+    if (savedResumeModel.runId !== runId) {
+      savedResumeModel = { runId, pending: null, known: false, model: null };
+    }
+    if (savedResumeModel.known) {
+      say(savedResumeModel.model);
+      return;
+    }
+    say(null);
+    const lookup = savedResumeModel;
+    if (!lookup.pending) {
+      lookup.pending = (async () => {
+        try { return await api.savedKeys(); }
+        catch { return null; }
+      })();
+    }
+    const saved = await lookup.pending;
+    if (savedResumeModel !== lookup) return;
+    lookup.pending = null;
+    lookup.known = saved !== null;
+    lookup.model = saved?.saved === true ? (saved.llm_model ?? null) : null;
+    if (asked !== resumeNoteAsked || !currentResumeFacts() || currentResumeFacts().runId !== runId) return;
+    say(lookup.model);
+    return;
+  }
   say(model);
-  if (model || facts?.funded_by !== "own_keys" || !accountMode || !accountKeysSaved) return;
-  let saved = null;
-  try { saved = await api.savedKeys(); } catch { return; }
-  if (asked !== resumeNoteAsked || saved?.saved !== true) return;
-  say(saved.llm_model ?? null);
 }
 
 // The notice's way out: an assessment of the reader's own.
@@ -1450,6 +1501,8 @@ document.addEventListener("visibilitychange", () => {
  * and an assessment of one's own: plain links, the same for a reader and a
  * signed-in user. */
 function showGone() {
+  invalidateResumeNote();
+  if (lastActionFacts?.runId === activeRunId) lastActionFacts.canResume = false;
   stopClock();
   failedPdfRun = null;
   paintPdfDownloadError();
@@ -2528,6 +2581,9 @@ function hidePlan() {
 /* Remaining daily runs, so a code holder learns of the cap before a
  * submission is refused rather than from the refusal. */
 function paintQuota() {
+  const quotaKnown = quotaEnabled && lastQuota !== null;
+  const quotaBecameKnown = quotaKnown && !resumeQuotaKnown;
+  resumeQuotaKnown = quotaKnown;
   const el = $("#quota");
   const summary = runView.quotaSummary(lastQuota);
   el.hidden = !summary.text;
@@ -2536,6 +2592,7 @@ function paintQuota() {
   el.classList?.toggle("composer__quota--empty", summary.exhausted);
   paintPaperRunNote();
   paintPlanStartNote();
+  if (quotaBecameKnown) repaintResumeNoteIfCurrentRun();
 }
 
 async function refreshQuota() {
@@ -3621,7 +3678,10 @@ const openKeyForm = async (reason = null) => {
   await showGate(null, { keysOnly: true, reason: keyReason, opener });
   paintTrialNote();     // keys may have been added, replaced or removed in there
   // ...and the model: the note beside "Resume" names the one a resume would use now.
-  if (lastActionFacts && !$("#run-resume-note").hidden) paintResumeNote();
+  savedResumeModel = { runId: null, pending: null, known: false, model: null };
+  if (lastActionFacts && !$("#run-resume-note").hidden) {
+    paintResumeNote();
+  }
 };
 $("#account-keys").addEventListener("click", openKeyForm);
 $("#keys-needed-add").addEventListener("click", openKeyForm);
