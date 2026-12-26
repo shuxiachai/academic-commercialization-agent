@@ -753,7 +753,10 @@ def test_the_landing_answers_six_questions_and_each_answer_is_already_written_do
     # Resume: the button's name, where it starts and what it costs, as the run page says.
     assert page["resume"] == "Resume from checkpoint" and "resume the run from its last checkpoint" in a6
     assert "starts again at {step} and reuses what was saved before it" in run_en
-    assert "starts again at the step that failed and reuses what was saved before it" in a6
+    assert ("on the same model it starts again at the step that failed and reuses what was saved "
+            "before it; on another model only the search results are reused") in a6
+    assert ("如果仍用同一个模型，它从失败的那一步重新开始，并沿用之前已保存的部分；"
+            "如果换了模型，则只沿用检索结果") in a6_zh
     assert "Resuming uses one more of today's runs." in run_en and "uses one more of today's runs" in a6
     assert "续跑" in a6_zh and "再用 1 次今日额度" in a6_zh
     # The provider's charge is the provider's: the privacy page's term.
