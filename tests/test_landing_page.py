@@ -46,6 +46,8 @@ SCENARIOS = (
     "notice_switch", "notice_switch_refused", "notice_switch_absent_without_mail",
     # "Download all my assessments" (tests/test_account_export.py has the route).
     "account_export", "account_export_fails", "account_export_and_sign_out",
+    # Nor is an account without keys asked over a report it came to read.
+    "a_signed_in_account_without_keys_reads_a_report_without_the_key_form",
     # An administrator the deployment funds is not asked for keys (tests/test_admin_funded.py).
     "signed_in_admin_funded",
     # A shared run or comparison is read by whoever holds its link, with a bar
