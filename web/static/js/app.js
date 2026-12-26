@@ -3414,6 +3414,8 @@ document.addEventListener("visibilitychange", async () => {
 async function sendVerificationAgain(button) {
   if (button.disabled) return;
   button.disabled = true;
+  // The form's message is what sent the reader to this button; it is dealt with now.
+  if (button === $("#settings-email-resend")) $("#settings-email-error").hidden = true;
   const generation = accountGeneration;
   try {
     await api.resendVerification();
@@ -3874,9 +3876,13 @@ function showAccountSettings() {
         invalid_credentials: "account_error_current", invalid_email: "account_error_email",
         email_taken: "account_error_taken", email_unchanged: "email_correct_same",
         address_reserved: "email_correct_reserved", weak_password: "email_correct_password", locked: "account_error_locked",
-        mail_unavailable: "verify_failed",
-        verification_cooldown: "verify_cooldown", email_change_limit: "email_correct_limit",
+        mail_unavailable: "verify_failed", email_change_limit: "email_correct_limit",
+        // Not verify_cooldown: this form also has to say that the address was not changed.
+        verification_cooldown: !err.retryAfter ? "email_correct_wait_minute"
+          : err.retryAfter === 1 ? "email_correct_wait_one" : "email_correct_wait",
       }[err.code];
+      // The message names Send again, so the button has to be there.
+      if (err.code === "email_unchanged") emailResend.hidden = false;
       // A lost reply can follow a committed address change. Delivery failures
       // have a definitive 202 state and are handled above without another read.
       if (err.code === "already_verified" || !err.status) {
@@ -3891,7 +3897,7 @@ function showAccountSettings() {
           if (accountVerified) $("#account-settings-title").focus();
         } catch { /* keep the unknown result visible; never repeat the POST */ }
       }
-      emailError.textContent = key ? t(key) : errorText(err);
+      emailError.textContent = key ? t(key).replace("{seconds}", String(err.retryAfter)) : errorText(err);
       emailError.hidden = false;
     } finally {
       correctingEmail = false;

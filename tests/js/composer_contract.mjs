@@ -87,7 +87,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     // Access boot deliberately waits; it cannot start history/capacity timers.
     if (url === "/api/access/check") return new Promise(() => {});
     assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/me", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/runs/running-one?intent=delete", "/api/quota"].includes(url)
-      || url === "/api/auth/email/correct"
+      || url === "/api/auth/email/correct" || url === "/api/auth/verify/resend"
       || (healthReads && url === "/health")
       || (runReads && /^\/api\/runs\/[^/?]+$/.test(url))
       || /^\/api\/runs\/[^/?]+\?intent=delete$/.test(url)
@@ -144,9 +144,9 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     context.file = new File(["%PDF-offline"], "fixture.pdf", { type: "application/pdf" });
     return run("uploadPaper(file)");
   };
-  const respond = (index, body, status = 200, code = null) => requests[index].resolve(
+  const respond = (index, body, status = 200, code = null, headers = {}) => requests[index].resolve(
     new Response(JSON.stringify(body), { status, headers: {
-      "Content-Type": "application/json", ...(code ? { "X-Error-Code": code } : {}),
+      "Content-Type": "application/json", ...(code ? { "X-Error-Code": code } : {}), ...headers,
     } }),
   );
   // Moves the clock on by `ms`, firing each interval as it falls due and
@@ -4275,6 +4275,84 @@ const scenarios = {
       }
       assert.equal(f.get("#settings-email-submit").disabled, false);
       assert.equal(f.requests.filter(({url}) => url === "/api/auth/email/correct").length, 1);
+    }
+  },
+  async email_correction_next_step() {
+    const [kind, language] = process.argv.slice(3);
+    const said = {
+      English: {
+        same: "This is already your address. Use Send again for another verification link.",
+        sent: "Sent. Check your inbox, and the spam folder.",
+        seconds: "Your address was not changed: a message was sent moments ago. Try again in 58 seconds.",
+        second: "Your address was not changed: a message was sent moments ago. Try again in 1 second.",
+        minute: "Your address was not changed: a message was sent moments ago. Try again in a minute.",
+        resend: "A message was sent moments ago. Give it a minute.",
+      },
+      "Simplified Chinese": {
+        same: "这已经是当前邮箱。需要新的验证链接时，请选择重新发送。",
+        sent: "已发送。请查看收件箱和垃圾邮件文件夹。",
+        seconds: "邮箱没有更正：刚刚已发过一封邮件。请在 58 秒后再试。",
+        second: "邮箱没有更正：刚刚已发过一封邮件。请在 1 秒后再试。",
+        minute: "邮箱没有更正：刚刚已发过一封邮件。请一分钟后再试。",
+        resend: "刚刚已发过一封，请一分钟后再试。",
+      },
+    }[language];
+    const account = {email: "old@example.com", verified: false, keys_saved: true};
+    const refused = async (code, {status = 429, headers = {}, email = "correct@example.com"} = {}) => {
+      const f = fixture(new Map(), {language});
+      f.run(`authConfig = {enabled: true, notices: true}; applyAccountMode(${JSON.stringify(account)}); showAccountSettings()`);
+      f.respond(0, account); await new Promise((resolve) => setImmediate(resolve));
+      f.get("#settings-email").value = email;
+      f.get("#settings-email-password").value = "fixture-password";
+      const submit = f.get("#settings-email-form").onsubmit({preventDefault() {}});
+      f.respond(1, {detail: "The server's own words."}, status, code, headers); await submit;
+      // The same after every refusal.
+      assert.equal(f.get("#settings-email-error").hidden, false);
+      assert.equal(f.get("#settings-email").value, email, "The typed address stays, to be corrected or sent again");
+      assert.equal(f.get("#settings-email-password").value, "");
+      assert.equal(f.get("#settings-email-submit").disabled, false);
+      assert.equal(f.run("accountEmail"), account.email);
+      return {f, error: f.get("#settings-email-error"), resend: f.get("#settings-email-resend")};
+    };
+    if (kind === "same_address") {
+      const {f, error, resend} = await refused("email_unchanged", {status: 422, email: account.email});
+      assert.equal(error.textContent, said.same);
+      assert.equal(resend.hidden, false, "The button the message names is there");
+      const pressed = resend.listeners.click();
+      resend.listeners.click();
+      assert.equal(error.hidden, true, "The press answers the message");
+      assert.deepEqual(f.requests.slice(2).map(({url}) => url), ["/api/auth/verify/resend"], "One press, one request");
+      f.respond(2, null, 202); await pressed;
+      assert.equal(error.hidden, true);
+      assert.equal(f.get("#settings-email-status").textContent, said.sent);
+      assert.equal(f.get("#settings-email-status").hidden, false);
+    } else if (kind === "wait") {
+      for (const [seconds, words] of [["58", said.seconds], ["1", said.second]]) {
+        const {f, error, resend} = await refused("verification_cooldown", {headers: {"Retry-After": seconds}});
+        assert.equal(error.textContent, words);
+        assert.equal(resend.hidden, true, "Sending again has to wait as well");
+        // "Send again" changes no address, so it keeps its own words.
+        const pressed = f.get("#verify-resend").listeners.click();
+        f.respond(2, {detail: "Wait."}, 429, "verification_cooldown", {"Retry-After": seconds}); await pressed;
+        assert.equal(f.get("#toasts").children.at(-1).textContent, said.resend);
+      }
+    } else if (kind === "wait_unknown") {
+      for (const value of [null, "", "soon", "0", "-5", "1.5", "58abc", "1e3", "NaN", "null", "9".repeat(400),
+        "Wed, 30 Dec 2026 08:00:00 GMT"]) {
+        const {error} = await refused("verification_cooldown", {headers: value === null ? {} : {"Retry-After": value}});
+        assert.equal(error.textContent, said.minute, `Retry-After: ${value}`);
+      }
+    } else {
+      for (const [code, status, key] of [
+        ["invalid_credentials", 401, "account_error_current"], ["locked", 429, "account_error_locked"],
+        ["email_change_limit", 429, "email_correct_limit"], ["invalid_email", 422, "account_error_email"],
+        ["address_reserved", 403, "email_correct_reserved"], ["weak_password", 422, "email_correct_password"],
+        ["email_taken", 409, "account_error_taken"], ["mail_unavailable", 503, "verify_failed"], ["rate_limited", 429, null],
+      ]) {
+        const {error, resend} = await refused(code, {status, headers: {"Retry-After": "58"}});
+        assert.equal(error.textContent, key ? actualI18n.t(key) : "The server's own words.", code);
+        assert.equal(resend.hidden, true, code);
+      }
     }
   },
   async coded_401_not_session_ended() {

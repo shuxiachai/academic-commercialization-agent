@@ -56,6 +56,23 @@ def test_composer_delivers_one_intended_operation(scenario):
 
 
 @pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+@pytest.mark.parametrize("kind", ["same_address", "wait", "wait_unknown", "other_refusals"])
+def test_a_refused_email_correction_says_what_to_do_next(kind, language):
+    """The form named a button it had hidden, or a wait without saying that nothing was changed (#1385).
+
+    `same_address`: "Send again" is there and its press takes the message away. `wait`: the
+    seconds come from Retry-After. `wait_unknown`: without a usable number it is a minute.
+    `other_refusals` keep their words and no button, also those that send a Retry-After.
+    """
+    node = shutil.which("node")
+    assert node, "Node is required for the email-correction seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "email_correction_next_step", kind, language], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS email_correction_next_step" in result.stdout
+
+
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
 @pytest.mark.parametrize("kind", ["many", "one", "none", "unread", "uncapped", "account_own_keys", "visitor_own_keys"])
 def test_the_run_a_paper_uses_is_said_before_one_is_chosen(kind, language):
     """Only the start said it uses a run; the paper's own showed as a lower count afterwards (#1284).
