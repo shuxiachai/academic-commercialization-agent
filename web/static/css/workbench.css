@@ -179,7 +179,7 @@
   color: var(--text-primary);
   font-size: var(--text-sm);
 }
-.runsearch::placeholder { color: var(--text-disabled); }
+.runsearch::placeholder { color: var(--text-tertiary); opacity: 1; }
 .runsearch:focus-visible {
   outline: 2px solid transparent;
   outline-offset: 2px;
@@ -919,7 +919,7 @@
   resize: none;
   overflow-y: auto;
 }
-.composer__input::placeholder { color: var(--text-disabled); }
+.composer__input::placeholder { color: var(--text-tertiary); opacity: 1; }
 
 /* Focus is expressed once, by the container: base.css's outline would draw a
    second rectangle inside the first. Keyboard users lose nothing, because
@@ -1340,7 +1340,7 @@
 }
 .decision-context__grid select option { background: var(--bg-raised); color: var(--text-primary); }
 .decision-context__grid input::placeholder,
-.decision-context__grid textarea::placeholder { color: var(--text-disabled); }
+.decision-context__grid textarea::placeholder { color: var(--text-tertiary); opacity: 1; }
 .decision-context__grid input:focus,
 .decision-context__grid textarea:focus,
 .decision-context__grid select:focus {
@@ -1708,7 +1708,7 @@
   transition: border-color var(--duration-fast) var(--ease),
               box-shadow var(--duration-fast) var(--ease);
 }
-.gate__input::placeholder { color: var(--text-disabled); }
+.gate__input::placeholder { color: var(--text-tertiary); opacity: 1; }
 .gate__input:focus-visible {
   outline: 2px solid transparent;
   outline-offset: 2px;
