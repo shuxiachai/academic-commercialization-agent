@@ -789,7 +789,8 @@ def test_a_preview_whose_request_failed_says_so_and_warns_for_a_topic_it_cannot_
         (failed, "hyperloop for freight", False, "call_failed"),
         (failed, "帮我评估 hyperloop 的商业潜力", True, "call_failed_own_unsearched"),
         (failed, "hyperloop for freight", True, "call_failed_own"),
-        (unread, "帮我评估 hyperloop 的商业潜力", False, "no_answer"),
+        (unread, "帮我评估 hyperloop 的商业潜力", False, "no_search_phrase_unsearched"),
+        ({"planned": False}, "帮我评估 hyperloop 的商业潜力", False, "no_answer"),
         ({"planned": False}, "hyperloop for freight", True, "no_answer_own"),
     ]
     keys = page(*([EN, "planFailure", [plan, topic, own]] for plan, topic, own, _ in cases))
@@ -805,3 +806,24 @@ def test_a_preview_whose_request_failed_says_so_and_warns_for_a_topic_it_cannot_
         for text in (unsearched, searched):
             assert "did not answer" not in text and "没有应答" not in text
         assert "choose its own search terms" not in unsearched and "自动确定检索词" not in unsearched
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["deployment", "own-keys"])
+@pytest.mark.parametrize(("topic", "searched"), [("hyperloop for freight", True), ("钠离子电池硬碳负极", False)],
+                         ids=["english-topic", "chinese-topic"])
+def test_a_preview_without_a_search_phrase_says_so_and_warns_for_a_topic_it_cannot_search(page, topic, searched, own):
+    """#1383: for an answer without a usable search phrase the page said "The model
+    did not answer", sent an account on its own keys to check a key that works,
+    and told a Chinese topic's reader the run would choose its own search terms."""
+    [key] = page([EN, "planFailure", [{"planned": False, "no_plan_reason": "no_search_phrase"}, topic, own]])
+    english, chinese = page([EN, "planLabel", [key]], [ZH, "planLabel", [key]])
+    assert english.startswith(f"{'Your' if own else 'The'} model gave no usable search phrase")
+    assert chinese.startswith(f"{'你的' if own else ''}模型没有给出可用的检索词")
+    assert "did not answer" not in english and "没有应答" not in chinese
+    # The answer shows that the key and the model name work.
+    assert "API key" not in english and "API Key" not in chinese
+    assert ("choose its own search terms" in english) == ("自动确定检索词" in chinese) == searched
+    for warning, text in (("most likely stop before searching", english), ("one of today's runs", english),
+                          ("Write the topic in English", english), ("很可能在检索前就停止", chinese),
+                          ("仍会占用一次今日额度", chinese), ("用英文填写题目", chinese)):
+        assert (warning in text) == (not searched), warning
