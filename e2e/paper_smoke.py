@@ -5,9 +5,10 @@ routes, answers /api/papers (with AUXILIARY_FIXTURE) and /api/runs in
 Chromium, and exercises keyboard file picking, held extraction locks and
 drop-during-extraction refusals, topic suggestion vs keeping a typed topic,
 non-PDF drop refusal, 413 keeping vs clearing attachments, 429 rate_limited
-handling, what was read from the paper and the usage line in their folds,
-Remove paper, the line saying which run a paper uses, and POST /api/runs paper_id inclusion across English, Chinese,
-and 390 px viewport width.
+handling, what was read from the paper and from which of its pages, the usage
+line in a fold of its own, Remove paper, the line saying which run a paper uses,
+and POST /api/runs paper_id inclusion across English, Chinese, and 390 px
+viewport width.
 """
 
 from __future__ import annotations
@@ -31,6 +32,12 @@ ACCESS_CODE = "fixture-paper-code"
 PDF_BYTES = list(b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n")
 DOCX_BYTES = list(b"PK\x03\x04fixture-docx")
 CORE_WITH_MARKUP = "A <b>sulfide</b> electrolyte <img src=x onerror=alert(1)>"
+# What the server records for a 120-page paper, and for one of four short pages.
+SOME_PAGES = {
+    "state": "recorded", "total_pages": 120,
+    "included_pages": [1, 2, 3, 100, 101, 119, 120], "truncated_pages": [100, 101],
+}
+ALL_PAGES = {"state": "recorded", "total_pages": 4, "included_pages": [1, 2, 3, 4], "truncated_pages": []}
 PHONE = {"width": 390, "height": 844}
 WIDE = {"width": 1280, "height": 800}
 
@@ -48,6 +55,8 @@ COPY = {
         "reading_fold": "What was read from the paper",
         "tech_fold": "Technical details",
         "nothing_found": "Nothing found.",
+        "some_pages": "Read from 7 of 120 pages: 1–3, 100, 101, 119 and 120. Some of them only in part.",
+        "all_pages": "All 4 pages were read.",
         "run_note": "Attaching a paper uses 1 of today's runs, and starting uses another.",
         "last_run_note": "1 run left today: reading a paper would use it, and the assessment could then not start today.",
     },
@@ -64,6 +73,8 @@ COPY = {
         "reading_fold": "从论文读到的内容",
         "tech_fold": "技术信息",
         "nothing_found": "没有找到。",
+        "some_pages": "读取了 120 页中的 7 页：第 1–3、100、101、119、120 页，其中有的只读了一部分。",
+        "all_pages": "全部 4 页都已读取。",
         "run_note": "上传论文会使用 1 次今日额度，开始评估再使用 1 次。",
         "last_run_note": "今日只剩 1 次额度：读取论文会用掉这一次，今天就不能再开始评估了。",
     },
@@ -195,6 +206,7 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         reading_fold = attachment.locator("details").filter(has_text=copy["reading_fold"])
         tech_fold = attachment.locator("details").filter(has_text=copy["tech_fold"])
         read_values = reading_fold.locator("dd")
+        read_pages = reading_fold.locator("p").nth(1)
 
         # 0. The run a paper uses is said before a file is chosen, under the topic
         # and in the Paper button's description, and wraps on a phone (#1284).
@@ -239,6 +251,7 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
             "application_domain": "Electric vehicles",
             "key_metrics": ["12 mS/cm", "1000 h"],
             "delta_from_prior": "",
+            "input_coverage": SOME_PAGES,
             "auxiliary_usage": AUXILIARY_FIXTURE,
         })
         expect(attachment).to_contain_text("Solid-State Battery Electrolyte")
@@ -264,12 +277,19 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(read_values.first).to_be_visible()
         expect(reading_fold.locator("b, img")).to_have_count(0)
         assert attachment.locator(":scope > span").evaluate("title => title.getBoundingClientRect().width") >= 200
-        if phone:
-            page.set_viewport_size({"width": 320, "height": PHONE["height"]})
+        # Which pages that was read from, on more than one line on a phone (#1312).
+        expect(read_pages).to_have_text(copy["some_pages"])
+        expect(read_pages).to_be_visible()
+        for width in (320, PHONE["width"]):
+            page.set_viewport_size({"width": width, "height": PHONE["height"]})
             assert page.evaluate(
                 "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
-            ), "The attached paper scrolls the page sideways at 320 px."
-            page.set_viewport_size(PHONE)
+            ), f"The attached paper scrolls the page sideways at {width} px."
+            assert read_pages.evaluate(
+                "line => line.scrollWidth <= line.clientWidth"
+                " && line.clientHeight >= 2 * parseFloat(getComputedStyle(line).fontSize)"
+            ), f"The line on the pages read does not wrap at {width} px."
+        page.set_viewport_size(PHONE if phone else WIDE)
         reading_fold.locator("summary").focus()
         page.keyboard.press("Enter")
         expect(read_values.first).to_be_hidden()
@@ -283,10 +303,12 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
             "title": "Perovskite Tandem Absorber",
             "commercialization_topic": "Suggested replacement topic",
             "core_contribution": "A second reading",
+            "input_coverage": ALL_PAGES,
             "auxiliary_usage": AUXILIARY_FIXTURE,
         })
         expect(attachment).to_contain_text("Perovskite Tandem Absorber")
         expect(read_values.first).to_have_text("A second reading")
+        expect(read_pages).to_have_text(copy["all_pages"])
         expect(topic).to_have_value("Existing typed topic")
         expect(latest_toast).to_have_text(copy["attached"])
 
@@ -346,6 +368,8 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
             "auxiliary_usage": AUXILIARY_FIXTURE,
         })
         expect(attachment).to_contain_text("Commercial Binder Study")
+        # No record of its pages in this answer: only the note on the reading.
+        expect(reading_fold.locator("p")).to_have_count(1)
         run_btn.click()
         _wait_requests(page, audit["run_posts"], 2)
         assert audit["run_posts"][1].request.post_data_json["paper_id"] == "paper-final"

@@ -1,4 +1,4 @@
-/* Labels and placeholders for the BYOK model and search-service fields.
+/* The example, suggestions and notes of the BYOK model field.
  *
  * These strings were kept out of i18n.js while a frozen experiment hash-locked
  * it; since 2026-10-22 that experiment reads a snapshot (evals/
@@ -85,8 +85,6 @@ const STRINGS = {
     model_kind_video: "a video model",
     model_kind_translation: "a translation model",
     model_kind_moderation: "a moderation model",
-    search_key_tavily: "Tavily API key",
-    search_key_serper: "Serper API key",
   },
   "Simplified Chinese": {
     byok_keys_model: "模型密钥：",
@@ -109,8 +107,6 @@ const STRINGS = {
     model_kind_video: "视频模型",
     model_kind_translation: "翻译专用模型",
     model_kind_moderation: "内容审核模型",
-    search_key_tavily: "Tavily API Key",
-    search_key_serper: "Serper API Key",
   },
 };
 
@@ -223,13 +219,10 @@ export function applyByokFields(root = document) {
   }
   paintModelGuide(provider);
   paintKinds();
-  const search = $("#byok-search")?.value;
-  const key = $("#byok-search-key");
-  if (key) key.placeholder = t(search === "serper" ? "search_key_serper" : "search_key_tavily");
 }
 
 applyByokFields();
-for (const id of ["#byok-provider", "#byok-search", "#ui-lang"]) {
+for (const id of ["#byok-provider", "#ui-lang"]) {
   $(id)?.addEventListener("change", () => applyByokFields());
 }
 // The gate resets the form each time it opens, and reset fires no change

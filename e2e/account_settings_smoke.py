@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from playwright.sync_api import Page, Route, expect, sync_playwright
 
 from e2e.browser_smoke import PROJECT_ROOT, _serve
+from e2e.field_labels import expect_labels
 from e2e.landing_reads import answer_landing_read
 from e2e.request_wait import wait_for_count
 from e2e.smoke_report import capture_failure
@@ -73,6 +74,15 @@ COPY = {
         "export_failed": "The download failed, and no file was saved. Try again.",
         "export_already": "A download of your assessments is already running.",
         "delete_confirm": "Delete this account and everything in it? This cannot be undone.",
+        "key_labels": {
+            "byok-provider": "LLM provider", "byok-llm-key": "Model API key", "byok-model": "Model name",
+            "byok-search": "Web search service", "byok-search-key": "Search API key",
+        },
+        "settings_labels": {
+            "settings-current-password": "Current password",
+            "settings-new-password": "New password (at least 10 characters)",
+            "settings-delete-password": "Password, to confirm",
+        },
     },
     "zh-CN": {
         "settings": "账号",
@@ -90,6 +100,15 @@ COPY = {
         "export_failed": "下载失败，没有保存任何文件，请重试。",
         "export_already": "你的评估正在下载中",
         "delete_confirm": "确定注销此账号并删除全部数据吗？此操作无法恢复。",
+        "key_labels": {
+            "byok-provider": "模型服务商", "byok-llm-key": "模型 API Key", "byok-model": "模型名称",
+            "byok-search": "联网检索服务", "byok-search-key": "检索 API Key",
+        },
+        "settings_labels": {
+            "settings-current-password": "当前密码",
+            "settings-new-password": "新密码（至少 10 个字符）",
+            "settings-delete-password": "输入密码以确认",
+        },
     },
 }
 
@@ -503,6 +522,7 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         page.locator("#byok-model").fill(MODEL)
         page.locator("#byok-search").select_option("tavily")
         page.locator("#byok-search-key").fill(SEARCH_KEY)
+        expect_labels(page, "#byok-form", copy["key_labels"])
         page.locator("#byok-submit").click()
         wait_for_count(page, audit["typed_check"], 1, "typed-key checks")
         wait_for_count(page, audit["save"], 1, "saved-key requests")
@@ -588,6 +608,7 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         state["hold_password"] = True
         page.locator("#settings-current-password").fill(OLD_PASSWORD)
         page.locator("#settings-new-password").fill(NEW_PASSWORD)
+        expect_labels(page, "#account-settings", copy["settings_labels"])
         page.locator("#settings-password-submit").click()
         wait_for_count(page, audit["password_held"], 1, "held password-change attempts")
         password_error = page.locator("#settings-password-error")

@@ -983,14 +983,15 @@
       <p class="gate__sub run-time" data-run-time hidden></p>
       <p class="gate__sub" id="account-sub-trial" data-i18n="account_sub_trial" hidden>A new account's first assessment is free and needs no API keys. After that, runs are paid for with API keys you add: they are saved with your account, encrypted, so you add them once, and are used only for the operations you start.</p>
       <p class="gate__sub" id="account-sub" data-i18n="account_sub" hidden>Runs are paid for with API keys you add after signing in. They are saved with your account, encrypted, so you add them once and they work wherever you sign in. They are used only for the operations you start, and your providers bill you directly.</p>
-      <input class="gate__input" id="account-email-input" type="email" autocomplete="username" required
-             maxlength="254" data-i18n-placeholder="account_email_placeholder" placeholder="Email">
+      <label class="gate__label" for="account-email-input" data-i18n="account_email_placeholder">Email</label>
+      <input class="gate__input" id="account-email-input" type="email" autocomplete="username" required maxlength="254">
+      <label class="gate__label" for="account-password" id="account-password-label" data-i18n="account_password_plain">Password</label>
       <input class="gate__input" id="account-password" type="password" autocomplete="current-password" required
-             minlength="10" maxlength="200" data-i18n-placeholder="account_password_plain" placeholder="Password">
+             minlength="10" maxlength="200">
       <!-- Shown when registration needs an invite code: in invite mode, or
            for an address the operator reserved for an administrator. -->
-      <input class="gate__input" id="account-invite" type="text" autocomplete="off" spellcheck="false" maxlength="200"
-             data-i18n-placeholder="account_invite_placeholder" placeholder="Invite code" hidden>
+      <label class="gate__label" for="account-invite" id="account-invite-label" data-i18n="account_invite_placeholder" hidden>Invite code</label>
+      <input class="gate__input" id="account-invite" type="text" autocomplete="off" spellcheck="false" maxlength="200" hidden>
       <!-- Where a code comes from. Without it the field is a dead end for
            anyone who arrived by a link rather than by an invitation. -->
       <p class="gate__hint" id="account-invite-hint" hidden></p>
@@ -1010,8 +1011,8 @@
     <form id="forgot-form" hidden>
       <h2 class="gate__title" data-i18n="forgot_title">Reset your password</h2>
       <p class="gate__sub" data-i18n="forgot_sub">Enter the email of your account. If an account has it, a link to choose a new password is sent there; it works once, for an hour.</p>
-      <input class="gate__input" id="forgot-email" type="email" autocomplete="username" required
-             maxlength="254" data-i18n-placeholder="account_email_placeholder" placeholder="Email">
+      <label class="gate__label" for="forgot-email" data-i18n="account_email_placeholder">Email</label>
+      <input class="gate__input" id="forgot-email" type="email" autocomplete="username" required maxlength="254">
       <p class="gate__hint" id="forgot-sent" role="status" hidden></p>
       <p class="gate__error" id="forgot-error" role="alert" hidden></p>
       <button type="submit" class="btn btn--primary" id="forgot-submit" data-i18n="forgot_submit">Send the link</button>
@@ -1023,8 +1024,9 @@
     <form id="reset-form" hidden>
       <h2 class="gate__title" data-i18n="reset_title">Choose a new password</h2>
       <p class="gate__sub" data-i18n="reset_sub">Once it is set, every device signed in to the account is signed out, and you sign in again with the new password.</p>
+      <label class="gate__label" for="reset-password" data-i18n="account_new_password">New password (at least 10 characters)</label>
       <input class="gate__input" id="reset-password" type="password" autocomplete="new-password" required
-             minlength="10" maxlength="200" data-i18n-placeholder="account_new_password" placeholder="New password (at least 10 characters)">
+             minlength="10" maxlength="200">
       <p class="gate__error" id="reset-error" role="alert" hidden></p>
       <button type="submit" class="btn btn--primary" id="reset-submit" data-i18n="reset_submit">Set the password</button>
       <button type="button" class="gate__switch" id="reset-back" data-i18n="forgot_back">Back to sign in</button>
@@ -1037,8 +1039,8 @@
       <p class="gate__intro" data-i18n="gate_intro">Assess how close a technology is to market: the app searches papers, patents and market sources, then writes a cited report with a readiness score.</p>
       <p class="gate__sub run-time" data-run-time hidden></p>
       <p class="gate__sub" data-i18n="gate_sub">This deployment is invite-only. Enter the access code you were given; if you have none, ask whoever shared this link.</p>
-      <input class="gate__input" id="gate-input" type="password" autocomplete="off"
-             data-i18n-placeholder="gate_placeholder" placeholder="Access code">
+      <label class="gate__label" for="gate-input" data-i18n="gate_placeholder">Access code</label>
+      <input class="gate__input" id="gate-input" type="password" autocomplete="off">
       <p class="gate__error" id="gate-error" role="alert" hidden></p>
       <button type="submit" class="btn btn--primary" id="gate-submit" data-i18n="gate_submit">Continue</button>
       <button type="button" class="gate__switch" id="gate-to-byok" data-i18n="gate_no_code">No code? Use your own API keys instead</button>
@@ -1114,22 +1116,20 @@
            on the first provider in the list whatever was saved. app.js hides
            the block while keys are saved and "Replace keys" shows it. It adds no box of its own (display: contents). -->
       <div id="byok-new">
-      <select class="gate__input" id="byok-provider" aria-label="LLM provider" data-i18n-aria-label="aria_llm_provider">
+      <label class="gate__label" for="byok-provider" data-i18n="aria_llm_provider">LLM provider</label>
+      <select class="gate__input" id="byok-provider">
         <option value="deepseek">DeepSeek</option>
         <option value="qwen">Qwen (Alibaba Model Studio)</option>
         <option value="openai">OpenAI</option>
         <option value="anthropic">Anthropic</option>
       </select>
-      <!-- Named for a screen reader: a placeholder is an example that goes
-           when typing starts, and the model field's changes per provider. -->
-      <input class="gate__input" id="byok-llm-key" type="password" autocomplete="off"
-             aria-label="Model API key" data-i18n-aria-label="aria_llm_key"
-             data-i18n-placeholder="byok_llm_placeholder" placeholder="LLM API key">
+      <label class="gate__label" for="byok-llm-key" data-i18n="aria_llm_key">Model API key</label>
+      <input class="gate__input" id="byok-llm-key" type="password" autocomplete="off">
       <!-- The model the visitor's own key should use. Required: there is no
            default model. byok_fields.js shows an example as the placeholder. -->
+      <label class="gate__label" for="byok-model" data-i18n="aria_model_name">Model name</label>
       <input class="gate__input" id="byok-model" type="text" autocomplete="off" spellcheck="false"
              maxlength="100" required placeholder="Model (required)" list="byok-model-options"
-             aria-label="Model name" data-i18n-aria-label="aria_model_name"
              aria-describedby="byok-model-note">
       <!-- Suggestions only, filled per provider by byok_fields.js; the field
            stays empty and required until the visitor picks or types one. -->
@@ -1148,13 +1148,13 @@
       </div>
       <!-- Tavily first: Serper refuses requests from some hosting providers,
            including this deployment's, so a Serper-only run may find nothing. -->
-      <select class="gate__input" id="byok-search" aria-label="Web search service" data-i18n-aria-label="aria_search_service">
+      <label class="gate__label" for="byok-search" data-i18n="aria_search_service">Web search service</label>
+      <select class="gate__input" id="byok-search">
         <option value="tavily">Tavily</option>
         <option value="serper">Serper</option>
       </select>
-      <input class="gate__input" id="byok-search-key" type="password" autocomplete="off"
-             aria-label="Search API key" data-i18n-aria-label="aria_search_key"
-             placeholder="Search API key">
+      <label class="gate__label" for="byok-search-key" data-i18n="aria_search_key">Search API key</label>
+      <input class="gate__input" id="byok-search-key" type="password" autocomplete="off">
       <!-- For a signed-in account only (app.js showKeys). An account's keys
            are saved with the account on the server, sealed, so they are
            added once and work wherever the account signs in; the browser
@@ -1252,10 +1252,12 @@
       <section class="gate__part" aria-labelledby="settings-password-title">
         <form id="settings-password-form">
           <h3 class="gate__section" id="settings-password-title" data-i18n="account_password_title">Change password</h3>
+          <label class="gate__label" for="settings-current-password" data-i18n="account_current_password">Current password</label>
           <input class="gate__input" id="settings-current-password" type="password" autocomplete="current-password" required
-                 maxlength="200" data-i18n-placeholder="account_current_password" placeholder="Current password">
+                 maxlength="200">
+          <label class="gate__label" for="settings-new-password" data-i18n="account_new_password">New password (at least 10 characters)</label>
           <input class="gate__input" id="settings-new-password" type="password" autocomplete="new-password" required
-                 minlength="10" maxlength="200" data-i18n-placeholder="account_new_password" placeholder="New password (at least 10 characters)">
+                 minlength="10" maxlength="200">
           <p class="gate__error" id="settings-password-error" role="alert" hidden></p>
           <button type="submit" class="btn btn--secondary" id="settings-password-submit" data-i18n="account_password_submit">Change password</button>
         </form>
@@ -1267,8 +1269,9 @@
           <button type="button" class="btn btn--secondary" id="settings-delete-export" data-i18n="account_export">Download all my assessments</button>
           <p class="gate__hint" id="settings-delete-export-status" role="status" hidden></p>
           <p class="gate__error" id="settings-delete-export-error" role="alert" hidden></p>
+          <label class="gate__label" for="settings-delete-password" data-i18n="account_delete_password">Password, to confirm</label>
           <input class="gate__input" id="settings-delete-password" type="password" autocomplete="current-password" required
-                 maxlength="200" data-i18n-placeholder="account_delete_password" placeholder="Password, to confirm">
+                 maxlength="200">
           <p class="gate__error" id="settings-delete-error" role="alert" hidden></p>
           <button type="submit" class="btn gate__danger" id="settings-delete-submit" data-i18n="account_delete_submit">Delete account and all data</button>
         </form>

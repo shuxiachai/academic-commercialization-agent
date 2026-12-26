@@ -178,7 +178,7 @@ PAINTED_BY_SCRIPT = {
         ("mobile-menu", "aria-label"),                                     # chrome.js
         ("run-btn", "title"),                                              # app.js syncComposer
         ("topic", "placeholder"),                                          # app.js, topic_placeholder
-        ("byok-model", "placeholder"), ("byok-search-key", "placeholder"), ("byok-llm-key", "placeholder"),  # byok_fields.js
+        ("byok-model", "placeholder"),                                     # byok_fields.js
     },
     "samples.html": {("sample-list", "aria-label"), ("theme-toggle", "aria-label"), ("theme-toggle", "title")},
     "admin.html": {("funnel-days", "aria-label"), ("theme-toggle", "aria-label"), ("theme-toggle", "title")},
@@ -379,8 +379,7 @@ NOT_TRANSLATED = {
     "reviewer_notes_join": "punctuation",
     "list_sep": "punctuation",
     "rel_numbers_sep": "punctuation",
-    "byok_llm_placeholder": "the term on every provider's console",
-    "byok_serper_placeholder": "a provider's name and the same term",
+    "byok_serper_placeholder": "a provider's name and the term on every provider's console",
     "account_keys": "the same term",
     "compare_delta": "a formula",
     "verdict_go": "the conclusion's code, as the form, the scope line and the report write it",

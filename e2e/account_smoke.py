@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from playwright.sync_api import Page, Route, expect, sync_playwright
 
 from e2e.browser_smoke import PROJECT_ROOT, _serve
+from e2e.field_labels import expect_labels
 from e2e.landing_reads import answer_landing_read
 from e2e.smoke_report import capture_failure
 
@@ -31,6 +32,7 @@ EMAIL = "reader@example.test"
 PASSWORD = "correct-password"
 RESET_TOKEN = "fixture-reset-token"
 PHONE = {"width": 390, "height": 844}
+LANGUAGE = {"en-US": "English", "zh-CN": "Simplified Chinese"}
 WIDE = {"width": 1280, "height": 900}
 
 ACCOUNTS = {
@@ -68,6 +70,12 @@ COPY = {
         "reset_load_failed_title": "Could not open the password-reset page",
         "reset_load_failed_text": "The server could not answer just now. Try again in a moment to open your reset link.",
         "retry": "Try again",
+        "email_label": "Email",
+        "password_label": "Password",
+        "choose_password_label": "Password (at least 10 characters)",
+        "new_password_label": "New password (at least 10 characters)",
+        "invite_label": "Invite code",
+        "code_label": "Access code",
     },
     "zh-CN": {
         "sign_in": "登录",
@@ -87,6 +95,12 @@ COPY = {
         "reset_load_failed_title": "暂时无法打开重置密码页面",
         "reset_load_failed_text": "服务器暂时没有答复。请稍后重试以打开你的重置链接。",
         "retry": "重试",
+        "email_label": "邮箱",
+        "password_label": "密码",
+        "choose_password_label": "密码（至少 10 个字符）",
+        "new_password_label": "新密码（至少 10 个字符）",
+        "invite_label": "邀请码",
+        "code_label": "访问口令",
     },
 }
 
@@ -243,6 +257,10 @@ def _account_journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         password = page.locator("#account-password")
         email.fill(EMAIL)
         password.fill("wrong-password")
+        # The names stay when the fields have text, and follow the language.
+        expect_labels(page, "#account-form", {
+            "account-email-input": copy["email_label"], "account-password": copy["password_label"],
+        })
         password.press("Enter")
         _expect_refusal(page, copy["credentials"])
         _expect_password_selected(page)
@@ -250,11 +268,21 @@ def _account_journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         page.locator("#account-toggle").click()
         _expect_mode(page, copy, creating=True)
         expect(page.locator("#account-error")).to_be_hidden()
+        for language in ("zh-CN" if locale == "en-US" else "en-US", locale):
+            page.locator("#landing-lang").select_option(LANGUAGE[language])
+            expect_labels(page, "#account-form", {
+                "account-email-input": COPY[language]["email_label"],
+                "account-password": COPY[language]["choose_password_label"],
+            })
         _submit_registration(page, "taken@example.test", copy, "taken")
         _submit_registration(page, "weak@example.test", copy, "weak")
         _submit_registration(page, "invite@example.test", copy, "invite")
         expect(page.locator("#account-invite")).to_be_visible()
         expect(page.locator("#account-invite")).to_be_focused()
+        expect_labels(page, "#account-form", {
+            "account-email-input": copy["email_label"], "account-password": copy["choose_password_label"],
+            "account-invite": copy["invite_label"],
+        })
 
         page.locator("#account-toggle").click()
         _expect_mode(page, copy, creating=False)
@@ -262,6 +290,7 @@ def _account_journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(page.locator("#account-forgot")).to_have_text(copy["forgot"])
         page.locator("#account-forgot").click()
         expect(page.locator("#forgot-email")).to_have_value(EMAIL)
+        expect_labels(page, "#forgot-form", {"forgot-email": copy["email_label"]})
         page.locator("#forgot-submit").click()
         expect(page.locator("#forgot-sent")).to_be_visible()
         expect(page.locator("#forgot-sent")).to_have_text(copy["sent"])
@@ -272,6 +301,7 @@ def _account_journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         page.locator("#account-to-code").click()
         expect(page.locator("#gate-form")).to_be_visible()
         expect(page.locator("#gate-form .gate__title")).to_have_text(copy["code_title"])
+        expect_labels(page, "#gate-form", {"gate-input": copy["code_label"]})
         expect(page.locator("#gate-to-account")).to_have_text(copy["to_account"])
         page.locator("#gate-to-account").click()
         _expect_mode(page, copy, creating=False)
@@ -326,6 +356,7 @@ def _reset_journey(browser, base: str, locale: str) -> dict:
         new_password = page.locator("#reset-password")
         expect(new_password).to_be_focused()
         new_password.fill("replacement-password")
+        expect_labels(page, "#reset-form", {"reset-password": copy["new_password_label"]})
         page.locator("#reset-submit").click()
         expect(page.locator("#toasts")).to_contain_text(copy["reset_done"])
         _expect_mode(page, copy, creating=False)

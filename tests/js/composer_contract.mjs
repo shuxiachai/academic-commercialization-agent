@@ -1146,6 +1146,51 @@ const scenarios = {
     assert.equal(f.get("#attachment").children.length, 0, "It goes with the paper");
     assert.equal(f.get("#attachment").hidden, true);
   },
+  // A paper's page 8 was left out, and nothing on the page said so (#1312).
+  async paper_pages() {
+    const f = fixture(new Map(), {language: "English"});
+    const record = (total_pages, included_pages, truncated_pages = []) =>
+      ({state: "recorded", total_pages, included_pages, truncated_pages});
+    const attach = async (input_coverage) => {
+      const sent = f.upload();
+      f.respond(f.requests.length - 1, {paper_id: "paper-A", title: "Paper A", input_coverage});
+      await sent;
+    };
+    // The lines between the fold's own name and the fields read.
+    const lines = () => f.get("#attachment").children[2].children.slice(1, -1).map((el) => el.textContent);
+    const notes = {English: "A model read these from the paper, and they may be wrong.",
+      "Simplified Chinese": "这些内容由模型从论文中读出，可能有误。"};
+    const says = async (coverage, english, chinese) => {
+      await attach(coverage);
+      for (const [language, line] of [["English", english], ["Simplified Chinese", chinese]]) {
+        actualI18n.setLanguage(language);
+        f.run("repaintAttachment()");
+        assert.deepEqual(lines(), line ? [notes[language], line] : [notes[language]], JSON.stringify(coverage));
+      }
+    };
+    const seven = [1, 2, 3, 100, 101, 119, 120];
+    await says(record(120, seven, seven),
+      "Read from 7 of 120 pages: 1–3, 100, 101, 119 and 120. Some of them only in part.",
+      "读取了 120 页中的 7 页：第 1–3、100、101、119、120 页，其中有的只读了一部分。");
+    await says(record(120, seven), "Read from 7 of 120 pages: 1–3, 100, 101, 119 and 120.",
+      "读取了 120 页中的 7 页：第 1–3、100、101、119、120 页。");
+    await says(record(4, [1, 2, 3, 4]), "All 4 pages were read.", "全部 4 页都已读取。");
+    await says(record(4, [1, 2, 3, 4], [2]), "Read from 4 of 4 pages: 1–4. Some of them only in part.",
+      "读取了 4 页中的 4 页：第 1–4 页，其中有的只读了一部分。");
+    await says(record(1, [1]), "The paper's one page was read.", "论文只有 1 页，已读取。");
+    await says(record(1, [1], [1]), "Only part of the paper's one page was read.", "论文只有 1 页，只读了一部分。");
+    // The other pages are pictures, with no text to read.
+    await says(record(12, [6]), "Read from 1 of 12 pages: 6.", "读取了 12 页中的 1 页：第 6 页。");
+    await says(record(12, [6], [6]), "Read from 1 of 12 pages: 6, and only in part.",
+      "读取了 12 页中的 1 页：第 6 页，只读了一部分。");
+
+    for (const coverage of [undefined, null, {state: "not_recorded", total_pages: null, included_pages: [], truncated_pages: []},
+      {...record(4, [1, 2, 3, 4]), state: "not_recorded"}, record(null, [1]), record(4.5, [1]), record(0, []), record(4, []),
+      record(4, [3, 4, 5]), record(4, [0, 1]), record(4, [2, 1]), record(4, [1, 1]), record(4, ["1", "2"]), record(4, null),
+      record(4, [1, 2], [3]), record(4, [1, 2], null)]) {
+      await says(coverage, null, null);
+    }
+  },
   // Stopping an upload before it is sent (unverified email, or keys dialog closed without
   // saving) previously left the "Reading <file>…" row on screen with no remove button.
   async upload_stopped_before_send() {
@@ -3223,9 +3268,11 @@ const scenarios = {
     f.run('showGate()');
     const hint = f.get('#account-invite-hint');
     assert.equal(f.get('#account-invite').hidden, true, 'Signing in asks for no invite code');
+    assert.equal(f.get('#account-invite-label').hidden, true, 'and names none');
     assert.equal(hint.hidden, true);
     f.get('#account-toggle').onclick();
     assert.equal(f.get('#account-invite').hidden, false);
+    assert.equal(f.get('#account-invite-label').hidden, false);
     assert.equal(hint.hidden, false);
     if (kind === 'none') {
       assert.deepEqual(hint.children, ['account_invite_hint_ask']);

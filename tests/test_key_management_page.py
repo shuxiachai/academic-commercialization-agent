@@ -402,9 +402,8 @@ def test_the_topic_field_has_a_name_in_both_languages(page, strings):
     assert "data-i18n-aria-label" in i18n, "The table's name is put on the field when the language changes"
 
 
-def test_every_field_of_the_decision_context_is_inside_its_label(page, strings):
+def test_every_field_of_the_decision_context_is_inside_its_label(page):
     seen, by_id = page
-    english, chinese, _ = strings
     fields = [node for node in seen if "data-context-field" in node["attrs"]]
     assert len(fields) >= 6
     labelled = {node["attrs"]["for"] for node in seen if node["tag"] == "label" and "for" in node["attrs"]}
@@ -412,17 +411,39 @@ def test_every_field_of_the_decision_context_is_inside_its_label(page, strings):
         named = ("label" in field["inside"] or field["attrs"].get("id") in labelled
                  or field["attrs"].get("aria-label") or field["attrs"].get("aria-labelledby") in by_id)
         assert named, field["attrs"]
-    # So is every field of the key form: three of them had a placeholder and no name.
-    for name, key in (("byok-llm-key", "aria_llm_key"), ("byok-model", "aria_model_name"), ("byok-search-key", "aria_search_key")):
-        assert by_id[name]["attrs"]["aria-label"] == english(key) and by_id[name]["attrs"]["data-i18n-aria-label"] == key
+
+
+def test_every_field_of_the_card_has_a_visible_label_of_its_own(page, strings):
+    """The sign-in, password and key fields had their name in the placeholder,
+    which goes with the first character: in a form with two keys and a model
+    name, nothing said which was which (#1223)."""
+    seen, by_id = page
+    english, chinese, _ = strings
+    fields = [node for node in seen if node["tag"] in ("input", "select", "textarea") and "gate" in node["within"]]
+    names = {node["attrs"].get("id") for node in fields}
+    assert names >= {"account-email-input", "account-password", "account-invite", "forgot-email", "reset-password", "gate-input",
+                     "byok-provider", "byok-llm-key", "byok-model", "byok-search", "byok-search-key", "byok-saved-model",
+                     "settings-current-password", "settings-new-password", "settings-delete-password"}
+    labels = [node for node in seen if node["tag"] == "label" and "for" in node["attrs"]]
+    for field in fields:
+        name = field["attrs"].get("id")
+        mine = [node for node in labels if node["attrs"]["for"] == name]
+        assert name and len(mine) == 1, field["attrs"]
+        [label] = mine
+        assert not {"aria-label", "aria-labelledby", "data-i18n-placeholder"} & set(field["attrs"]), "Its label is its only name"
+        if field["attrs"].get("type") == "checkbox":
+            continue  # Beside its box, inside the label.
+        assert seen.index(label) == seen.index(field) - 1, f"{name}: the label is right above the field"
+        assert label["attrs"]["class"] in ("gate__label", "gate__saved-model-label"), name
+        assert ("hidden" in label["attrs"]) == ("hidden" in field["attrs"]), name
+        key = label["attrs"]["data-i18n"]
+        assert label["text"] == english(key), "Repainted by its key when the language changes"
         assert re.search(r"[\u4e00-\u9fff]", chinese(key)), key
-    for node in seen:
-        if node["tag"] in ("input", "select", "textarea") and "byok-form" in node["within"]:
-            if node["attrs"].get("type") in ("hidden", "submit"):
-                continue
-            named = ("label" in node["inside"] or node["attrs"].get("id") in labelled
-                     or node["attrs"].get("aria-label") or node["attrs"].get("aria-labelledby") in by_id)
-            assert named, node["attrs"]
+    # An example is all a placeholder may say: the model field's, per provider.
+    assert [node["attrs"]["id"] for node in fields if "placeholder" in node["attrs"]] == ["byok-model"]
+    assert english("aria_llm_key") == "Model API key" and chinese("aria_llm_key") == "模型 API Key"
+    style = re.search(r"^\.gate__label, \.gate__saved-model-label \{([^}]*)\}", CSS, re.M)[1]
+    assert "font-size: var(--text-sm);" in style and "color: var(--text-secondary);" in style
 
 
 # ── The run button on a phone ──────────────────────────────────────────────

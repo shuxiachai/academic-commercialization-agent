@@ -2782,6 +2782,34 @@ function paperReading(paper) {
   return list;
 }
 
+/** "1–3, 100, 101, 119 and 120". Three pages or more in a row are a range. */
+function pageRanges(pages) {
+  const rows = [];
+  for (const page of pages) {
+    const row = rows.at(-1);
+    if (row && page === row.at(-1) + 1) row.push(page);
+    else rows.push([page]);
+  }
+  const names = rows.flatMap((row) => (row.length > 2 ? [`${row[0]}–${row.at(-1)}`] : row.map(String)));
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(t("list_sep"))}${t("brief_dims_and")}${names.at(-1)}`;
+}
+
+/** Which of the paper's pages the model was given, from the server's own
+ * record (#1312). Empty without a record, or where its numbers can't be right. */
+function paperPages(coverage) {
+  const { state, total_pages: total, included_pages: read, truncated_pages: cut } = coverage ?? {};
+  if (state !== "recorded" || !Number.isInteger(total) || !Array.isArray(read) || !Array.isArray(cut)) return "";
+  const rising = read.every((page, index) => Number.isInteger(page) && page > (read[index - 1] ?? 0));
+  if (!read.length || !rising || read.at(-1) > total || !cut.every((page) => read.includes(page))) return "";
+  if (total === 1) return t(cut.length ? "paper_pages_only_part" : "paper_pages_only");
+  let key = "paper_pages_some";
+  if (cut.length) key = read.length === 1 ? "paper_pages_one_part" : "paper_pages_some_part";
+  else if (read.length === total) key = "paper_pages_all";
+  return t(key).replace("{total}", String(total)).replace("{read}", String(read.length))
+    .replace("{pages}", () => pageRanges(read));
+}
+
 function attachmentFold(label, text, ...rest) {
   const fold = document.createElement("details");
   fold.className = "attachment__fold";
@@ -2822,8 +2850,10 @@ function paintAttachment(paper, { suggestTopic = true } = {}) {
     if (returnFocus && !attachBtn.disabled) attachBtn.focus();
   });
 
+  const pages = paperPages(paper.input_coverage);
   attachmentFolds = [
-    attachmentFold(t("paper_reading"), t("paper_reading_note"), paperReading(paper)),
+    attachmentFold(t("paper_reading"), t("paper_reading_note"),
+      ...(pages ? [planNode("p", null, pages)] : []), paperReading(paper)),
     attachmentFold(t("paper_tech"), runView.auxiliarySummary(paper.auxiliary_usage)),
   ];
   attachment.append(title, remove, ...attachmentFolds);
@@ -4359,6 +4389,8 @@ async function decideAccess() {
     authConfig = access?.accounts ?? null;
     if (access?.account) {
       applyAccountMode(access.account);
+      // Not over a run or a comparison: a report is read without keys.
+      if (sharedPath()) return;
       // Not for an account about to use its trial: the keys card would be the
       // first thing a newcomer sees, in front of the one run that needs none.
       if (!accountHasKeys() && !operatorPays() && !trialPays()) await showGate(null, { keysOnly: true });
@@ -4849,17 +4881,17 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     $("#account-legal").hidden = !creating;
     const password = $("#account-password");
     password.autocomplete = creating ? "new-password" : "current-password";
-    // The key travels on the element, so a change of language repaints the
-    // placeholder of the mode the card is in (i18n.apply).
-    password.dataset.i18nPlaceholder = creating ? "account_password_placeholder" : "account_password_plain";
-    password.placeholder = t(password.dataset.i18nPlaceholder);
+    say($("#account-password-label"), creating ? "account_password_placeholder" : "account_password_plain");
     // Invite mode asks up front; a reserved address asks after the server
     // says so (invite_required), so the field stays hidden until needed.
     const inviteShown = creating && (authConfig?.signup === "invite" || inviteNeeded);
-    $("#account-invite").hidden = !inviteShown;
-    paintInviteHint(inviteShown);
+    showInvite(inviteShown);
     syncBack();
     $("#account-email-input").focus();
+  };
+  const showInvite = (shown) => {
+    $("#account-invite-label").hidden = $("#account-invite").hidden = !shown;
+    paintInviteHint(shown);
   };
   const showCode = () => {
     accountForm.hidden = true;
@@ -5055,8 +5087,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
         accountError.hidden = false;
         if (err.code === "invite_required") {
           inviteNeeded = true;
-          $("#account-invite").hidden = false;
-          paintInviteHint(true);
+          showInvite(true);
           $("#account-invite").focus();
         } else {
           $("#account-password").select();

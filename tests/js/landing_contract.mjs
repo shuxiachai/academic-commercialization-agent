@@ -52,8 +52,10 @@ if (scenario === "keys_in_this_tab_never_see_the_landing") {
   tab.set("byok-credentials", JSON.stringify({ provider: "deepseek", llmKey: "sk-fixture-000000000000",
     model: "deepseek-chat", search: "tavily", searchKey: "tvly-fixture-000000000000" }));
 }
-if (scenario === "unreadable_keys_never_see_the_landing") tab.set("byok-credentials", "{not json");
-if (["signed_in", "logout_goes_home", "a_signed_in_boot_told_to_wait_keeps_the_session",
+if (["unreadable_keys_never_see_the_landing", "a_boot_that_stops_at_the_card_asks_again_after_it"].includes(scenario)) {
+  tab.set("byok-credentials", "{not json");
+}
+if (["signed_in", "a_signed_in_account_without_keys_reads_a_report_without_the_key_form", "logout_goes_home", "a_signed_in_boot_told_to_wait_keeps_the_session",
   "a_signed_in_visit_asks_for_its_history_beside_the_check", "a_boot_that_stops_at_the_card_asks_again_after_it",
 ].includes(scenario)) {
   disk.set("session-token", "fixture-token");
@@ -698,12 +700,12 @@ const scenarios = {
     const keyed = (f, id) => [f.get(id).textContent, f.get(id).dataset.i18n];
     const state = (f) => ({ title: f.get("#account-title").textContent, keys: !f.get("#account-sub").hidden,
       trial: !f.get("#account-sub-trial").hidden, terms: !f.get("#account-legal").hidden,
-      placeholder: f.get("#account-password").placeholder, key: f.get("#account-password").dataset.i18nPlaceholder,
+      label: f.get("#account-password-label").textContent, key: f.get("#account-password-label").dataset.i18n,
       autocomplete: f.get("#account-password").autocomplete });
     const signIn = { title: "account_title", keys: false, trial: false, terms: false,
-      placeholder: "account_password_plain", key: "account_password_plain", autocomplete: "current-password" };
+      label: "account_password_plain", key: "account_password_plain", autocomplete: "current-password" };
     const create = { title: "account_title_create", keys: true, trial: false, terms: true,
-      placeholder: "account_password_placeholder", key: "account_password_placeholder", autocomplete: "new-password" };
+      label: "account_password_placeholder", key: "account_password_placeholder", autocomplete: "new-password" };
 
     const f = fixture({ access: refused(ACCOUNTS) });
     await settle();
@@ -1467,14 +1469,19 @@ const scenarios = {
   },
   async a_boot_that_stops_at_the_card_asks_again_after_it() {
     const progress = `${RUN_API}/progress?since=0`;
+    // Unreadable keys: the one card that still comes up over a link to a run.
     const f = fixture({ pathname: DEEP_LINK, access: { status: 200, body: { ok: true, account: ACCOUNT, accounts: ACCOUNTS } },
       held: [progress] });
     await settle();
-    assert.equal(f.get("#gate").hidden, false, "An account without keys meets the keys card first");
+    assert.equal(f.get("#gate").hidden, false, "Unreadable keys meet the keys card first");
     assert.equal(f.rail.prefetched, 1);
     assert.equal(f.rail.forgotten, 1, "What the boot asked for early is dropped: the card may stay open for minutes");
     assert.equal(f.get("#identity-loading").hidden, true);
-    f.get("#byok-skip").onclick();
+    for (const [id, value] of [["#byok-provider", "deepseek"], ["#byok-llm-key", "sk-fixture-000000000000"],
+      ["#byok-model", "deepseek-chat"], ["#byok-search", "tavily"], ["#byok-search-key", "tvly-fixture-000000000000"]]) {
+      f.get(id).value = value;
+    }
+    f.get("#byok-form").onsubmit({ preventDefault() {} });
     await settle();
     assert.equal(f.asked(progress), 2, "The run is read again once the card is put down");
   },
@@ -2170,6 +2177,40 @@ const scenarios = {
     assert.equal(f.get("#byok-form").hidden, false);
     assert.ok(!f.requests.some((r) => r.url === "/api/samples" || r.url === PREVIEW_SCORES),
       "A stored session never paints the landing, so nothing is asked for it");
+  },
+  // Reading needs no keys: the form is for starting an assessment.
+  async a_signed_in_account_without_keys_reads_a_report_without_the_key_form() {
+    const access = { status: 200, body: { ok: true, account: ACCOUNT, accounts: ACCOUNTS } };
+    const open = { landing: false, workbench: true, gate: false };
+    const compare = fixture({ pathname: "/compare/20260926T121212Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/20260927T121212Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", access });
+    await settle();
+    assert.deepEqual(shown(compare), open, "A comparison");
+    assert.equal(compare.get("#pane-compare").hidden, false);
+    let f;
+    for (const own of [true, false]) {
+      f = fixture({ pathname: DEEP_LINK, access, replies: { [`${RUN_API}/progress?since=0`]: {
+        run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "completed", stage: "Done",
+        steps: [], artifacts: [], elapsed_seconds: 60, viewer_can_modify: own } } });
+      await settle();
+      assert.deepEqual(shown(f), open, own ? "The account's own run" : "Someone else's run");
+      assert.equal(f.get("#run-title").textContent, "Fixture topic");
+      assert.equal(f.boot(), "ready");
+      assert.equal(f.asked(`${RUN_API}/progress?since=0`), 1, "...from the read sent beside the access check");
+    }
+    // Back or Forward to "/", or New analysis: the composer says what is
+    // missing, and the form opens only when a run is asked for.
+    f.run('location.pathname = "/"; routeFromLocation()');
+    assert.deepEqual(shown(f), open);
+    f.get("#new-run-btn").listeners.click();
+    assert.equal(f.get("#pane-compose").hidden, false);
+    assert.equal(f.get("#keys-needed").hidden, false);
+    f.get("#topic").value = "Fixture topic";
+    f.get("#compose-form").listeners.submit({ preventDefault() {} });
+    await settle();
+    assert.equal(f.get("#byok-form").hidden, false);
+    f.get("#byok-skip").onclick();
+    await settle();
+    assert.equal(f.asked("/api/runs"), 0, "No run is started without keys");
   },
   async signed_in_admin_funded() {
     const admin = { ...ACCOUNT, admin: true };

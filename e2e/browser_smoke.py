@@ -2235,6 +2235,9 @@ def _exercise_run_page_height(browser, base_url: str, run_id: str) -> dict[str, 
 
     The brief's sentence for screen readers is absolute and was placed against
     body, so the page could be scrolled on into a blank screen.
+
+    At 1440 px the tabs, the score line, the contents and the report also start
+    at one edge, and the score line ends where the report does (#1229).
     """
     refused: list[str] = []
     errors: list[str] = []
@@ -2277,6 +2280,18 @@ def _exercise_run_page_height(browser, base_url: str, run_id: str) -> dict[str, 
             assert measured["display"] != "none" and measured["visibility"] == "visible", measured
             assert measured["width"] <= 1 and measured["height"] <= 1, measured
             assert measured["clip"] == "rect(0px, 0px, 0px, 0px)", measured
+        _set_settled_width(page, 1440)
+        page.locator('button.tab[data-view="report"]').click()
+        blocks = [page.locator(selector) for selector in (
+            "#run-body .tabs", ".report-score", '.panel[data-view="report"] > .report-toc',
+            '.panel[data-view="report"] > .prose')]
+        for block in blocks:
+            expect(block).to_be_visible()
+        edges = [block.evaluate("node => { const r = node.getBoundingClientRect(); return [r.left, r.right]; }")
+                 for block in blocks]
+        lefts = [left for left, _ in edges]
+        assert max(lefts) - min(lefts) <= 1, f"Tabs, score line, contents and report start apart: {edges}"
+        assert abs(edges[1][1] - edges[3][1]) <= 1, f"Score line and report end apart: {edges}"
         assert not refused, "The page-height journey attempted an external or mutating request: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the page-height journey: " + "; ".join(errors)
     except Exception:  # noqa: BLE001 - preserve the browser's visible failure

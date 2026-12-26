@@ -1593,11 +1593,11 @@ def main() -> None:
             page.locator("#gate-to-byok").click()
             page.locator("#byok-provider").select_option("qwen")
             # The placeholder only suggests a model (the field is required),
-            # and follows the provider and search choice.
+            # and follows the provider. The search key has a label and no example.
             expect(page.locator("#byok-model")).to_have_attribute("placeholder", "模型（必填），例如 qwen3.8-27b")
-            expect(page.locator("#byok-search-key")).to_have_attribute("placeholder", "Tavily API Key")
             page.locator("#byok-search").select_option("serper")
-            expect(page.locator("#byok-search-key")).to_have_attribute("placeholder", "Serper API Key")
+            expect(page.locator('label[for="byok-search-key"]')).to_have_text("检索 API Key")
+            assert page.locator("#byok-search-key").get_attribute("placeholder") is None
             page.locator("#byok-llm-key").fill("fixture-B")
             page.locator("#byok-model").fill("qwen3.8-max")
             page.locator("#byok-search-key").fill("fixture-search-B")
