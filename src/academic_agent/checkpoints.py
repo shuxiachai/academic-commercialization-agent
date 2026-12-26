@@ -117,6 +117,8 @@ class CheckpointIdentity(_FrozenModel):
     evidence_sha256: Sha256
     config_sha256: Sha256
     upstream_sha256: dict[NodeId, Sha256] = Field(default_factory=dict)
+    # Holds checkpoint_runtime.analysis_revision(), not the commit. The name is
+    # older than that value, and renaming it would make saved manifests unreadable.
     pipeline_revision: str = Field(min_length=1, max_length=200)
     as_of_date: date
     model: ModelIdentity | None = None

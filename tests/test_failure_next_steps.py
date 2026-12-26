@@ -613,8 +613,8 @@ def test_resume_note_uses_the_validated_prefix_and_explains_a_cold_preview(page)
     """Old revision/day checkpoints must not promise a scoring-only resume."""
     saved = ["retrieval", "academic", "patent", "market", "writer", "reviewer"]
     for language, all_again, revision, day in (
-        (EN, "every step again", "service has been updated", "different UTC day"),
-        (ZH, "从头重做每一步", "服务更新过", "UTC 日期"),
+        (EN, "every step again", "analysis has been updated", "different UTC day"),
+        (ZH, "从头重做每一步", "分析程序更新过", "UTC 日期"),
     ):
         for reason, explanation in (("pipeline_revision", revision), ("as_of_date", day)):
             note = page([language, "resumeNote", [{"committed": saved, "quota": True, "model": "fixture-model",

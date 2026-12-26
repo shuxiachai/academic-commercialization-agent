@@ -734,9 +734,9 @@ const HEADER_STRINGS = {
     advice_model_short: "Each answer {model} gave in the evidence step was under {limit} tokens, where every run this project has saved wrote more. Change to a model this project has measured before trying again: resuming repeats the same step on the model that is saved now.",
     // Beside "Resume from checkpoint" (resumeNote): what it costs, where it starts, on which model.
     resume_note_cold: "Resuming runs every step again; none of the saved steps can be reused.",
-    resume_note_revision: "The service has been updated since this run; saved steps can only be reused by the version that saved them.",
+    resume_note_revision: "The analysis has been updated since this run, so its saved steps can't be reused.",
     resume_note_date: "This run's checkpoints were saved on a different UTC day; saved steps can only be reused on the day they were saved.",
-    lineage_cold_revision: "The service was updated between the two runs; saved steps can only be reused by the version that saved them.",
+    lineage_cold_revision: "The analysis was updated between the two runs, so the saved steps could not be reused.",
     lineage_cold_date: "The two runs were on different UTC days; saved steps can only be reused on the day they were saved.",
     resumed_toast_cold: "Resumed: every step runs again.",
     resume_note_quota: "Resuming uses one more of today's runs.",
@@ -925,9 +925,9 @@ const HEADER_STRINGS = {
     advice_model_kind: "这次运行用的模型 {model} 看起来不是通用对话模型。请先换成本项目实测过的模型再试：续跑会在当前保存的模型上重做同一步。",
     advice_model_short: "{model} 在证据分析这一步的每次回答都不到 {limit} token，而本项目保存的每一次运行都比这长。请先换成本项目实测过的模型再试：续跑会在当前保存的模型上重做同一步。",
     resume_note_cold: "续跑会从头重做每一步，已保存的步骤都无法沿用。",
-    resume_note_revision: "这次运行之后服务更新过，保存的步骤只能由同一版本沿用。",
+    resume_note_revision: "这次运行之后分析程序更新过，保存的步骤不能再沿用。",
     resume_note_date: "检查点保存时的 UTC 日期与今天不同，保存的步骤只能在保存当天沿用。",
-    lineage_cold_revision: "服务在两次运行之间更新过，保存的步骤只能由同一版本沿用。",
+    lineage_cold_revision: "分析程序在两次运行之间更新过，保存的步骤不能沿用。",
     lineage_cold_date: "两次运行的 UTC 日期不同，保存的步骤只能在保存当天沿用。",
     resumed_toast_cold: "已续跑，将从头重做每一步。",
     resume_note_quota: "续跑会再用 1 次今日额度。",
@@ -2085,7 +2085,7 @@ export function resumedToast(committed, preview = null) {
  * Beside "Resume from checkpoint": what it costs, where it starts, on which model.
  *
  * `preview` is the API's inspection of the run's own checkpoints for this
- * revision and UTC day. Its empty prefix means every step runs again; the
+ * analysis code and UTC day. Its empty prefix means every step runs again; the
  * worker's eventual validation remains authoritative. `committed` alone is
  * the legacy fallback, not a freshness check.
  *

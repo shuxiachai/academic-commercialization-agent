@@ -23,12 +23,14 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, Final, cast
+from uuid import uuid4
 
 from crewai.tasks.task_output import TaskOutput
 from crewai.utilities.constants import NOT_SPECIFIED
@@ -87,54 +89,104 @@ _REVISION_ENV_VARS: Final[tuple[str, ...]] = (
     "SOURCE_VERSION",
 )
 _COMMIT_PATTERN = re.compile(r"[0-9a-fA-F]{7,64}")
+_ANALYSIS_PREFIX: Final = "analysis:"
+
+
+#: Every module of this package the worker can import, imports inside functions
+#: included. A module missing here could change a report while its old
+#: checkpoints are still reused, so tests/test_analysis_revision.py follows the
+#: worker's imports and fails until the list has them all.
+_ANALYSIS_MODULES: Final[tuple[str, ...]] = (
+    "__init__.py",
+    "auxiliary_usage.py",
+    "byok_model.py",
+    "check_rejections.py",
+    "checkpoint_runtime.py",
+    "checkpoints.py",
+    "claim_grounding.py",
+    "consistency.py",
+    "credibility_notes_zh.py",
+    "crew.py",
+    "decision_verdict.py",
+    "eu_jurisdiction.py",
+    "evidence.py",
+    "evidence_gap.py",
+    "language.py",
+    "llm_config.py",
+    "llm_parameter_fallback.py",
+    "main.py",
+    "market_cap_audit.py",
+    "market_selection.py",
+    "observability/__init__.py",
+    "observability/tracing.py",
+    "page_dates.py",
+    "patent_applicants.py",
+    "patent_family.py",
+    "pdf_extractor.py",
+    "pipeline_worker.py",
+    "prompt_cache_marks.py",
+    "report_applicability.py",
+    "report_audit.py",
+    "report_display.py",
+    "reviewer_plan_bounds.py",
+    "run_output.py",
+    "run_presence.py",
+    "run_spec.py",
+    "run_terminal.py",
+    "runtime_budget.py",
+    "scoring_contract.py",
+    "source_clients.py",
+    "source_pipeline.py",
+    "source_title_recovery.py",
+    "token_usage.py",
+)
+_ANALYSIS_CONFIG: Final[tuple[str, ...]] = ("config/agents.yaml", "config/tasks.yaml")
+#: Relative to the repository root, which is /app in the image. The Dockerfile
+#: is not here: .dockerignore keeps it out of the image, so the server can't
+#: read it. The Python version it chooses is hashed on its own.
+_DEPENDENCY_FILES: Final[tuple[str, ...]] = ("pyproject.toml", "uv.lock")
 
 
 def pipeline_revision() -> str:
     """Return the deployed commit, or a source-content fallback outside CI.
 
-    A package version is too weak here: this project does not bump its version
-    for every prompt or guardrail edit.  Railway and GitHub expose the commit;
-    local/other-container runs hash the exact files that shape retrieval,
-    prompts, validation, and this recovery adapter instead.
+    This says which code a process serves: /health and the run record show it.
+    Whether a checkpoint can be reused is analysis_revision()'s question.
     """
 
     for name in _REVISION_ENV_VARS:
         candidate = os.getenv(name, "").strip()
         if _COMMIT_PATTERN.fullmatch(candidate):
             return f"git:{candidate.lower()}"
+    return f"source:{analysis_revision().removeprefix(_ANALYSIS_PREFIX)}"
+
+
+def analysis_revision() -> str:
+    """Return a hash of what shapes the analysis, the same for any commit that leaves it alone.
+
+    Checkpoints store and compare this value. The commit was too strict: a
+    release that changed only a page or a document retired every saved step.
+
+    A file that can't be read makes the value unique, so it matches nothing,
+    not even another process that failed on the same file.
+    """
 
     package = Path(__file__).resolve().parent
-    relevant = (
-        package / "checkpoint_runtime.py",
-        package / "checkpoints.py",
-        package / "crew.py",
-        package / "evidence.py",
-        package / "scoring_contract.py",
-        package / "market_cap_audit.py",
-        package / "pdf_extractor.py",
-        package / "claim_grounding.py",
-        package / "llm_config.py",
-        package / "pipeline_worker.py",
-        package / "run_spec.py",
-        package / "source_pipeline.py",
-        package / "config" / "agents.yaml",
-        package / "config" / "tasks.yaml",
-    )
+    root = package.parents[1]
+    parts = [("python", f"{platform.python_implementation()} {platform.python_version()}".encode())]
+    for base, names in ((package, _ANALYSIS_MODULES + _ANALYSIS_CONFIG), (root, _DEPENDENCY_FILES)):
+        for name in names:
+            try:
+                content = (base / name).read_bytes()
+            except OSError:
+                return f"{_ANALYSIS_PREFIX}unreadable-{uuid4().hex}"
+            parts.append((name, content.replace(b"\r\n", b"\n").replace(b"\r", b"\n")))
     payload = bytearray()
-    for path in relevant:
-        # A missing production file is itself a different revision.  Recording
-        # the marker keeps the hash deterministic and lets the later import
-        # raise the useful error rather than hiding it here.
-        relative = path.relative_to(package).as_posix().encode("utf-8")
-        payload.extend(len(relative).to_bytes(4, "big"))
-        payload.extend(relative)
-        if path.is_file():
-            content = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            payload.extend(len(content).to_bytes(8, "big"))
-            payload.extend(content)
-        else:
-            payload.extend((0).to_bytes(8, "big"))
-    return f"source:{hash_bytes(bytes(payload))}"
+    for name, content in parts:
+        for field in (name.encode("utf-8"), content):
+            payload.extend(len(field).to_bytes(8, "big"))
+            payload.extend(field)
+    return f"{_ANALYSIS_PREFIX}{hash_bytes(bytes(payload))}"
 
 
 def retrieval_identity(
@@ -150,6 +202,10 @@ def retrieval_identity(
     obtained, not whether that exact validated collection can be reused after
     a crash.  The one-day boundary prevents an old collection being presented
     as a fresh search on a later date.
+
+    The model that planned the topic is left out for the same reason. A reader
+    whose model stopped at its output limit is told to change the model and
+    resume, and keeps the collection; the six tasks bind the model themselves.
     """
 
     return CheckpointIdentity(

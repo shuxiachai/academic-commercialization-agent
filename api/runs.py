@@ -2604,17 +2604,17 @@ def _academic_tally(audit: object) -> dict[str, int | None]:
 
 
 def _checkpoint_reuse(run_dir: Path) -> ResumePreview:
-    """Inspect an intact prefix by the revision/day rule shared with the worker.
+    """Inspect an intact prefix by the analysis-revision/day rule shared with the worker.
 
     The caller chooses either the stopped run itself or its child's immutable
     launch snapshot. This is still an expectation: only the worker compares
     inputs, task configuration and model identity. Keep the first refusal,
     rather than confusing an empty prefix with an absent observation.
     """
-    from academic_agent.checkpoint_runtime import TASK_NODES, pipeline_revision
+    from academic_agent.checkpoint_runtime import TASK_NODES, analysis_revision
 
     store = CheckpointStore(run_dir)
-    revision = pipeline_revision()
+    revision = analysis_revision()
     today = datetime.now(UTC).date()
     nodes: list[str] = []
     for node in ("retrieval", *TASK_NODES):

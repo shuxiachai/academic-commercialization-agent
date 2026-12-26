@@ -862,7 +862,7 @@ def test_actual_resumed_worker_records_new_pdf_domain_translation(tmp_path, monk
 
     monkeypatch.setattr(run_output, "DEFAULT_OUTPUT_ROOT", tmp_path)
     monkeypatch.setattr(runs, "DEFAULT_OUTPUT_ROOT", tmp_path)
-    monkeypatch.setattr(checkpoint_runtime, "pipeline_revision", lambda: "offline-revision")
+    monkeypatch.setattr(checkpoint_runtime, "analysis_revision", lambda: "offline-revision")
     parent, child = "20260927T000000Z-aaaaaaaa", "20260927T000000Z-bbbbbbbb"
     pc = pdf_extractor.PaperContribution.model_validate({**contribution().model_dump(), "application_domain": "电池储能",
         "core_contribution": "An offline battery contribution with a sufficiently detailed technical summary.",

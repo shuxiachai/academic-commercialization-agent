@@ -312,7 +312,7 @@ class ResumeEstimateTests(_Root):
             snapshot = run_dir / runs.RESUME_SNAPSHOT_DIRECTORY
             (snapshot / "checkpoints").mkdir(parents=True)
             if not cold:
-                from academic_agent.checkpoint_runtime import pipeline_revision, retrieval_identity
+                from academic_agent.checkpoint_runtime import analysis_revision, retrieval_identity
                 from academic_agent.checkpoints import CheckpointStore
                 from academic_agent.run_spec import RunSpec
 
@@ -320,7 +320,7 @@ class ResumeEstimateTests(_Root):
                 # estimate control must actually have a reusable prefix.
                 spec = RunSpec(topic="Resume estimate fixture")
                 CheckpointStore(snapshot).commit(
-                    retrieval_identity(spec, revision=pipeline_revision(), as_of_date=datetime.now(UTC).date()),
+                    retrieval_identity(spec, revision=analysis_revision(), as_of_date=datetime.now(UTC).date()),
                     '{"topic": "Resume estimate fixture"}', output_format="json",
                 )
         now = datetime.now(UTC)

@@ -453,11 +453,11 @@ class ResumePreview(BaseModel):
     """What a stopped run's own saved prefix could contribute to a resume now."""
 
     reused_nodes: list[str] = Field(
-        description="The intact contiguous prefix saved by the current revision on today's UTC date. "
+        description="The intact contiguous prefix saved by the current analysis code on today's UTC date. "
                     "An expectation only: the worker also checks inputs, configuration and model identity.")
     reason: Literal["pipeline_revision", "as_of_date", "checkpoint_unavailable"] | None = Field(
         default=None,
-        description="Why the prefix stops: another revision, another UTC day, or a missing/unreadable "
+        description="Why the prefix stops: the analysis code changed, another UTC day, or a missing/unreadable "
                     "checkpoint. Null when all checkpoints match. Empty reused_nodes means every step "
                     "would run again; a partial prefix still reuses its nodes.")
 
@@ -467,7 +467,7 @@ class ResumeExpectation(BaseModel):
 
     reused_nodes: list[str] = Field(
         description="Checkpoint nodes of the parent, in order from retrieval, that the snapshot taken at "
-                    "launch holds intact for this revision and day.")
+                    "launch holds intact for this analysis code and day.")
 
 
 _RESUME_EXPECTED_DESCRIPTION = (
@@ -766,7 +766,7 @@ class RunProgress(BaseModel):
     resume_preview: ResumePreview | None = Field(
         default=None,
         description="For a stopped run with saved retrieval: what its own checkpoints could contribute "
-                    "to a resume on this revision and UTC day. Null when not applicable; distinct from "
+                    "to a resume on this analysis code and UTC day. Null when not applicable; distinct from "
                     "an empty prefix, which expects a full rerun. Not the worker's final validation.",
     )
     resume_expected: ResumeExpectation | None = Field(
@@ -1010,7 +1010,7 @@ class RunStatus(BaseModel):
     resume_preview: ResumePreview | None = Field(
         default=None,
         description="For a stopped run with saved retrieval: what its own checkpoints could contribute "
-                    "to a resume on this revision and UTC day. Null when not applicable; distinct from "
+                    "to a resume on this analysis code and UTC day. Null when not applicable; distinct from "
                     "an empty prefix, which expects a full rerun. Not the worker's final validation.",
     )
     resume_expected: ResumeExpectation | None = Field(

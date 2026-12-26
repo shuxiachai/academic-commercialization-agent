@@ -41,7 +41,7 @@ from crewai import Agent, Crew, Task
 from fastapi.testclient import TestClient
 
 from academic_agent import checkpoint_runtime, llm_config, pipeline_worker
-from academic_agent.checkpoint_runtime import TASK_NODES, pipeline_revision, retrieval_identity
+from academic_agent.checkpoint_runtime import TASK_NODES, analysis_revision, retrieval_identity
 from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, hash_text
 from academic_agent.llm_config import RunDeadlineExceeded, configure_llm_deadline, create_llm
 from academic_agent.run_spec import RunSpec
@@ -300,7 +300,7 @@ def _committed_parent(root: Path, *, revision: str | None = None, nodes=SAVED) -
     run_dir.mkdir()
     spec = RunSpec(topic=TOPIC)
     spec.save(run_dir)
-    revision = revision or pipeline_revision()
+    revision = revision or analysis_revision()
     today = datetime.now(UTC).date()
     store = CheckpointStore(run_dir)
     store.commit(retrieval_identity(spec, revision=revision, as_of_date=today), '{"topic": "fixture"}',

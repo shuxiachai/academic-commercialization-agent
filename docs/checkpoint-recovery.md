@@ -36,9 +36,35 @@ A checkpoint is reusable only when all of these still match:
 - immutable run input and the validated evidence collection;
 - the node's explicit task/agent projection and non-secret model identity;
 - every declared upstream output hash;
-- pipeline revision and UTC collection date;
+- analysis revision and UTC collection date;
 - manifest schema, output length, content hash, and expected JSON/Markdown
   payload form.
+
+The analysis revision (`analysis_revision()` in `checkpoint_runtime.py`) is a
+hash of what can change a result: every module of the package the worker can
+import, both config files, `pyproject.toml`, `uv.lock` and the Python version.
+It is not the commit, so a release that changes only a page or a document
+leaves saved steps usable. A test follows the worker's imports and fails when
+one of them is missing from the list. If any of these files can't be read, the
+value is unique and nothing is reused. The manifest keeps it in
+`pipeline_revision`, with the prefix `analysis:`. Checkpoints from before this
+rule hold a commit there and match nothing.
+
+The `Dockerfile` is not in the hash, because `.dockerignore` keeps it out of
+the image. Its Python version is covered; its system packages are not.
+
+These settings are compared as well, in the worker only:
+
+| Setting | Where |
+|---|---|
+| Provider, model, endpoint, temperature and response format | model identity of each task |
+| Topic, language, weight profile, paper, decision context | the hash of the run's input |
+
+These are not compared, because they don't change what a validated step says:
+search keys, contact addresses and the model that planned the topic (they
+decide how the collection was obtained), `MAX_RPM`, the time limits,
+`EVIDENCE_GAP_SHADOW_ENABLED` (it only records), the observability settings and
+`LLM_PRICE_PER_MTOK`.
 
 The implementation deliberately projects fields instead of serializing
 CrewAI's runtime objects. CrewAI 1.14.7 includes `BaseLLM.api_key` in its model
@@ -115,8 +141,8 @@ by the worker that began that run. The value is first-write-wins and is never
 derived from the API process serving the response, because that process may be
 a newer deployment. Runs created before revision persistence return `null`;
 that means execution identity is unknown, not that they used the current
-revision. This public field mirrors the revision dimension already used by
-checkpoint identity without changing reuse eligibility.
+revision. This public field is the commit when the host gives one. It says
+which code ran, and does not decide what a resume can reuse.
 Code-owned runs require the same owner code (or the admin code) for mutation;
 sharing a read-only capability URL does not grant recovery or deletion rights.
 Ownerless BYOK runs have no separate server-side identity, so their random run
@@ -189,6 +215,8 @@ latency improvement, Railway SLO, or exactly-once execution. Those claims still
 require a separately authorized paid fault injection.
 
 ### Production observation: cross-revision resume is a cold start
+
+This was under the earlier rule, which compared the commit itself.
 
 A separately authorized Railway follow-up on 2026-08-24 created one child
 from the failed pre-PR-25 run. The child completed the paid workflow, but its
