@@ -67,6 +67,8 @@ SIGNUPS_PER_DAY = int(os.getenv("ACCOUNTS_SIGNUPS_PER_DAY", "100"))
 # allowed this often, so a page cannot be used to fill someone's inbox.
 VERIFY_SECONDS = 24 * 3600
 VERIFY_RESEND_SECONDS = 60
+EMAIL_CORRECTIONS_PER_DAY = 3
+EMAIL_CORRECTION_WINDOW = 24 * 3600
 _VERIFY = "verify"
 # A password-reset link works this long and once. A second request for the
 # same address within RESET_REQUEST_SECONDS sends nothing, so the form cannot
@@ -117,6 +119,11 @@ CREATE TABLE IF NOT EXISTS trial_days (
     day TEXT PRIMARY KEY,
     used INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS email_corrections (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS email_corrections_user_time ON email_corrections(user_id, created_at);
 CREATE TABLE IF NOT EXISTS account_keys (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     sealed TEXT NOT NULL,
@@ -128,10 +135,11 @@ CREATE TABLE IF NOT EXISTS account_keys (
 class AccountError(Exception):
     """A refusal the caller can show: `code` is stable, `message` is prose."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, retry_after: int | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)
@@ -253,6 +261,20 @@ def _database():
         yield connection
     finally:
         connection.close()
+
+
+@contextmanager
+def _email_database():
+    """Serialize email transitions before their first read, across connections.
+
+    A token identifies an account, not an address. Reading one before a
+    concurrent correction then marking the account verified would prove the
+    replacement address with the old mailbox. All email-token issuance and
+    redemption therefore share this SQLite transaction boundary.
+    """
+    with _database() as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        yield db
 
 
 def _migrate(connection) -> None:
@@ -402,6 +424,75 @@ def register(email: object, password: object, *, invite: object = None, client: 
 
 # ── Email verification ─────────────────────────────────────────────────────
 
+def _verification_cooldown(db, user_id: int, stamp: int) -> None:
+    newest = db.execute("SELECT MAX(created_at) AS at FROM email_tokens WHERE user_id = ? AND purpose = ?",
+                        (user_id, _VERIFY)).fetchone()["at"]
+    if newest is not None and stamp - newest < VERIFY_RESEND_SECONDS:
+        raise AccountError("verification_cooldown", "A verification email was sent moments ago. Wait before asking again.",
+                           retry_after=max(1, VERIFY_RESEND_SECONDS - (stamp - newest)))
+
+
+def _replace_email_token(db, user_id: int, purpose: str, stamp: int, seconds: int) -> str:
+    token = secrets.token_urlsafe(32)
+    db.execute("DELETE FROM email_tokens WHERE user_id = ? AND purpose = ?", (user_id, purpose))
+    db.execute("INSERT INTO email_tokens (token_hash, user_id, purpose, created_at, expires_at) "
+               "VALUES (?, ?, ?, ?, ?)", (_token_hash(token), user_id, purpose, stamp, stamp + seconds))
+    db.execute("DELETE FROM email_tokens WHERE expires_at <= ?", (stamp,))
+    return token
+
+
+def correct_email(user: User, new: object, password: object, *,
+                  client: str | None = None, now: float | None = None) -> tuple[User, str]:
+    """Correct an unverified address; keep the account and sessions intact.
+
+    The correction and all old-link invalidation commit together. Mail is
+    sent by the caller afterwards: a delivery failure must not put an old
+    link back into use, nor refund the persistent correction budget.
+    """
+    if not mail.configured():
+        raise AccountError("mail_unavailable", "This deployment cannot send email at the moment.")
+    stamp = int(now if now is not None else time.time())
+    with _email_database() as db:
+        row = db.execute("SELECT id, email, disabled, verified_at, notify_done FROM users WHERE id = ?", (user.id,)).fetchone()
+        if row is None:
+            raise AccountError("unknown_account", "No account has this id.")
+        if row["disabled"]:
+            raise AccountError("disabled", "This account is disabled.")
+        current = User(id=row["id"], email=row["email"], verified=row["verified_at"] is not None,
+                       notify_done=bool(row["notify_done"]))
+        _confirm_password(db, current, password, client, stamp)
+        if current.verified:
+            raise AccountError("already_verified", "This address is already verified.")
+        # Check limits before inspecting the requested address: an account
+        # over either limit must learn nothing about its form or reservation.
+        _verification_cooldown(db, user.id, stamp)
+        recent = db.execute("SELECT created_at FROM email_corrections WHERE user_id = ? AND created_at > ? "
+                            "ORDER BY created_at", (user.id, stamp - EMAIL_CORRECTION_WINDOW)).fetchall()
+        if len(recent) >= EMAIL_CORRECTIONS_PER_DAY:
+            raise AccountError("email_change_limit", "This account has reached its daily email correction limit.",
+                               retry_after=max(1, recent[0]["created_at"] + EMAIL_CORRECTION_WINDOW - stamp))
+        email = normalize_email(new)
+        _check_email(email)
+        if email in admin_emails():
+            raise AccountError("address_reserved", "This address is reserved. Use another email address.")
+        if email == current.email:
+            raise AccountError("email_unchanged", "This is already your address. Send its verification link again.")
+        _check_password(password, email)
+        try:
+            db.execute("UPDATE users SET email = ? WHERE id = ?", (email, user.id))
+        except sqlite3.IntegrityError:
+            raise AccountError("email_taken", "An account with this email already exists.") from None
+        # The password was confirmed above. Retire the old address's lockout
+        # rows here, since later account deletion can only name its replacement.
+        db.execute("DELETE FROM login_throttle WHERE key = ? OR key LIKE ?",
+                   (f"email:{current.email}", f"source:{current.email}|%"))
+        db.execute("DELETE FROM email_tokens WHERE user_id = ?", (user.id,))
+        token = _replace_email_token(db, user.id, _VERIFY, stamp, VERIFY_SECONDS)
+        db.execute("DELETE FROM email_corrections WHERE user_id = ? AND created_at <= ?", (user.id, stamp - EMAIL_CORRECTION_WINDOW))
+        db.execute("INSERT INTO email_corrections (user_id, created_at) VALUES (?, ?)", (user.id, stamp))
+        return User(id=user.id, email=email, verified=False, notify_done=current.notify_done), token
+
+
 def issue_verification(user: User, *, now: float | None = None, cooldown: bool = True) -> str:
     """Make the one-time token for a verification link and return it, once.
 
@@ -413,26 +504,20 @@ def issue_verification(user: User, *, now: float | None = None, cooldown: bool =
     `already_verified`: there is nothing to prove.
     """
     stamp = int(now if now is not None else time.time())
-    with _database() as db:
-        row = db.execute("SELECT verified_at FROM users WHERE id = ?", (user.id,)).fetchone()
+    with _email_database() as db:
+        row = db.execute("SELECT email, disabled, verified_at FROM users WHERE id = ?", (user.id,)).fetchone()
         if row is None:
             raise AccountError("unknown_account", "No account has this id.")
+        if row["disabled"]:
+            raise AccountError("disabled", "This account is disabled.")
+        if row["email"] != user.email:
+            raise AccountError("email_changed", "The account's address changed. Refresh it before sending another link.")
         if row["verified_at"] is not None:
             raise AccountError("already_verified", "This address is already verified.")
         if cooldown:
-            newest = db.execute("SELECT MAX(created_at) AS at FROM email_tokens WHERE user_id = ? AND purpose = ?",
-                                (user.id, _VERIFY)).fetchone()["at"]
-            if newest is not None and stamp - newest < VERIFY_RESEND_SECONDS:
-                raise AccountError("verification_cooldown",
-                                   f"A verification email was sent moments ago. Wait {VERIFY_RESEND_SECONDS} seconds "
-                                   "before asking for another.")
-        token = secrets.token_urlsafe(32)
+            _verification_cooldown(db, user.id, stamp)
         with db:
-            db.execute("DELETE FROM email_tokens WHERE user_id = ? AND purpose = ?", (user.id, _VERIFY))
-            db.execute("INSERT INTO email_tokens (token_hash, user_id, purpose, created_at, expires_at) "
-                       "VALUES (?, ?, ?, ?, ?)", (_token_hash(token), user.id, _VERIFY, stamp, stamp + VERIFY_SECONDS))
-            db.execute("DELETE FROM email_tokens WHERE expires_at <= ?", (stamp,))
-        return token
+            return _replace_email_token(db, user.id, _VERIFY, stamp, VERIFY_SECONDS)
 
 
 def verify_email(token: object, *, now: float | None = None) -> User:
@@ -446,7 +531,7 @@ def verify_email(token: object, *, now: float | None = None) -> User:
     if not isinstance(token, str) or not token or len(token) > 128:
         raise AccountError("verification_invalid", "This verification link is not valid.")
     stamp = int(now if now is not None else time.time())
-    with _database() as db:
+    with _email_database() as db:
         row = db.execute(
             "SELECT t.token_hash, t.expires_at, u.id, u.email, u.verified_at FROM email_tokens t "
             "JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.purpose = ?",
@@ -471,7 +556,7 @@ def mark_verified(email: object) -> bool:
     True when an account was changed; False when it was already verified.
     """
     email = normalize_email(email)
-    with _database() as db, db:
+    with _email_database() as db, db:
         row = db.execute("SELECT id, verified_at FROM users WHERE email = ?", (email,)).fetchone()
         if row is None:
             raise AccountError("unknown_account", "No account has this email address.")
@@ -499,7 +584,7 @@ def issue_password_reset(email: object, *, now: float | None = None) -> tuple[Us
     except AccountError:
         return None
     stamp = int(now if now is not None else time.time())
-    with _database() as db:
+    with _email_database() as db:
         row = db.execute("SELECT id, email, verified_at, disabled FROM users WHERE email = ?", (email,)).fetchone()
         if row is None or row["disabled"]:
             return None
@@ -507,12 +592,8 @@ def issue_password_reset(email: object, *, now: float | None = None) -> tuple[Us
                             (row["id"], _RESET)).fetchone()["at"]
         if newest is not None and stamp - newest < RESET_REQUEST_SECONDS:
             return None
-        token = secrets.token_urlsafe(32)
         with db:
-            db.execute("DELETE FROM email_tokens WHERE user_id = ? AND purpose = ?", (row["id"], _RESET))
-            db.execute("INSERT INTO email_tokens (token_hash, user_id, purpose, created_at, expires_at) "
-                       "VALUES (?, ?, ?, ?, ?)", (_token_hash(token), row["id"], _RESET, stamp, stamp + RESET_SECONDS))
-            db.execute("DELETE FROM email_tokens WHERE expires_at <= ?", (stamp,))
+            token = _replace_email_token(db, row["id"], _RESET, stamp, RESET_SECONDS)
         return User(id=row["id"], email=row["email"], verified=row["verified_at"] is not None), token
 
 
@@ -534,7 +615,7 @@ def redeem_reset_link(token: object, new: object, *, now: float | None = None) -
     if not isinstance(token, str) or not token or len(token) > 128:
         raise AccountError("reset_invalid", "This password reset link is not valid.")
     stamp = int(now if now is not None else time.time())
-    with _database() as db:
+    with _email_database() as db:
         row = db.execute(
             "SELECT t.token_hash, t.expires_at, u.id, u.email, u.disabled FROM email_tokens t "
             "JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.purpose = ?",

@@ -260,17 +260,17 @@ class EmailAndAccountClaimsTests(unittest.TestCase):
                           if not row[0].startswith("sqlite_")}
                 columns = {row[1] for row in db.execute("PRAGMA table_info(users)")}
             db.close()
-        self.assertEqual(tables, {"users", "sessions", "login_throttle", "email_tokens", "trial_days", "account_keys"},
+        self.assertEqual(tables, {"users", "sessions", "login_throttle", "email_tokens", "trial_days", "account_keys", "email_corrections"},
                          "a new table in the account store must be described on the privacy page")
         self.assertEqual(columns, {"id", "email", "password_hash", "created_at", "disabled", "verified_at", "notify_done",
                                    "trial_used"},
                          "a new fact kept about an account must be described on the privacy page")
         account_en = _between(self.english, "<h3>Your account</h3>", "<h3>")
         for words in ("when the account was created", "when its address was verified", "finish notice",
-                      "free trial assessments it has used", "disabled the account"):
+                      "free trial assessments it has used", "disabled the account", "when you corrected an unverified email address"):
             self.assertIn(words, account_en)
         account_zh = _between(self.chinese, "<h3>你的账号</h3>", "<h3>")
-        for words in ("账号的创建时间", "邮箱通过验证的时间", "结束通知", "免费试用评估", "停用"):
+        for words in ("账号的创建时间", "邮箱通过验证的时间", "结束通知", "免费试用评估", "停用", "更正未验证邮箱的时间"):
             self.assertIn(words, account_zh)
 
     def test_saved_api_keys_are_described_as_what_they_are(self):

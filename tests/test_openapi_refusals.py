@@ -72,8 +72,15 @@ _ACCOUNT_ROUTE_CODES = {
         410: {"verification_expired"},
     },
     ("POST", "/api/auth/verify/resend"): {
-        404: {"accounts_disabled"}, 409: {"already_verified"},
+        403: {"disabled"}, 404: {"accounts_disabled"}, 409: {"already_verified", "email_changed"},
         422: {"unknown_account"}, 429: {"verification_cooldown"},
+    },
+    ("POST", "/api/auth/email/correct"): {
+        401: {"invalid_credentials"}, 403: {"disabled", "address_reserved"},
+        404: {"accounts_disabled"}, 409: {"already_verified", "email_taken"},
+        422: {"invalid_email", "email_unchanged", "weak_password", "unknown_account"},
+        429: {"locked", "verification_cooldown", "email_change_limit"},
+        503: {"mail_unavailable"},
     },
     ("POST", "/api/auth/password/reset"): {
         400: {"reset_invalid"}, 403: {"disabled"},

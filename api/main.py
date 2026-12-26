@@ -88,6 +88,8 @@ from api.models import (  # noqa: E402
     AdminPasswordReset,
     AuthMe,
     EmailVerified,
+    EmailCorrection,
+    EmailCorrected,
     MailStatus,
     VerifyEmail,
     AuthSession,
@@ -1292,14 +1294,17 @@ def _account_refusal(exc: accounts.AccountError) -> HTTPException:
     status = {"invalid_credentials": 401, "locked": 429, "signup_throttled": 429, "disabled": 403,
               "invite_required": 403, "signup_closed": 403, "email_taken": 409, "accounts_disabled": 404,
               "verification_invalid": 400, "verification_expired": 410, "verification_cooldown": 429,
-              "already_verified": 409, "reset_invalid": 400, "reset_expired": 410}.get(exc.code, 422)
-    headers = {"X-Error-Code": exc.code}
+              "already_verified": 409, "email_changed": 409, "email_change_limit": 429,
+              "address_reserved": 403, "mail_unavailable": 503, "reset_invalid": 400, "reset_expired": 410}.get(exc.code, 422)
+    headers = {"X-Error-Code": exc.code, "Cache-Control": "no-store"}
     if exc.code == "locked":
         headers["Retry-After"] = str(accounts.LOCKOUT_SECONDS)
     if exc.code == "signup_throttled":
         headers["Retry-After"] = "3600"
     if exc.code == "verification_cooldown":
         headers["Retry-After"] = str(accounts.VERIFY_RESEND_SECONDS)
+    if exc.retry_after is not None:
+        headers["Retry-After"] = str(exc.retry_after)
     return HTTPException(status_code=status, detail=exc.message, headers=headers)
 
 
@@ -1330,6 +1335,11 @@ def _send_verification(user: accounts.User, *, cooldown: bool) -> None:
     someone's inbox points.
     """
     token = accounts.issue_verification(user, cooldown=cooldown)
+    _send_verification_token(user, token)
+
+
+def _send_verification_token(user: accounts.User, token: str) -> None:
+    """Send to the address bound to issuance, never a separately re-read one."""
     link = f"{mail.public_url()}/verify?token={token}"
     subject, text, html_body = mail.verification_message(link, hours=accounts.VERIFY_SECONDS // 3600)
     mail.send(user.email, subject, text, html_body)
@@ -1453,7 +1463,8 @@ def auth_verify(request: VerifyEmail, response: Response) -> EmailVerified:
               {404: _account_error_response(
                    "Not signed in with an account; X-Error-Code accounts_disabled means accounts were turned off while the request ran",
                    "accounts_disabled"),
-               409: _account_error_response("The address is already verified", "already_verified"),
+               403: _account_error_response("The account is disabled", "disabled"),
+               409: _account_error_response("The address is already verified or changed", "already_verified", "email_changed"),
                422: _account_error_response(
                    "The signed-in account no longer exists", "unknown_account"),
                429: _account_error_response(
@@ -1480,6 +1491,38 @@ def auth_verify_resend(http_request: Request) -> Response:
         raise HTTPException(status_code=503, detail="The verification email could not be sent. Try again in a while.",
                             headers={"X-Error-Code": "mail_unavailable"}) from None
     return Response(status_code=202, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/auth/email/correct", response_model=EmailCorrected, status_code=202, tags=["accounts"],
+          responses=_merge_refusal_responses({
+              401: _account_error_response("The current password was not accepted", "invalid_credentials"),
+              403: _account_error_response("Disabled account or reserved address", "disabled", "address_reserved"),
+              404: _account_error_response("Not an account session, or accounts disabled", "accounts_disabled"),
+              409: _account_error_response("Verified account or address taken", "already_verified", "email_taken"),
+              422: _account_error_response("Invalid, unchanged or password-equal address", "invalid_email", "email_unchanged", "weak_password", "unknown_account", validation=True),
+              429: _account_error_response("Wait before correcting again", "locked", "rate_limited", "verification_cooldown", "email_change_limit"),
+              503: _refusal_response("Mail is not configured; no address was changed", "mail_unavailable"),
+          }))
+def auth_correct_email(request: EmailCorrection, http_request: Request, response: Response) -> EmailCorrected:
+    """Correct only an unverified address, keeping the account and sessions.
+
+    The state commits before sending. A delivery failure still returns that
+    state with verification_sent=false; 503 is reserved for no configured mail.
+    """
+    user = _signed_in_account(http_request)
+    try:
+        corrected, token = accounts.correct_email(user, request.new_email, request.current_password,
+                                                   client=_client_address(http_request))
+    except accounts.AccountError as exc:
+        raise _account_refusal(exc) from None
+    sent = True
+    try:
+        _send_verification_token(corrected, token)
+    except mail.MailError as exc:
+        _LOGGER.warning("Verification email after correction for account %d not sent: %s", user.id, exc)
+        sent = False
+    response.headers["Cache-Control"] = "no-store"
+    return EmailCorrected(**_account_view(corrected).model_dump(), verification_sent=sent)
 
 
 @app.post("/api/auth/password/forgot", status_code=202, tags=["accounts"],
@@ -1558,9 +1601,13 @@ def auth_me(http_request: Request) -> AuthMe:
     who = identity.resolve(http_request)
     if who.kind != "user":
         raise HTTPException(status_code=404, detail="Not signed in with an account.")
-    return AuthMe(email=who.user.email, admin=who.is_admin, verified=who.user.verified,
-                  notify_done=who.user.notify_done, trial_runs_left=_trial_left(who.user),
-                  keys_saved=account_keys.saved(who.user))
+    return _account_view(who.user)
+
+
+def _account_view(user: accounts.User) -> AuthMe:
+    return AuthMe(email=user.email, admin=user.admin, verified=user.verified,
+                  notify_done=user.notify_done, trial_runs_left=_trial_left(user),
+                  keys_saved=account_keys.saved(user))
 
 
 def _signed_in_account(http_request: Request) -> accounts.User:
