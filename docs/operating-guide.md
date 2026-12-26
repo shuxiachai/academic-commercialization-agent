@@ -274,7 +274,9 @@ The web client is served at `http://localhost:8000`; OpenAPI is at `/docs`.
 HTML/CSS/ES modules in `web/` have no frontend build step. The client supports
 topic/PDF submission, optional Decision Context, languages, scoring profiles,
 progress, history, scorecard/report/source views, reliability details and
-Markdown/PDF export.
+Markdown/PDF export. PDF export doesn't support Arabic or Hindi reports yet, so
+for those the page offers **Print or save as PDF**, which prints the Report tab
+through the browser, instead of the PDF download.
 
 In the **Sources** tab, enter a whole source ID such as `A1` or `[A1]` for
 an exact match, or a literal keyword to search saved titles, publishers and
