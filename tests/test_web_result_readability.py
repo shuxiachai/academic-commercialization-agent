@@ -300,7 +300,9 @@ if (input.scores) {
     cites: flat(block).filter(n => n.className === "cite").map(n => n.dataset.cite),
     note: flat(block).find(n => n.className === "market-estimates__note")?.textContent,
   } : null;
-  out.why = nodes.filter(n => n.className === "dim__why").map(n => ({
+  out.profile =
+  nodes.find((n) => n.className === "scorecard__profile")?.textContent ?? null;
+out.why = nodes.filter(n => n.className === "dim__why").map(n => ({
     // The reason's words and its citation chips, read in order as the page shows them.
     summary: n.children[0].textContent,
     rationale: n.children[1].children.length
@@ -866,6 +868,24 @@ class ResultReadabilityTests(unittest.TestCase):
     def test_a_url_the_safety_check_refuses_is_not_offered_with_its_parentheses_kept(self):
         refused = "[A1] Pilot. Published: 2021. https://user:secret@example.test/pilot_(experiment)."
         self.assertEqual(self._run(card={"ids": ["A1"], "markdown": refused})["card_links"], [])
+
+    def test_scorecard_names_the_scoring_profile(self):
+        scores = {"overall_score": 50}
+        english = self._run(
+            scores=scores, sources_for_scorecard={"weight_profile": "industrial"}
+        )
+        self.assertEqual(english["profile"], "Scoring profile: Industrial")
+        chinese = self._run(
+            scores=scores,
+            sources_for_scorecard={"weight_profile": "biomedical"},
+            language="Simplified Chinese",
+        )
+        self.assertEqual(chinese["profile"], "评分所用的领域：生物医药")
+        unknown = self._run(
+            scores=scores, sources_for_scorecard={"weight_profile": "nautical"}
+        )
+        self.assertIsNone(unknown["profile"])
+        self.assertIsNone(self._run(scores=scores)["profile"])
 
     def test_each_score_says_why_and_on_what(self):
         scores = {"overall_score": 41.9, "trl_score": 4, "mrl_score": 1, "patent_strength": 2,

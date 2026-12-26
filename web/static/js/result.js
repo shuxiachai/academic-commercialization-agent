@@ -992,6 +992,19 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
   caption.append(
     el("span", "scorecard__band", name),
     el("span", "scorecard__label", t("readiness")),
+      ...(["industrial", "biomedical", "software", "balanced"].includes(
+        sources?.weight_profile,
+      )
+        ? [
+            el(
+              "span",
+              "scorecard__profile",
+              t("aria_profile") +
+                t("verdict_label_colon") +
+                t(`profile_${sources.weight_profile}`),
+            ),
+          ]
+        : []),
   );
   head.append(figure, caption);
   wrap.append(head);
