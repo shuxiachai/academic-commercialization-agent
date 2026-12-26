@@ -335,6 +335,10 @@ class SignUpTests(_Case):
 
 class ResendTests(_Case):
     def test_send_again_replaces_the_link_and_is_paced(self):
+        # Retry-After is the seconds really left, so the clock is held: a tick between two requests would shorten it.
+        clock = patch("api.accounts.time.time", return_value=1_900_000_000)
+        clock.start()
+        self.addCleanup(clock.stop)
         session = self._signup()
         headers = self._bearer(session["token"])
         first = self._link_token(self._messages()[0])
