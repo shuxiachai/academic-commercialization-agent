@@ -3049,6 +3049,15 @@ export async function render(container, runId, progress, { tab = null, onTab = n
     target.scrollIntoView({ block: found ? "center" : "start" });
   }
 
+  // For the header's print button (app.js): true once the Report tab is on
+  // screen with its text; false when the read failed or the reader moved on.
+  container.openReport = async () => {
+    const panel = panels.querySelector('[data-view="report"]');
+    if (!panel) return false;
+    await select("report");
+    return Boolean(panel.isConnected && !panel.hidden && panel.querySelector(".prose"));
+  };
+
   // One load a view, and one promise for it: a second call while the first
   // is still reading waits for the same panel instead of returning early.
   const opening = new Map();

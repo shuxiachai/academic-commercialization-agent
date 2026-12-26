@@ -827,9 +827,26 @@ function paintPdfDownloadBusy(link, busy) {
   }
 }
 
+/* Report languages the PDF export prints as black boxes: it does no letter
+ * shaping or right-to-left layout. Their readers print from the browser, which
+ * does both. Remove a language here once the exporter draws it. */
+const NO_PDF_EXPORT_LANGUAGES = ["Arabic", "Hindi"];
+
+function printReportButton() {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn--secondary run-print";
+  button.textContent = t("print_or_save_pdf");
+  button.addEventListener("click", async () => {
+    // Only once the Report tab shows its text: a panel still loading prints blank.
+    if (await $("#run-body").openReport?.()) window.print();
+  });
+  return button;
+}
+
 /* The two ways a finished report leaves the browser. Markdown first: it is
  * instant, while the PDF renders on first request. */
-function reportDownloads(topic = null) {
+function reportDownloads(topic = null, outputLanguage = null) {
   const icon = `
       <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
         <path d="M8 2.5v8m0 0L4.5 7M8 10.5L11.5 7M3 12.5v.5a1 1 0 001 1h8a1 1 0 001-1v-.5"
@@ -839,6 +856,7 @@ function reportDownloads(topic = null) {
     ["report", runView.markdownDownloadName(topic, activeRunId), "Markdown"],
     ["report.pdf", `${activeRunId}.pdf`, "PDF"],
   ].map(([path, filename, label]) => {
+    if (path === "report.pdf" && NO_PDF_EXPORT_LANGUAGES.includes(outputLanguage)) return printReportButton();
     const link = document.createElement("a");
     link.className = "btn btn--secondary";
     link.href = `/api/runs/${activeRunId}/${path}`;
@@ -872,7 +890,7 @@ function paintDeletion(state, facts) {
   notice.innerHTML = "";
   notice.hidden = !ends?.soon;
   if (notice.hidden) return;
-  const downloads = state === "completed" ? reportDownloads(facts.topic) : [];
+  const downloads = state === "completed" ? reportDownloads(facts.topic, facts.output_language) : [];
   const text = document.createElement("span");
   text.textContent = t(downloads.length ? "run_deleted_after_download" : "run_deleted_after").replace("{date}", ends.date);
   notice.append(text, ...downloads);
@@ -1037,7 +1055,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     // Someone else's run: read it, keep it, pass it on. Nothing that changes
     // it or starts a paid step is offered; the server would refuse a reader
     // those anyway, and a button that only fails is worse than none.
-    if (state === "completed") actions.append(...reportDownloads(facts?.topic));
+    if (state === "completed") actions.append(...reportDownloads(facts?.topic, facts?.output_language));
     if (state === "running" || runView.isTerminalState(state)) actions.append(copyLinkButton());
     return;
   }
@@ -1096,7 +1114,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   // browser instead: the PDF stays in sight, the Markdown goes behind More.
   const rare = [];
   if (state === "completed") {
-    const [markdown, pdf] = reportDownloads(facts?.topic);
+    const [markdown, pdf] = reportDownloads(facts?.topic, facts?.output_language);
     actions.append(pdf);
     rare.push(markdown);
   }

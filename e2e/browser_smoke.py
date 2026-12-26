@@ -2006,6 +2006,89 @@ def _exercise_pdf_downloads(browser, base_url: str, run_id: str, other_run_id: s
             "pdf_markdown_recovery_downloads": 1}
 
 
+def _exercise_print_instead_of_pdf(browser, base_url: str, runs: dict[str, str]) -> dict[str, int]:
+    """Arabic and Hindi readers print from the browser; the PDF export draws their text as black boxes (#1207)."""
+    refused: list[str] = []
+    errors: list[str] = []
+    held: list[Route] = []
+    hold = {"path": None}
+
+    def guard(route: Route) -> None:
+        parsed = urlsplit(route.request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or route.request.method not in {"GET", "HEAD"}:
+            refused.append(f"{route.request.method} {route.request.url}")
+            route.abort("blockedbyclient")
+        elif parsed.path == hold["path"]:
+            held.append(route)
+        else:
+            route.continue_()
+
+    printed_after = 0
+    for reader in (False, True):
+        context = browser.new_context(locale=SMOKE_LOCALE)
+        if not reader:
+            context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+        # What is on screen at each call, in place of the browser's print dialog.
+        context.add_init_script("""
+            window.printed = [];
+            window.print = () => window.printed.push(Boolean(
+                document.querySelector('#run-body .panel[data-view="report"]:not([hidden]) .prose')));
+        """)
+        context.route("**/*", guard)
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            for language, run_id in runs.items():
+                pdf = page.locator(f'#run-actions a[href="/api/runs/{run_id}/report.pdf"]')
+                button = page.locator("#run-actions .run-print")
+                report_tab = page.locator('button.tab[data-view="report"]')
+                sources_tab = page.locator('button.tab[data-view="checks"]')
+                unprintable = language in ("Arabic", "Hindi")
+                hold["path"] = f"/api/runs/{run_id}/report" if unprintable else None
+                held.clear()
+                page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+                expect(page.locator("#run-pill")).to_have_text("completed")
+                if not unprintable:
+                    expect(pdf).to_be_visible()
+                    expect(button).to_have_count(0)
+                    continue
+                expect(button).to_have_text("Print or save as PDF")
+                expect(pdf).to_have_count(0)
+                expect(page.locator(f'#run-actions a[href="/api/runs/{run_id}/report"]')).to_have_count(1)
+
+                # Pressed from another tab while the report is still being read.
+                wait_for_count(page, held, 1, "report reads")
+                sources_tab.click()
+                button.press("Enter")
+                expect(report_tab).to_have_attribute("aria-selected", "true")
+                assert page.evaluate("window.printed") == [], "Printed before the report was drawn."
+                hold["path"] = None
+                held[0].continue_()
+                page.wait_for_function("() => window.printed.length === 1")
+
+                # And once it is drawn, with the other key.
+                sources_tab.click()
+                button.press("Space")
+                expect(report_tab).to_have_attribute("aria-selected", "true")
+                page.wait_for_function("() => window.printed.length === 2")
+                assert page.evaluate("window.printed") == [True, True], "Printed without the report on screen."
+                printed_after += 2
+
+                if not reader:  # the language menu is in the rail, which a reader does not have
+                    page.select_option("#ui-lang", "Simplified Chinese")
+                    expect(button).to_have_text("打印或另存为 PDF")
+                    page.select_option("#ui-lang", "English")
+                    expect(button).to_have_text("Print or save as PDF")
+                    page.set_viewport_size({"width": 390, "height": 844})
+                    assert button.evaluate("node => node.scrollWidth <= node.clientWidth"), "The label leaves its button."
+                    page.set_viewport_size({"width": 1280, "height": 720})
+        finally:
+            context.close()
+    assert not refused, "Requests outside the print journey: " + "; ".join(refused)
+    assert not errors, "Page errors in the print journey: " + "; ".join(errors)
+    return {"print_instead_of_pdf_calls": printed_after}
+
+
 def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
     """A run's contents follows its report, language, owner history and scroll pane (#690)."""
     refused: list[str] = []
@@ -5192,6 +5275,19 @@ def main() -> None:
                 output_root, access.owner_id("another-visitors-code"),
             )
             late_brief_ids = _write_late_brief_runs(output_root, access.owner_id("another-visitors-code"))
+            language_run_ids = {
+                language: _write_completed_run(
+                    output_root, access.owner_id(ACCESS_CODE), output_language=language,
+                    report_text=f"# {title}\n\n## {title}\n\n{body} [P1].\n",
+                )
+                for language, title, body in (
+                    ("Arabic", "تقرير التقييم", "هذا تقرير تجريبي محلي ولم ينتجه أي نموذج"),
+                    ("Hindi", "मूल्यांकन रिपोर्ट", "यह एक स्थानीय परीक्षण रिपोर्ट है"),
+                    ("English", "Assessment report", "A local fixture report"),
+                    ("Simplified Chinese", "评估报告", "这是一份本地测试报告"),
+                    ("Russian", "Отчёт об оценке", "Это локальный тестовый отчёт"),
+                )
+            }
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
 
@@ -5201,6 +5297,7 @@ def main() -> None:
 
                 try:
                     late(_exercise_landing_preview_frame)
+                    late(_exercise_print_instead_of_pdf, language_run_ids)
                     late(_exercise_run_contents, contents_run_id, other_contents_run_id)
                     late(_exercise_run_page_height, sample_decision_id)
                     late(_exercise_late_brief, late_brief_ids)
