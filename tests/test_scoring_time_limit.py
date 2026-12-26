@@ -126,6 +126,12 @@ def test_the_refusal_is_named_and_every_reader_is_told_it_was_not_theirs():
         assert code == "run_time_limit", funded_by
         assert NOT_YOURS_EN in sentence
         assert "time limit" in sentence and "resum" in sentence.lower()
+        # The resume promise names the model (#1367): the finished steps are
+        # reused on the same model, only the search results on another.
+        assert sentence.endswith(
+            " The finished steps are saved. On the same model, resuming from the checkpoint "
+            "does only what is left; on another model, only the search results are reused."
+        ), sentence
         # The provider's words and the topic never cross the boundary.
         assert TOPIC not in sentence and "300.0s" not in sentence
 
