@@ -645,6 +645,7 @@ def main() -> None:
 
     from academic_agent.checkpoint_runtime import (
         CheckpointRuntime,
+        analysis_revision,
         pipeline_revision,
         retrieval_identity,
         task_node,
@@ -845,6 +846,9 @@ def main() -> None:
     # it before the first durable status write so configuration failures remain
     # attributable too; later rewrites preserve this first value.
     revision = pipeline_revision()
+    # What saved steps are compared by. The commit above is for the record: a
+    # release that leaves the analysis alone must not retire them.
+    analysis = analysis_revision()
 
     # Start tracing after write_status exists so configuration failures can be
     # made visible, but before source collection so topic planning and retrieval
@@ -933,7 +937,7 @@ def main() -> None:
         write_status(_STAGE_INITIAL, decision_gate=spec.decision_gate())
         checkpoint_date = datetime.now(UTC).date()
         retrieval_contract = retrieval_identity(
-            spec, revision=revision, as_of_date=checkpoint_date
+            spec, revision=analysis, as_of_date=checkpoint_date
         )
         resume_directory = None
         if args.resume_from:
@@ -1228,7 +1232,7 @@ def main() -> None:
             crew_inputs=crew_inputs,
             destination_run_directory=run_dir,
             retrieval_output_sha256=retrieval_output_sha256,
-            revision=revision,
+            revision=analysis,
             as_of_date=checkpoint_date,
             resume_run_id=args.resume_from or None,
             resume_run_directory=resume_directory,

@@ -1676,7 +1676,7 @@ class ResumePreviewTests(_ApiTestCase):
     def _parent(self, *, revision=None, earlier_day=False, nodes=None):
         from datetime import timedelta
         from uuid import uuid4
-        from academic_agent.checkpoint_runtime import pipeline_revision, retrieval_identity
+        from academic_agent.checkpoint_runtime import analysis_revision, retrieval_identity
         from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, hash_text
 
         nodes = nodes if nodes is not None else ["retrieval", "academic", "patent", "market", "writer", "reviewer"]
@@ -1687,7 +1687,7 @@ class ResumePreviewTests(_ApiTestCase):
         directory = self.tmp / rid
         spec = RunSpec(topic="Synthetic checkpoint preview")
         spec.save(directory)
-        revision = revision or pipeline_revision()
+        revision = revision or analysis_revision()
         day = datetime.now(UTC).date() - timedelta(days=int(earlier_day))
         store = CheckpointStore(directory)
         store.commit(retrieval_identity(spec, revision=revision, as_of_date=day), '{"topic":"fixture"}',
