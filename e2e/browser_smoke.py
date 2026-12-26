@@ -2063,7 +2063,10 @@ def _exercise_pdf_downloads(browser, base_url: str, run_id: str, other_run_id: s
 
 
 def _exercise_print_instead_of_pdf(browser, base_url: str, runs: dict[str, str]) -> dict[str, int]:
-    """Arabic and Hindi readers print from the browser; the PDF export draws their text as black boxes (#1207)."""
+    """Arabic and Hindi readers print from the browser; the PDF export draws their text as black boxes (#1207).
+
+    A browser that can't print says so in the page's language, and the button stays (#1391).
+    """
     refused: list[str] = []
     errors: list[str] = []
     held: list[Route] = []
@@ -2080,6 +2083,7 @@ def _exercise_print_instead_of_pdf(browser, base_url: str, runs: dict[str, str])
             route.continue_()
 
     printed_after = 0
+    print_refusals = 0
     for reader in (False, True):
         context = browser.new_context(locale=SMOKE_LOCALE)
         if not reader:
@@ -2129,6 +2133,7 @@ def _exercise_print_instead_of_pdf(browser, base_url: str, runs: dict[str, str])
                 page.wait_for_function("() => window.printed.length === 2")
                 assert page.evaluate("window.printed") == [True, True], "Printed without the report on screen."
                 printed_after += 2
+                expect(page.locator("#toasts .toast")).to_have_count(0)
 
                 if not reader:  # the language menu is in the rail, which a reader does not have
                     page.select_option("#ui-lang", "Simplified Chinese")
@@ -2138,11 +2143,30 @@ def _exercise_print_instead_of_pdf(browser, base_url: str, runs: dict[str, str])
                     page.set_viewport_size({"width": 390, "height": 844})
                     assert button.evaluate("node => node.scrollWidth <= node.clientWidth"), "The label leaves its button."
                     page.set_viewport_size({"width": 1280, "height": 720})
+
+                    for broken_print in (
+                        "window.print = undefined",
+                        "window.print = () => { throw new Error('refused'); }",
+                    ):
+                        page.evaluate(f"() => {{ {broken_print}; }}")
+                        for interface, message in (
+                            ("Simplified Chinese",
+                             "此浏览器不能打印。请在手机或电脑自带的浏览器中打开本页，或下载 Markdown 版报告。"),
+                            ("English",
+                             "This browser can't print. Open this page in your phone's or computer's own browser, "
+                             "or download the report as Markdown."),
+                        ):
+                            page.select_option("#ui-lang", interface)
+                            page.evaluate("() => document.querySelector('#toasts').replaceChildren()")
+                            button.press("Enter")
+                            expect(page.locator("#toasts .toast--error")).to_have_text([message])
+                            expect(button).to_be_visible()
+                            print_refusals += 1
         finally:
             context.close()
     assert not refused, "Requests outside the print journey: " + "; ".join(refused)
     assert not errors, "Page errors in the print journey: " + "; ".join(errors)
-    return {"print_instead_of_pdf_calls": printed_after}
+    return {"print_instead_of_pdf_calls": printed_after, "print_unavailable_messages": print_refusals}
 
 
 def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
