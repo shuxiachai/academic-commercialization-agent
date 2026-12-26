@@ -179,7 +179,8 @@ class WhatItShowsTests(_Console):
             auxiliary_usage.record_helper_call("call_failed", status)
         body = self.client.get("/api/admin/helper-calls", headers=self._as(ADMIN)).json()
         self.assertEqual(set(body), {"recent_limit", "recent_calls", "failed_calls", "consecutive_failures",
-                                     "alert_after", "last_failure_at", "last_failure_status"})
+                                     "alert_after", "last_failure_at", "last_failure_status",
+                                     "last_failure_outcome"})
         self.assertEqual((body["recent_calls"], body["failed_calls"], body["consecutive_failures"]), (5, 5, 5))
         self.assertEqual(body["last_failure_status"], 401)
         self.assertIsNotNone(body["last_failure_at"])

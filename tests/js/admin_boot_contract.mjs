@@ -114,7 +114,12 @@ const ME = {
   admin_opens: () => reply(ADMIN),
   page_error_rethrown: () => reply(ADMIN),
   dialogs_clear_on_close: () => reply(ADMIN),
+  helper_failure_empty: () => reply(ADMIN),
 };
+// The site key's helper calls, where the newest failure was an answer with nothing in it.
+const HELPERS = { recent_limit: 20, recent_calls: 4, failed_calls: 3, consecutive_failures: 2, alert_after: 5,
+  last_failure_at: "2026-12-26T08:00:00+00:00", last_failure_status: null,
+  last_failure_outcome: "answer_empty_at_limit" };
 const ACCOUNTS_REPLY = {
   accounts_429: () => reply(TOLD_TO_WAIT.body, TOLD_TO_WAIT.status, TOLD_TO_WAIT.headers),
   accounts_500: () => reply({ detail: "Something broke." }, 500),
@@ -127,6 +132,7 @@ globalThis.fetch = async (url) => {
   if (url === "/api/auth/me") return ME[scenario]();
   if (url === "/api/admin/accounts") return (ACCOUNTS_REPLY[scenario] ?? (() => reply(ACCOUNTS)))();
   if (url.startsWith("/api/admin/funnel")) return reply({ detail: "Gone." }, 500);
+  if (scenario === "helper_failure_empty" && url === "/api/admin/helper-calls") return reply(HELPERS);
   if (url === "/api/admin/backups" || url === "/health" || url === "/api/admin/helper-calls") {
     return reply({ detail: "Gone." }, 500);
   }
@@ -233,6 +239,13 @@ const scenarios = {
     assert.equal(bodyShown(), false);
     assert.equal(rejections.length, 1, "…it is thrown instead");
     assert.ok(rejections[0] instanceof TypeError, "…the page's own error, unrenamed");
+  },
+  helper_failure_empty() {
+    // The row used to say every failure without an HTTP status "got no answer".
+    const said = get("#service-facts").children.map((node) => node.textContent).join("\n");
+    assert.ok(said.includes(LANG === "English" ? "reached the output limit with no text" : "到了输出上限仍没有正文"), said);
+    assert.ok(!said.includes(LANG === "English" ? "got no answer" : "没有收到回答"), said);
+    assert.equal(rejections.length, 0);
   },
   async dialogs_clear_on_close() {
     const confirm = get("#confirm-dialog");

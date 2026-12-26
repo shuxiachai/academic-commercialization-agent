@@ -31,8 +31,9 @@ import re
 import threading
 
 # The parameters the language helper's small requests carry and may have to
-# change. max_tokens is adapted too, but only on the agents' own calls: the
-# helper asks for a few hundred tokens, far under any model's limit.
+# change. max_tokens is adapted too, on the agents' own calls and on a helper
+# call given room to think (language.THINKING_ROOM_TOKENS): any other helper
+# call asks for a few hundred tokens, far under any model's limit.
 PARAMETERS = ("enable_thinking", "response_format", "temperature")
 
 

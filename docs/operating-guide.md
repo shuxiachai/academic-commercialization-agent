@@ -144,7 +144,10 @@ It then times one long answer against the per-call budget. An estimate over
 budget is a warning, because provider speed varies by the hour.
 
 A thinking-only model reasons before every answer, so it gets more time:
-- auxiliary calls get 120 seconds instead of 60;
+- auxiliary calls get 120 seconds instead of 60, and 7,500 more output tokens
+  than their answer needs, because some models count their reasoning in the
+  same limit (this also applies when the model refused the thinking parameter
+  and it is no longer sent);
 - each agent call gets 300 seconds instead of 150 (the report writer, whose
   ordinary answer already needs 300 on any model, gets 600), and the wait
   for one chunk of a streamed answer grows from 60 seconds to 120.
@@ -1623,11 +1626,16 @@ link to it appears in the account menu of the app for admin accounts.
 
 It also shows the newest helper calls made on the deployment's own key
 (`GET /api/admin/helper-calls`): how many of the last 20 failed, the
-consecutive failures, and the time and HTTP status of the last failure. This
-is memory in the API process only. A restart starts it over, calls made with
-an account's own key are not in it, and a run's helper calls happen in its
-worker process, so the row is not a complete history. It is a number in a
-warning and a record, never the provider's message. The public `/health`
+consecutive failures, and the time and HTTP status of the last failure, or
+what was wrong with an answer that did arrive: it could not be read, had no
+text, had no text by the output limit, or was cut at the limit. All of these
+count as failures; a planner that says a topic names nothing to search does
+not. For an empty or cut answer the service log also has a line such as
+`[llm] search_planning: answer_empty_at_limit (output limit ...)` with token
+counts. This is memory in the API process only. A restart starts it over,
+calls made with an account's own key are not in it, and a run's helper calls
+happen in its worker process, so the row is not a complete history. It never
+holds the provider's message or the model's answer. The public `/health`
 does not carry it.
 
 It shows a funnel (`GET /api/admin/funnel?days=30`, 1 to 365): of the
@@ -2299,7 +2307,7 @@ It reports five things and nothing else:
 |---|---|
 | A maintenance stage failed (`maintenance.checks.<name>: failed`) | When it first fails, again every `ALERT_REPEAT_HOURS` (default 6) while it stays failed, and once when it is back |
 | The maintenance loop ended | Once. The timeout watchdog is gone with it and `/health/ready` reports not ready; the service needs a restart |
-| Helper calls on the deployment's key kept failing | After five failures in a row, again every `ALERT_REPEAT_HOURS` while it lasts, and once when a call succeeds again |
+| Helper calls on the deployment's key kept failing, or came back empty or cut at the output limit | After five failures in a row, again every `ALERT_REPEAT_HOURS` while it lasts, and once when a call succeeds again |
 | Runs on the deployment's keys kept failing because the model's answers did not have the required form (`quality_checks` with the check `analysis_format`) | After three such failures in a row on the same model, again every `ALERT_REPEAT_HOURS` while it lasts, and once when a run on that model completes. Changing the model is what helps. The count is kept in memory only: a restart, such as the one that changes the model, forgets it |
 | A run on the deployment's keys failed for an operator's reason | Per failure code, at most once every `ALERT_REPEAT_HOURS`, with the number of runs since the last message |
 

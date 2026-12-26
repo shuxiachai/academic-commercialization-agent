@@ -162,6 +162,31 @@ def urlopen(request, *, timeout):
     return build_opener(_NoProviderRedirect()).open(request, timeout=timeout)
 
 
+# Output room added to a helper call when the model may be thinking. The
+# callers ask for the answer alone (150 to 400 tokens), and some models count
+# their reasoning inside the same limit (llm_config, DEEPSEEK_MAX_TOKENS).
+#
+# On 2026-12-26 production ran glm-5.4, which refuses enable_thinking=false.
+# All nine previews that day had no plan, and a Chinese topic's run stopped
+# with topic_not_translated: the resent planning call and the translation both
+# "returned" with nothing usable in them. A local stand-in provider that
+# spends the limit on thinking reproduces that. That glm-5.4 does so is an
+# inference; the provider's replies were not kept. If it is wrong, the outcomes
+# below (answer_empty, answer_empty_at_limit, answer_cut) say so.
+#
+# 7,500 is bounded from above, not measured:
+# - with the longest answer (400) the request stays under 8,192, the smallest
+#   output limit named in llm_config, so most models will not refuse it (one
+#   that does names its limit and is sent that);
+# - 120 s is all such a call gets, and only a model writing faster than about
+#   65 tokens a second could use more in that time.
+# A ceiling is not a spend: tokens are billed as written. The worst call, one
+# that thinks to the end of it, is 7,900 output tokens: $0.06 at the dearest
+# Qwen row of token_usage ($7.92 per million). A preview makes at most two such
+# calls. glm-5.4 has no row there, so its own worst case is not known.
+THINKING_ROOM_TOKENS = 7_500
+
+
 def _provider_request(prompt: str, system: str, max_tokens: int, credentials: dict | None = None):
     """Resolve all three identity components together, including for Qwen.
 
@@ -196,8 +221,19 @@ def _provider_request(prompt: str, system: str, max_tokens: int, credentials: di
             # a JSON wrapper. This matches the main adapter's non-thinking mode.
             payload["enable_thinking"] = False
     identity = (config.base_url, config.model)
-    parameter_fallback.apply_to_payload(payload, parameter_fallback.learned(*identity))
+    changes = parameter_fallback.learned(*identity)
+    parameter_fallback.apply_to_payload(payload, changes)
     sent = {name: payload[name] for name in parameter_fallback.PARAMETERS if name in payload}
+    # The model refused thinking-off: it was told to think, or the parameter
+    # was dropped and the provider's default decides, which may be to think.
+    # Every other request keeps the bytes it had. Whether another provider's
+    # model thinks is not visible here, so those are left as they are.
+    if config.provider == "qwen" and payload.get("enable_thinking") is not False:
+        roomy = max_tokens + THINKING_ROOM_TOKENS
+        payload["max_tokens"] = min(roomy, changes.get("max_tokens", roomy))
+        # Large enough now for a small model to refuse, so it can be adapted.
+        # Only such a request lists it, which is how _llm_call knows one.
+        sent["max_tokens"] = payload["max_tokens"]
     return (Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST"),
             config.provider, identity, sent)
 
@@ -242,6 +278,48 @@ def _never_sent(exc: BaseException) -> bool:
     return isinstance(exc, URLError) and not isinstance(exc, HTTPError)
 
 
+def _answer(data: dict, provider: str) -> tuple[str, str]:
+    """The answer's text and its ledger outcome; raises when the reply has no answer in it.
+
+    A reply without text used to be "returned" like any other, so previews
+    with no plan left a record of calls that had all succeeded.
+    """
+    from academic_agent.llm_config import _CUT_STOP_REASONS
+
+    if provider == "anthropic":
+        text = "".join(
+            block.get("text", "")
+            for block in data.get("content", [])
+            if block.get("type") == "text"
+        ).strip()
+        reason = data.get("stop_reason")
+    else:
+        choice = data["choices"][0]
+        # null beside a thinking model's reasoning_content is an empty answer.
+        content = choice["message"]["content"]
+        text = "" if content is None else content.strip()
+        reason = choice.get("finish_reason")
+    cut = isinstance(reason, str) and reason in _CUT_STOP_REASONS
+    if text:
+        return text, "answer_cut" if cut else "returned"
+    return text, "answer_empty_at_limit" if cut else "answer_empty"
+
+
+def _log_unusable(stage: str, outcome: str, limit: object, usage: object) -> None:
+    """Name an answer that was empty or cut, with its token counts and nothing else.
+
+    A preview has no ledger, so this line is the only place that says how much
+    of the limit went on thinking, where the provider reports it.
+    """
+    usage = usage if isinstance(usage, dict) else {}
+    details = usage.get("completion_tokens_details")
+    written = usage.get("completion_tokens", usage.get("output_tokens"))
+    thought = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    shown = [str(count) if type(count) is int else "unknown" for count in (limit, written, thought)]
+    print(f"[llm] {stage}: {outcome} (output limit {shown[0]}, output tokens {shown[1]}, "
+          f"of them thinking {shown[2]})", flush=True)
+
+
 def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "language_helper",
               credentials: dict | None = None) -> str:
     """One bounded call, same resolved identity as the pipeline.
@@ -250,6 +328,9 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
     is resent once per such parameter with the change the provider asks for.
     A connection that fails before the request is sent is resent, up to
     _UNSENT_ATTEMPTS in all. Each attempt is its own auxiliary-ledger entry.
+    An answer that came back empty or cut is not resent: it was billed, and the
+    same request would end the same way. A cut answer's text is still returned,
+    as before; only its record changed.
 
     Unavailable planning retains the existing untranslated fallback, with an
     explicit warning. Invalid configuration cannot build an empty or
@@ -277,29 +358,30 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
             # qwen3.7-max-preview took 5-29 s to refuse thinking-off and 28-42 s
             # to answer a planning request with thinking on (2026-10-23). At the
             # old 30 s bound the refusal itself timed out, so nothing was learned
-            # and planning fell back to the raw topic.
-            with urlopen(req, timeout=120 if sent.get("enable_thinking") is True else 60) as resp:
+            # and planning fell back to the raw topic. 120 s was kept when
+            # THINKING_ROOM_TOKENS was added: a preview can already wait 300 s
+            # (a refusal, a plan and a translation), with a reader watching.
+            # A model whose thinking parameter was dropped may think as long,
+            # and had 60 s until then.
+            may_think = "max_tokens" in sent
+            with urlopen(req, timeout=120 if may_think else 60) as resp:
                 data = json.loads(resp.read())
             if collector is not None:
                 usage = parse_usage(data.get("usage"), model) if isinstance(data, dict) else None
             outcome = "response_invalid"
-            if provider == "anthropic":
-                result = "".join(
-                    block.get("text", "")
-                    for block in data.get("content", [])
-                    if block.get("type") == "text"
-                ).strip()
-            else:
-                result = data["choices"][0]["message"]["content"].strip()
-            outcome = "returned"
+            result, outcome = _answer(data, provider)
+            if outcome != "returned":
+                _log_unusable(stage, outcome, json.loads(req.data).get("max_tokens"), data.get("usage"))
             return result
         except Exception as exc:  # noqa: BLE001 - optional provider/parse failures degrade visibly
             # The number of an HTTP answer, never its message: the body can
             # echo the prompt, and the reason can carry the endpoint or key.
             status = exc.code if isinstance(exc, HTTPError) and type(exc.code) is int else None
             change = parameter_fallback.adjustment(_refusal_message(exc), sent) if identity else None
-            if adapted == len(parameter_fallback.PARAMETERS):
-                change = None  # each parameter has had its one change; stop, do not loop
+            # >=, not ==: the bound moves with the request, 3 with thinking off
+            # and 4 with it on, so a provider refusing each in turn steps past it.
+            if adapted >= len(parameter_fallback.PARAMETERS) + ("max_tokens" in sent):
+                change = None  # as many changes as there are parameters; stop, do not loop
             if change is None and not (_never_sent(exc) and unsent + 1 < _UNSENT_ATTEMPTS):
                 import warnings
                 shown = f"{type(exc).__name__}{f' {status}' if status is not None else ''}"

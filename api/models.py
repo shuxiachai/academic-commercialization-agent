@@ -1266,8 +1266,8 @@ class AlertStatus(BaseModel):
 class HelperCallStatus(BaseModel):
     """Recent helper calls on the deployment's own key, from this process's memory.
 
-    Not a provider health check: counts, and the last failure's time and HTTP
-    status. Calls an account made with its own key are not here, and a run's
+    Not a provider health check: counts, and the last failure's time, HTTP
+    status and kind. An empty or cut answer is a failure. Calls an account made with its own key are not here, and a run's
     helper calls happen in its worker process, so they are not in this
     process's window either. A restart starts the window over.
     """
@@ -1281,7 +1281,16 @@ class HelperCallStatus(BaseModel):
         default=None, description="UTC time of the newest failure, kept after a success.")
     last_failure_status: int | None = Field(
         default=None, ge=100, le=599,
-        description="HTTP status of the newest failure; null when the call got no answer.")
+        description="HTTP status of the newest failure when it was an error answer; null when the call "
+                    "got no answer, or one that last_failure_outcome says could not be used.")
+    last_failure_outcome: Literal[
+        "call_failed", "response_invalid", "answer_empty", "answer_empty_at_limit", "answer_cut",
+    ] | None = Field(
+        default=None,
+        description="How the newest failure ended. call_failed: an error answer or none. response_invalid: an "
+                    "answer that could not be read. answer_empty: an answer with no text. "
+                    "answer_empty_at_limit: no text, stopped at the output limit. answer_cut: text cut at "
+                    "the output limit.")
 
 
 class MailStatus(BaseModel):

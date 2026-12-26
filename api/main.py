@@ -2001,7 +2001,7 @@ def admin_helper_calls(http_request: Request) -> HelperCallStatus:
 
     In-memory and process-local: a restart starts the window over, and a
     run's helper calls happen in its worker process. Counts and the last
-    failure's time and HTTP status only; never a prompt, key or provider
+    failure's time, HTTP status and kind only; never a prompt, key or provider
     message. The public /health does not carry this.
     """
     _admin_account(http_request)

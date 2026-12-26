@@ -351,7 +351,7 @@ def _named(problem: str) -> str:
     if problem == LOOP_STOPPED:
         return "维护循环已停止：超时看门狗、清理和自动备份都不再运行，/health/ready 会报未就绪，需要重启服务"
     if problem == HELPER_CALLS:
-        return "部署方密钥上的辅助模型调用连续失败（搜索预览、规划、翻译等）"
+        return "部署方密钥上的辅助模型调用连续失败（搜索预览、规划、翻译等；回答为空或没写完也算失败）"
     if problem.startswith(MODEL_FORMAT):
         return (f"由部署方付费的评估连续失败：模型 {problem.removeprefix(MODEL_FORMAT)} 的回答不符合分析要求的格式，"
                 "需要更换所设置的模型。运行 ID 在服务日志里")

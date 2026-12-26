@@ -124,6 +124,7 @@ HELPER_CALLS = {
     "alert_after": 5,
     "last_failure_at": "2026-12-05T08:00:00+00:00",
     "last_failure_status": 401,
+    "last_failure_outcome": "call_failed",
 }
 
 PROBE = {
