@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from api import access, accounts, mail, papers, receipts, runs
+from api import access, accounts, mail, notices, papers, receipts, runs
 from api.main import app
 from api.models import BYOK_PROVIDERS
 
@@ -137,8 +137,9 @@ class PageMatchesTheCodeTests(unittest.TestCase):
         self.assertEqual(papers._MAX_AGE_SECONDS, 24 * 3600)         # unused extractions
         self.assertEqual(receipts.RETENTION_SECONDS, 24 * 3600)      # receipts
         self.assertEqual(accounts.VERIFY_SECONDS, 24 * 3600)         # a verification link
-        self.assertEqual(_PAGE.count("24 hours"), 3)
-        self.assertEqual(_PAGE.count("24 小时"), 3)
+        self.assertEqual(accounts.EMAIL_CORRECTION_WINDOW, 24 * 3600)  # address corrections
+        self.assertEqual(_PAGE.count("24 hours"), 4)
+        self.assertEqual(_PAGE.count("24 小时"), 4)
 
     def test_every_model_provider_a_visitor_can_choose_is_named(self):
         names = {"deepseek": "DeepSeek", "qwen": "Alibaba Model Studio", "openai": "OpenAI", "anthropic": "Anthropic"}
@@ -188,11 +189,38 @@ class EmailAndAccountClaimsTests(unittest.TestCase):
         self.english, self.chinese = _PAGE.split('data-lang-block="zh"')
         self.email_en = _between(self.english, "<h3>Email sent to you</h3>", "<h3>")
         self.email_zh = _between(self.chinese, "<h3>发给你的邮件</h3>", "<h3>")
+        self.controls_en = _between(self.english, "<h2>Your controls</h2>", "</ul>")
+        self.controls_zh = _between(self.chinese, "<h2>你可以做的</h2>", "</ul>")
 
     def test_the_page_no_longer_says_what_stopped_being_true(self):
         for phrase in ("no email is ever sent", "The email is not verified", "Nothing else about you is collected",
                        "不会向它发送任何邮件", "邮箱不做验证", "不收集关于你的其他信息"):
             self.assertNotIn(phrase, _PAGE)
+
+    def test_an_unverified_address_is_not_said_to_preview_a_plan(self):
+        """The page asks for a verified address before the preview, not only
+        before the start. Until 2026-12-27 this page said otherwise."""
+        for stale in ("save keys and preview a plan", "保存密钥和预览计划"):
+            self.assertNotIn(stale, _PAGE)
+        self.assertIn("the page does not preview a plan or start a paid operation", self.email_en)
+        self.assertIn("页面不会预览计划，也不会发起付费操作", self.email_zh)
+
+    def test_the_number_of_address_corrections_is_the_codes(self):
+        self.assertEqual(accounts.EMAIL_CORRECTIONS_PER_DAY, 3, "another number must be written on the privacy page")
+        self.assertIn("up to three times in 24 hours", self.controls_en)
+        self.assertIn("24 小时内最多更正三次", self.controls_zh)
+
+    def test_the_download_of_everything_is_named_as_its_button_is(self):
+        strings = (_ROOT / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
+        english, chinese = re.findall(r'^    account_export: "(.+)",$', strings, re.MULTILINE)
+        self.assertIn(f"“{english}”", self.controls_en)
+        self.assertIn(f'"{chinese}"', self.controls_zh)
+
+    def test_both_kinds_of_run_that_get_no_notice_are_named(self):
+        self.assertEqual(runs._STOPPED_STATES - set(notices.ANNOUNCED), {"cancelled", "timeout"},
+                         "a run that ends without a notice must be named on the privacy page")
+        self.assertIn("nothing is sent for a run you cancel or one that reaches its time limit", self.controls_en)
+        self.assertIn("你自己取消的运行和达到时间上限的运行不会发", self.controls_zh)
 
     def test_every_kind_of_message_the_code_can_send_is_described(self):
         builders = sorted(name for name in vars(mail) if name.endswith("_message") and not name.startswith("_"))
