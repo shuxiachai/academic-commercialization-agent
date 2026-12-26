@@ -39,7 +39,11 @@ still means unresolved, never permission for automatic resend. See the
 
 Use `uv sync` with Python 3.11/3.12 to reproduce the CI-tested environment.
 Copy [the public template](../.env.example) to `.env`; only real execution
-requires keys. On PowerShell:
+requires keys.
+
+Two optional variables, `OPENALEX_MAILTO` and `CROSSREF_MAILTO`, set a contact email for the OpenAlex and Crossref polite pools. They are recommended for regular use so those services can identify your requests, and leaving them unset has no effect. Setting only `CROSSREF_MAILTO` also supplies OpenAlex; `OPENALEX_MAILTO` does not supply Crossref. For example, `CROSSREF_MAILTO=you@example.com`.
+
+On PowerShell:
 
 ```powershell
 Copy-Item .env.example .env
