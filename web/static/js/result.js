@@ -2771,6 +2771,17 @@ export async function render(container, runId, progress, { tab = null, onTab = n
   if (artifacts.includes("retrieval"))
     views.push({ id: "retrieval", label: t("tab_retrieval") });
 
+  // First on the page: the cards below fill two phone screens, and a reader
+  // who came for the report met its tab only after them (#1217).
+  const wayToReport = progress.state === "completed" && artifacts.includes("report") ? el("p", "read-report") : null;
+  if (wayToReport) {
+    const button = el("button", "read-report__button", t("read_full_report"));
+    button.type = "button";
+    button.addEventListener("click", readReport);
+    wayToReport.append(button);
+    container.append(wayToReport);
+  }
+
   // Both of these describe a report: the scope its conclusion may take, and
   // the saved sources its citations would open. A run that stopped before
   // writing one (a source shortfall, say) has neither to describe, and both
@@ -3029,6 +3040,22 @@ export async function render(container, runId, progress, { tab = null, onTab = n
     (excerpt ?? search ?? panel)?.focus();
   }
 
+  // The report tab, with the strip of tabs at the top of the window. The focus
+  // goes first: select() hides the pressed button.
+  async function readReport() {
+    [...tabs.children].find((tab) => tab.dataset.view === "report").focus({ preventScroll: true });
+    const opened = select("report");
+    const toTabs = () => tabs.scrollIntoView({ block: "start" });
+    toTabs();
+    // Until the report is in its panel the page may be too short to bring the
+    // tabs up. Once more when it is, for a reader who has not scrolled since.
+    // Told by the tabs and not the scroll position, which a late brief changes.
+    const top = () => tabs.getBoundingClientRect().top;
+    const left = top();
+    await opened;
+    if (lifecycle.active && activeView === "report" && Math.abs(top() - left) <= 2) toTabs();
+  }
+
   // The report tab, open at the passage the conclusion card quotes. The
   // passage is found in what the tab drew, by its text: the paragraph, else
   // its section's heading, else the top of the report.
@@ -3094,6 +3121,9 @@ export async function render(container, runId, progress, { tab = null, onTab = n
   async function select(id, { reveal = true } = {}) {
     closeGap?.();
     activeView = id;
+    // Not shown over the open report; its line stays (result.css), so that a
+    // change of tab moves nothing.
+    if (wayToReport) wayToReport.dataset.open = String(id === "report");
     for (const tab of tabs.children) {
       const selected = tab.dataset.view === id;
       tab.dataset.active = String(selected);

@@ -1550,8 +1550,10 @@
 .check__details > summary:hover { color: var(--text-primary); }
 .check__body { margin-top: var(--space-3); }
 
-/* The brief's summary sentence, cut to fit: one press shows it whole. */
-.brief__expand {
+/* The brief's summary sentence, cut to fit: one press shows it whole. The way
+   to the report, first on a finished run's page, is a button of the same kind. */
+.brief__expand,
+.read-report__button {
   padding: 0;
   border: 0;
   background: none;
@@ -1562,6 +1564,10 @@
   text-underline-offset: 2px;
   cursor: pointer;
 }
+
+.read-report { margin-bottom: var(--space-3); }
+.read-report[data-open="true"] { visibility: hidden; }
+.read-report__button { min-height: 24px; }
 
 /* The sources page's first sentence, in a reader's words; the exact
    statement under it is the fine print. */

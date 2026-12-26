@@ -456,6 +456,7 @@ const STRINGS = {
     // Result
     // The tab strip's name, for a screen reader.
     tabs_label: "Parts of this assessment",
+    read_full_report: "Read the full report",
     tab_score: "Scorecard",
     tab_report: "Report",
     // A run that stopped after writing: the writer's text, named for what it is.
@@ -1530,6 +1531,7 @@ const STRINGS = {
     market: "市场",
 
     tabs_label: "这份评估的各个部分",
+    read_full_report: "阅读完整报告",
     tab_score: "评分卡",
     tab_report: "报告",
     tab_draft: "草稿（未经审稿和打分）",

@@ -2501,6 +2501,109 @@ def _exercise_late_brief(browser, base_url: str, run_ids: tuple[str, str]) -> di
     return {"late_brief_runs": len(moves), "late_brief_largest_tab_move_px": max(moves)}
 
 
+def _exercise_way_to_report(browser, base_url: str, own_id: str, shared_ids: tuple[str, str],
+                            failed_id: str) -> dict[str, int]:
+    """A finished run offers its report on the first screen, above the cards (#1217).
+
+    On a phone the tabs start two screens down. The button opens the Report
+    tab, brings the strip of tabs into the window and gives that tab the focus.
+    """
+    refused: list[str] = []
+    errors: list[str] = []
+    held: list[Route] = []
+    late = False
+    page: Page | None = None
+    opened = 0
+
+    def guard(route: Route) -> None:
+        request = route.request
+        if urlsplit(request.url).hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+        elif late and urlsplit(request.url).path.endswith("/report"):
+            held.append(route)
+        else:
+            route.continue_()
+
+    def box(selector: str) -> dict:
+        return page.locator(selector).evaluate(
+            "node => { const r = node.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left }; }")
+
+    try:
+        for width, height, locale, words in (
+            (390, 844, "zh-CN", "阅读完整报告"), (390, 844, SMOKE_LOCALE, "Read the full report"),
+            (1440, 900, SMOKE_LOCALE, "Read the full report"), (1440, 900, "zh-CN", "阅读完整报告"),
+        ):
+            for owner in (True, False):
+                _refill_request_budget()
+                context = browser.new_context(locale=locale, viewport={"width": width, "height": height})
+                if owner:
+                    context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+                context.route("**/*", guard)
+                page = context.new_page()
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                button = page.locator("#run-body .read-report__button")
+                for run_id in ((own_id,) if owner else shared_ids):
+                    where = f"at {width} x {height}, {locale}, {'owner' if owner else 'reader'}, {run_id}"
+                    # One report answers only after the press.
+                    late = run_id == shared_ids[1]
+                    page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+                    expect(page.locator("#viewer-bar")).to_be_visible(visible=not owner)
+                    expect(button).to_have_text(words)
+                    expect(button).to_be_visible()
+                    if late:
+                        wait_for_count(page, held, 1, "held report reads")
+                    else:
+                        expect(page.locator(".brief")).to_be_visible()
+                    page.emulate_media(media="print")
+                    expect(button).to_be_hidden()
+                    page.emulate_media(media="screen")
+                    seen = box("#run-body .read-report__button")
+                    assert 0 <= seen["top"] and seen["bottom"] <= height, f"The button is not on the first screen {where}: {seen}"
+                    assert seen["bottom"] - seen["top"] >= 24, f"The button is too low to press {where}: {seen}"
+                    assert abs(seen["left"] - box(".reliability")["left"]) <= 1, f"The button is outside the column {where}."
+                    # By Enter and by pointer.
+                    if locale == "zh-CN":
+                        button.focus()
+                        page.keyboard.press("Enter")
+                    else:
+                        button.click()
+                    _expect_open_tab(page, "report")
+                    expect(page.locator('button.tab[data-view="report"]')).to_be_focused()
+                    if late:
+                        page.evaluate(_READER_PAUSE)
+                        late = False
+                        held.pop().continue_()
+                    expect(page.locator('.panel[data-view="report"] .prose')).to_be_visible()
+                    expect(button).to_be_hidden()
+                    page.evaluate(_READER_PAUSE)
+                    tabs = box("#run-body .tabs")
+                    assert 0 <= tabs["top"] and tabs["bottom"] <= height / 2, f"The tabs are not at the report's head {where}: {tabs}"
+                    # Leaving the report brings the button back and moves nothing under it.
+                    page.evaluate("() => { for (const id of ['pane-run', 'run-body']) document.getElementById(id).scrollTop = 0; }")
+                    before = box("#run-body .tabs")["top"]
+                    page.keyboard.press("Home")
+                    _expect_open_tab(page, "score")
+                    expect(button).to_be_visible()
+                    page.evaluate("() => { for (const id of ['pane-run', 'run-body']) document.getElementById(id).scrollTop = 0; }")
+                    assert abs(box("#run-body .tabs")["top"] - before) <= 1, f"The change of tab moved the tabs {where}."
+                    opened += 1
+                if owner:
+                    page.goto(f"{base_url}/run/{failed_id}", wait_until="domcontentloaded")
+                    expect(page.locator("#run-body .tabs")).to_be_visible()
+                    expect(button).to_have_count(0)
+                context.close()
+                page = None
+        assert not refused, "The way-to-the-report journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the way-to-the-report journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        if page is not None:
+            capture_failure(page, {"refused": refused, "page_errors": errors})
+            page.context.close()
+        raise
+    return {"reports_opened_from_the_top": opened}
+
+
 def _printed_bar_lengths(pdf: bytes, values: list[str]) -> list[float]:
     """How much of each score bar is filled on the first page of a PDF, from 0 to 1.
 
@@ -5204,6 +5307,7 @@ def main() -> None:
                     late(_exercise_run_contents, contents_run_id, other_contents_run_id)
                     late(_exercise_run_page_height, sample_decision_id)
                     late(_exercise_late_brief, late_brief_ids)
+                    late(_exercise_way_to_report, run_id, late_brief_ids, failed_decision_ids[0])
                     late(_exercise_result_print, sample_decision_id, retry_run_id)
                     late(_exercise_run_history, history_saved)
                     late(_exercise_run_reading_position, contents_run_id, reading_run_id)

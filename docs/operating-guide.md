@@ -196,7 +196,8 @@ grounding, consistency, thin domains, a missing decision context). Every line
 comes from an artifact the tabs show; nothing is a new judgement and no model
 is called. A run without a readable scorecard has no brief. The first
 recommended step is cut to fit like the summary, and like it offers the whole
-sentence.
+sentence. Above these cards, a completed run with a report has a button, "Read
+the full report", that opens the Report tab.
 
 A run in decision-support mode (all four starred fields of the decision
 context given) also shows a decision-conclusion card, under the scope line
