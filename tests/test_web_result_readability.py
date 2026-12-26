@@ -608,6 +608,32 @@ if (input.brief_place) {
   const after = slot.replacement;
   out.brief_place.after = { classes: after.className, text: text(after), live: live(after) };
 }
+if (input.way_to_report) {
+  const { progress, press } = input.way_to_report;
+  globalThis.__stubApi = {
+    getArtifact: async () => { throw new Error("HTTP 503"); },
+    getReport: async () => "# Report\n\nText.\n",
+    getDecision: async () => undefined,
+    getFeedback: async () => { throw new Error("not asked"); },
+  };
+  const steps = [];
+  Node.prototype.focus = function () { steps.push(["focus", this.dataset.view ?? this.className]); };
+  Node.prototype.scrollIntoView = function () { if (this.className === "tabs") steps.push(["scroll", "tabs"]); };
+  Node.prototype.getBoundingClientRect = () => ({ top: 0 });
+  const root = new Node("div");
+  await mod.render(root, "fixture", progress);
+  await new Promise(r => setTimeout(r, 20));
+  const way = flat(root).find(n => n.className === "read-report");
+  const open = () => flat(root).filter(n => n.tagName === "BUTTON" && n.dataset.view && n.dataset.active === "true").map(n => n.dataset.view);
+  out.way_to_report = { place: root.children.indexOf(way), button: way ? flat(way).find(n => n.tagName === "BUTTON").textContent : null,
+    over_the_report: way?.dataset.open ?? null, open: open() };
+  if (press) {
+    await flat(way).find(n => n.tagName === "BUTTON").listeners.click();
+    out.way_to_report.pressed = { open: open(), over_the_report: way.dataset.open, steps };
+    await flat(root).find(n => n.tagName === "BUTTON" && n.dataset.view === "score").listeners.click();
+    out.way_to_report.left = { open: open(), over_the_report: way.dataset.open };
+  }
+}
 console.log(JSON.stringify(out));
 """
 
@@ -649,6 +675,31 @@ class ResultReadabilityTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr[:800])
         return json.loads(result.stdout)
+
+    def _way_to_report(self, *, press=False, language="English", **progress):
+        return self._run(language=language, way_to_report={"press": press, "progress": {
+            "state": "completed", "artifacts": ["scores", "report"], "output_language": "English",
+            "viewer_can_modify": True, **progress}})["way_to_report"]
+
+    def test_a_finished_run_offers_its_report_before_the_first_card(self):
+        for language, words in (("English", "Read the full report"), ("Simplified Chinese", "阅读完整报告")):
+            for own in (True, False):
+                way = self._way_to_report(press=True, language=language, viewer_can_modify=own,
+                                          decision_gate={"mode": "orientation", "go_no_go_allowed": False})
+                self.assertEqual((way["place"], way["button"]), (0, words))
+                self.assertEqual((way["open"], way["over_the_report"]), (["score"], "false"))
+                self.assertEqual((way["pressed"]["open"], way["pressed"]["over_the_report"]), (["report"], "true"))
+                self.assertEqual(way["pressed"]["steps"][:2], [["focus", "report"], ["scroll", "tabs"]])
+                self.assertEqual((way["left"]["open"], way["left"]["over_the_report"]), (["score"], "false"))
+
+    def test_no_way_to_the_report_where_there_is_none_or_it_is_open(self):
+        self.assertIsNone(self._way_to_report(state="failed")["button"], "a run that failed")
+        self.assertIsNone(self._way_to_report(state="failed", artifacts=["scores", "draft"])["button"], "a draft")
+        self.assertIsNone(self._way_to_report(artifacts=["scores", "sources"])["button"], "a run without a report")
+        # Without a scorecard the page opens on the report itself.
+        self.assertEqual(self._way_to_report(artifacts=["report"])["over_the_report"], "true")
+        css = (_REPO / "web/static/css/result.css").read_text(encoding="utf-8")
+        self.assertIn('.read-report[data-open="true"] { visibility: hidden; }', css)
 
     def test_numbered_steps_render_as_an_ordered_list_between_neighboring_blocks(self):
         markdown = (
