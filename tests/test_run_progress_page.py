@@ -776,8 +776,9 @@ def test_the_draft_is_named_for_what_it_is_in_both_languages(page):
     # Said to a reader: what the text is, and nothing about resuming, which they cannot do.
     assert "Resum" not in note_en and "续跑" not in note_zh
     owner_en, owner_zh = page([EN, "label", ["draft_note_owner"]], [ZH, "label", ["draft_note_owner"]])
-    assert owner_en == note_en + " Resuming the run finishes the remaining steps and reuses this text."
-    assert owner_zh == note_zh + "续跑会完成剩下的步骤，并沿用这份文字。"
+    assert owner_en == note_en + (" Resuming on the same model finishes the remaining steps and reuses "
+                                  "this text; on another model the report is written again.")
+    assert owner_zh == note_zh + "仍用同一个模型续跑，会完成剩下的步骤并沿用这份文字；如果换了模型，报告会重新撰写。"
     # "No report" is said only where there is no draft either.
     assert "produced no report" in none_en and "没有生成报告" in none_zh
     assert "produced no report" not in with_en and "没有生成报告" not in with_zh
@@ -816,8 +817,9 @@ def test_a_reviewed_draft_says_it_was_reviewed_and_not_scored_in_both_languages(
     # Nothing in it says the text came before the review, as the writer's notice does.
     assert "unreviewed" not in note_en and "before the review" not in note_en and "未经审稿" not in note_zh
     assert "Resum" not in note_en and "续跑" not in note_zh
-    assert owner_en == note_en + " Resuming the run finishes the remaining steps and reuses this text."
-    assert owner_zh == note_zh + "续跑会完成剩下的步骤，并沿用这份文字。"
+    assert owner_en == note_en + (" Resuming on the same model finishes the remaining steps and reuses "
+                                  "this text; on another model the report is written again.")
+    assert owner_zh == note_zh + "仍用同一个模型续跑，会完成剩下的步骤并沿用这份文字；如果换了模型，报告会重新撰写。"
     assert "produced no report" not in rel_en and "draft" in rel_en and "review" in rel_en
     assert "没有生成报告" not in rel_zh and "草稿" in rel_zh and "审查" in rel_zh
 

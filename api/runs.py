@@ -2237,7 +2237,7 @@ _PUBLIC_FAILURE_CATEGORIES: tuple[_FailureCategory, ...] = (
         ("a bounded provider attempt requires",),
         "The run reached its time limit before the next step could finish, so that step was stopped "
         "or not begun." + _NOT_YOURS
-        + " The finished steps are saved: resuming from the checkpoint does only what is left.",
+        + " The finished steps are saved. On the same model, resuming from the checkpoint does only what is left; on another model, only the search results are reused.",
     ),
 )
 
