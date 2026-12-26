@@ -258,6 +258,19 @@ def test_the_landing_text_served_before_the_script_is_the_text_that_replaces_it(
         assert " ".join(html.unescape(text).split()) == english[key], key
 
 
+def test_the_eyebrow_names_the_researchers_who_use_the_tool_in_both_languages():
+    """Issue #1239: the line above the title named three audiences and left
+    out the researchers whose work the report is about."""
+    english = _landing_strings("English")["landing_eyebrow"]
+    chinese = _landing_strings("Simplified Chinese")["landing_eyebrow"]
+    for group in ("researchers", "technology transfer offices", "founders", "investors"):
+        assert group in english, group
+    for group in ("科研团队", "技术转移办公室", "创业者", "投资人"):
+        assert group in chinese, group
+    served = re.search(r'data-i18n="landing_eyebrow"[^>]*>([^<]+)<', _INDEX)
+    assert served and " ".join(html.unescape(served.group(1)).split()) == english
+
+
 def test_the_landing_does_not_say_every_claim_is_cited():
     """In 30 delivered reports, 20 had claims without a citation (AGENTS.md),
     so the first paragraph says what the citations and the automated checks
