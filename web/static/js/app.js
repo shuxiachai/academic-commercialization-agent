@@ -2948,8 +2948,8 @@ function paintPlanStartNote() {
  * the menu is named instead, so the line always says what Start will send. */
 function paintPlanLanguage() {
   if (!planLanguage || !planState) return;
-  // The API names Chinese by its script; the menu has one Chinese.
-  const value = $("#language").value || planState.language.replace(/^(Simplified|Traditional) /, "");
+  // The API names Simplified Chinese by its script; the menu calls it "Chinese".
+  const value = $("#language").value || planState.language.replace(/^Simplified /, "");
   const key = `report_language_${value}`;
   const name = t(key);
   planLanguage.innerHTML = "";

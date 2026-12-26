@@ -153,6 +153,57 @@ COPY: dict[str, dict[str, str]] = {
         "subject_draft": "ACA（学术成果商业化评估）对“{topic}”的商业化评估草稿：这次运行于 {date}（UTC）在完成前停下，没有评分。",
         "author": "学术成果商业化评估",
     },
+    "Traditional Chinese": {
+        "dim_trl": "技術就緒度",
+        "dim_mrl": "製造就緒度",
+        "dim_patent": "專利地位",
+        "dim_market": "市場可及性",
+        "dim_evidence": "證據可信度",
+        "band_strong": "較強",
+        "band_moderate": "中等",
+        "band_early": "早期",
+        "band_nascent": "萌芽",
+        "readiness": "商業化就緒度",
+        "group_academic": "學術",
+        "group_patents": "專利",
+        "group_market": "市場",
+        "brief_report_says": "報告本身的摘要：",
+        "brief_risk": "最大風險",
+        "brief_risk_none": "評分卡沒有列出風險。",
+        "brief_next": "建議的第一步",
+        "brief_next_gate": "須先確認的事項",
+        "brief_next_route": "首選路線",
+        "brief_next_none": "報告沒有提出編號的建議。",
+        "brief_next_if_proceeding": PROCEED["Traditional Chinese"],
+        "score_asset_note_shared": "評分針對主題所指的整體技術，不是這次執行所填的資產。",
+        "compare_context": "決策情境",
+        "compare_context_orientation": "未提供：方向性簡報",
+        "compare_context_incomplete": "不完整：四個必填欄位沒有填齊",
+        "compare_context_given": "已提供：決策支援",
+        "compare_context_unknown": "未記錄",
+        "trl_why_fraction": "TRL 依定義是整數等級。評分代理程式以 10 到 90 評分，再除以 10，所以分數可能落在兩級之間，"
+                            "這裡是 {score} / 9；顯示的等級取最接近的整數：{name}。",
+        "draft_note": "這是一份未經審稿、也沒有評分的草稿。這次執行在報告完成前就停止了：以下是報告撰寫這一步寫出的文字，"
+                      "尚未經過查核引用與論點的審查，也沒有評分。請不要把它當成評估結論。",
+        "draft_reviewed_note": "這是一份已審查、未評分的草稿。這次執行在報告完成前就停止了：以下是經過查核引用與論點的審查"
+                               "之後的報告，尚未評分。請不要把它當成評估結論。",
+        "summary_title": "評估摘要",
+        "score_unit": "/ 100",
+        "sources": "來源",
+        "sources_line": "共 {total} 筆 · 學術 {academic} · 專利 {patent} · 市場 {market}",
+        "no_score": "這次執行在評分前停止，沒有分數。",
+        "score_unreadable": "無法讀取這次執行的評分，因此不顯示分數。",
+        "header": "ACA · {topic}",
+        "page": "第 {page} 頁，共 {pages} 頁",
+        "generated": "產生於 {date}（UTC）",
+        "model": "模型：{model}",
+        "run": "執行 {run_id}",
+        "title": "ACA 評估：{topic}",
+        "title_draft": "ACA 評估（草稿）：{topic}",
+        "subject": "ACA（學術成果商業化評估）於 {date}（UTC）對「{topic}」所做的商業化評估：評分、證據與建議，皆註明來源。",
+        "subject_draft": "ACA（學術成果商業化評估）對「{topic}」的商業化評估草稿：這次執行於 {date}（UTC）在完成前停止，沒有評分。",
+        "author": "學術成果商業化評估",
+    },
 }
 
 # Each readiness level's sentence, as i18n.js trl_level_N has it. The English
@@ -180,12 +231,25 @@ TRL_LEVELS_ZH: dict[str, str] = {
     "8": "TRL 8（系统完成研制并通过鉴定）",
     "9": "TRL 9（实际系统已在运行环境中得到验证）",
 }
+TRL_LEVELS_ZH_TW: dict[str, str] = {
+    "1": "TRL 1（觀察到基本原理）",
+    "2": "TRL 2（形成技術概念）",
+    "3": "TRL 3（以實驗完成概念驗證）",
+    "4": "TRL 4（元件在實驗室環境中通過驗證）",
+    "5": "TRL 5（元件在相關環境中通過驗證）",
+    "6": "TRL 6（系統原型在相關環境中完成展示）",
+    "7": "TRL 7（系統原型在實際運作環境中完成展示）",
+    "8": "TRL 8（系統完成開發並通過認證）",
+    "9": "TRL 9（實際系統已在運作環境中獲得證實）",
+}
+_TRL_LEVELS = {"Simplified Chinese": TRL_LEVELS_ZH, "Traditional Chinese": TRL_LEVELS_ZH_TW}
 _TRL_LABEL = re.compile(r"^TRL ([1-9]) \(.+\)$", re.DOTALL)
 _SOURCE_LISTS = (("academic", "academic_sources"), ("patent", "patent_sources"), ("market", "market_sources"))
 _STOPPED = frozenset({"failed", "cancelled", "timeout"})
 _FAILED_STATUS_COPY = {
     "English": "Run status: Failed.",
     "Simplified Chinese": "运行状态：失败。",
+    "Traditional Chinese": "執行狀態：失敗。",
 }
 
 
@@ -213,8 +277,8 @@ def fixed1(value: float) -> str:
 
 def _trl_text(label: str, language: str | None) -> str:
     level = _TRL_LABEL.match(label)
-    if language == "Simplified Chinese" and level:
-        return TRL_LEVELS_ZH[level.group(1)]
+    if language in _TRL_LEVELS and level:
+        return _TRL_LEVELS[language][level.group(1)]
     return label
 
 
@@ -237,7 +301,7 @@ def _trl_row(scores: dict, copy: dict[str, str], language: str | None) -> tuple[
     saved = _trl_text(label.strip(), language) if isinstance(label, str) and label.strip() else ""
     if level is None:
         return copy["dim_trl"], saved
-    name = (TRL_LEVELS_ZH if language == "Simplified Chinese" else TRL_LEVELS_EN)[str(level)]
+    name = _TRL_LEVELS.get(language or "", TRL_LEVELS_EN)[str(level)]
     if float(value).is_integer():
         return f"{copy['dim_trl']} · TRL {level}", saved or name
     return f"{copy['dim_trl']} · TRL {level}", copy["trl_why_fraction"].format(score=js_number(value), name=name)
@@ -293,8 +357,8 @@ def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[
         named, note = _trl_row(scores, copy, language) if key == "trl_score" else (copy[label], "")
         rows.append((named, f"{js_number(value)} / {js_number(highest)}" if valid else "—", note))
     counts = source_counts(sources)
-    chinese = language == "Simplified Chinese"
-    card = _CARD_COPY["Simplified Chinese" if chinese else "English"]
+    chinese = language in ("Simplified Chinese", "Traditional Chinese")
+    card = _CARD_COPY.get(language or "", _CARD_COPY["English"])
     asked = []
     # A quick pick's label in the report's language (#1029).
     question = question_in(question, language)
