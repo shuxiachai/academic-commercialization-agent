@@ -8,7 +8,7 @@ downloads every assessment, changes the password and deletes the account.
 All API replies are fulfilled in the browser. The loopback server exposes only
 the shipped static files, so no account changes, provider request or mail can
 leave the browser. English and Chinese each walk the complete journey, with
-English at phone width; unexpected requests fail the audit.
+the email-correction journey at phone width; unexpected requests fail the audit.
 """
 
 from __future__ import annotations
@@ -171,9 +171,9 @@ def _saved(state: dict) -> dict:
 def _session(state: dict) -> dict:
     return {
         "token": SESSION_TOKEN,
-        "email": EMAIL,
+        "email": state.get("email", EMAIL),
         "admin": False,
-        "verified": True,
+        "verified": state.get("verified", True),
         "trial_runs_left": 0,
         "keys_saved": state["saved"],
     }
@@ -191,7 +191,7 @@ def _refusal(route: Route) -> None:
 def _audit() -> dict[str, list]:
     return {name: [] for name in (
         "login", "logout", "save", "model", "typed_check", "check", "remove", "notify",
-        "password", "password_held", "export", "delete", "delete_held", "dialogs", "unexpected", "page_errors",
+        "correction", "resend", "me", "password", "password_held", "export", "delete", "delete_held", "dialogs", "unexpected", "page_errors",
     )}
 
 
@@ -215,9 +215,9 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                         "daily_quota": False,
                         "accounts": ACCOUNTS,
                         "account": {
-                            "email": EMAIL,
+                            "email": state.get("email", EMAIL),
                             "admin": False,
-                            "verified": True,
+                            "verified": state.get("verified", True),
                             "notify_done": state["notify"],
                             "trial_runs_left": 0,
                             "keys_saved": state["saved"],
@@ -238,7 +238,7 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
             elif request.method == "POST" and path == "/api/auth/login":
                 body = _body(request, audit)
                 audit["login"].append(body)
-                if body == {"email": EMAIL, "password": state["password"]} and not state["deleted"]:
+                if body == {"email": state.get("email", EMAIL), "password": state["password"]} and not state["deleted"]:
                     state["session_active"] = True
                     _json(route, _session(state))
                 else:
@@ -251,7 +251,7 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
             elif path in {
                 "/api/auth/logout", "/api/auth/me", "/api/auth/keys",
                 "/api/auth/keys/check", "/api/auth/notify", "/api/auth/password",
-                "/api/auth/delete-account", "/api/auth/export", "/api/keys/check", "/api/runs",
+                "/api/auth/delete-account", "/api/auth/export", "/api/auth/email/correct", "/api/auth/verify/resend", "/api/keys/check", "/api/runs",
             } and (
                 request.headers.get("authorization") != f"Bearer {SESSION_TOKEN}"
                 or not state["session_active"]
@@ -262,14 +262,40 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                     "accounts": ACCOUNTS,
                 }, status=401)
             elif request.method == "GET" and path == "/api/auth/me":
+                audit["me"].append(state.get("email", EMAIL))
                 _json(route, {
-                    "email": EMAIL,
+                    "email": state.get("email", EMAIL),
                     "admin": False,
-                    "verified": True,
+                    "verified": state.get("verified", True),
                     "notify_done": state["notify"],
                     "trial_runs_left": 0,
                     "keys_saved": state["saved"],
                 })
+            elif request.method == "POST" and path == "/api/auth/email/correct":
+                body = _body(request, audit)
+                audit["correction"].append(body)
+                fault = state.get("correction_fault")
+                if body.get("current_password") != state["password"]:
+                    _refusal(route)
+                elif body.get("new_email") == "taken@example.test":
+                    _json(route, {"detail": "Address taken"}, status=409, code="email_taken")
+                elif fault == "cooldown":
+                    _json(route, {"detail": "Wait"}, status=429, code="verification_cooldown")
+                elif fault == "reserved":
+                    _json(route, {"detail": "Address reserved"}, status=403, code="address_reserved")
+                elif state.get("hold_correction"):
+                    state["held_correction"] = route
+                else:
+                    state["email"] = body["new_email"].strip().lower()
+                    state["verified"] = False
+                    if fault == "network":
+                        route.abort("failed")
+                    else:
+                        _json(route, {**{key: value for key, value in _session(state).items() if key != "token"},
+                                      "verification_sent": fault != "mail"}, status=202)
+            elif request.method == "POST" and path == "/api/auth/verify/resend":
+                audit["resend"].append(state.get("email", EMAIL))
+                route.fulfill(status=202, body="")
             elif request.method == "GET" and path == "/api/runs":
                 _json(route, {"runs": [], "total": 0, "active_runs": [], "at_capacity": False})
             elif request.method == "GET" and path == "/health":
@@ -727,6 +753,93 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
     return audit
 
 
+def _tab_to(page: Page, selector: str) -> None:
+    """Reach the correction controls by keyboard, without scripted focus."""
+    for _ in range(45):
+        page.keyboard.press("Tab")
+        if page.locator(selector).evaluate("element => element === document.activeElement"):
+            return
+    raise AssertionError(f"Keyboard could not reach {selector}")
+
+
+def _correction_journey(browser, base: str, locale: str) -> dict:
+    """The shipped form corrects and reconciles an unverified address at 390px."""
+    chinese = locale == "zh-CN"
+    copy = COPY[locale]
+    audit = _audit()
+    state = {"saved": True, "model": MODEL, "notify": False, "password": OLD_PASSWORD,
+             "deleted": False, "session_active": False, "verified": False, "email": EMAIL}
+    context = browser.new_context(locale=locale, viewport=PHONE)
+    _routes(context, base, audit, state)
+    page = context.new_page()
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    try:
+        page.goto(f"{base}/#sign-in", wait_until="domcontentloaded")
+        _sign_in(page, OLD_PASSWORD)
+        expect(page.locator("#gate")).to_be_hidden()
+        page.locator("#topic").fill("A topic kept while correcting an address")
+        _tab_to(page, "#mobile-menu")
+        page.keyboard.press("Enter")
+        link = page.locator("#verify-correct")
+        expect(link).to_have_text("邮箱写错了？修改" if chinese else "Wrong address? Change it")
+        _tab_to(page, "#verify-correct")
+        page.keyboard.press("Enter")
+        expect(page.locator("#settings-email")).to_be_focused()
+        page.keyboard.press("ControlOrMeta+A")
+        page.keyboard.type("correct@example.test")
+        page.keyboard.press("Tab")
+        expect(page.locator("#settings-email-password")).to_be_focused()
+        page.keyboard.type("wrong-password")
+        page.keyboard.press("Enter")
+        error = page.locator("#settings-email-error")
+        _visible_text(error, copy["wrong_password"])
+        expect(page.locator("#settings-email-password")).to_have_value("")
+        expect(page.locator("#account-settings-email")).to_contain_text(EMAIL)
+        # Correct credentials, entirely from the keyboard.
+        _tab_to(page, "#settings-email-password")
+        page.keyboard.type(OLD_PASSWORD)
+        page.keyboard.press("Enter")
+        _visible_text(page.locator("#settings-email-status"),
+                      "邮箱已更正" if chinese else "Address corrected")
+        expect(page.locator("#account-settings-email")).to_contain_text("correct@example.test")
+        expect(page.locator("#settings-email-submit")).to_be_enabled()
+        # No horizontal overflow from either translation's inputs/actions.
+        assert page.locator("#account-settings").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        page.keyboard.press("Escape")
+        expect(page.locator("#mobile-menu")).to_have_attribute("aria-expanded", "false")
+        expect(page.locator("#gate")).to_be_visible()
+        _tab_to(page, "#settings-close")
+        page.keyboard.press("Enter")
+        expect(page.locator("#gate")).to_be_hidden()
+        expect(page.locator("#topic")).to_have_value("A topic kept while correcting an address")
+        with page.expect_response(f"{base}/api/auth/me"):
+            _open_menu_item(page, "#account-manage")
+        account_reads = len(audit["me"])
+        state["correction_fault"] = "mail"
+        page.locator("#settings-email").fill("mail-failed@example.test")
+        page.locator("#settings-email-password").fill(OLD_PASSWORD)
+        page.locator("#settings-email-submit").click()
+        _visible_text(page.locator("#settings-email-status"), "验证链接未能发出" if chinese else "verification link could not be sent")
+        expect(page.locator("#account-settings-email")).to_contain_text("mail-failed@example.test")
+        assert len(audit["me"]) == account_reads, "A 202 mail failure already gives the committed account state"
+        page.locator("#settings-email-resend").click()
+        wait_for_count(page, audit["resend"], 1, "verification resends after correction")
+        _tab_to(page, "#settings-close")
+        page.keyboard.press("Enter")
+        expect(page.locator("#gate")).to_be_hidden()
+        assert audit["resend"] == ["mail-failed@example.test"], audit
+        assert [body["new_email"] for body in audit["correction"]] == [
+            "correct@example.test", "correct@example.test", "mail-failed@example.test"], audit
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - capture the real browser before closing it
+        capture_failure(page, {"locale": locale, "state": state, **audit})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
 def main() -> None:
     app = FastAPI()
     reached_server: list[str] = []
@@ -750,6 +863,8 @@ def main() -> None:
             audits = [
                 _journey(browser, base, "en-US", phone=True),
                 _journey(browser, base, "zh-CN", phone=False),
+                _correction_journey(browser, base, "en-US"),
+                _correction_journey(browser, base, "zh-CN"),
             ]
         finally:
             browser.close()
@@ -764,6 +879,7 @@ def main() -> None:
         "account_downloads": sum(len(audit["export"]) for audit in audits),
         "password_attempts": sum(len(audit["password"]) for audit in audits),
         "deletion_attempts": sum(len(audit["delete"]) for audit in audits),
+        "email_correction_attempts": sum(len(audit["correction"]) for audit in audits),
         "api_requests_reaching_server": len(reached_server),
         "paid_provider_requests": 0,
     }, sort_keys=True))

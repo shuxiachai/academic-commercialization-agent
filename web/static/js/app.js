@@ -3340,6 +3340,27 @@ function paintVerifyNotice() {
   const notice = $("#verify-notice");
   notice.hidden = !accountMode || accountVerified;
   if (!notice.hidden) $("#verify-text").textContent = t("verify_notice").replace("{email}", accountEmail);
+  $("#verify-correct").hidden = notice.hidden || !authConfig?.notices;
+}
+
+// Update the existing identity without resetting the composer, keys or history.
+// Changing an address invalidates older requests even though the session survives.
+function syncAccountEmail(me) {
+  if (typeof me?.email !== "string") return;
+  if (me.email !== accountEmail) accountGeneration++;
+  accountEmail = me.email;
+  accountVerified = me.verified !== false;
+  accountAdmin = me.admin === true;
+  accountNotify = me.notify_done === true;
+  if (typeof me.keys_saved === "boolean") accountKeysSaved = me.keys_saved;
+  $("#account-console").hidden = !accountAdmin;
+  paintAccountIdentity();
+  paintVerifyNotice();
+  applyProvenTrial(me);
+  paintCapacityLabel();
+  $("#account-settings-email").textContent = t("account_badge").replace("{email}", () => accountEmail);
+  $("#settings-notify-hint").textContent = t("account_notify_hint").replace("{email}", () => accountEmail);
+  $("#settings-email-row").hidden = accountVerified || !authConfig?.notices;
 }
 
 /* The link in the email opens in another tab, or on another device, and this
@@ -3357,10 +3378,10 @@ async function askVerified() {
   } catch {
     return; // Not known to be verified: the page stays as it was.
   }
-  if (generation !== accountGeneration || !accountMode || accountVerified || me?.verified !== true) return;
-  accountVerified = true;
-  paintVerifyNotice();
-  applyProvenTrial(me);
+  if (generation !== accountGeneration || !accountMode || accountVerified) return;
+  // Another tab may have corrected the address while this tab was away.
+  // Do not keep displaying the old mailbox or carry its privilege flags over.
+  if (me?.email !== accountEmail || me?.verified === true) syncAccountEmail(me);
 }
 
 // A trial waits for the address to be proven: what the account has now.
@@ -3387,31 +3408,36 @@ document.addEventListener("visibilitychange", async () => {
   shownTabAsking = false;
 });
 
-$("#verify-resend").addEventListener("click", async () => {
-  const button = $("#verify-resend");
+async function sendVerificationAgain(button) {
   if (button.disabled) return;
   button.disabled = true;
   const generation = accountGeneration;
   try {
     await api.resendVerification();
+    if (generation !== accountGeneration || !accountMode) return;
+    if (button === $("#settings-email-resend")) {
+      $("#settings-email-status").textContent = t("verify_sent");
+      $("#settings-email-status").hidden = false;
+    }
     toast(t("verify_sent"), "success");
   } catch (err) {
     if (generation !== accountGeneration || !accountMode) return;
-    if (err.code === "already_verified") {
-      accountVerified = true;
-      paintVerifyNotice();
-      toast(t("verify_done"), "success");
-      // A trial waits for the address to be proven; ask what the account has now.
-      api.me().then((me) => {
-        if (generation === accountGeneration && accountMode) applyProvenTrial(me);
-      }).catch(() => {});
+    if (err.code === "already_verified" || err.code === "email_changed") {
+      try {
+        const me = await api.me();
+        if (generation !== accountGeneration || !accountMode) return;
+        syncAccountEmail(me);
+        if (accountVerified) toast(t("verify_done"), "success");
+      } catch { /* no response proves nothing; keep the last known state */ }
     } else {
       toast(t(err.code === "verification_cooldown" ? "verify_cooldown" : "verify_failed"), "error");
     }
   } finally {
     button.disabled = false;
   }
-});
+}
+$("#verify-resend").addEventListener("click", () => sendVerificationAgain($("#verify-resend")));
+$("#settings-email-resend").addEventListener("click", () => sendVerificationAgain($("#settings-email-resend")));
 
 /* The page a verification link opens. The token is sent from here, by POST,
  * so a mail client or scanner fetching the link on the reader's behalf does
@@ -3690,6 +3716,11 @@ const openAccountSettings = () => {
   showAccountSettings();
 };
 $("#account-manage").addEventListener("click", openAccountSettings);
+$("#verify-correct").addEventListener("click", () => {
+  if (!accountMode || accountVerified || !authConfig?.notices || submitting || extracting || pendingResumes.size) return;
+  showAccountSettings();
+  $("#settings-email").focus();
+});
 // From a run that is going: where the finish email is turned on.
 $("#run-leave-notify").addEventListener("click", openAccountSettings);
 
@@ -3749,6 +3780,8 @@ for (const place of EXPORT_BUTTONS) $(place).addEventListener("click", () => dow
  * everything recorded under it. Shown on the gate card because it is the
  * same kind of moment: the page stops and asks who you are again. Both
  * actions send the password; the server refuses a session alone. */
+let correctingEmail = false;
+
 function showAccountSettings() {
   const gate = $("#gate");
   const panel = $("#account-settings");
@@ -3791,6 +3824,79 @@ function showAccountSettings() {
     return key ? t(key) : errorText(err);
   };
   $("#settings-close").onclick = close;
+  const emailForm = $("#settings-email-form");
+  const emailError = $("#settings-email-error");
+  const emailStatus = $("#settings-email-status");
+  const emailSubmit = $("#settings-email-submit");
+  const emailResend = $("#settings-email-resend");
+  const emailGeneration = accountGeneration;
+  $("#settings-email-row").hidden = accountVerified || !authConfig?.notices;
+  emailForm.reset();
+  $("#settings-email").value = accountEmail ?? "";
+  emailResend.hidden = true;
+  emailResend.disabled = false;
+  emailError.hidden = emailStatus.hidden = true;
+  emailSubmit.disabled = correctingEmail;
+  // Reopening after a lost response reconciles with the surviving session.
+  if (!accountVerified && authConfig?.notices) {
+    api.me().then((me) => {
+      if (emailGeneration !== accountGeneration || !accountMode || panel.hidden || correctingEmail) return;
+      syncAccountEmail(me);
+    }).catch(() => {});
+  }
+  emailForm.onsubmit = async (event) => {
+    event.preventDefault();
+    if (correctingEmail || !accountMode || accountVerified) return;
+    correctingEmail = true;
+    emailSubmit.disabled = true;
+    emailResend.hidden = true;
+    emailError.hidden = emailStatus.hidden = true;
+    // Stop pre-correction verification/resend replies, including replies that
+    // arrive before this POST settles, from proving the replacement mailbox.
+    let generation = ++accountGeneration;
+    try {
+      const sent = api.correctEmail($("#settings-email").value, $("#settings-email-password").value);
+      $("#settings-email-password").value = "";
+      const me = await sent;
+      if (generation !== accountGeneration || !accountMode) return;
+      syncAccountEmail(me);
+      generation = accountGeneration;
+      $("#settings-email").value = accountEmail;
+      emailStatus.textContent = t(me.verification_sent === false ? "email_correct_mail" : "email_correct_done");
+      emailStatus.hidden = false;
+      emailResend.hidden = me.verification_sent !== false;
+    } catch (err) {
+      if (generation !== accountGeneration || !accountMode) return;
+      let key = {
+        invalid_credentials: "account_error_current", invalid_email: "account_error_email",
+        email_taken: "account_error_taken", email_unchanged: "email_correct_same",
+        address_reserved: "email_correct_reserved", weak_password: "email_correct_password", locked: "account_error_locked",
+        mail_unavailable: "verify_failed",
+        verification_cooldown: "verify_cooldown", email_change_limit: "email_correct_limit",
+      }[err.code];
+      // A lost reply can follow a committed address change. Delivery failures
+      // have a definitive 202 state and are handled above without another read.
+      if (err.code === "already_verified" || !err.status) {
+        key = "email_correct_unknown";
+        try {
+          const me = await api.me();
+          if (generation !== accountGeneration || !accountMode) return;
+          syncAccountEmail(me);
+          generation = accountGeneration;
+          emailResend.hidden = accountVerified;
+          key = err.code === "already_verified" ? "verify_done" : "email_correct_checked";
+          if (accountVerified) $("#account-settings-title").focus();
+        } catch { /* keep the unknown result visible; never repeat the POST */ }
+      }
+      emailError.textContent = key ? t(key) : errorText(err);
+      emailError.hidden = false;
+    } finally {
+      correctingEmail = false;
+      // No correction can start while the shared lock is held. Also unlock
+      // a panel reopened for another account while the old reply was pending.
+      emailSubmit.disabled = false;
+    }
+  };
 
   // The notice switch: only where the deployment can send mail. Saved on
   // change, and put back if the server did not take it, so the box never

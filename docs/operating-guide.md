@@ -1894,6 +1894,46 @@ or link scanner fetching the link on the reader's behalf verifies nothing.
 `POST /api/auth/verify/resend` sends a fresh link to the signed-in account,
 at most once a minute (429 `verification_cooldown`).
 
+An account that mistyped its address can choose **Wrong address? Change it**
+beside Send again, or use the correction form in Account settings. It asks
+for the new address and current password. Reserved addresses are always
+refused with 403 `address_reserved`.
+`POST /api/auth/email/correct` takes `new_email` and `current_password`, and
+returns 202 with the current account state and `verification_sent`, which
+says whether its verification link was sent. Only an unverified account on a
+deployment with mail configured can use it; a verified account gets 409 `already_verified`.
+An unchanged address gets 422 `email_unchanged` and uses Send again instead.
+Invalid addresses, taken addresses and wrong passwords follow sign-up's or
+password-change's existing errors. The new address must differ from the
+password (422 `weak_password`). The password and existing verification state
+are checked first, then both limits, before anything about the new address.
+
+The address is replaced immediately but remains unverified. Every earlier
+email link, including password-reset links, stops working; only the new
+address receives the fresh verification link. The account, all its sessions,
+assessments, saved keys, settings and consumed trial allowance stay the same.
+The correction cannot move an account to a reserved administrator address,
+and the new address must be proven before a trial can be used.
+The old address no longer signs in or receives password-reset messages.
+
+Corrections are limited to three per account in a rolling 24 hours (429
+`email_change_limit`), persisted by account ID across address changes and
+server restarts. The existing 60-second verification-mail cooldown also
+applies, including just after sign-up or resend; both limits return
+`Retry-After`. Wrong passwords count toward the normal sign-in lockout,
+and the client request and deployment mail limits still apply. Concurrent
+requests cannot keep two working addresses or use an old link to prove a
+replacement address.
+
+The address and new token commit before the service sends the message. If
+delivery fails afterwards, the address stays corrected and the request still
+returns 202 with `verification_sent: false`; the correction counts toward the
+daily limit. The page shows the returned address and offers Send again in the
+form, without another account read. With no configured mail the request is
+refused before any change with 503 `mail_unavailable`. A lost response is
+checked by reading the account, without automatically repeating the correction.
+If that read also fails, close and reopen Account before trying another change.
+
 | Setting | Meaning |
 |---|---|
 | `MAIL_RESEND_API_KEY` | A [Resend](https://resend.com) sending key for the domain the sender is on. Production. |

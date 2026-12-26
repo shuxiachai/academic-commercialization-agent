@@ -450,6 +450,7 @@
     <div class="verify-notice" id="verify-notice" role="status" hidden>
       <span id="verify-text"></span>
       <button type="button" id="verify-resend" data-i18n="verify_resend">Send again</button>
+      <button type="button" id="verify-correct" data-i18n="email_correct_link" hidden>Wrong address? Change it</button>
     </div>
 
     <div class="sidebar__foot">
@@ -1219,11 +1220,9 @@
       </div>
     </form>
 
-    <!-- Account self-service, opened from the account menu. Three parts,
-         each under its own heading: the notice, the password, and, last and
-         set apart, deleting the account. Two forms so Enter submits the one
-         being typed in; both ask for the password again, because a session
-         alone must not change or erase an account. Opening it focuses the
+    <!-- Account self-service, opened from the account menu or the verification
+         notice. Separate forms keep Enter scoped to the action being typed.
+         Sensitive changes ask for the password again. Opening it focuses the
          heading: it used to put the cursor in "Current password", as if
          changing the password were what the panel was for, and that form's
          button was the one primary button on it. -->
@@ -1233,6 +1232,20 @@
         <button type="button" class="gate__switch" id="settings-close" data-i18n="account_settings_close">Close</button>
       </div>
       <p class="gate__sub" id="account-settings-email"></p>
+      <section class="gate__part" id="settings-email-row" aria-labelledby="settings-email-title" hidden>
+        <form id="settings-email-form">
+          <h3 class="gate__section" id="settings-email-title" data-i18n="email_correct_title">Correct email address</h3>
+          <p class="gate__hint" data-i18n="email_correct_hint">Your account and sign-in stay the same. Previous email links stop working; verify the new address before starting an assessment.</p>
+          <label class="gate__label" for="settings-email" data-i18n="email_correct_address">New email address</label>
+          <input class="gate__input" id="settings-email" type="email" autocomplete="email" required maxlength="254">
+          <label class="gate__label" for="settings-email-password" data-i18n="account_current_password">Current password</label>
+          <input class="gate__input" id="settings-email-password" type="password" autocomplete="current-password" required maxlength="200">
+          <p class="gate__hint" id="settings-email-status" role="status" hidden></p>
+          <p class="gate__error" id="settings-email-error" role="alert" hidden></p>
+          <button type="submit" class="btn btn--secondary" id="settings-email-submit" data-i18n="email_correct_submit">Correct address and send link</button>
+          <button type="button" class="btn btn--secondary" id="settings-email-resend" data-i18n="verify_resend" hidden>Send again</button>
+        </form>
+      </section>
       <!-- Only when the deployment can send mail (auth config `notices`):
            a message to the account's own address when one of its runs
            ends (api/notices.py). Off until the account turns it on. -->
