@@ -292,6 +292,16 @@ def test_small_text_colours_reach_aa_contrast_in_both_palettes():
         lighter, darker = sorted((luminance(opaque_foreground), luminance(background)), reverse=True)
         return (lighter + 0.05) / (darker + 0.05)
 
+    # #1235: examples in empty fields must be readable in both themes.
+    placeholders = []
+    for path in (ROOT / "web/static/css").rglob("*.css"):
+        css = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            if "::placeholder" in selector:
+                declarations = dict(re.findall(r"([\w-]+)\s*:\s*([^;]+)", body))
+                placeholders.append((f"{path.name}: {selector.strip()}", declarations))
+    assert placeholders, "no ::placeholder rules found"
+
     levels = ("--text-primary", "--text-secondary", "--text-tertiary", "--text-disabled")
     required = set((*foregrounds, *levels, *surfaces, "--bg-hover", *(f"{status}-subtle" for status in statuses)))
     for palette_name, palette in palettes.items():
@@ -304,6 +314,13 @@ def test_small_text_colours_reach_aa_contrast_in_both_palettes():
             for surface in surfaces:
                 ratio = contrast(parsed[foreground], parsed[surface])
                 assert ratio >= 4.5, f"{palette_name}: {foreground} on {surface}: {ratio:.3f}:1"
+        for rule, declarations in placeholders:
+            assert "color" in declarations, f"{rule}: missing placeholder colour"
+            example = colour(rule, {**palette, rule: declarations["color"]})
+            ratio = contrast(example, parsed["--bg-input"])
+            assert ratio >= 4.5, f"{palette_name}: {rule} on --bg-input: {ratio:.3f}:1"
+            assert example != parsed["--text-primary"], f"{palette_name}: {rule} matches typed text"
+            assert declarations.get("opacity", "").strip() == "1", f"{rule}: Firefox fades placeholders by default"
         hover_ratio = contrast(parsed["--text-secondary"], parsed["--bg-hover"])
         assert hover_ratio >= 4.5, f"{palette_name}: --text-secondary on --bg-hover: {hover_ratio:.3f}:1"
         for status in statuses:
