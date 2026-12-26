@@ -45,8 +45,10 @@ def test_keyboard_focus_fixes_load_beside_app_js():
     scripts = re.findall(r'<script type="module" src="/static/js/(\w+)\.js"></script>', INDEX)
     assert scripts.index("gate_focus") > scripts.index("app")
     assert "gate_focus.js" not in (ROOT / "web/static/js/app.js").read_text(encoding="utf-8")
-    # #attach-btn opens the file picker; the input itself is visually hidden.
-    assert re.search(r'<input type="file" id="pdf-input"[^>]*class="visually-hidden"[^>]*tabindex="-1"', INDEX)
+    # #attach-btn opens the file picker; the input itself is visually hidden,
+    # and hidden from assistive technology (#1389, e2e/composer_smoke.py).
+    assert re.search(r'<input type="file" id="pdf-input"[^>]*class="visually-hidden"[^>]*tabindex="-1"'
+                     r'[^>]*aria-hidden="true"', INDEX)
     assert '<button type="button" class="chip-btn" id="attach-btn"' in INDEX
 
 

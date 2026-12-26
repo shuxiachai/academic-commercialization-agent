@@ -642,8 +642,10 @@
               </div>
 
               <!-- Out of the Tab order: #attach-btn opens it, and focused itself it
-                   was an invisible 1 px stop between the bar and the context. -->
-              <input type="file" id="pdf-input" accept=".pdf,application/pdf" class="visually-hidden" tabindex="-1">
+                   was an invisible 1 px stop between the bar and the context.
+                   Hidden from assistive technology too, where it was a second
+                   button for the paper, named by the browser (#1389). -->
+              <input type="file" id="pdf-input" accept=".pdf,application/pdf" class="visually-hidden" tabindex="-1" aria-hidden="true">
               <!-- Why one or two characters cannot be started. -->
               <p class="composer__privacy composer__short" id="topic-short" role="status" hidden></p>
               <!-- Reading a paper uses one of the day's runs and starts as the

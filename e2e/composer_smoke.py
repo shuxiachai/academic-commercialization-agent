@@ -38,6 +38,30 @@ def _json(route: Route, value: dict, *, status: int = 200, code: str | None = No
                   headers={"X-Error-Code": code} if code else {})
 
 
+def _check_one_paper_button(page: Page, name: str) -> None:
+    """The browser's accessibility tree has one button for a paper (#1389).
+
+    The file control behind it was a second one, with the browser's own words
+    ("Choose File") instead of a name in the language of the page.
+    """
+    session = page.context.new_cdp_session(page)
+    try:
+        def node(selector: str) -> str:
+            found = session.send("Runtime.evaluate", {"expression": f"document.querySelector('{selector}')"})
+            return found["result"]["objectId"]
+
+        form = session.send("Accessibility.queryAXTree", {"objectId": node("#compose-form"), "role": "button"})
+        control = session.send(
+            "Accessibility.getPartialAXTree", {"objectId": node("#pdf-input"), "fetchRelatives": False},
+        )
+    finally:
+        session.detach()
+    names = [button["name"]["value"] for button in form["nodes"] if not button["ignored"]]
+    # Its name goes on with the hint inside the button, so only the start is compared.
+    assert sum(label.startswith(name) for label in names) == 1, f"Buttons in the form: {names}"
+    assert control["nodes"][0]["ignored"], f"The file control is a button of its own: {names}"
+
+
 def _history_generation_journey(browser, base: str) -> int:
     """Late successful history replies cannot cross login or view generations."""
     context = browser.new_context(locale=SMOKE_LOCALE)
@@ -1366,6 +1390,7 @@ def main() -> None:
             run = page.locator("#run-btn")
             expect(page.locator(".compose__sub")).to_contain_text("evidence gaps")
             expect(page.locator(".compose__sub")).not_to_contain_text("Every claim")
+            _check_one_paper_button(page, "Paper")
             topic.fill("Existing paper assessment topic")
             pdf = {"name": "first.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-fixture"}
             page.locator("#pdf-input").set_input_files(pdf)
@@ -1428,6 +1453,7 @@ def main() -> None:
             page.locator("#ui-lang").select_option("Simplified Chinese")
             expect(page.locator(".compose__sub")).to_contain_text("证据缺口")
             expect(page.locator(".compose__sub")).not_to_contain_text("每条结论")
+            _check_one_paper_button(page, "论文")
             page.locator("#pdf-input").set_input_files(pdf)
             _wait_requests(page, requests, 4)
             _json(requests[3], {"paper_id": "autofilled", "title": "Auto-filled paper",
