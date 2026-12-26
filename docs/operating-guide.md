@@ -871,6 +871,12 @@ the scorer was never given the asset.
 In v24, code with a character that Courier does not have, such as Chinese, is
 set in the report's own face, in the text and in a code block; it was printed
 as black boxes. Other code is still set in Courier.
+In v25, a Russian report is set in an embedded font that has Cyrillic letters:
+DejaVu Sans in the image (`fonts-dejavu-core`), Arial where the server is
+Windows or macOS. Its headings and text were black boxes, in the first page's
+summary too. Each font file is registered under a name of its own, so a
+server that exports a Russian report and then a Chinese one draws each in its
+own font.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
@@ -964,7 +970,7 @@ assessment.
 | `academic_evidence.json`, `patent_evidence.json`, `market_evidence.json` | Source-linked findings, claim types, confidence and limitations |
 | `commercialization_report.md` | Delivered report |
 | `commercialization_scores.json` | Scorecard after deterministic validation |
-| `commercialization_report.pdf` | PDF export when generated; CJK-aware embedded font. The first page has the summary, every page a header and footer. For a decision-support run it opens with the decision-conclusion card, in the report's language, and its document information's Keywords carry `decision-card:v1`; an export cached without that mark, or without the current `report-display` mark, is rendered once more |
+| `commercialization_report.pdf` | PDF export when generated; embedded font for Chinese, Japanese, Korean and Russian. The first page has the summary, every page a header and footer. For a decision-support run it opens with the decision-conclusion card, in the report's language, and its document information's Keywords carry `decision-card:v1`; an export cached without that mark, or without the current `report-display` mark, is rendered once more |
 | `commercialization_draft.pdf` | PDF export of a stopped run's draft, when one was asked for |
 | `reviewer_notes.md` | Review changes separate from the main report |
 | `status.json`, `steps.jsonl`, `meta.json` | Progress, events and run metadata |
@@ -2341,8 +2347,8 @@ docker compose up --build
 ```
 
 Set up the `outputs/` bind mount and runtime `.env` first. API keys must
-not be baked into an image. The image uses embedded CJK-compatible TrueType
-fonts verified during build, `tini` for process supervision and one Uvicorn
+not be baked into an image. The image uses embedded TrueType fonts for
+Chinese, Japanese, Korean and Russian, verified during build, `tini` for process supervision and one Uvicorn
 worker. The entrypoint fixes mounted output ownership then drops privileges;
 it also sets the non-root HOME needed by dependencies.
 

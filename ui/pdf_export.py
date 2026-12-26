@@ -13,6 +13,7 @@ below covers Windows, Linux and macOS font locations.
 import html as _html
 import math
 import re
+import zlib
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -109,7 +110,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: page says the score rates the technology in the topic, not that asset.
 #: v24: code with a character that Courier does not have, such as Chinese, is
 #: set in the report's own face, where it was a row of black boxes.
-DISPLAY_MARK = "report-display:v24"
+#: v25: a Russian report is set in an embedded face that has Cyrillic letters,
+#: where its headings and text were black boxes.
+DISPLAY_MARK = "report-display:v25"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
@@ -169,7 +172,7 @@ _CID_FONT_MAP: dict[str, str] = {
 }
 
 # Embedded TrueType candidates per language, tried in order.
-_CJK_TTF_CANDIDATES: dict[str, list[str]] = {
+_TTF_CANDIDATES: dict[str, list[str]] = {
     "Simplified Chinese": [
         # Windows
         "C:/Windows/Fonts/msyh.ttc",
@@ -229,10 +232,47 @@ _CJK_TTF_CANDIDATES: dict[str, list[str]] = {
         # macOS
         "/System/Library/Fonts/AppleSDGothicNeo.ttc",
     ],
+    # Helvetica, the fallback, has no Cyrillic: a Russian report was a row of
+    # black boxes. DejaVu Sans has the letters and "•", "₽" and "≥" too, and
+    # is what the container image installs (fonts-dejavu-core). WenQuanYi
+    # last: it has the letters, so the text is readable, but no "•" or "₽".
+    "Russian": [
+        # Windows
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/tahoma.ttf",
+        # Linux (Debian and Ubuntu / Fedora / Arch)
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        # macOS
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/Library/Fonts/Arial Unicode.ttf",
+    ],
 }
 
-_EMBEDDED_FONT_NAME = "EmbeddedCJK"
+_EMBEDDED_FONT_PREFIX = "Embedded-"
 _FALLBACK_FONT = "Helvetica"
+
+
+def _embedded_font_name(font_path: str) -> str:
+    """The name a font file is registered under, one of its own for each file.
+
+    ReportLab's registry is one for the whole process and keeps the first
+    font registered under a name. While every embedded font was "EmbeddedCJK",
+    a server that had exported a Russian report first would have drawn every
+    later Chinese one in DejaVu Sans, which has none of its characters.
+    """
+    stem = re.sub(r"[^A-Za-z0-9]", "", Path(font_path).stem)
+    return f"{_EMBEDDED_FONT_PREFIX}{stem}-{zlib.crc32(font_path.encode('utf-8')):08x}"
+
+
+def _is_embedded_font(font_name: str) -> bool:
+    """Whether _resolve_font() returned a font file it embeds, not a CID or built-in face."""
+    return font_name.startswith(_EMBEDDED_FONT_PREFIX)
 
 # Characters that Microsoft YaHei (and most CJK faces) have no glyph for.
 # Without this, a paper reporting "CO₂" or an en-dash range renders as blank
@@ -310,13 +350,14 @@ def _resolve_font(output_language: str) -> str:
     """
     from reportlab.pdfbase import pdfmetrics
 
-    for font_path in _CJK_TTF_CANDIDATES.get(output_language, []):
+    for font_path in _TTF_CANDIDATES.get(output_language, []):
         if not Path(font_path).is_file():
             continue
         try:
             from reportlab.pdfbase.ttfonts import TTFont
-            pdfmetrics.registerFont(TTFont(_EMBEDDED_FONT_NAME, font_path))
-            return _EMBEDDED_FONT_NAME
+            font_name = _embedded_font_name(font_path)
+            pdfmetrics.registerFont(TTFont(font_name, font_path))
+            return font_name
         except Exception:
             continue    # corrupt or unsupported face — try the next candidate
 

@@ -1154,7 +1154,7 @@ def test_a_v10_pdf_is_rebuilt_once_with_local_scope_and_prose(run, name):
     # changing only the CID name left Windows using a system font. Disable
     # Korean TrueType candidates too: this text/cache regression must use
     # the same portable Korean CID face on every platform.
-    with patch.dict(pdf_export._CJK_TTF_CANDIDATES, {"Korean": []}), \
+    with patch.dict(pdf_export._TTF_CANDIDATES, {"Korean": []}), \
             patch.dict(pdf_export._CID_FONT_MAP, {"Korean": "HYSMyeongJo-Medium"}), \
             patch.object(pdf_export, "_generate_pdf", wraps=pdf_export._generate_pdf) as render:
         response = client.get(f"/api/runs/{run_id}/report.pdf")
