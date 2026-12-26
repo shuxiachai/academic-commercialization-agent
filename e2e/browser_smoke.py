@@ -2062,6 +2062,89 @@ def _exercise_pdf_downloads(browser, base_url: str, run_id: str, other_run_id: s
             "pdf_markdown_recovery_downloads": 1}
 
 
+def _exercise_print_instead_of_pdf(browser, base_url: str, runs: dict[str, str]) -> dict[str, int]:
+    """Arabic and Hindi readers print from the browser; the PDF export draws their text as black boxes (#1207)."""
+    refused: list[str] = []
+    errors: list[str] = []
+    held: list[Route] = []
+    hold = {"path": None}
+
+    def guard(route: Route) -> None:
+        parsed = urlsplit(route.request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or route.request.method not in {"GET", "HEAD"}:
+            refused.append(f"{route.request.method} {route.request.url}")
+            route.abort("blockedbyclient")
+        elif parsed.path == hold["path"]:
+            held.append(route)
+        else:
+            route.continue_()
+
+    printed_after = 0
+    for reader in (False, True):
+        context = browser.new_context(locale=SMOKE_LOCALE)
+        if not reader:
+            context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+        # What is on screen at each call, in place of the browser's print dialog.
+        context.add_init_script("""
+            window.printed = [];
+            window.print = () => window.printed.push(Boolean(
+                document.querySelector('#run-body .panel[data-view="report"]:not([hidden]) .prose')));
+        """)
+        context.route("**/*", guard)
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            for language, run_id in runs.items():
+                pdf = page.locator(f'#run-actions a[href="/api/runs/{run_id}/report.pdf"]')
+                button = page.locator("#run-actions .run-print")
+                report_tab = page.locator('button.tab[data-view="report"]')
+                sources_tab = page.locator('button.tab[data-view="checks"]')
+                unprintable = language in ("Arabic", "Hindi")
+                hold["path"] = f"/api/runs/{run_id}/report" if unprintable else None
+                held.clear()
+                page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+                expect(page.locator("#run-pill")).to_have_text("completed")
+                if not unprintable:
+                    expect(pdf).to_be_visible()
+                    expect(button).to_have_count(0)
+                    continue
+                expect(button).to_have_text("Print or save as PDF")
+                expect(pdf).to_have_count(0)
+                expect(page.locator(f'#run-actions a[href="/api/runs/{run_id}/report"]')).to_have_count(1)
+
+                # Pressed from another tab while the report is still being read.
+                wait_for_count(page, held, 1, "report reads")
+                sources_tab.click()
+                button.press("Enter")
+                expect(report_tab).to_have_attribute("aria-selected", "true")
+                assert page.evaluate("window.printed") == [], "Printed before the report was drawn."
+                hold["path"] = None
+                held[0].continue_()
+                page.wait_for_function("() => window.printed.length === 1")
+
+                # And once it is drawn, with the other key.
+                sources_tab.click()
+                button.press("Space")
+                expect(report_tab).to_have_attribute("aria-selected", "true")
+                page.wait_for_function("() => window.printed.length === 2")
+                assert page.evaluate("window.printed") == [True, True], "Printed without the report on screen."
+                printed_after += 2
+
+                if not reader:  # the language menu is in the rail, which a reader does not have
+                    page.select_option("#ui-lang", "Simplified Chinese")
+                    expect(button).to_have_text("打印或另存为 PDF")
+                    page.select_option("#ui-lang", "English")
+                    expect(button).to_have_text("Print or save as PDF")
+                    page.set_viewport_size({"width": 390, "height": 844})
+                    assert button.evaluate("node => node.scrollWidth <= node.clientWidth"), "The label leaves its button."
+                    page.set_viewport_size({"width": 1280, "height": 720})
+        finally:
+            context.close()
+    assert not refused, "Requests outside the print journey: " + "; ".join(refused)
+    assert not errors, "Page errors in the print journey: " + "; ".join(errors)
+    return {"print_instead_of_pdf_calls": printed_after}
+
+
 def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
     """A run's contents follows its report, language, owner history and scroll pane (#690)."""
     refused: list[str] = []
@@ -2970,11 +3053,43 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
         for viewport, scroller_selector in (
             ({"width": 1280, "height": 720}, "#run-body"),
             ({"width": 390, "height": 844}, "#pane-run"),
+            ({"width": 844, "height": 390}, "#pane-run"),
         ):
             width = viewport["width"]
+            height = viewport["height"]
             page.set_viewport_size(viewport)
             scroller = page.locator(scroller_selector)
             open_from_rail(run_id)
+            if width == 844 and height == 390:
+                # Turning from 390x844 to 844x390 leaves no sideways overflow,
+                # scrolling 400px moves the run header off-screen, and a contents
+                # link brings its heading into view (#1271).
+                no_sideways = page.evaluate("""() => {
+                    const pane = document.querySelector('#pane-run');
+                    return document.documentElement.scrollWidth <= window.innerWidth + 1
+                        && pane.scrollWidth <= pane.clientWidth + 1;
+                }""")
+                assert no_sideways, "Rotating from 390x844 to 844x390 introduced sideways scrolling."
+                scroller.evaluate("node => { node.scrollTop = 400; }")
+                head_bottom = page.locator("#pane-run .pane__head").evaluate(
+                    "el => el.getBoundingClientRect().bottom"
+                )
+                assert head_bottom <= 0, (
+                    f"Run header stayed on screen at 844x390 after scrolling 400px (bottom={head_bottom})."
+                )
+                toc_details = page.locator("#pane-run .report-toc details")
+                assert toc_details.count() > 0, "Expected report contents list at 844x390."
+                scroller.evaluate("node => { node.scrollTop = 0; }")
+                toc_details.locator("summary").click()
+                toc_link = page.locator("#pane-run .report-toc a").last
+                target_id = toc_link.get_attribute("href").lstrip("#")
+                toc_link.click()
+                heading_box = page.locator(f"#{target_id}").evaluate(
+                    "el => el.getBoundingClientRect()"
+                )
+                assert 0 <= heading_box["top"] < height, (
+                    f"Contents link did not show heading at 844x390: {heading_box!r}"
+                )
             open_from_rail(other_run_id)
             sources_tab.click()
             expect(sources).to_be_visible()
@@ -2999,6 +3114,71 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
             assert scroller.evaluate("node => node.scrollTop") == 0, (
                 f"A tab the run no longer has did not open the run at its top, at {width} px."
             )
+
+        # Crossing the 500 px height boundary (e.g. zooming in on a laptop)
+        # preserves the reader's place in both directions, and keeps a reader
+        # at the top at the top (#1271).
+        page.set_viewport_size({"width": 1366, "height": 650})
+        open_from_rail(run_id)
+        body_scroller = page.locator("#run-body")
+        pane_scroller = page.locator("#pane-run")
+        body_scroller.evaluate(
+            "node => { node.scrollTop = Math.min(1500, Math.max(400, Math.floor((node.scrollHeight - node.clientHeight) * 0.5))); }"
+        )
+        page.evaluate(_READER_PAUSE)
+        assert body_scroller.evaluate("node => node.scrollTop") > 0, (
+            "Report did not scroll at 1366x650."
+        )
+        passage_idx = page.evaluate("""() => {
+            const body = document.querySelector('#run-body');
+            const box = body.getBoundingClientRect();
+            const blocks = [...body.querySelectorAll('article p, article li, article h2, article h3')];
+            const idx = blocks.findIndex(el => {
+                const r = el.getBoundingClientRect();
+                return r.height > 0 && r.top >= box.top && r.top < box.bottom - 20;
+            });
+            return idx;
+        }""")
+        assert passage_idx >= 0, "No visible report passage found after scrolling at 1366x650."
+
+        def passage_on_screen(container_selector: str) -> bool:
+            return page.evaluate(
+                """([selector, idx]) => {
+                    const container = document.querySelector(selector);
+                    const box = container.getBoundingClientRect();
+                    const blocks = [...document.querySelectorAll('#run-body article p, #run-body article li, #run-body article h2, #run-body article h3')];
+                    const r = blocks[idx].getBoundingClientRect();
+                    return r.bottom > box.top && r.top < box.bottom;
+                }""",
+                [container_selector, passage_idx],
+            )
+
+        page.set_viewport_size({"width": 1366, "height": 450})
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        assert pane_scroller.evaluate("node => node.scrollTop") > 0, (
+            "Crossing 1366x650 -> 1366x450 reset scroll to the top."
+        )
+        assert passage_on_screen("#pane-run"), (
+            "Crossing 1366x650 -> 1366x450 moved the visible passage off screen."
+        )
+
+        page.set_viewport_size({"width": 1366, "height": 650})
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        assert body_scroller.evaluate("node => node.scrollTop") > 0, (
+            "Crossing 1366x450 -> 1366x650 reset scroll to the top."
+        )
+        assert passage_on_screen("#run-body"), (
+            "Crossing 1366x450 -> 1366x650 moved the visible passage off screen."
+        )
+
+        # A reader at the top stays at the top across the boundary.
+        body_scroller.evaluate("node => { node.scrollTop = 0; }")
+        page.evaluate(_READER_PAUSE)
+        page.set_viewport_size({"width": 1366, "height": 450})
+        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        assert pane_scroller.evaluate("node => node.scrollTop") == 0, (
+            "Reader at the top was moved away from the top at 1366x450."
+        )
 
         assert not refused, "The reading-position journey attempted an external or mutating request: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the reading-position journey: " + "; ".join(errors)
@@ -5248,6 +5428,19 @@ def main() -> None:
                 output_root, access.owner_id("another-visitors-code"),
             )
             late_brief_ids = _write_late_brief_runs(output_root, access.owner_id("another-visitors-code"))
+            language_run_ids = {
+                language: _write_completed_run(
+                    output_root, access.owner_id(ACCESS_CODE), output_language=language,
+                    report_text=f"# {title}\n\n## {title}\n\n{body} [P1].\n",
+                )
+                for language, title, body in (
+                    ("Arabic", "تقرير التقييم", "هذا تقرير تجريبي محلي ولم ينتجه أي نموذج"),
+                    ("Hindi", "मूल्यांकन रिपोर्ट", "यह एक स्थानीय परीक्षण रिपोर्ट है"),
+                    ("English", "Assessment report", "A local fixture report"),
+                    ("Simplified Chinese", "评估报告", "这是一份本地测试报告"),
+                    ("Russian", "Отчёт об оценке", "Это локальный тестовый отчёт"),
+                )
+            }
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
 
@@ -5257,6 +5450,7 @@ def main() -> None:
 
                 try:
                     late(_exercise_landing_preview_frame)
+                    late(_exercise_print_instead_of_pdf, language_run_ids)
                     late(_exercise_run_contents, contents_run_id, other_contents_run_id)
                     late(_exercise_run_page_height, sample_decision_id)
                     late(_exercise_late_brief, late_brief_ids)

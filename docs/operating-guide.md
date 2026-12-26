@@ -274,7 +274,9 @@ The web client is served at `http://localhost:8000`; OpenAPI is at `/docs`.
 HTML/CSS/ES modules in `web/` have no frontend build step. The client supports
 topic/PDF submission, optional Decision Context, languages, scoring profiles,
 progress, history, scorecard/report/source views, reliability details and
-Markdown/PDF export.
+Markdown/PDF export. PDF export doesn't support Arabic or Hindi reports yet, so
+for those the page offers **Print or save as PDF**, which prints the Report tab
+through the browser, instead of the PDF download.
 
 In the **Sources** tab, enter a whole source ID such as `A1` or `[A1]` for
 an exact match, or a literal keyword to search saved titles, publishers and
@@ -1846,7 +1848,14 @@ from its first second to its last, and its scoring time was filed under the
 evidence stage. Until the worker has said where it starts (`recovery`), both
 run reads carry `resume_expected`: the stages the parent saved, read from the
 snapshot the API copied at launch, kept only while they bear today's date and
-this deployment's revision, as the worker requires. The stage list marks those
+this deployment's revision, as the worker requires. A saved step is reused
+only by the model that made it, so on another model the expectation is the
+search results alone; before 2026-12-26 it named every saved stage and the
+page took three of them back when the worker started. The API records the
+name of the model it launches a resume on (`.launch_model` in the run's
+directory, never a key) and compares it with the name in each saved step,
+without a provider in front and without case; when either name is missing,
+the step stays expected. The stage list marks those
 from its first picture; before 2026-11-27 it showed all five stages not
 started for about ten seconds and then four of them reused. The toast once a
 resume has started says what it does again ("only the scoring runs again"),

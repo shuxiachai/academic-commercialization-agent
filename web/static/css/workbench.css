@@ -2199,6 +2199,8 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
      in a third of the row "Change the model" lost its first and last letters. */
   #pane-run .pane__actions #run-fix,
   #pane-run .pane__actions #run-again.btn--primary { grid-column: 1 / -1; }
+  /* Longer than a third of a phone's header: it takes two lines inside its button. */
+  #pane-run .pane__actions .run-print { white-space: normal; text-align: center; }
   #pane-compare .pane__head { flex-direction: column; align-items: stretch; }
   #pane-compare .pane__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: none; }
   /* Each fills half the row, as the run's do, so its words go in the middle. */
@@ -2213,6 +2215,13 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
     align-items: center;
   }
   .toast { padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
+}
+
+/* On a low window (such as a phone held sideways), let the run's header
+   scroll away with the report just as it does on narrow screens (#1271). */
+@media (max-height: 500px) {
+  #pane-run { overflow-y: auto; }
+  #pane-run .pane__body { flex: none; overflow-y: visible; min-height: auto; }
 }
 
 /* ── "Get both keys in 3 steps" ────────────────────────────────────────

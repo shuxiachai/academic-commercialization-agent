@@ -2879,8 +2879,10 @@ export async function render(container, runId, progress, { tab = null, onTab = n
     const headings = article.querySelectorAll?.("h2");
     if (!headings?.length) return null;
     const wide = typeof window === "undefined" ? null : window.matchMedia?.("(min-width: 1280px)");
-    // workbench.css moves the pane's scrolling boundary at the same width.
-    const phone = typeof window === "undefined" ? null : window.matchMedia?.("(max-width: 640px)");
+    // workbench.css moves the pane's scrolling boundary at the same width or height.
+    const phone = typeof window === "undefined"
+      ? null
+      : window.matchMedia?.("(max-width: 640px), (max-height: 500px)");
     const toc = contentsFor(article, {
       label: t("report_contents"),
       open: wide?.matches ?? false,
@@ -3048,6 +3050,15 @@ export async function render(container, runId, progress, { tab = null, onTab = n
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: found ? "center" : "start" });
   }
+
+  // For the header's print button (app.js): true once the Report tab is on
+  // screen with its text; false when the read failed or the reader moved on.
+  container.openReport = async () => {
+    const panel = panels.querySelector('[data-view="report"]');
+    if (!panel) return false;
+    await select("report");
+    return Boolean(panel.isConnected && !panel.hidden && panel.querySelector(".prose"));
+  };
 
   // One load a view, and one promise for it: a second call while the first
   // is still reading waits for the same panel instead of returning early.

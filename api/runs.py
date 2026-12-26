@@ -219,6 +219,11 @@ _REFUND_REASONS = frozenset({_REFUND_LAUNCH_FAILED, _REFUND_UNREACHABLE, _REFUND
 # decided from the spec the API has just saved. Every status read takes it from
 # here, so a running poll never opens the spec (#908).
 _SEARCH_PLAN_FILE = ".search_plan"
+# The model a resume was launched on, by name only, written when the API
+# starts the worker. Until the worker's first status names it too, no other
+# record does, and the first reads of a resume compare it with the model that
+# made the saved steps (_expected_reuse).
+_LAUNCH_MODEL_FILE = ".launch_model"
 
 
 def _write_search_plan(run_dir: Path, spec: RunSpec) -> None:
@@ -1219,6 +1224,41 @@ def _launch_model(byok: BYOKCredentials | None) -> str | None:
         return None
 
 
+def _write_launch_model(run_dir: Path, model: str | None) -> None:
+    # Only a resume's first reads use it, and a missing record reads as
+    # unknown, so a write that fails does not stop the launch. The name
+    # alone: the key it was resolved with is never written.
+    if model is None:
+        return
+    try:
+        (run_dir / _LAUNCH_MODEL_FILE).write_text(json.dumps({"model": model}), encoding="utf-8")
+    except OSError:
+        print("[api] launch-model record could not be written", file=sys.stderr)
+
+
+def _read_launch_model(run_dir: Path) -> str | None:
+    """The model a resume was launched on; None when no record says."""
+    try:
+        record = json.loads((run_dir / _LAUNCH_MODEL_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    model = record.get("model") if isinstance(record, dict) else None
+    return model if isinstance(model, str) else None
+
+
+def _model_key(name: object) -> str | None:
+    """A model's name in the form two names are compared in; None for no name.
+
+    A saved step keeps the name its LLM object carried and a status the
+    configured one, so the same model can read "deepseek/deepseek-chat" in
+    one and "deepseek-chat" in the other. The provider in front and the case
+    are dropped, as token_usage drops them to find a price.
+    """
+    if not isinstance(name, str):
+        return None
+    return name.strip().lower().rsplit("/", 1)[-1] or None
+
+
 def _thinking_required(model: str) -> bool:
     """Whether `model` is known to run only in thinking mode.
 
@@ -1367,6 +1407,7 @@ def _start_run_from_spec(
                 raise OSError("Source checkpoint directory escaped its run directory.")
             snapshot_root = run_dir / RESUME_SNAPSHOT_DIRECTORY
             shutil.copytree(source_checkpoints, snapshot_root / "checkpoints")
+            _write_launch_model(run_dir, _launch_model(byok))
 
             from academic_agent.auxiliary_usage import run_reference
             auxiliary_pdf_reference = run_reference(source_directory)
@@ -2645,15 +2686,39 @@ def read_resume_preview(run_id: str, state: dict) -> ResumePreview | None:
     return _checkpoint_reuse(run_dir_for(run_id))
 
 
-def _expected_reuse(run_dir: Path) -> dict[str, list[str]] | None:
+def _expected_reuse(run_dir: Path, status: dict) -> dict[str, list[str]] | None:
     """The parent's prefix expected from the snapshot, until the worker says.
 
     Preserve the running-stage contract: only a nonempty prefix marks stages
     as expected to be reused. The stopped run's preview retains refusal
     reasons separately, and an empty snapshot prefix permits a whole-run ETA.
+
+    A saved step is reused only by the model that made it, so the prefix
+    ends before the first step another model made. After a change of model
+    that leaves the search results, which no model made. Until 2026-12-26
+    the model was not compared: a run with only scoring left, resumed on
+    another model, showed four stages reused and took three back when the
+    worker refused them (`identity.model`). This run's model is its worker's
+    word once the first status is written, and the launch record before.
+    A step is kept when either name is unknown (a saved step that names no
+    model, a resume without a launch record): nothing then says the model
+    changed.
     """
-    preview = _checkpoint_reuse(run_dir / RESUME_SNAPSHOT_DIRECTORY)
-    return {"reused_nodes": preview.reused_nodes} if preview.reused_nodes else None
+    snapshot = run_dir / RESUME_SNAPSHOT_DIRECTORY
+    nodes = _checkpoint_reuse(snapshot).reused_nodes
+    model = _model_key(status.get("llm_model")) or _model_key(_read_launch_model(run_dir))
+    if model is not None:
+        store = CheckpointStore(snapshot)
+        same: list[str] = []
+        for node in nodes:
+            manifest = store.inspect_existing(node).manifest
+            made_by = manifest.identity.model if manifest is not None else None
+            saved = _model_key(made_by.model) if made_by is not None else None
+            if saved is not None and saved != model:
+                break
+            same.append(node)
+        nodes = same
+    return {"reused_nodes": nodes} if nodes else None
 
 
 #: How many earlier runs a resumed run's totals look back through. A resume
@@ -3026,7 +3091,7 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
     # contradicted.
     worker_recovery = runtime["recovery"]
     resume_expected = (
-        _expected_reuse(run_dir)
+        _expected_reuse(run_dir, status)
         if state == "running" and awaiting_resume_stage
         and (worker_recovery is None or worker_recovery.get("state") == "reused")
         else None
