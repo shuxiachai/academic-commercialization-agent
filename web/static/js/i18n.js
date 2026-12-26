@@ -1069,7 +1069,7 @@ const STRINGS = {
     landing_nav_samples: "Sample reports",
     landing_sign_in: "Sign in",
     landing_create: "Create account",
-    landing_eyebrow: "For technology transfer offices, founders and investors",
+    landing_eyebrow: "For researchers, technology transfer offices, founders and investors",
     landing_title: "Paper in, cited commercialization triage out.",
     landing_lede: "Give it a research topic or a paper. Six AI agents assess how close the technology is to market and write a report scored for readiness, manufacturing, patents and market, with sources cited for its main conclusions, automated checks that flag figures the sources do not state, and the risks spelled out.",
     landing_read_sample: "Read a finished report first, no account needed",
@@ -2103,7 +2103,7 @@ const STRINGS = {
     landing_nav_samples: "示例报告",
     landing_sign_in: "登录",
     landing_create: "创建账号",
-    landing_eyebrow: "面向技术转移办公室、创业者和投资人",
+    landing_eyebrow: "面向科研团队、技术转移办公室、创业者和投资人",
     // A zero-width space (\u200b) between the phrases marks the only places a
     // line may end: landing.css keeps the characters of a phrase together in
     // a Chinese interface. Without them a line could end anywhere, and at

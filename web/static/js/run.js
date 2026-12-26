@@ -1536,6 +1536,20 @@ const PLAN_STRINGS = {
     call_failed_own_unsearched: "The request to your model failed, so the search could not be previewed. "
       + "A run started now would most likely stop before searching and still count as one of today's runs: "
       + "check your key and model name under API keys, try again later, or write the topic in English.",
+    // The model answered, without a usable search phrase ("no_search_phrase"), #1383:
+    // a key that got an answer works, so it is not sent to be checked.
+    no_search_phrase: "The model gave no usable search phrase, so there is no preview. "
+      + "You can start anyway; the run will choose its own search terms.",
+    no_search_phrase_unsearched: "The model gave no usable search phrase, so there is no preview. "
+      + "A run started now would most likely stop before searching, since the topic has to be translated "
+      + "by the same model first, and it would still count as one of today's runs. "
+      + "Write the topic in English, or try again later.",
+    no_search_phrase_own: "Your model gave no usable search phrase, so there is no preview. "
+      + "You can start anyway; the run will choose its own search terms.",
+    no_search_phrase_own_unsearched: "Your model gave no usable search phrase, so there is no preview. "
+      + "A run started now would most likely stop before searching, since the topic has to be translated "
+      + "by the same model first, and it would still count as one of today's runs. "
+      + "Write the topic in English, or try again later.",
     too_short: "The search phrase needs at least 3 characters.",
     not_english: "Write the search phrase in English: a phrase in another script is not searched.",
   },
@@ -1577,6 +1591,12 @@ const PLAN_STRINGS = {
     call_failed_own: "调用你的模型的请求失败，无法预览检索方向。如果密钥或模型名称有误，运行同样会失败：请在“API Key”里检查。也可以直接开始。",
     call_failed_own_unsearched: "调用你的模型的请求失败，无法预览检索方向。现在开始的运行很可能在检索前就停止，并且仍会占用一次今日额度："
       + "请在“API Key”里检查密钥和模型名称，稍后再试，或用英文填写题目。",
+    no_search_phrase: "模型没有给出可用的检索词，因此没有预览。可以直接开始，由系统自动确定检索词。",
+    no_search_phrase_unsearched: "模型没有给出可用的检索词，因此没有预览。现在开始的运行很可能在检索前就停止（题目要先由同一个模型译成英文），"
+      + "并且仍会占用一次今日额度。请用英文填写题目，或稍后再试。",
+    no_search_phrase_own: "你的模型没有给出可用的检索词，因此没有预览。可以直接开始，由系统自动确定检索词。",
+    no_search_phrase_own_unsearched: "你的模型没有给出可用的检索词，因此没有预览。现在开始的运行很可能在检索前就停止（题目要先由同一个模型译成英文），"
+      + "并且仍会占用一次今日额度。请用英文填写题目，或稍后再试。",
     too_short: "检索词至少需要 3 个字符。",
     not_english: "检索词请用英文填写：含中文等其他文字的检索词不会被检索。",
   },
@@ -1673,14 +1693,16 @@ export function planStartNote({ eta, limitSeconds, quota = null, quotaApplies = 
 const NON_ENGLISH_SCRIPT_RE = /[\u0400-\u052F\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\u0900-\u097F\u1100-\u11FF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFB50-\uFDFF\uFE70-\uFEFF]/u;
 
 /** The planLabel key for a preview with no reading (POST /api/plan planned false).
- * A failed request is said as one, not as a model that did not answer; and for
- * a topic in a script the run does not search, a run started now would have to
- * translate it with the same model, so it is not said to choose its own terms
- * (#974). `own`: the preview was made on the account's own keys. */
+ * A failed request is said as one, and so is an answer without a search phrase
+ * (#1383), not as a model that did not answer; and for a topic in a script the
+ * run does not search, a run started now would have to translate it with the
+ * same model, so it is not said to choose its own terms (#974). `own`: the
+ * preview was made on the account's own keys. */
 export function planFailure(plan, topic, own = false) {
-  if (plan?.no_plan_reason !== "call_failed") return own ? "no_answer_own" : "no_answer";
+  const reason = plan?.no_plan_reason;
+  if (reason !== "call_failed" && reason !== "no_search_phrase") return own ? "no_answer_own" : "no_answer";
   const unsearched = NON_ENGLISH_SCRIPT_RE.test(String(topic ?? "")) ? "_unsearched" : "";
-  return `call_failed${own ? "_own" : ""}${unsearched}`;
+  return `${reason}${own ? "_own" : ""}${unsearched}`;
 }
 
 /** Why a confirmed search phrase cannot start a run: a planLabel key, or null. */
