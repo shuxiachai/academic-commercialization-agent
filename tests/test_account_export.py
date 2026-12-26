@@ -507,7 +507,13 @@ class OneAtATimeTests(ExportCase):
         self.run_dir(0)
         self.run_dir(1)
         with self.hold(), patch.object(account_export, "MAX_SECONDS", 0.5), _served() as base:
-            threading.Timer(1.5, self.release.set).start()
+            def let_go():
+                # Count the time limit from when the download is really held.
+                if self.held.acquire(timeout=20):
+                    time.sleep(account_export.MAX_SECONDS + 0.5)
+                self.release.set()
+
+            threading.Thread(target=let_go).start()
             broken = self.cut_off(base)
             self.assertTrue(broken.startswith(b"PK"))
             # What the page looks for before it saves the file.
