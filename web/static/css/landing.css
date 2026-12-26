@@ -125,6 +125,22 @@
 }
 .landing__sample-link:hover { color: var(--accent); text-decoration-color: currentColor; }
 
+/* What a visitor has to bring, and the way to the guide that gets it. */
+.landing__keys {
+  max-width: 42em;
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--text-secondary);
+}
+.landing__keys a {
+  display: inline-block;
+  padding-block: var(--space-1);
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* Three points under the buttons. The column used to end at the buttons
    while the card beside it ran on for another 360 px. A rule in the accent
    down the side of each, as the sample list beside them has. */

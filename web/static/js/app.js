@@ -3850,9 +3850,21 @@ function paintLanding() {
   $("#landing-create").onclick = () => { landingPress = true; };
   $("#landing-sign-in").onclick = () => { landingPress = false; };
   $("#landing-sign-in-top").onclick = () => { landingPress = false; };
+  $("#landing-keys-link").onclick = openLandingKeyGuide;
   paintLandingSamples();
   paintLandingRetention();
   paintLandingPreview();
+}
+
+/* The link under the buttons: the key guide is folded and far down the page,
+ * so it is opened, brought into view and given the focus. The address stays
+ * "/": a fragment in it would run the popstate route behind the landing. */
+function openLandingKeyGuide(event) {
+  event.preventDefault();
+  const guide = $("#landing-key-guide");
+  guide.open = true;
+  guide.scrollIntoView({ block: "start" });
+  $("#landing-key-guide summary").focus({ preventScroll: true });
 }
 
 /* The screenshot of a finished assessment, further down the landing: the
@@ -3934,6 +3946,8 @@ async function showLanding() {
   $("#landing-create").hidden = !authConfig?.signup_open;
   // Said only where the deployment pays for a newcomer's first assessment.
   $("#landing-trial").hidden = !(authConfig?.trial_runs > 0);
+  // The line on the two keys to bring gives way to it there.
+  $("#landing-keys").hidden = authConfig?.trial_runs > 0;
   // ...and there the three steps to two keys are for the assessments after
   // it: without this line they would read as needed before the free one.
   $("#landing-key-guide-trial").hidden = !(authConfig?.trial_runs > 0);

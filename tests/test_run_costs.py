@@ -96,7 +96,12 @@ def test_every_sum_on_the_page_is_a_row_of_the_record(language):
     # The sentence about who bills stays, and stays free of figures.
     body = _string(table, "landing_pay_body")
     assert not re.search(r"\$|token", body), (language, body)
-    # No sum stands in the landing's prose any more: each is a cell of its table.
+    # The line under the landing's buttons names one sum, the lowest: it says "from".
+    lowest = min(recorded, key=lambda sum_: float(sum_[1:]))
+    keys_line = _string(table, "landing_keys")
+    assert re.findall(r"\$\d+(?:\.\d+)?", keys_line) == [lowest], (language, keys_line)
+    assert (f"from about {lowest}" if language == "English" else f"约 {lowest} 起") in keys_line
+    # No sum stands in the rest of the landing's prose: each is a cell of its table.
     for key in ("landing_pay_cost", "landing_pay_search", "landing_faq_a5"):
         assert "$" not in _string(table, key), (language, key)
 

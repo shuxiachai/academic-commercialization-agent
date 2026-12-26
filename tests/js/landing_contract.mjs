@@ -2184,6 +2184,7 @@ const scenarios = {
     assert.equal(trial.get("#landing-trial").hidden, false, "The landing says the first assessment is free");
     assert.equal(trial.get("#landing-key-guide-trial").hidden, false,
       "...and the three steps to two keys say they are for the assessments after it");
+    assert.equal(trial.get("#landing-keys").hidden, true, "...and not that a visitor brings two keys, nor how to get them");
     trial.get("#landing-create").onclick();
     await settle();
     assert.equal(trial.get("#account-sub").hidden, true, "The card's sentence about paying with keys gives way");
@@ -2193,10 +2194,30 @@ const scenarios = {
     await settle();
     assert.equal(none.get("#landing-trial").hidden, true, "Nothing is promised where the operator offers no trial");
     assert.equal(none.get("#landing-key-guide-trial").hidden, true, "...and the steps stand as they are: keys come first there");
+    assert.equal(none.get("#landing-keys").hidden, false, "...and the line under the buttons says what to bring");
     none.get("#landing-create").onclick();
     await settle();
     assert.equal(none.get("#account-sub").hidden, false);
     assert.equal(none.get("#account-sub-trial").hidden, true);
+  },
+  async the_link_under_the_buttons_opens_the_key_guide() {
+    // Held: the link works while the access check is still out, like the rest of the page.
+    const f = fixture({ access: refused(ACCOUNTS), hold: true });
+    await settle();
+    const guide = f.get("#landing-key-guide");
+    const summary = f.get("#landing-key-guide summary");
+    let shown = 0, stopped = 0;
+    guide.scrollIntoView = () => { shown += guide.open ? 1 : 0; };
+    f.get("#landing-keys-link").onclick({ preventDefault() { stopped += 1; } });
+    assert.equal(guide.open, true, "The folded guide opens");
+    assert.equal(shown, 1, "...and is brought into view once it is open");
+    assert.equal(summary.focused, 1, "...with the focus on it, so Tab goes on to its links");
+    assert.equal(stopped, 1, "The address stays as it is");
+    f.answer();
+    await settle();
+    f.get("#landing-keys-link").onclick({ preventDefault() {} });
+    assert.equal(guide.open, true, "A second press leaves it open");
+    assert.equal(summary.focused, 2);
   },
   async anonymous_codes_only() {
     const f = fixture({ access: refused(null) });

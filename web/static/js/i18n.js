@@ -1058,6 +1058,8 @@ const STRINGS = {
     landing_lede: "Give it a research topic or a paper. Six AI agents assess how close the technology is to market and write a report scored for readiness, manufacturing, patents and market, with sources cited for its main conclusions, automated checks that flag figures the sources do not state, and the risks spelled out.",
     landing_read_sample: "Read a finished report first, no account needed",
     landing_trial: "Your first assessment is free: no API keys needed.",
+    // The sum is the lowest one of "What an assessment costs" in docs/evidence-status.md (tests/test_run_costs.py).
+    landing_keys: "You bring two API keys, one for a model and one for search. One assessment cost from about $0.05 in model fees when measured here.",
     account_sub_trial: "A new account's first assessment is free and needs no API keys. After that, runs are paid for with API keys you add: they are saved with your account, encrypted, so you add them once, and are used only for the operations you start.",
     viewer_note: "You are reading a shared assessment. Sign in to run your own.",
     // The same bar over a link that no longer opens (app.js paintViewerNote).
@@ -2077,6 +2079,7 @@ const STRINGS = {
     landing_lede: "给它一个研究主题或一篇论文。六个 AI 智能体评估这项技术离市场还有多远，写出一份就技术成熟度、制造、专利和市场打分的报告，主要结论注明来源，自动检查会标出来源里找不到的数字，风险逐条说明。",
     landing_read_sample: "先读一份完整报告，无需账号",
     landing_trial: "首次评估免费，无需 API Key。",
+    landing_keys: "需要自备两个 API Key：一个用于模型，一个用于检索。本项目实测，一次评估的模型费用约 $0.05 起。",
     account_sub_trial: "新账号的首次评估免费，无需 API Key。之后的运行费用由你自行添加的 API Key 承担：密钥会加密保存到你的账号里，只需添加一次，只用于你发起的操作。",
     viewer_note: "你正在阅读一份分享的评估报告。登录后可以发起自己的评估。",
     viewer_note_gone: "登录后可以发起自己的评估。",
