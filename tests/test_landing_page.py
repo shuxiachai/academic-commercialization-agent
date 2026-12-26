@@ -87,6 +87,9 @@ SCENARIOS = (
     # The screenshot of a finished assessment further down the landing.
     "the_screenshot_is_asked_for_once_the_landing_stays_in_the_theme_and_language_in_use",
     "a_run_that_did_not_finish_offers_what_fits_its_cause",
+    "resume_note_waits_for_late_facts_without_touching_other_runs",
+    "resume_note_refreshes_saved_model_when_run_reopened",
+    "resume_note_retries_failed_saved_key_reads",
     "a_run_that_is_going_says_the_page_can_be_closed",
     "the_header_folds_what_only_a_maintainer_reads",
     # Whose run it is: the owner's actions, and a signed-in reader's.

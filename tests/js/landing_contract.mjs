@@ -1175,7 +1175,8 @@ const scenarios = {
 
     // An answer that comes back after the page has painted another run's
     // actions is that other run's no longer: it is not written over them.
-    f.run(`globalThis.heldKeys = new Promise((resolve) => { globalThis.letGo = resolve; });
+    f.run(`savedResumeModel = { runId: null, pending: null, known: false, model: null };
+      globalThis.heldKeys = new Promise((resolve) => { globalThis.letGo = resolve; });
       api = { ...api, savedKeys: () => globalThis.heldKeys, getByok: () => null }`);
     paint("failed", { error_code: "quality_checks", funded_by: "own_keys", artifacts: ["sources"],
       usage: { agents: agents(OCR, 280) } });
@@ -1187,7 +1188,8 @@ const scenarios = {
 
     // The model can be changed in the key form. When the form closes, the
     // note says the model that is saved now.
-    f.run(`globalThis.savedNow = "first-model"; showGate = async () => { globalThis.savedNow = "changed-in-the-form"; };
+    f.run(`savedResumeModel = { runId: null, pending: null, known: false, model: null };
+      globalThis.savedNow = "first-model"; showGate = async () => { globalThis.savedNow = "changed-in-the-form"; };
       api = { ...api, savedKeys: async () => ({ saved: true, llm_model: globalThis.savedNow }), getByok: () => null }`);
     paint("failed", { error_code: "quality_checks", funded_by: "own_keys", artifacts: ["sources"],
       usage: { agents: agents(OCR, 280) } });
@@ -1197,6 +1199,210 @@ const scenarios = {
     await settle();
     assert.ok(f.get("#run-resume-note").textContent.includes("It will run on changed-in-the-form,"),
       "Read again after the form: the run would now use the model chosen there");
+  },
+
+  async resume_note_waits_for_late_facts_without_touching_other_runs() {
+    const checkpointing = { committed_nodes: ["retrieval"] };
+    const facts = { error_code: "provider_unreachable", funded_by: "deployment", artifacts: ["sources"],
+      usage: { agents: [
+        { role: "Academic Literature Analyst for x", model: "model-a", requests: 1, completion_tokens: 900 },
+        { role: "Patent Landscape Analyst for x", model: "model-a", requests: 1, completion_tokens: 900 },
+        { role: "Market and Competitive Intelligence Analyst for x", model: "model-a", requests: 1, completion_tokens: 900 },
+      ] } };
+    const expected = "Resuming uses one more of today's runs. The search results are reused. Every step after them runs "
+      + "again, because saved steps can only be reused on the model that made them. It will run on model-b, not on "
+      + "model-a, which this run used.";
+    const events = {
+      run: (f) => f.run(`activeRunId = "run-a"; paintActions("failed", ${JSON.stringify(checkpointing)}, true, ${JSON.stringify(facts)})`),
+      health: (f) => f.run('noteHealthFacts({ llm_model: "model-b" })'),
+      quota: (f) => f.run('quotaEnabled = true; lastQuota = { remaining: 2, limit: 3 }; paintQuota()'),
+    };
+    const orders = [
+      ["run", "health", "quota"], ["run", "quota", "health"],
+      ["health", "run", "quota"], ["health", "quota", "run"],
+      ["quota", "run", "health"], ["quota", "health", "run"],
+    ];
+    const rendered = [];
+    for (const order of orders) {
+      const f = fixture({ access: { status: 200, body: { ok: true } } });
+      await settle();
+      for (const event of order) await events[event](f);
+      await settle();
+      assert.equal(f.get("#run-resume-note").textContent, expected, order.join(" → "));
+      assert.equal(JSON.stringify(f.run("resumeModels")), JSON.stringify({ model: "model-b", ranOn: "model-a" }), order.join(" → "));
+      rendered.push(f.get("#run-resume-note").textContent);
+    }
+    assert.ok(rendered.every((note) => note === rendered[0]), "All six answer orders converge on one note");
+
+    // A repeated health answer for the same deployment model changes no part
+    // of the live note, including its hidden state or text node.
+    const same = fixture({ access: { status: 200, body: { ok: true } } });
+    await settle();
+    await events.health(same);
+    await events.quota(same);
+    await events.run(same);
+    await settle();
+    const note = same.get("#run-resume-note");
+    let text = note.textContent, hidden = note.hidden, textWrites = 0, hiddenWrites = 0;
+    Object.defineProperties(note, {
+      textContent: { configurable: true, get: () => text, set: (value) => { textWrites += 1; text = String(value); } },
+      hidden: { configurable: true, get: () => hidden, set: (value) => { hiddenWrites += 1; hidden = Boolean(value); } },
+    });
+    await same.run('noteHealthFacts({ llm_model: "model-b" })');
+    assert.deepEqual([textWrites, hiddenWrites], [0, 0], "The same model never redraws the note");
+    await same.run('noteHealthFacts({ llm_model: "model-c" })');
+    assert.equal(textWrites, 1, "A changed model redraws the note once");
+    assert.ok(note.textContent.includes("It will run on model-c,"));
+
+    // A late deployment answer has nowhere to write after a non-resumable run
+    // replaces the old one, or after the reader opens a new analysis.
+    const moved = fixture({ access: { status: 200, body: { ok: true } } });
+    await settle();
+    moved.run('deploymentModel = "model-a"');
+    await events.run(moved);
+    moved.run(`activeRunId = "run-b"; paintActions("completed", { committed_nodes: [] }, true,
+      { funded_by: "deployment", artifacts: ["report"] })`);
+    const oldText = moved.get("#run-resume-note").textContent;
+    await moved.run('noteHealthFacts({ llm_model: "model-b" })');
+    assert.equal(moved.get("#run-resume-note").hidden, true);
+    assert.equal(moved.get("#run-resume-note").textContent, oldText);
+    moved.run("showCompose()");
+    await moved.run('noteHealthFacts({ llm_model: "model-c" })');
+    assert.equal(moved.get("#run-resume-note").hidden, true);
+    assert.equal(moved.get("#run-resume-note").textContent, oldText);
+
+    const lateKeys = fixture({ access: { status: 200, body: { ok: true } } });
+    await settle();
+    lateKeys.run(`accountMode = true; accountKeysSaved = true;
+      globalThis.heldSavedKeys = new Promise((resolve) => { globalThis.releaseSavedKeys = resolve; });
+      api = { ...api, getByok: () => null, savedKeys: () => globalThis.heldSavedKeys };
+      activeRunId = "own-run";
+      paintActions("failed", ${JSON.stringify(checkpointing)}, true,
+        { error_code: "quality_checks", funded_by: "own_keys", artifacts: ["sources"], usage: ${JSON.stringify(facts.usage)} })`);
+    const pendingText = lateKeys.get("#run-resume-note").textContent;
+    lateKeys.run(`activeRunId = "next-run"; paintActions("completed", { committed_nodes: [] }, true,
+      { funded_by: "deployment", artifacts: ["report"] })`);
+    lateKeys.run('globalThis.releaseSavedKeys({ saved: true, llm_model: "late-model" })');
+    await settle();
+    assert.equal(lateKeys.get("#run-resume-note").hidden, true);
+    assert.equal(lateKeys.get("#run-resume-note").textContent, pendingText,
+      "A saved-key answer from the prior run cannot rewrite the next run");
+
+    const lateComposer = fixture({ access: { status: 200, body: { ok: true } } });
+    await settle();
+    lateComposer.run(`accountMode = true; accountKeysSaved = true;
+      globalThis.heldSavedKeys = new Promise((resolve) => { globalThis.releaseSavedKeys = resolve; });
+      api = { ...api, getByok: () => null, savedKeys: () => globalThis.heldSavedKeys };
+      activeRunId = "own-run";
+      paintActions("failed", ${JSON.stringify(checkpointing)}, true,
+        { error_code: "quality_checks", funded_by: "own_keys", artifacts: ["sources"], usage: ${JSON.stringify(facts.usage)} })`);
+    const composerText = lateComposer.get("#run-resume-note").textContent;
+    const composerHidden = lateComposer.get("#run-resume-note").hidden;
+    lateComposer.run("showCompose()");
+    lateComposer.run('globalThis.releaseSavedKeys({ saved: true, llm_model: "late-model" })');
+    await settle();
+    assert.equal(lateComposer.get("#run-resume-note").hidden, composerHidden);
+    assert.equal(lateComposer.get("#pane-run").hidden, true, "The old run pane stays closed");
+    assert.equal(lateComposer.get("#run-resume-note").textContent, composerText,
+      "A saved-key answer cannot bring the old note back into a new analysis");
+
+    // Own-key models come from saved account settings. A health poll neither
+    // clears that model while the answer is pending nor starts another lookup.
+    const own = fixture({ access: { status: 200, body: { ok: true } } });
+    await settle();
+    own.run(`accountMode = true; accountKeysSaved = true; globalThis.savedKeyCalls = 0;
+      api = { ...api, getByok: () => null, savedKeys: async () => {
+        globalThis.savedKeyCalls += 1; return { saved: true, llm_model: "saved-model" };
+      } };
+      activeRunId = "own-run";
+      paintActions("failed", ${JSON.stringify(checkpointing)}, true,
+        { error_code: "quality_checks", funded_by: "own_keys", artifacts: ["sources"], usage: ${JSON.stringify(facts.usage)} })`);
+    await settle();
+    const ownText = own.get("#run-resume-note").textContent;
+    assert.ok(ownText.includes("It will run on saved-model,"));
+    await own.run('noteHealthFacts({ llm_model: "deployment-model" })');
+    own.run(`paintActions("failed", ${JSON.stringify(checkpointing)}, true,
+      { error_code: "quality_checks", funded_by: "own_keys", artifacts: ["sources"], usage: ${JSON.stringify(facts.usage)} })`);
+    await settle();
+    assert.equal(own.get("#run-resume-note").textContent, ownText);
+    assert.equal(own.run("globalThis.savedKeyCalls"), 1, "Health and action refreshes reuse the saved-key answer");
+
+    // The toast receives the very model pair used to draw the note.
+    const toastRun = fixture({ access: { status: 200, body: { ok: true } } });
+    await settle();
+    toastRun.run(`deploymentModel = "model-b"; quotaEnabled = true;
+      lastQuota = { remaining: 2, limit: 3 };
+      api = { ...api, getByok: () => null, resumeRun: async () => ({ run_id: "resumed-run" }) };
+      performPaidRequest = async (request, deliver) => deliver(await request(null));
+      openRun = async (runId) => { activeRunId = runId; };
+      showToast = (_container, message) => { globalThis.lastResumeToast = message; };
+      activeRunId = "run-a";
+      paintActions("failed", ${JSON.stringify(checkpointing)}, true, ${JSON.stringify(facts)})`);
+    const resume = toastRun.get("#run-actions").children.find((button) => button.textContent === "resume");
+    await resume.listeners.click();
+    const expectedToast = toastRun.run(`runView.resumedToast(${JSON.stringify(checkpointing.committed_nodes)}, null,
+      { model: "model-b", ranOn: "model-a" })`);
+    assert.equal(toastRun.run("globalThis.lastResumeToast"), expectedToast,
+      "The started run's toast uses the pair from the note beside its button");
+
+    // A failed /health read does not touch an already rendered note.
+    const failed = fixture({ access: { status: 200, body: { ok: true } } });
+    await settle();
+    failed.run(`deploymentModel = "model-b"; quotaEnabled = true;
+      lastQuota = { remaining: 2, limit: 3 };
+      activeRunId = "run-a";
+      paintActions("failed", ${JSON.stringify(checkpointing)}, true, ${JSON.stringify(facts)});
+      api = { ...api, health: async () => { throw new Error("offline"); } };
+      healthFactsKnown = false; healthFactsAsked = false;`);
+    const beforeFailure = failed.get("#run-resume-note").textContent;
+    failed.run("learnHealthFacts()");
+    await settle();
+    assert.equal(failed.get("#run-resume-note").textContent, beforeFailure);
+  },
+
+  async resume_note_refreshes_saved_model_when_run_reopened() {
+    const f = fixture({ access: { status: 200, body: { ok: true } } });
+    await settle();
+    const checkpointing = { committed_nodes: ["retrieval"] };
+    const facts = { error_code: "quality_checks", funded_by: "own_keys", artifacts: ["sources"],
+      usage: { agents: [{ model: "model-a" }] } };
+    f.run(`accountMode = true; accountKeysSaved = true; globalThis.currentSavedModel = "model-one";
+      globalThis.savedKeyCalls = 0;
+      api = { ...api, getByok: () => null, savedKeys: async () => {
+        globalThis.savedKeyCalls += 1; return { saved: true, llm_model: globalThis.currentSavedModel };
+      } };
+      activeRunId = "own-run";
+      paintActions("failed", ${JSON.stringify(checkpointing)}, true, ${JSON.stringify(facts)})`);
+    await settle();
+    assert.ok(f.get("#run-resume-note").textContent.includes("It will run on model-one,"));
+    f.run(`showCompose(); globalThis.currentSavedModel = "model-two"; showRun("own-run");
+      paintActions("failed", ${JSON.stringify(checkpointing)}, true, ${JSON.stringify(facts)})`);
+    await settle();
+    assert.ok(f.get("#run-resume-note").textContent.includes("It will run on model-two,"),
+      "Returning to the same run reads the saved model again");
+    assert.equal(f.run("globalThis.savedKeyCalls"), 2);
+  },
+
+  async resume_note_retries_failed_saved_key_reads() {
+    const f = fixture({ access: { status: 200, body: { ok: true } } });
+    await settle();
+    const checkpointing = { committed_nodes: ["retrieval"] };
+    const facts = { error_code: "quality_checks", funded_by: "own_keys", artifacts: ["sources"],
+      usage: { agents: [{ model: "model-a" }] } };
+    f.run(`accountMode = true; accountKeysSaved = true; globalThis.savedKeyCalls = 0;
+      api = { ...api, getByok: () => null, savedKeys: async () => {
+        globalThis.savedKeyCalls += 1;
+        if (globalThis.savedKeyCalls === 1) throw new Error("temporary failure");
+        return { saved: true, llm_model: "recovered-model" };
+      } };
+      activeRunId = "own-run";
+      paintActions("failed", ${JSON.stringify(checkpointing)}, true, ${JSON.stringify(facts)})`);
+    await settle();
+    assert.ok(!f.get("#run-resume-note").textContent.includes("It will run on"));
+    f.run(`paintActions("failed", ${JSON.stringify(checkpointing)}, true, ${JSON.stringify(facts)})`);
+    await settle();
+    assert.equal(f.run("globalThis.savedKeyCalls"), 2, "The failed key read is retried");
+    assert.ok(f.get("#run-resume-note").textContent.includes("It will run on recovered-model,"));
   },
 
   // A run takes minutes and does not need the page it was started from.

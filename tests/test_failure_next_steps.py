@@ -553,6 +553,17 @@ def test_the_page_draws_the_sentence_and_the_buttons_from_one_rule():
     assert "PASS time_limit_without_a_checkpoint" in done.stdout
 
 
+def test_the_resume_toast_uses_the_model_pair_drawn_beside_its_button():
+    app = (ROOT / "web" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    handler = app[app.index("  if (canResume) {", app.index("function paintActions")):
+                   app.index("  // An ended assessment can be edited", app.index("function paintActions"))]
+    painter = app[app.index("async function paintResumeNote"):
+                  app.index("// The notice's way out", app.index("async function paintResumeNote"))]
+    assert "resumeModels = { model, ranOn: runView.runModel(facts?.usage) };" in painter
+    assert "const models = resumeModels;" in handler
+    assert "runView.resumedToast(saved, facts?.resume_preview, models)" in handler
+
+
 # ── The page ───────────────────────────────────────────────────────────────
 
 def test_the_lines_under_a_stopped_run_are_in_the_page_and_start_hidden():
