@@ -558,8 +558,9 @@ The browser reader for these samples is `/samples`. It is a separate page
 from `/` so that it renders on a gated deployment without the access gate. It
 lists every sample as a card at every width, the sample with a decision
 conclusion first (the order of `api/samples.py`, which the landing's list of
-five follows too), shows placeholders until the list arrives, and opens the
-first sample when no slug is given.
+five follows too; in the Chinese interface both list the samples written in
+Chinese right after the first), shows placeholders until the list arrives,
+and opens the first sample when no slug is given.
 
 ### What a search engine is told
 

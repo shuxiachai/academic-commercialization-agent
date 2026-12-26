@@ -711,6 +711,42 @@ class SampleRenderingTests(unittest.TestCase):
                 self.assertIn('class="cite"', html)
 
 
+    def test_the_chinese_interface_lists_the_chinese_reports_after_the_first(self):
+        """The served list through the shipped samplesInOrder, which the landing
+        and the cards on /samples both use (#1215)."""
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            source = (_REPO / "web/static/js/result.js").read_text(encoding="utf-8")
+            source = source.replace('import * as api from "./api.js";', "const api = {};")
+            (work / "result.mjs").write_text(source, encoding="utf-8")
+            shutil.copy2(_REPO / "web/static/js/contents.js", work / "contents.js")
+            shutil.copy2(_REPO / "web/static/js/i18n.js", work / "i18n.js")
+            (work / "run.mjs").write_text(textwrap.dedent("""
+                import { readFileSync } from "node:fs";
+                globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+                globalThis.document = { querySelectorAll: () => [], documentElement: {} };
+                const { setLanguage } = await import("./i18n.js");
+                const { samplesInOrder } = await import("./result.mjs");
+                const listed = JSON.parse(readFileSync(process.argv[2], "utf-8"));
+                console.log(JSON.stringify(Object.fromEntries(["English", "Simplified Chinese"].map((language) => {
+                  setLanguage(language);
+                  return [language, [samplesInOrder(listed).map((sample) => sample.slug), samplesInOrder([])]];
+                }))));
+            """), encoding="utf-8")
+            (work / "inputs.json").write_text(json.dumps(samples.list_samples()), encoding="utf-8")
+            result = subprocess.run(
+                [shutil.which("node"), str(work / "run.mjs"), str(work / "inputs.json")],
+                capture_output=True, text=True, encoding="utf-8", timeout=300, cwd=work,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr[:400])
+        shown = json.loads(result.stdout)
+        listed = [sample.slug for sample in samples.SAMPLES]
+        chinese = [sample.slug for sample in samples.SAMPLES[1:] if sample.language == "Simplified Chinese"]
+        self.assertIn("uhvdc-transmission-zh", chinese)
+        self.assertEqual(shown["English"], [listed, []])
+        self.assertEqual(shown["Simplified Chinese"],
+                         [[listed[0], *chinese, *(slug for slug in listed[1:] if slug not in chinese)], []])
+
     def test_every_sample_yields_a_brief_and_a_scorecard_through_the_shipped_renderer(self):
         """The run page's own functions on the committed files: the verdict,
         the report's first sentence, a risk and a first step for every sample, and
