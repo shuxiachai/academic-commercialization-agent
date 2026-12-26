@@ -4050,15 +4050,15 @@ function drawLandingInLanguage() {
   drawLandingRetention();
 }
 
-/* The names and the facts beside them are in the reader's language, so they
- * are drawn again when it changes. Until 2026-11-15 they were drawn once,
- * and a visitor who switched language on the landing kept the list in the
- * language the page had loaded in. */
+/* The names, the facts beside them and the order (result.js samplesInOrder)
+ * follow the reader's language, so they are drawn again when it changes.
+ * Until 2026-11-15 they were drawn once, and a visitor who switched language
+ * on the landing kept the list in the language the page had loaded in. */
 function drawLandingSamples() {
   if (!landingSamples) return;
   const list = $("#landing-sample-list");
   list.innerHTML = "";
-  for (const sample of landingSamples.slice(0, 5)) {
+  for (const sample of result.samplesInOrder(landingSamples).slice(0, 5)) {
     if (typeof sample?.slug !== "string" || !/^[a-z0-9-]+$/.test(sample.slug)) continue;
     const item = document.createElement("li");
     const link = document.createElement("a");

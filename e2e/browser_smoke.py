@@ -1337,7 +1337,8 @@ def _exercise_sample_contents(page: Page, base_url: str) -> int:
         if others.is_visible() and others.get_attribute("aria-expanded") == "false":
             others.focus()
             page.keyboard.press("Enter")
-        card = page.locator(".samples__list .sample-card").nth(index)
+        # By its address, not its place: the Chinese interface has its own order (#1215).
+        card = page.locator(f'.samples__list .sample-card[href="/samples/{slug}"]')
         card.focus()
         page.keyboard.press("Enter")
         page.wait_for_function("(suffix) => location.pathname.endsWith(suffix)", arg=f"/{slug}")

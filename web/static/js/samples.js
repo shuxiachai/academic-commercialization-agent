@@ -12,7 +12,7 @@
 
 import {
   attachCitations, citationIndex, decisionBrief, decisionVerdict, passageIn, renderDecisionBrief, renderDecisionVerdict,
-  renderMarkdown, renderScorecard, sampleFacts, sampleTitle,
+  renderMarkdown, renderScorecard, sampleFacts, samplesInOrder, sampleTitle,
 } from "./result.js";
 import { contentsFor, watchHeadings } from "./contents.js";
 import * as i18n from "./i18n.js";
@@ -229,7 +229,7 @@ function focusOpenCard() {
  * at 717 px two and a half showed. */
 function paintList() {
   listNode.removeAttribute("aria-busy");
-  listNode.replaceChildren(...samples.map((sample) => {
+  listNode.replaceChildren(...samplesInOrder(samples).map((sample) => {
     const card = el("a", "sample-card");
     card.href = `/samples/${encodeURIComponent(sample.slug)}`;
     if (sample.slug === current) card.setAttribute("aria-current", "page");
@@ -462,16 +462,16 @@ function nextStep() {
 /** The samples either side of the open one, named as links, between the
  * report and the sign-up block: at the end of a report the only way to
  * another sample was back up past the whole report to the list, many
- * screens on a phone. The order is the list's — the order /api/samples
- * returned — never one of this block's own. A link is followed as a card
- * is, so Back returns to the sample the reader came from; and the reader
- * is brought back into view, because the link sits at the foot of the old
- * report, which is not where the new one starts. It is given keyboard focus
- * too, without a second scroll: the focused link goes with the old report.
- * The first sample has no previous and the last no next; a list of one gets
- * no block. */
+ * screens on a phone. The order is the list's (samplesInOrder), never one of
+ * this block's own. A link is followed as a card is, so Back returns to the
+ * sample the reader came from; and the reader is brought back into view,
+ * because the link sits at the foot of the old report, which is not where
+ * the new one starts. It is given keyboard focus too, without a second
+ * scroll: the focused link goes with the old report. The first sample has no
+ * previous and the last no next; a list of one gets no block. */
 function neighbours(sample) {
-  const index = samples.findIndex((item) => item.slug === sample.slug);
+  const listed = samplesInOrder(samples);
+  const index = listed.findIndex((item) => item.slug === sample.slug);
   const links = [];
   const add = (neighbour, key) => {
     if (!neighbour) return;
@@ -488,8 +488,8 @@ function neighbours(sample) {
     });
     links.push(link);
   };
-  add(samples[index - 1], "samples_previous");
-  add(samples[index + 1], "samples_next_sample");
+  add(listed[index - 1], "samples_previous");
+  add(listed[index + 1], "samples_next_sample");
   if (!links.length) return null;
   const block = el("nav", "samples__neighbours");
   block.setAttribute("aria-label", t("samples_neighbours"));
