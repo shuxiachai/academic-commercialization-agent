@@ -700,12 +700,12 @@ const scenarios = {
     const keyed = (f, id) => [f.get(id).textContent, f.get(id).dataset.i18n];
     const state = (f) => ({ title: f.get("#account-title").textContent, keys: !f.get("#account-sub").hidden,
       trial: !f.get("#account-sub-trial").hidden, terms: !f.get("#account-legal").hidden,
-      placeholder: f.get("#account-password").placeholder, key: f.get("#account-password").dataset.i18nPlaceholder,
+      label: f.get("#account-password-label").textContent, key: f.get("#account-password-label").dataset.i18n,
       autocomplete: f.get("#account-password").autocomplete });
     const signIn = { title: "account_title", keys: false, trial: false, terms: false,
-      placeholder: "account_password_plain", key: "account_password_plain", autocomplete: "current-password" };
+      label: "account_password_plain", key: "account_password_plain", autocomplete: "current-password" };
     const create = { title: "account_title_create", keys: true, trial: false, terms: true,
-      placeholder: "account_password_placeholder", key: "account_password_placeholder", autocomplete: "new-password" };
+      label: "account_password_placeholder", key: "account_password_placeholder", autocomplete: "new-password" };
 
     const f = fixture({ access: refused(ACCOUNTS) });
     await settle();

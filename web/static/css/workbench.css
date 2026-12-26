@@ -1696,6 +1696,9 @@
   color: var(--text-secondary);
   line-height: var(--leading-normal);
 }
+/* A field's name, above it, where it stays when the field has text (#1223). */
+.gate__label, .gate__saved-model-label { font-size: var(--text-sm); color: var(--text-secondary); }
+.gate__label { margin-bottom: calc(var(--space-2) - var(--space-3)); }
 .gate__input {
   padding: 11px var(--space-3);
   border: 1px solid var(--border-default);
@@ -2042,7 +2045,7 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
 .gate__saved-model .btn { flex: none; }
 /* Its name, on a line of its own above the field, in the words and size of
    the form's other labels ("Save these keys to my account"). */
-.gate__saved-model-label { flex-basis: 100%; font-size: var(--text-sm); color: var(--text-secondary); }
+.gate__saved-model-label { flex-basis: 100%; }
 /* Advice about a model name: under its field, in the colour of a caution, and absent when there is none. */
 .gate__kind { color: var(--warning); }
 .gate__kind[hidden] { display: none; }
