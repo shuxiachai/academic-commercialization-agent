@@ -273,10 +273,44 @@ def _parse_rate_unit(candidate: str) -> str | None:
     return f"{num_norm}/{den_norm}{exp_norm}"
 
 
+#: A battery C-rate ("0.5 C", "0.5C", "0.5 C-rate"). The bare letter is also a
+#: temperature that lost its degree sign, coulombs, carbon or a name, and words
+#: like "charge" or "capacity" sit next to those too. So the bare letter is read
+#: as a rate only when the figure is a decimal no larger than 10 that follows
+#: "cycled at", "charged at", "rate of" and the like. Anything less clear keeps
+#: the unknown unit it had before (#1393).
+_C_RATE = "C-rate"
+_C_RATE_MAX = 10
+_C_RATE_LEAD = re.compile(
+    r"\b(?:cycl(?:ed|es|ing)|(?:dis)?charged)\s+at\s+$|\brate\s+of\s+$", re.IGNORECASE)
+#: "C/2", "1C/2" and "C/2.5" name a rate the screen does not convert, so a
+#: C-rate claim abstains.
+_C_FRACTION_RATE = re.compile(r"(?<![\w/.])(?:\d+(?:\.\d+)?\s*)?C\s*/\s*\d+(?:\.\d+)?(?!\w|\.\d)")
+
+
+def _reads_as_c_rate(match: re.Match, text: str, suffix: str) -> bool:
+    if suffix not in {"C", "C-rate", "C-rates"}:
+        return False
+    rest = text[match.end() + len(suffix):]
+    # "C–C bonds", "C/cm2", "1.5 C of charge", "1.5 C per minute": not a rate there.
+    if rest[:1].isalnum() or (rest and rest[0] in "–—-/^·") or re.match(r"\s+(?:of|per)\b", rest):
+        return False
+    raw = match.group("num")
+    try:
+        values = [_normalize_number(raw)]
+    except (ValueError, InvalidOperation):
+        values = list(_parse_range(raw) or ())
+    if not values or "." not in raw or any(not 0 < float(v) <= _C_RATE_MAX for v in values):
+        return False
+    return suffix != "C" or bool(_C_RATE_LEAD.search(text, 0, match.start()))
+
+
 def _figure_unit(match: re.Match, text: str) -> str:
     raw = (match.group("unit") or "").strip()
     tail = text[match.end():]
     extra = _UNIT_TAIL.match(tail)
+    if not raw and extra and _reads_as_c_rate(match, text, extra.group()):
+        return _C_RATE
     # Space is also legal inside a compound suffix. kg / m2 and kg m^-2
     # cannot acquire kg's meaning by dropping everything after whitespace.
     # The exponent may also be signed without a caret (m-2, g−1) or written
@@ -642,6 +676,23 @@ def _stated_with_unknown_unit(number: str, haystack: str) -> bool:
     return False
 
 
+def _c_unit_collision(number: str, unit: str, present: list[tuple[str, str]],
+                      haystack: str) -> bool:
+    """Whether a C-rate or a temperature claim meets a source it can't be judged by.
+
+    A C-rate and a temperature are never the same figure, but the same value
+    under the other one, or a rate written as "C/2", is no proof of absence:
+    the screen may have read the letter wrongly, or can't convert the form.
+    """
+    if unit == _C_RATE and _C_FRACTION_RATE.search(haystack):
+        return True
+    other = {_C_RATE: "°c", "°c": _C_RATE}.get(unit)
+    return other is not None and any(
+        source_unit == other and _same_figure_value(number, source_number)
+        for source_number, source_unit in present
+    )
+
+
 def check_report(report: Any, sources: Any = None) -> GroundingReport:
     """Screen every finding in `report` against the sources it cites.
 
@@ -723,7 +774,8 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
             elif "–" in number or any(
                 "–" in source_number or source_unit == _UNKNOWN_UNIT + "numeric notation"
                 for source_number, source_unit in present
-            ) or _stated_with_unknown_unit(number, haystack):
+            ) or _stated_with_unknown_unit(number, haystack) or _c_unit_collision(
+                number, unit, present, haystack):
                 source_unknown_collision = True
             else:
                 miss.append(_render(number, unit))
