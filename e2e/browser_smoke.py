@@ -585,6 +585,40 @@ def _assert_more_menu(page: Page, *, chinese: bool) -> None:
         title.evaluate("(node, text) => { node.textContent = text; }", topic)
 
 
+def _assert_run_leave_layout(page: Page, *, tablet: bool = False) -> None:
+    """The email offer needs a gap beside the note, but no indent below it."""
+    note = page.locator("#run-leave")
+    expect(note).to_be_visible()
+    try:
+        for width in ((768,) if tablet else (390, 1440)):
+            _set_settled_width(page, width)
+            # The access-code fixture has no mail. Show the translated account
+            # button just for this measurement, between progress updates.
+            layout = note.evaluate("""node => {
+                const offer = node.querySelector("button");
+                const hidden = offer.hidden;
+                offer.hidden = false;
+                const text = node.querySelector("span").getBoundingClientRect();
+                const link = offer.getBoundingClientRect();
+                offer.hidden = hidden;
+                return {wrapped: link.top >= text.bottom - 1, indent: link.left - text.left,
+                        gap: link.left - text.right, height: link.height,
+                        offset: (link.top + link.bottom - text.top - text.bottom) / 2,
+                        touch: matchMedia("(pointer: coarse)").matches};
+            }""")
+            if layout["wrapped"]:
+                assert abs(layout["indent"]) <= 1, (width, layout)
+            else:
+                assert layout["gap"] >= 4, (width, layout)
+            if tablet:
+                # A 44px target can sit below the text even with the right gap.
+                assert layout["touch"] and not layout["wrapped"], layout
+                assert abs(layout["offset"]) <= 2, layout
+                assert layout["height"] >= 44, (width, layout)
+    finally:
+        _set_settled_width(page, 1280)
+
+
 def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
     """Catch actions squeezing mobile metadata into columns and hiding the report."""
     title = page.locator("#run-title")
@@ -4063,6 +4097,7 @@ def _exercise_browser(
                 expect(page.locator("#run-deadline")).to_contain_text(
                     "· Going by past runs, this run may come close to the 13-minute limit",
                 )
+                _assert_run_leave_layout(page)
                 # The writer's report is saved and the review is under way:
                 # the page offers it, closed, and says what it is once opened.
                 live_draft = page.locator("#run-body details.live-draft")
@@ -4099,6 +4134,16 @@ def _exercise_browser(
                 drawn = page.evaluate("window.__stageWatch.redraws")
                 page.locator("#ui-lang").select_option("Simplified Chinese")
                 page.wait_for_function("drawn => window.__stageWatch.redraws > drawn", arg=drawn, timeout=15_000)
+                _assert_run_leave_layout(page)
+                with browser.new_context(
+                    locale=SMOKE_LOCALE, storage_state=context.storage_state(),
+                    viewport={"width": 768, "height": 720}, has_touch=True, is_mobile=True,
+                ) as tablet:
+                    tablet.route("**/*", guard_route)
+                    touch_page = tablet.new_page()
+                    touch_page.goto(f"{base_url}/run/{near_deadline_id}")
+                    expect(touch_page.locator("#run-leave")).to_contain_text("历史记录")
+                    _assert_run_leave_layout(touch_page, tablet=True)
                 expect(page.locator("#run-current-step")).to_contain_text("审查引用与论断")
                 expect(page.locator("#run-eta")).to_contain_text("后续步骤（评分）合计用时 1–4 分钟")
                 expect(page.locator("#run-deadline")).to_contain_text("本次运行时限 13:00")

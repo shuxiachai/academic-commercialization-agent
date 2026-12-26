@@ -1413,7 +1413,7 @@ const scenarios = {
     const paint = (body) => f.run(`paintHeader(${JSON.stringify({ topic: "t", ...body })})`);
     paint({ state: "running", viewer_can_modify: true });
     assert.equal(leave.hidden, false);
-    assert.equal(f.get("#run-leave-text").textContent, "You can close this page. When the assessment finishes, it is in the history on the left.");
+    assert.equal(f.get("#run-leave-text").textContent, "You can close this page. Find the finished assessment in your run history.");
     assert.equal(offer.hidden, true, "No account, or no mail on this deployment: no email to offer");
     // An account on a deployment that sends no mail: an offer there would
     // open a setting that does nothing.

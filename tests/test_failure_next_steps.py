@@ -566,6 +566,12 @@ def test_the_resume_toast_uses_the_model_pair_drawn_beside_its_button():
 
 # ── The page ───────────────────────────────────────────────────────────────
 
+def test_the_running_note_names_the_history_without_assuming_the_sidebar_is_open(page):
+    english, chinese = page([EN, "headerLabel", ["leave_note"]], [ZH, "headerLabel", ["leave_note"]])
+    assert "history" in english.lower() and "left" not in english.lower()
+    assert "历史" in chinese and "左" not in chinese
+
+
 def test_the_lines_under_a_stopped_run_are_in_the_page_and_start_hidden():
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     css = (ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
