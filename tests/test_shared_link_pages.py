@@ -196,6 +196,17 @@ class WordingTests(unittest.TestCase):
         for key in ("gone_title", "gone_lede", "gone_deleted", "gone_link"):
             self.assertIn(f'data-i18n="{key}"', block)
 
+    def test_the_readers_notice_can_be_closed_in_both_languages(self):
+        index = (_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        bar = index[index.index('id="viewer-bar"'):index.index('id="mobilebar"')]
+        self.assertIn('<button type="button" class="icon-btn" id="viewer-close" aria-label="Hide this notice" '
+                      'data-i18n-aria-label="viewer_close">', bar)
+        self.assertEqual(_strings(self.I18N, "viewer_close"), ["Hide this notice", "收起这条提示"])
+
+    def test_the_menu_button_a_reader_has_no_use_for_takes_no_room(self):
+        css = (_ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
+        self.assertIn('[data-viewer="true"] #mobile-menu { display: none; }', css)
+
     def test_the_polling_sentence_is_gone_from_the_page(self):
         self.assertEqual(_strings(self.I18N, "run_connection_missing"), [])
         self.assertNotIn("run_connection_missing", (_ROOT / "web" / "static" / "js" / "app.js").read_text(encoding="utf-8"))

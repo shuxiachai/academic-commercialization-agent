@@ -1062,6 +1062,7 @@ const STRINGS = {
     viewer_note: "You are reading a shared assessment. Sign in to run your own.",
     // The same bar over a link that no longer opens (app.js paintViewerNote).
     viewer_note_gone: "Sign in to run an assessment of your own.",
+    viewer_close: "Hide this notice",
     // Above the composer (app.js paintSamplesLink): "no key needed" only where keys are.
     compose_samples_no_key: "Browse sample reports — no key needed",
     compose_samples: "Browse sample reports",
@@ -2080,6 +2081,7 @@ const STRINGS = {
     account_sub_trial: "新账号的首次评估免费，无需 API Key。之后的运行费用由你自行添加的 API Key 承担：密钥会加密保存到你的账号里，只需添加一次，只用于你发起的操作。",
     viewer_note: "你正在阅读一份分享的评估报告。登录后可以发起自己的评估。",
     viewer_note_gone: "登录后可以发起自己的评估。",
+    viewer_close: "收起这条提示",
     compose_samples_no_key: "无需 Key，先看示例报告",
     compose_samples: "看看示例报告",
     viewer_sign_in: "登录",

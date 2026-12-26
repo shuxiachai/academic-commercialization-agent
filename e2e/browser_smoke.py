@@ -1783,6 +1783,59 @@ def _assessed(first_id: str, own_id: str) -> str:
 GONE_RUN = "20260101T000000Z-" + "0" * 32
 
 
+def _assert_notice_closes(context, base_url: str, run_id: str, other_run_id: str) -> None:
+    """The bar over a shared report closes for the tab, by keyboard, and a new tab has it again."""
+    def open_tab() -> Page:
+        tab = context.new_page()
+        tab.set_viewport_size({"width": 390, "height": 844})
+        return tab
+
+    def read(tab: Page, run: str) -> None:
+        tab.goto(f"{base_url}/run/{run}", wait_until="domcontentloaded")
+        expect(tab.locator("html")).to_have_attribute("data-boot", "ready")
+        expect(tab.locator("#run-pill")).to_have_text("completed")
+
+    page = open_tab()
+    read(page, run_id)
+    bar, close = page.locator("#viewer-bar"), page.get_by_role("button", name="Hide this notice")
+    expect(bar).to_be_visible()
+    # No menu button, so the site name starts at the bar's left padding.
+    expect(page.locator("#mobile-menu")).to_be_hidden()
+    left, padding = page.locator("#mobilebar .brand").evaluate(
+        "el => [el.getBoundingClientRect().x, parseFloat(getComputedStyle(el.parentElement).paddingLeft)]")
+    assert left == padding, f"The site name starts at {left} px, past the bar's {padding} px padding"
+    box = close.bounding_box()
+    assert box and box["width"] >= 24 and box["height"] >= 24, f"The close button is small: {box}"
+    page.locator("#viewer-sign-in").focus()
+    page.keyboard.press("Tab")
+    expect(close).to_be_focused()
+    assert close.evaluate("el => getComputedStyle(el).outlineStyle") != "none", "No focus ring"
+    bar_height = bar.bounding_box()["height"]
+    before = page.locator("#pane-run").bounding_box()["height"]
+    page.keyboard.press("Enter")
+    expect(bar).to_be_hidden()
+    expect(page.locator("#main")).to_be_focused()
+    gained = page.locator("#pane-run").bounding_box()["height"] - before
+    assert abs(gained - bar_height) < 1, f"The report gained {gained} px of the bar's {bar_height}"
+    for run in (run_id, other_run_id):
+        read(page, run)
+        expect(bar).to_be_hidden()
+
+    another = open_tab()
+    read(another, run_id)
+    expect(another.locator("#viewer-bar")).to_be_visible()
+    # Storage that cannot be written: closed for this page, back on a reload.
+    another.add_init_script("Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };")
+    read(another, run_id)
+    another.get_by_role("button", name="Hide this notice").click()
+    expect(another.locator("#viewer-bar")).to_be_hidden()
+    expect(another.locator("#main")).to_be_focused()
+    read(another, run_id)
+    expect(another.locator("#viewer-bar")).to_be_visible()
+    page.close()
+    another.close()
+
+
 def _exercise_shared_link_reader(browser, base_url: str, owned_pair: tuple[str, str],
                                  account_pair: tuple[str, str]) -> dict[str, int]:
     """What someone with no code is shown at a shared link, and where a link leads nowhere.
@@ -1902,6 +1955,9 @@ def _exercise_shared_link_reader(browser, base_url: str, owned_pair: tuple[str, 
         assert data.status == 404 and data.json() == {"detail": "Not Found"}
         gated = page.request.get(f"{base_url}/api/pricing", headers={"Accept": "text/html"})
         assert gated.status == 401 and "detail" in gated.json(), "The gate still answers /api/ first"
+
+        _assert_notice_closes(context, base_url, resumed, account_resumed)
+        pages += 1
 
         assert not refused, "The reader's journey made a request it must not: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the reader's journey: " + "; ".join(errors)

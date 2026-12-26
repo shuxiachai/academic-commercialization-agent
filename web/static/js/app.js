@@ -3786,7 +3786,8 @@ function sharedPath() {
 function enterViewer() {
   viewerMode = true;
   $("#workbench").dataset.viewer = "true";
-  $("#viewer-bar").hidden = false;
+  $("#viewer-bar").hidden = noticeWasHidden();
+  $("#viewer-close").onclick = hideViewerNotice;
   $("#viewer-create").hidden = !authConfig?.signup_open;
   $("#viewer-sign-in").hidden = false;
   let opening = false;
@@ -3802,6 +3803,25 @@ function enterViewer() {
   };
   $("#viewer-create").onclick = open(true);
   $("#viewer-sign-in").onclick = open(false);
+}
+
+/* The reader closed the bar: it stays closed until the tab does, or for this
+ * page only where sessionStorage refuses. */
+const NOTICE_HIDDEN_KEY = "viewer-notice-hidden";
+let viewerNoticeHidden = false;
+function noticeWasHidden() {
+  try { viewerNoticeHidden ||= sessionStorage.getItem(NOTICE_HIDDEN_KEY) === "1"; }
+  catch { /* this page's choice only */ }
+  return viewerNoticeHidden;
+}
+
+function hideViewerNotice() {
+  viewerNoticeHidden = true;
+  try { sessionStorage.setItem(NOTICE_HIDDEN_KEY, "1"); }
+  catch { /* this page's choice only */ }
+  $("#viewer-bar").hidden = true;
+  // The button went with the bar; the reader stays where they were reading.
+  $("#main").focus({ preventScroll: true });
 }
 
 /* Signed in from the bar: the reader is a user of this deployment now. */
