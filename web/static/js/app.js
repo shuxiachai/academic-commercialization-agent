@@ -842,7 +842,10 @@ function printReportButton() {
   button.textContent = t("print_or_save_pdf");
   button.addEventListener("click", async () => {
     // Only once the Report tab shows its text: a panel still loading prints blank.
-    if (await $("#run-body").openReport?.()) window.print();
+    if (!await $("#run-body").openReport?.()) return;
+    // Browsers built into some phone apps have no window.print. The button stays and says so (#1391).
+    try { window.print(); }
+    catch { toast(t("print_unavailable"), "error"); }
   });
   return button;
 }
