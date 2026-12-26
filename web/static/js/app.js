@@ -1142,6 +1142,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
       // What this run had saved when the reader asked: the toast says what the
       // resume does again from it, as the note beside this button did.
       const saved = checkpointing?.committed_nodes;
+      const models = resumeModels;
       const hadFocus = document.activeElement === resume;
       pendingResumes.add(sourceRunId);
       resume.disabled = true;
@@ -1152,7 +1153,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
           accepted = true;
           rememberAcceptedRun(res);
           await openRun(res.run_id, { known: res });
-          toast(runView.resumedToast(saved, facts?.resume_preview), "success");
+          toast(runView.resumedToast(saved, facts?.resume_preview, models), "success");
         }, "resume", resume);
       } catch (err) {
         toast(operationErrorMessage(err), "error");
@@ -1326,15 +1327,18 @@ function learnHealthFacts() {
   api.health().then(noteHealthFacts).catch(() => { healthFactsAsked = false; });
 }
 let resumeNoteAsked = 0;
+// The two models the note on screen was written from, for the toast.
+let resumeModels = { model: null, ranOn: null };
 async function paintResumeNote() {
   const asked = ++resumeNoteAsked;
   const { checkpointing, facts } = lastActionFacts ?? {};
   const note = $("#run-resume-note");
   const say = (model) => {
+    resumeModels = { model, ranOn: runView.runModel(facts?.usage) };
     const text = runView.resumeNote({
       committed: checkpointing?.committed_nodes, preview: facts?.resume_preview ?? null,
       quota: quotaEnabled && lastQuota !== null,
-      model, ranOn: runView.runModel(facts?.usage), error_code: facts?.error_code ?? null,
+      ...resumeModels, error_code: facts?.error_code ?? null,
       funded_by: facts?.funded_by ?? null,
     });
     note.textContent = text;
