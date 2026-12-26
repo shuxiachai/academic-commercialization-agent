@@ -66,7 +66,7 @@
    so no rail, and the phone bar's menu button would open nothing. */
 .workbench[data-viewer="true"] { grid-template-columns: 1fr; }
 [data-viewer="true"] .sidebar { display: none; }
-[data-viewer="true"] #mobile-menu { visibility: hidden; }
+[data-viewer="true"] #mobile-menu { display: none; }
 .viewer-bar {
   display: flex;
   flex-wrap: wrap;
@@ -80,7 +80,7 @@
   font-size: var(--text-sm);
 }
 .viewer-bar[hidden] { display: none; }
-.viewer-bar__actions { display: flex; gap: var(--space-2); }
+.viewer-bar__actions { display: flex; align-items: center; gap: var(--space-2); }
 /* ═══ Sidebar ══════════════════════════════════════════════════════════ */
 
 .sidebar {
