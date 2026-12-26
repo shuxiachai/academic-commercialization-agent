@@ -1057,7 +1057,8 @@ const scenarios = {
     assert.equal(page.button("resume").className, "btn btn--secondary", "Resuming is still there, and is no longer the main thing");
     assert.match(page.advice, new RegExp(`^The model this run used, ${OCR}, does not look like a general chat model\\.`));
     assert.ok(!page.all.includes("run-compare"), "No report was written: nothing to compare");
-    assert.equal(page.note, "Resuming starts again at the evidence analysis and reuses what was saved before it.",
+    assert.equal(page.note, "On the same model it starts again at the evidence analysis and reuses what was saved before it; "
+      + "on another model only the search results are reused.",
       "No allowance on this deployment and no model known to the page: neither is guessed");
 
     // An ordinary model whose evidence answers were far shorter than any saved run's.
@@ -1118,8 +1119,9 @@ const scenarios = {
     f.run('deploymentModel = "qwen3.8-max"; quotaEnabled = true; lastQuota = { remaining: 2, limit: 3 }');
     page = paint("failed", { error_code: "provider_unreachable", funded_by: "deployment", artifacts: ["sources"],
       usage: { agents: agents("deepseek-v4.1-flash-1017", 900) } });
-    assert.equal(page.note, "Resuming uses one more of today's runs. It starts again at the evidence analysis and reuses what "
-      + "was saved before it. It will run on qwen3.8-max, not on deepseek-v4.1-flash-1017, which this run used.");
+    assert.equal(page.note, "Resuming uses one more of today's runs. The search results are reused. Every step after them runs "
+      + "again, because saved steps can only be reused on the model that made them. It will run on qwen3.8-max, not on "
+      + "deepseek-v4.1-flash-1017, which this run used.");
     // An account's own keys: the model saved with the account now, asked of the server.
     // The page's client is a module and cannot be changed in place: the name is given another object with two answers of its own.
     f.run(`accountMode = true; accountKeysSaved = true;

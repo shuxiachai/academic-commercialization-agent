@@ -4321,7 +4321,7 @@ def _exercise_browser(
                 "caused this; the operator can find it by the run ID. This run counted toward "
                 "today's quota.")
             expect(resume_note).to_be_visible()
-            expect(resume_note).to_contain_text("and reuses what was saved before it.")
+            expect(resume_note).to_contain_text("and reuses what was saved before it; on another model")
             expect(page.locator("#run-actions").get_by_role(
                 "button", name="Resume from checkpoint", exact=True)).to_have_class("btn btn--secondary")
             expect(page.locator("#run-actions .btn--primary")).to_have_count(0)
@@ -4846,7 +4846,7 @@ def _exercise_resume_before_scoring(browser, base_url: str, parent_id: str, owne
         child_id = launched[0]
         expect(page).to_have_url(f"{base_url}/run/{child_id}")
         toasts = page.locator("#toasts")
-        expect(toasts).to_contain_text("已从检查点续跑，只重做评分。")
+        expect(toasts).to_contain_text("如果仍用同一个模型，它从评分重新开始")
         expect(toasts).not_to_contain_text("凭据")
         page.wait_for_function(
             "(path) => window.__stageRenders.some((render) => render.path === path)", arg=f"/run/{child_id}")

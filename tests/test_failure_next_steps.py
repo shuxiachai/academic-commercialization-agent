@@ -242,6 +242,9 @@ def test_the_note_beside_resume_says_what_it_costs_where_it_starts_and_on_which_
     def note(language=EN, **facts):
         return page([language, "resumeNote", [{"committed": ["retrieval"], **facts}]])[0]
 
+    def same(language=EN, **facts):
+        return note(language, model="qwen3.8-max", ranOn="qwen3.8-max", **facts)
+
     assert note(quota=True, model="qwen3.8-max", ranOn="qwen3.8-max") == (
         "Resuming uses one more of today's runs. It starts again at the evidence analysis and reuses what was saved "
         "before it. It will run on qwen3.8-max.")
@@ -250,26 +253,97 @@ def test_the_note_beside_resume_says_what_it_costs_where_it_starts_and_on_which_
         f"It will run on qwen3.8-max, not on {OCR}, which this run used.")
     # No daily allowance on this deployment: nothing is said about one.
     assert note(quota=False, model="qwen3.8-max", ranOn="qwen3.8-max").startswith("Resuming starts again at the evidence analysis")
-    # The model is not known to the page: nothing is said about it rather than a guess.
+    # The model is not known to the page: no model is named, and the words hold on either one.
     assert note(quota=True, model=None, ranOn=OCR) == (
-        "Resuming uses one more of today's runs. It starts again at the evidence analysis and reuses what was saved before it.")
+        "Resuming uses one more of today's runs. On the same model it starts again at the evidence analysis and reuses "
+        "what was saved before it; on another model only the search results are reused.")
     # Further along.
     evidence = ["retrieval", "academic", "patent", "market"]
-    assert "starts again at writing the report" in note(quota=True, committed=evidence)
-    assert "starts again at the review and reuses" in note(quota=True, committed=[*evidence, "writer"])
+    assert "starts again at writing the report" in same(quota=True, committed=evidence)
+    assert "starts again at the review and reuses" in same(quota=True, committed=[*evidence, "writer"])
     # Production, 2026-11-20: the run failed in scoring with the reviewer's
     # answer saved, and this line said "the review and scoring" while its
     # resume said "Run here: Scoring".
-    assert "starts again at the scoring and reuses" in note(quota=True, committed=[*evidence, "writer", "reviewer"])
-    assert note(ZH, quota=True, committed=[*evidence, "writer", "reviewer"]) == (
-        "续跑会再用 1 次今日额度。它从评分重新开始，之前已保存的部分会沿用。")
-    assert note(ZH, quota=True, committed=[*evidence, "writer"]).startswith("续跑会再用 1 次今日额度。它从核查重新开始")
-    assert "starts again at the evidence analysis" in note(quota=True, committed=["retrieval", "academic"])
+    assert "starts again at the scoring and reuses" in same(quota=True, committed=[*evidence, "writer", "reviewer"])
+    assert same(ZH, quota=True, committed=[*evidence, "writer", "reviewer"]) == (
+        "续跑会再用 1 次今日额度。它从评分重新开始，之前已保存的部分会沿用。它会在 qwen3.8-max 上运行。")
+    assert same(ZH, quota=True, committed=[*evidence, "writer"]).startswith("续跑会再用 1 次今日额度。它从核查重新开始")
+    assert "starts again at the evidence analysis" in same(quota=True, committed=["retrieval", "academic"])
     # Nothing to resume from: no note.
     for nothing in ([], None, ["academic"], "retrieval"):
-        assert note(quota=True, committed=nothing) == "", nothing
+        assert same(quota=True, committed=nothing) == "", nothing
     chinese = note(ZH, quota=True, model="qwen3.8-max", ranOn=OCR)
-    assert chinese == f"续跑会再用 1 次今日额度。它从证据分析重新开始，之前已保存的部分会沿用。它会在 qwen3.8-max 上运行，而不是这次运行所用的 {OCR}。"
+    assert chinese == (f"续跑会再用 1 次今日额度。会沿用已保存的检索结果，之后的每一步都要重做，因为保存的步骤只能由原来的模型沿用。"
+                       f"它会在 qwen3.8-max 上运行，而不是这次运行所用的 {OCR}。")
+
+
+# Where a run stopped, as the checkpoints it had saved: evidence, report, scoring.
+STOPPED = {
+    "evidence": ["retrieval", "academic"],
+    "writing": ["retrieval", "academic", "patent", "market"],
+    "scoring": ["retrieval", "academic", "patent", "market", "writer", "reviewer"],
+}
+SEARCH_ONLY = {
+    EN: "The search results are reused. Every step after them runs again, because saved steps can only be reused on "
+        "the model that made them.",
+    ZH: "会沿用已保存的检索结果，之后的每一步都要重做，因为保存的步骤只能由原来的模型沿用。",
+}
+EITHER = {
+    EN: "On the same model it starts again at {} and reuses what was saved before it; on another model only the "
+        "search results are reused.",
+    ZH: "如果仍用同一个模型，它从{}重新开始，并沿用之前已保存的部分；如果换了模型，则只沿用检索结果。",
+}
+STEP_NAMES = {
+    EN: {"evidence": "the evidence analysis", "writing": "writing the report", "scoring": "the scoring"},
+    ZH: {"evidence": "证据分析", "writing": "撰写报告", "scoring": "评分"},
+}
+AFTER = {EN: ("Resumed from the checkpoint.", " "), ZH: ("已从检查点续跑。", "")}
+AS_BEFORE = {
+    EN: {"evidence": "Resumed from the checkpoint: it starts again at the evidence analysis.",
+         "writing": "Resumed from the checkpoint: it starts again at writing the report.",
+         "scoring": "Resumed from the checkpoint: only the scoring runs again."},
+    ZH: {"evidence": "已从检查点续跑，从证据分析重新开始。", "writing": "已从检查点续跑，从撰写报告重新开始。",
+         "scoring": "已从检查点续跑，只重做评分。"},
+}
+
+
+@pytest.mark.parametrize("language", [EN, ZH])
+@pytest.mark.parametrize("stopped", list(STOPPED))
+def test_the_note_and_the_toast_say_what_another_model_reuses(page, language, stopped):
+    """Saved steps are reused only by the model that made them. Both lines said
+    only one step ran again when every step after the search did."""
+    saved, step = STOPPED[stopped], STEP_NAMES[language][stopped]
+
+    def both(model, ran_on):
+        return page([language, "resumeNote", [{"committed": saved, "model": model, "ranOn": ran_on}]],
+                    [language, "resumedToast", [saved, None, {"model": model, "ranOn": ran_on}]])
+
+    started, gap = AFTER[language]
+    note, toast = both("model-b", "model-a")
+    assert note.startswith(SEARCH_ONLY[language]) and step not in note
+    assert "model-b" in note and "model-a" in note
+    assert toast == started + gap + SEARCH_ONLY[language]
+
+    for model, ran_on in ((None, "model-a"), ("model-b", None), (None, None)):
+        note, toast = both(model, ran_on)
+        assert note.startswith(EITHER[language].format(step)), (model, ran_on)
+        assert toast == started + gap + EITHER[language].format(step), (model, ran_on)
+
+    note, toast = both("model-a", "model-a")
+    assert step in note and SEARCH_ONLY[language] not in note and EITHER[language].format(step) not in note
+    assert toast == AS_BEFORE[language][stopped]
+
+
+@pytest.mark.parametrize("language", [EN, ZH])
+def test_a_run_that_can_reuse_nothing_reads_the_same_on_any_model(page, language):
+    saved, cold = STOPPED["scoring"], {"reused_nodes": [], "reason": "pipeline_revision"}
+    for model in ("model-a", "model-b", None):
+        note, toast = page(
+            [language, "resumeNote", [{"committed": saved, "preview": cold, "model": model, "ranOn": "model-a"}]],
+            [language, "resumedToast", [saved, cold, {"model": model, "ranOn": "model-a"}]])
+        assert SEARCH_ONLY[language] not in note
+        assert ("every step again" if language == EN else "从头重做每一步") in note
+        assert toast == ("Resumed: every step runs again." if language == EN else "已续跑，将从头重做每一步。")
 
 
 def test_the_own_keys_output_limit_sentence_names_the_room_and_points_at_resume(page):
@@ -374,7 +448,8 @@ def test_a_resume_that_would_stop_at_the_same_output_limit_says_so(page):
     # The page cannot learn which model a resume would use: said, not left out.
     assert note(quota=False, model=None, ranOn=OCR, **own).endswith(limit)
     # Another model is saved since: what the sentence asked for is done.
-    assert limit not in note(quota=True, model="qwen3.8-max", ranOn=OCR, **own)
+    changed = note(quota=True, model="qwen3.8-max", ranOn=OCR, **own)
+    assert limit not in changed and SEARCH_ONLY[EN] in changed
     # The deployment's key paid: no model for the reader to change here, so nothing said.
     for quota, model in ((True, OCR), (False, None)):
         assert limit not in note(quota=quota, model=model, ranOn=OCR, funded_by="deployment",
@@ -636,11 +711,12 @@ def test_resume_note_uses_the_validated_prefix_and_explains_a_cold_preview(page)
         assert "updated" not in note and "UTC" not in note
 
 
-def test_resume_preview_reaches_the_shipped_app_note_and_accepted_toast():
+@pytest.mark.parametrize("journey", ["resume_preview", "resume_toast_on_another_model"])
+def test_resume_preview_reaches_the_shipped_app_note_and_accepted_toast(journey):
     """The new API field must reach both view calls, not disappear in app.js."""
     node = shutil.which("node")
     assert node, "Node must execute the shipped application"
-    done = subprocess.run([node, str(ROOT / "tests/js/composer_contract.mjs"), "resume_preview"],
+    done = subprocess.run([node, str(ROOT / "tests/js/composer_contract.mjs"), journey],
                           capture_output=True, text=True, timeout=30, check=False)
     assert done.returncode == 0, done.stdout + done.stderr
 
