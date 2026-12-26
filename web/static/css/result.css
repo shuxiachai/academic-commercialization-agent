@@ -14,7 +14,7 @@
   display: flex;
   gap: var(--space-1);
   border-bottom: 1px solid var(--border-default);
-  margin: var(--space-2) 0 var(--space-8);
+  margin: var(--space-2) auto var(--space-8);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -402,8 +402,8 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-2) var(--space-4);
-  max-width: 760px;
-  margin: 0 auto var(--space-5);
+  max-width: 820px;
+  margin: 0 0 var(--space-5);
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
