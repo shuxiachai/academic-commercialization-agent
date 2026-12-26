@@ -76,6 +76,7 @@
     <h2>What is stored</h2>
     <h3>Your account</h3>
     <p>Your email address, a salted scrypt hash of your password, and a hash of each sign-in session. The password itself and the session token are never written down. Also kept: when the account was created, when its address was verified, whether you turned on the finish notice, how many free trial assessments it has used where this deployment offers one, and whether the operator has disabled the account.</p>
+    <p>The account store also records when you corrected an unverified email address, linked to your account, to enforce the daily limit. The correction record contains no old or new email address.</p>
     <p>Wrong passwords are counted against the email address tried and the network address they came from, so that guessing is slowed and then locked out for a while. A correct sign-in from the same address clears the count for that address. It is the only record in the account store that holds a network address.</p>
     <h3>Your API keys</h3>
     <p>When you add your model and search API keys while signed in, they are saved with your account unless you untick “Save these keys to my account”. They are kept as one encrypted record: the provider, the model and both keys are inside it, and nothing about them can be read in the account store. The secret that opens the record is kept apart from the account store and is not part of its recovery copies.</p>
@@ -153,6 +154,7 @@
     <h2>保存了什么</h2>
     <h3>你的账号</h3>
     <p>邮箱地址、加盐的 scrypt 密码哈希，以及每次登录会话的哈希。密码本身和会话令牌都不落盘。另外保存：账号的创建时间、邮箱通过验证的时间、你是否打开了结束通知、已用过几次本站提供的免费试用评估（如有），以及运营者是否停用了该账号。</p>
+    <p>还会记录此账号更正未验证邮箱的时间，用于每日次数限制；这份记录不保存旧邮箱或新邮箱。</p>
     <p>输错密码时，会按所尝试的邮箱和请求来源的网络地址计数，用来减慢并暂时锁定猜测密码的行为。同一地址登录成功后，该地址的计数即清除。这是账号库里唯一包含网络地址的记录。</p>
     <h3>你的 API Key</h3>
     <p>登录后添加模型与检索 API Key 时，除非你取消勾选“把这些密钥保存到我的账号”，它们会保存到你的账号里。保存的是一条加密记录：服务商、模型和两个密钥都在记录内部，账号库里读不出其中任何内容。打开这条记录所需的密钥与账号库分开存放，也不在账号库的恢复副本里。</p>

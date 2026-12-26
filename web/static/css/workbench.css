@@ -1929,6 +1929,7 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
 /* Under the account menu until the address is verified. */
 .verify-notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
@@ -1942,7 +1943,8 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   line-height: 1.4;
 }
 .verify-notice[hidden] { display: none; }
-.verify-notice #verify-resend {
+.verify-notice #verify-text { width: 100%; overflow-wrap: anywhere; }
+.verify-notice button {
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;

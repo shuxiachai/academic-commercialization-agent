@@ -13,14 +13,18 @@ import os
 import re
 from html.parser import HTMLParser
 import sqlite3
+import subprocess
+import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from api import account_admin, accounts, admin, mail
+from api import account_admin, account_keys, accounts, admin, mail, papers, runs
 from api.main import app
 
 PASSWORD = "a sufficiently long password"
@@ -509,6 +513,400 @@ class OperatorTests(_Case):
             self.assertEqual(strings.count(f"    {key}: "), 2, key)
         admin_js = (_ROOT / "web" / "static" / "js" / "admin.js").read_text(encoding="utf-8")
         self.assertEqual(admin_js.count("unverified: "), 2)
+
+
+class EmailCorrectionTests(_Case):
+    """A typo must not strand an account or let an old mailbox prove a new one."""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = patch("api.accounts.time.time", return_value=1_900_000_000)
+        self.now = self.clock.start()
+        self.addCleanup(self.clock.stop)
+        self.session = self._signup()
+        self.headers = self._bearer(self.session["token"])
+        self.user = accounts.session_user(self.session["token"])
+        self.old_verify = self._link_token(self._messages()[0])
+        self.now.return_value += 60
+
+    def _correct(self, email="correct@example.com", password=PASSWORD, **extra):
+        return self.client.post("/api/auth/email/correct", headers=self.headers,
+                                json={"new_email": email, "current_password": password, **extra})
+
+    def _unchanged(self, response, status, code):
+        self.assertEqual((response.status_code, response.headers.get("X-Error-Code")),
+                         (status, code), response.text)
+        self.assertEqual(accounts.session_user(self.session["token"]).email, "alice@example.com")
+        self.assertEqual(len(self._messages()), 1)
+        self.assertTrue(accounts.verify_email(self.old_verify).verified)
+
+    def test_correction_keeps_sessions_keys_runs_settings_and_consumed_trial(self):
+        """The real HTTP boundary keeps ownership and saved data, rather than a new account."""
+        other, _ = accounts.login(self.user.email, PASSWORD)
+        account_keys.save(self.user, provider="deepseek", model="deepseek-chat", llm_api_key="fixture-llm",
+                          search="tavily", search_api_key="fixture-search")
+        accounts.set_notify_done(self.user, True)
+        with accounts._database() as db, db:
+            db.execute("UPDATE users SET trial_used = 1 WHERE id = ?", (self.user.id,))
+        output = Path(self._tmp.name) / "runs"
+        run_id = "20260101T000000Z-aaaaaaaaaa"
+        directory = output / run_id
+        directory.mkdir(parents=True)
+        (directory / ".owner").write_text(self.user.owner)
+        (directory / "commercialization_report.md").write_text("# Synthetic report\n")
+        with patch.object(runs, "DEFAULT_OUTPUT_ROOT", output), patch.dict(os.environ, {"ACCOUNTS_TRIAL_RUNS": "3"}), \
+                patch("api.main._deployment_can_fund", return_value=True):
+            before = self.client.get("/api/runs", headers=self.headers).json()
+            self.assertEqual([row["run_id"] for row in before["runs"]], [run_id])
+            response = self._correct(" Correct@Example.COM ")
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertEqual(response.json(), {"email": "correct@example.com", "admin": False, "verified": False,
+                                             "notify_done": True, "trial_runs_left": 0, "keys_saved": True,
+                                             "verification_sent": True})
+            self.assertNotIn("token", response.json())
+            for token in (self.session["token"], other):
+                me = self.client.get("/api/auth/me", headers=self._bearer(token))
+                self.assertEqual(me.json(), {key: value for key, value in response.json().items() if key != "verification_sent"})
+                self.assertEqual(accounts.session_user(token).owner, self.user.owner)
+            after = self.client.get("/api/runs", headers=self.headers).json()
+            self.assertEqual([row["run_id"] for row in after["runs"]], [run_id])
+            keys = account_keys.load(accounts.session_user(other))
+            self.assertEqual((keys.llm_api_key, keys.search_api_key), ("fixture-llm", "fixture-search"))
+            self.assertEqual(self.client.get("/api/auth/keys", headers=self.headers).json()["saved"], True)
+            self.assertEqual(self.client.post("/api/auth/login", json={"email": self.user.email, "password": PASSWORD}).status_code, 401)
+            signed_in = self.client.post("/api/auth/login", json={"email": "correct@example.com", "password": PASSWORD})
+            self.assertEqual(signed_in.status_code, 200)
+            message = self._messages()[-1]
+            self.assertEqual(message["to"], ["correct@example.com"])
+            self.assertIn("验证", message["text"])
+            self.assertIn("Verify", message["text"])
+            self.assertEqual(self.client.post("/api/auth/verify", json={"token": self.old_verify}).status_code, 400)
+            self.assertEqual(self.client.post("/api/auth/verify", json={"token": self._link_token(message)}).status_code, 200)
+            self.assertEqual(self.client.get("/api/auth/me", headers=self.headers).json()["trial_runs_left"], 2)
+
+    def test_old_reset_link_and_replaced_or_resent_verification_links_are_invalid(self):
+        """Every old-mail capability retires; the last new-address link alone works."""
+        reset = accounts.issue_password_reset(self.user.email)[1]
+        self.assertEqual(self._correct().status_code, 202)
+        first = self._link_token(self._messages()[-1])
+        self.now.return_value += 60
+        self.assertEqual(self._correct("second@example.com").status_code, 202)
+        second = self._link_token(self._messages()[-1])
+        for token in (self.old_verify, first):
+            self.assertEqual(self.client.post("/api/auth/verify", json={"token": token}).status_code, 400)
+        self.assertEqual(self.client.post("/api/auth/password/reset", json={"token": reset, "new_password": PASSWORD + "new"}).status_code, 400)
+        self.now.return_value += 60
+        self.assertEqual(self.client.post("/api/auth/verify/resend", headers=self.headers).status_code, 202)
+        self.assertEqual(self.client.post("/api/auth/verify", json={"token": second}).status_code, 400)
+        latest = self._link_token(self._messages()[-1])
+        self.assertEqual(self._messages()[-1]["to"], ["second@example.com"])
+        self.assertEqual(self.client.post("/api/auth/verify", json={"token": latest}).status_code, 200)
+        self.assertEqual(self.client.post("/api/auth/verify", json={"token": latest}).status_code, 400)
+
+    def test_wrong_password_preserves_address_and_link(self):
+        self._unchanged(self._correct(password="wrong password"), 401, "invalid_credentials")
+
+    def test_corrected_address_leaves_no_old_lockout_rows_after_account_deletion(self):
+        """A corrected typo must not leave its address and source in a deleted account's lockout rows."""
+        accounts.register("other@example.com", PASSWORD)
+        for email in (self.user.email, "other@example.com"):
+            response = self.client.post("/api/auth/login", json={"email": email, "password": "wrong password"})
+            self.assertEqual(response.status_code, 401)
+        with accounts._database() as db:
+            before = {row["key"]: (row["failures"], row["locked_until"])
+                      for row in db.execute("SELECT key, failures, locked_until FROM login_throttle")}
+        old_keys = {f"email:{self.user.email}", f"source:{self.user.email}|testclient"}
+        other_keys = {"email:other@example.com", "source:other@example.com|testclient"}
+        self.assertTrue(old_keys <= set(before), before)
+        self.assertTrue(other_keys <= set(before), before)
+        self.assertEqual(self._correct().status_code, 202)
+        response = self.client.post("/api/auth/login", json={"email": "correct@example.com", "password": "wrong password"})
+        self.assertEqual(response.status_code, 401)
+        output = Path(self._tmp.name) / "deletion-outputs"
+        uploads = output / "_papers"
+        uploads.mkdir(parents=True)
+        with patch.object(runs, "DEFAULT_OUTPUT_ROOT", output), patch.object(papers, "PAPERS_ROOT", uploads):
+            deleted = self.client.post("/api/auth/delete-account", headers=self.headers, json={"password": PASSWORD})
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertIsNone(accounts.session_user(self.session["token"]))
+        with accounts._database() as db:
+            remaining = {row["key"]: (row["failures"], row["locked_until"])
+                         for row in db.execute("SELECT key, failures, locked_until FROM login_throttle")}
+            self.assertIsNone(db.execute("SELECT id FROM users WHERE id = ?", (self.user.id,)).fetchone())
+            self.assertIsNotNone(db.execute("SELECT id FROM users WHERE email = ?", ("other@example.com",)).fetchone())
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM email_corrections WHERE user_id = ?", (self.user.id,)).fetchone()[0], 0)
+        self.assertEqual(remaining, {key: before[key] for key in other_keys})
+
+    def test_bad_unchanged_and_taken_addresses_preserve_the_old_link(self):
+        for email, status, code in (("bad address", 422, "invalid_email"),
+                                    (" ALICE@EXAMPLE.COM ", 422, "email_unchanged"),
+                                    ("taken@example.com", 409, "email_taken")):
+            with self.subTest(email=email):
+                if email == "taken@example.com":
+                    accounts.register(email, PASSWORD)
+                response = self._correct(email)
+                self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (status, code), response.text)
+                self.assertEqual(accounts.session_user(self.session["token"]).email, self.user.email)
+        self.assertEqual(len(self._messages()), 1)
+        self.assertTrue(accounts.verify_email(self.old_verify).verified)
+
+    def test_reserved_address_is_always_refused_even_with_a_valid_invite(self):
+        with patch.dict(os.environ, {"ACCOUNTS_ADMIN_EMAILS": "reserved@example.com", "ACCOUNTS_INVITE_CODE": "fixture-invite"}):
+            for invite in (None, "wrong", "fixture-invite"):
+                response = self._correct("reserved@example.com", invite=invite)
+                self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (403, "address_reserved"))
+            self.assertEqual(accounts.session_user(self.session["token"]).email, self.user.email)
+            self.assertEqual(len(self._messages()), 1)
+            self.assertTrue(accounts.verify_email(self.old_verify).verified)
+            schema = app.openapi()["components"]["schemas"]["EmailCorrection"]["properties"]
+            self.assertEqual(set(schema), {"new_email", "current_password"})
+
+    def test_limits_precede_every_new_address_check(self):
+        """Over-limit requests reveal neither reserved/taken addresses nor their form."""
+        accounts.register("taken@example.com", PASSWORD)
+        candidates = ("bad address", "reserved@example.com", "alice@example.com", "taken@example.com", "x" * 255)
+        with patch.dict(os.environ, {"ACCOUNTS_ADMIN_EMAILS": "reserved@example.com"}):
+            self.now.return_value -= 1
+            for email in candidates:
+                with self.subTest(limit="cooldown", email=email):
+                    response = self._correct(email)
+                    self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (429, "verification_cooldown"), response.text)
+            self.now.return_value += 1
+            for index in range(3):
+                self.assertEqual(self._correct(f"address{index}@example.com").status_code, 202)
+                self.now.return_value += 60
+            latest = self._link_token(self._messages()[-1])
+            for email in (*candidates, "address2@example.com"):
+                with self.subTest(limit="daily", email=email):
+                    response = self._correct(email)
+                    self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (429, "email_change_limit"), response.text)
+            self.assertEqual(accounts.session_user(self.session["token"]).email, "address2@example.com")
+            self.assertEqual(len(self._messages()), 4)
+            self.assertEqual(accounts.verify_email(latest).email, "address2@example.com")
+
+    def test_password_is_checked_before_already_verified(self):
+        accounts.verify_email(self.old_verify)
+        response = self._correct(password="wrong password")
+        self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (401, "invalid_credentials"))
+        response = self._correct()
+        self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (409, "already_verified"))
+
+    def test_new_address_cannot_equal_the_current_password(self):
+        password = "new-address@example.com"
+        with accounts._database() as db, db:
+            db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (accounts.hash_password(password), self.user.id))
+        self._unchanged(self._correct(" New-Address@Example.COM ", password=password), 422, "weak_password")
+
+    def test_verified_account_and_mail_off_are_refused(self):
+        with patch.object(mail, "configured", return_value=False):
+            response = self._correct()
+        self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (503, "mail_unavailable"))
+        accounts.verify_email(self.old_verify)
+        response = self._correct()
+        self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (409, "already_verified"))
+        self.assertEqual(accounts.session_user(self.session["token"]).email, self.user.email)
+
+    def test_current_password_attempts_share_the_existing_lockout(self):
+        for _ in range(accounts.LOCKOUT_FAILURES):
+            self.assertEqual(self._correct(password="wrong password").status_code, 401)
+        response = self._correct()
+        self._unchanged(response, 429, "locked")
+        self.assertIn("Retry-After", response.headers)
+
+    def test_cooldown_and_persisted_rolling_budget_do_not_follow_the_email(self):
+        self.now.return_value -= 1
+        response = self._correct()
+        self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (429, "verification_cooldown"))
+        self.now.return_value += 1
+        for index in range(3):
+            response = self._correct(f"address{index}@example.com")
+            self.assertEqual(response.status_code, 202, response.text)
+            self.now.return_value += 60
+        kept = self._link_token(self._messages()[-1])
+        response = self._correct("fourth@example.com")
+        self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (429, "email_change_limit"))
+        self.assertGreater(int(response.headers["Retry-After"]), 60)
+        self.assertEqual(accounts.session_user(self.session["token"]).email, "address2@example.com")
+        with accounts._database() as db:
+            self.assertIsNotNone(db.execute("SELECT token_hash FROM email_tokens WHERE token_hash = ?", (accounts._token_hash(kept),)).fetchone())
+        # A new connection and a full rolling day, not a midnight/reset of the address.
+        self.now.return_value = 1_900_000_060 + 86400
+        self.assertEqual(self._correct("tomorrow@example.com").status_code, 202)
+
+    def test_delivery_failure_returns_the_committed_state_with_an_unsent_link(self):
+        with patch.object(mail, "send", side_effect=mail.MailError("synthetic failure")):
+            response = self._correct()
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertIs(response.json()["verification_sent"], False)
+        self.assertEqual(response.json()["email"], "correct@example.com")
+        self.assertFalse(response.json()["verified"])
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        me = self.client.get("/api/auth/me", headers=self.headers)
+        self.assertEqual(me.json()["email"], "correct@example.com")
+        self.assertEqual(self.client.post("/api/auth/verify", json={"token": self.old_verify}).status_code, 400)
+        self.now.return_value += 60
+        self.assertEqual(self.client.post("/api/auth/verify/resend", headers=self.headers).status_code, 202)
+        self.assertEqual(self._messages()[-1]["to"], ["correct@example.com"])
+
+    def test_two_independent_corrections_leave_one_address_and_one_working_link(self):
+        """Concurrent connections cannot both spend the same cooldown or retain stale tokens."""
+        barrier = Barrier(2)
+
+        def correct(email):
+            barrier.wait(timeout=5)
+            try:
+                return accounts.correct_email(self.user, email, PASSWORD)
+            except accounts.AccountError as exc:
+                return exc.code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(correct, ("first@example.com", "second@example.com")))
+        accepted = [result for result in results if isinstance(result, tuple)]
+        self.assertEqual(len(accepted), 1, results)
+        self.assertIn("verification_cooldown", results)
+        user, token = accepted[0]
+        self.assertEqual(accounts.session_user(self.session["token"]).email, user.email)
+        with self.assertRaises(accounts.AccountError):
+            accounts.verify_email(self.old_verify)
+        self.assertEqual(accounts.verify_email(token).email, user.email)
+
+    def test_verification_racing_correction_cannot_prove_the_new_mailbox(self):
+        """An old token either wins before correction or is invalid afterwards."""
+        barrier = Barrier(2)
+
+        def act(correction):
+            barrier.wait(timeout=5)
+            try:
+                return (accounts.correct_email(self.user, "racing@example.com", PASSWORD) if correction
+                        else accounts.verify_email(self.old_verify))
+            except accounts.AccountError as exc:
+                return exc.code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            corrected, verified = list(pool.map(act, (True, False)))
+        current = accounts.session_user(self.session["token"])
+        if isinstance(corrected, tuple):
+            self.assertEqual(verified, "verification_invalid")
+            self.assertFalse(current.verified)
+            self.assertEqual(accounts.verify_email(corrected[1]).email, "racing@example.com")
+        else:
+            self.assertEqual(corrected, "already_verified")
+            self.assertEqual(verified.email, self.user.email)
+            self.assertEqual(current.email, self.user.email)
+
+    def test_reset_racing_correction_never_authenticates_the_replacement(self):
+        reset = accounts.issue_password_reset(self.user.email)[1]
+        barrier = Barrier(2)
+
+        def act(correction):
+            barrier.wait(timeout=5)
+            try:
+                return (accounts.correct_email(self.user, "racing@example.com", PASSWORD) if correction
+                        else accounts.redeem_reset_link(reset, PASSWORD + "new"))
+            except accounts.AccountError as exc:
+                return exc.code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            corrected, redeemed = list(pool.map(act, (True, False)))
+        if isinstance(corrected, tuple):
+            self.assertEqual(redeemed, "reset_invalid")
+            self.assertFalse(accounts.session_user(self.session["token"]).verified)
+        else:
+            self.assertEqual(corrected, "invalid_credentials")
+            self.assertEqual(redeemed.email, self.user.email)
+            self.assertIsNone(accounts.session_user(self.session["token"]))
+
+    def test_old_link_cannot_slip_between_password_check_and_address_update(self):
+        """Force the formerly unsafe read/update window while a real correction is open."""
+        checked, release, redeemed = Event(), Event(), Event()
+        original = accounts._confirm_password
+
+        def pause_after_password(*args):
+            original(*args)
+            checked.set()
+            if not release.wait(timeout=5):
+                raise AssertionError("correction was never released")
+
+        def verify():
+            try:
+                return accounts.verify_email(self.old_verify)
+            except accounts.AccountError as exc:
+                return exc.code
+            finally:
+                redeemed.set()
+
+        with patch.object(accounts, "_confirm_password", side_effect=pause_after_password), ThreadPoolExecutor(max_workers=2) as pool:
+            correction = pool.submit(accounts.correct_email, self.user, "racing@example.com", PASSWORD)
+            try:
+                self.assertTrue(checked.wait(timeout=5), "the correction did not reach its password check")
+                old_link = pool.submit(verify)
+                # Without the transaction, this read and redemption finish now;
+                # with it, they wait until correction invalidates the old link.
+                redeemed.wait(timeout=1)
+            finally:
+                release.set()
+            corrected, _ = correction.result(timeout=5)
+            self.assertEqual(old_link.result(timeout=5), "verification_invalid")
+        self.assertEqual(corrected.email, "racing@example.com")
+        self.assertFalse(accounts.session_user(self.session["token"]).verified)
+
+    def test_stale_resend_cannot_issue_a_new_address_token_to_the_old_mailbox(self):
+        self.assertEqual(self._correct().status_code, 202)
+        latest = self._link_token(self._messages()[-1])
+        self.now.return_value += 60
+        with self.assertRaises(accounts.AccountError) as refused:
+            accounts.issue_verification(self.user)
+        self.assertEqual(refused.exception.code, "email_changed")
+        self.assertEqual(accounts.verify_email(latest).email, "correct@example.com")
+
+    def test_disabled_and_expired_link_boundaries(self):
+        accounts.set_disabled(self.user.email, True)
+        with self.assertRaises(accounts.AccountError) as refused:
+            accounts.correct_email(self.user, "correct@example.com", PASSWORD)
+        self.assertEqual(refused.exception.code, "disabled")
+        with accounts._database() as db:
+            self.assertEqual(db.execute("SELECT email FROM users WHERE id = ?", (self.user.id,)).fetchone()["email"], self.user.email)
+        accounts.set_disabled(self.user.email, False)
+        token, _ = accounts.login(self.user.email, PASSWORD)
+        self.headers = self._bearer(token)
+        self.assertEqual(self._correct().status_code, 202)
+        latest = self._link_token(self._messages()[-1])
+        self.now.return_value += accounts.VERIFY_SECONDS
+        response = self.client.post("/api/auth/verify", json={"token": latest})
+        self.assertEqual((response.status_code, response.headers.get("X-Error-Code")), (410, "verification_expired"))
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.headers).json()["email"], "correct@example.com")
+        self.assertFalse(accounts.session_user(token).verified)
+
+    def test_mail_budget_is_enforced_and_the_committed_address_remains_recoverable(self):
+        with patch.dict(os.environ, {"MAIL_PER_DAY": "1"}):
+            response = self._correct()
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertIs(response.json()["verification_sent"], False)
+        self.assertEqual(len(self._messages()), 1)
+        self.assertEqual(accounts.session_user(self.session["token"]).email, "correct@example.com")
+
+    def test_correction_budget_survives_a_fresh_interpreter(self):
+        for index in range(3):
+            self.assertEqual(self._correct(f"address{index}@example.com").status_code, 202)
+            self.now.return_value += 60
+        script = """
+import json, sys
+from api import accounts
+token, stamp, password = json.loads(sys.stdin.read())
+user = accounts.session_user(token, now=stamp)
+try:
+    accounts.correct_email(user, 'fourth@example.com', password, now=stamp)
+except accounts.AccountError as exc:
+    print(exc.code)
+else:
+    raise AssertionError('a restarted server forgot the correction budget')
+"""
+        result = subprocess.run([sys.executable, "-c", script],
+                                input=json.dumps([self.session["token"], self.now.return_value, PASSWORD]),
+                                text=True, capture_output=True, timeout=10, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "email_change_limit")
 
 
 if __name__ == "__main__":

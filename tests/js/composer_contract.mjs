@@ -87,6 +87,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     // Access boot deliberately waits; it cannot start history/capacity timers.
     if (url === "/api/access/check") return new Promise(() => {});
     assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/me", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/runs/running-one?intent=delete", "/api/quota"].includes(url)
+      || url === "/api/auth/email/correct"
       || (healthReads && url === "/health")
       || (runReads && /^\/api\/runs\/[^/?]+$/.test(url))
       || /^\/api\/runs\/[^/?]+\?intent=delete$/.test(url)
@@ -4195,6 +4196,86 @@ const scenarios = {
     f.respond(0, account); await asked;
     assert.equal(f.run("accountVerified && accountTrialLeft === 1"), true);
     assert.equal(f.get("#verify-notice").hidden, true);
+  },
+  async email_correction_late_replies() {
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    const old = {email: "old@example.com", verified: false, keys_saved: true, admin: false};
+    const corrected = {...old, email: "correct@example.com"};
+    const f = fixture();
+    f.run(`authConfig = {enabled: true, notices: true}; applyAccountMode(${JSON.stringify(old)})`);
+    f.topic("Do not clear this topic");
+    const oldQuestion = f.run("askVerified()");
+    f.run("showAccountSettings()");
+    f.get("#settings-email").value = corrected.email;
+    f.get("#settings-email-password").value = "fixture-password";
+    const submit = f.get("#settings-email-form").onsubmit({preventDefault() {}});
+    const mutation = f.requests.findIndex(({url}) => url === "/api/auth/email/correct");
+    assert.ok(mutation >= 0);
+    assert.deepEqual(JSON.parse(f.requests[mutation].options.body), {
+      new_email: corrected.email, current_password: "fixture-password",
+    });
+    assert.equal(f.get("#settings-email-password").value, "");
+    // Both replies belong to the old address, even if one says it was verified.
+    f.respond(0, {...old, verified: true, admin: true}); await oldQuestion;
+    f.respond(1, old); await turn();
+    assert.equal(f.run("accountVerified"), false);
+    f.respond(mutation, corrected, 202); await submit;
+    assert.equal(f.run("accountEmail"), corrected.email);
+    assert.equal(f.run("accountVerified || accountAdmin"), false);
+    assert.equal(f.get("#account-email").textContent, corrected.email);
+    assert.equal(f.get("#account-menu-email").textContent, corrected.email);
+    assert.equal(f.get("#account-menu-button").getAttribute("aria-label"),
+                 f.run(`t("account_menu_label").replace("{email}", () => ${JSON.stringify(corrected.email)})`));
+    assert.equal(f.get("#settings-email-status").hidden, false);
+    assert.equal(f.get("#topic").value, "Do not clear this topic");
+    assert.equal(f.requests.filter(({url}) => url === "/api/auth/email/correct").length, 1);
+
+    // A late successful correction must not replace the next account's identity.
+    const g = fixture();
+    g.run(`authConfig = {enabled: true, notices: true}; applyAccountMode(${JSON.stringify(old)}); showAccountSettings()`);
+    g.respond(0, old); await turn();
+    g.get("#settings-email").value = corrected.email;
+    g.get("#settings-email-password").value = "fixture-password";
+    const late = g.get("#settings-email-form").onsubmit({preventDefault() {}});
+    g.run(`applyAccountMode({email: "other@example.com", verified: false, keys_saved: true}); showAccountSettings()`);
+    g.respond(2, {email: "other@example.com", verified: false, keys_saved: true}); await turn();
+    assert.equal(g.get("#settings-email-submit").disabled, true);
+    g.respond(1, corrected, 202); await late;
+    assert.equal(g.run("accountEmail"), "other@example.com");
+    assert.equal(g.get("#settings-email-status").hidden, true);
+    assert.equal(g.get("#settings-email-submit").disabled, false, "The next account is not left locked by the old reply");
+  },
+  async email_correction_reconciles_unknown_reply() {
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    const old = {email: "old@example.com", verified: false, keys_saved: true};
+    const corrected = {...old, email: "correct@example.com"};
+    for (const network of [false, true]) {
+      const f = fixture();
+      f.run(`authConfig = {enabled: true, notices: true}; applyAccountMode(${JSON.stringify(old)}); showAccountSettings()`);
+      f.respond(0, old); await turn();
+      f.get("#settings-email").value = corrected.email;
+      f.get("#settings-email-password").value = "fixture-password";
+      const submit = f.get("#settings-email-form").onsubmit({preventDefault() {}});
+      if (network) f.requests[1].reject(new TypeError("lost response"));
+      else f.respond(1, {...corrected, verification_sent: false}, 202);
+      if (network) {
+        await turn();
+        assert.equal(f.requests[2].url, "/api/auth/me");
+        f.respond(2, corrected);
+      }
+      await submit;
+      assert.equal(f.run("accountEmail"), corrected.email);
+      if (network) {
+        assert.equal(f.get("#settings-email-error").textContent, "email_correct_checked");
+      } else {
+        assert.equal(f.get("#settings-email-status").textContent, "email_correct_mail");
+        assert.equal(f.get("#settings-email-resend").hidden, false);
+        assert.deepEqual(f.requests.map(({url}) => url), ["/api/auth/me", "/api/auth/email/correct"],
+                         "An explicit committed state needs no follow-up /me request");
+      }
+      assert.equal(f.get("#settings-email-submit").disabled, false);
+      assert.equal(f.requests.filter(({url}) => url === "/api/auth/email/correct").length, 1);
+    }
   },
   async coded_401_not_session_ended() {
     const f = fixture();

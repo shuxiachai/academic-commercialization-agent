@@ -438,6 +438,10 @@ export const me = () => boundedRead("/api/auth/me");
 // The token from a verification link; ungated, since the browser that opens
 // the link need not be the one that signed up.
 export const verifyEmail = (token) => request("/api/auth/verify", json({ token }));
+export const correctEmail = (new_email, current_password) =>
+  request("/api/auth/email/correct", {
+    ...json({ new_email, current_password }), signal: AbortSignal.timeout(20000),
+  });
 export const resendVerification = () =>
   request("/api/auth/verify/resend", { method: "POST", signal: AbortSignal.timeout(20000) });
 /* The two halves of a password reset by email: the address, answered the
