@@ -52,6 +52,10 @@ const TEXT = {
     h_none: "no failure yet",
     h_last_status: (status, when) => `last failure HTTP ${status} at ${when}`,
     h_last_no_status: (when) => `last failure got no answer at ${when}`,
+    h_last_response_invalid: (when) => `last failure was an answer that could not be read at ${when}`,
+    h_last_answer_empty: (when) => `last failure was an answer with no text at ${when}`,
+    h_last_answer_empty_at_limit: (when) => `last failure reached the output limit with no text at ${when}`,
+    h_last_answer_cut: (when) => `last failure was an answer cut at the output limit at ${when}`,
     health_unavailable: "could not be read",
     funnel: "Funnel", funnel_note: "Accounts created in the window, administrators apart. Each step is a subset of the one before. Counts come from what is kept: a run that was deleted, by its owner or by retention, is in no number here.",
     col_step: "Step", col_count: "Accounts", col_share: "Of the step before",
@@ -111,6 +115,10 @@ const TEXT = {
     h_none: "还没有失败",
     h_last_status: (status, when) => `最近一次失败：HTTP ${status}，${when}`,
     h_last_no_status: (when) => `最近一次失败没有收到回答，${when}`,
+    h_last_response_invalid: (when) => `最近一次失败：回答无法读取，${when}`,
+    h_last_answer_empty: (when) => `最近一次失败：回答里没有正文，${when}`,
+    h_last_answer_empty_at_limit: (when) => `最近一次失败：到了输出上限仍没有正文，${when}`,
+    h_last_answer_cut: (when) => `最近一次失败：回答到输出上限被截断，${when}`,
     health_unavailable: "无法读取",
     funnel: "转化漏斗", funnel_note: "统计窗口内注册的账号，不含管理员。每一步都是上一步的子集。数字来自仍保留的数据：被用户删除或被保留策略清理的运行不计入任何一项。",
     col_step: "步骤", col_count: "账号数", col_share: "占上一步",
@@ -213,6 +221,9 @@ function paintService() {
   paintHelperCalls(add);
 }
 
+// Failures whose answer did arrive (auxiliary_usage.Outcome); the rest got an error answer or none.
+const ANSWERED_FAILURES = new Set(["response_invalid", "answer_empty", "answer_empty_at_limit", "answer_cut"]);
+
 function paintHelperCalls(add) {
   if (!helperCalls) {
     add("f_helper_calls", t("health_unavailable"));
@@ -222,7 +233,8 @@ function paintHelperCalls(add) {
     ? t("h_no_calls") : t("h_failed", helperCalls.failed_calls, helperCalls.recent_calls);
   const last = !helperCalls.last_failure_at ? t("h_none")
     : helperCalls.last_failure_status == null
-      ? t("h_last_no_status", when(Date.parse(helperCalls.last_failure_at) / 1000))
+      ? t(ANSWERED_FAILURES.has(helperCalls.last_failure_outcome)
+        ? `h_last_${helperCalls.last_failure_outcome}` : "h_last_no_status", when(Date.parse(helperCalls.last_failure_at) / 1000))
       : t("h_last_status", String(helperCalls.last_failure_status), when(Date.parse(helperCalls.last_failure_at) / 1000));
   add("f_helper_calls", `${failed} · ${last}`);
 }

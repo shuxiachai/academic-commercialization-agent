@@ -40,6 +40,18 @@ MAX_CALLS = 256
 # credentials is not counted; its failure belongs to that account's page.
 HELPER_RECENT_CALLS = 20
 HELPER_FAILURE_STREAK = 5
+# How a settled call ended. The last three are answers that arrived and were
+# billed, but not as asked for, and count as failures (record_helper_call):
+# - answer_empty: no text, and the model ended the answer itself (or a filter
+#   did, or the provider gave no reason);
+# - answer_empty_at_limit: no text, stopped at the output limit. What a model
+#   that spends the limit on thinking leaves;
+# - answer_cut: some text, stopped at the output limit.
+# Before 2026-12-26 all three were "returned". Records are read by the same
+# schema version: old values keep their meaning and only new ones were added.
+# A build from before then reads a record holding a new value as unreadable.
+Outcome = Literal["returned", "call_failed", "response_invalid",
+                  "answer_empty", "answer_empty_at_limit", "answer_cut"]
 Stage = Literal["search_planning", "translation", "heading_translation", "synonyms", "language_helper", "pdf_extraction"]
 MODELS = {
     "deepseek-chat": "deepseek", "deepseek-reasoner": "deepseek",
@@ -89,7 +101,7 @@ class Call(_Strict):
     unit: Literal["http_attempt", "llm_invocation"]
     model: str | None = None
     state: Literal["pending", "settled"] = "pending"
-    outcome: Literal["returned", "call_failed", "response_invalid"] | None = None
+    outcome: Outcome | None = None
     # The provider's answer code when there was an answer, and only the
     # number: its message can echo input and is never kept.
     http_status: int | None = Field(default=None, ge=100, le=599)
@@ -343,6 +355,7 @@ class _HelperCallWatch:
     alerting: bool = False
     last_failure_at: datetime | None = None
     last_failure_status: int | None = None
+    last_failure_outcome: str | None = None
 
 
 _helper_watch = _HelperCallWatch()
@@ -353,11 +366,14 @@ def _valid_status(value) -> int | None:
     return value if type(value) is int and 100 <= value <= 599 else None
 
 
-def record_helper_call(outcome: str, http_status=None) -> None:
+def record_helper_call(outcome: Outcome, http_status=None) -> None:
     """Remember one helper call made on the deployment's own key.
 
     `outcome` is the ledger's word; `returned` succeeded and anything else did
-    not. `http_status` is the provider's answer code when there was one; only
+    not, an empty or cut answer included. A planner that answers UNRESOLVED
+    returned: it said the topic names nothing to search. A refused parameter
+    is one failure and the resend that follows it is a call of its own, so a
+    model that needs adapting ends the streak at its first answer. `http_status` is the provider's answer code when there was one; only
     the number is kept. No prompt, model, key or provider message is stored.
     """
     failed = outcome != "returned"
@@ -368,6 +384,7 @@ def record_helper_call(outcome: str, http_status=None) -> None:
             _helper_watch.streak += 1
             _helper_watch.last_failure_at = datetime.now(UTC)
             _helper_watch.last_failure_status = status
+            _helper_watch.last_failure_outcome = outcome
             if _helper_watch.streak >= HELPER_FAILURE_STREAK:
                 _helper_watch.alerting = True
         else:
@@ -391,6 +408,7 @@ def helper_call_status() -> dict:
             "alert_after": HELPER_FAILURE_STREAK,
             "last_failure_at": _helper_watch.last_failure_at,
             "last_failure_status": _helper_watch.last_failure_status,
+            "last_failure_outcome": _helper_watch.last_failure_outcome,
         }
 
 
