@@ -54,7 +54,7 @@ SCENARIOS = (
     # that offers the way in; and what the way in says when a first
     # assessment is free.
     "anonymous_deep_link_signup_closed", "anonymous_compare_link", "anonymous_other_path_still_meets_the_card",
-    "viewer_signs_in", "trial_said_on_the_way_in",
+    "viewer_signs_in", "trial_said_on_the_way_in", "the_link_under_the_buttons_opens_the_key_guide",
     # The sample reader's "Create account" and "Sign in" are links to / that
     # name the form; and what the landing's own sample list says of each.
     "create_account_link", "sign_in_link", "create_account_link_when_sign_up_is_closed",
@@ -458,6 +458,24 @@ def test_the_pitch_has_three_points_under_its_buttons():
     assert "where it is weakest" in english["landing_point3_body"]
     assert "the automated checks shown with each report say where it is weakest" in _PRIVACY_EN
     assert "由代码计算，不由模型给出" in chinese["landing_point2_body"] and "由代码计算，不由模型给出" in chinese["landing_step2_body"]
+
+
+def test_the_two_keys_and_the_cost_are_said_under_the_buttons():
+    """A visitor learned that they need two API keys only further down the
+    page, or after signing up. The line follows the buttons and the free
+    assessment's line, which it gives way to; its link leads to the guide
+    and has the guide's own title. What the link does and when the line is
+    hidden is in tests/js/landing_contract.mjs."""
+    pitch = _landing_markup()
+    order = [pitch.index(mark) for mark in ('class="landing__actions"', 'id="landing-trial"', 'id="landing-keys"',
+                                            '<ul class="landing__points">')]
+    assert order == sorted(order)
+    line = re.search(r'<p class="landing__keys" id="landing-keys">(.*?)</p>', pitch, re.S)[1]
+    assert re.search(r'<a id="landing-keys-link" href="#landing-key-guide" data-i18n="key_guide_title">([^<]+)</a>', line)[1] == (
+        re.search(r'<summary data-i18n="key_guide_title">([^<]+)</summary>', pitch)[1])
+    # How long an assessment takes is the deployment's own reading, never written by hand.
+    for language in ("English", "Simplified Chinese"):
+        assert not re.search(r"minute|分钟", _landing_strings(language)["landing_keys"]), language
 
 
 def _png_size(path: Path) -> tuple[int, int]:
