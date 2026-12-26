@@ -2315,6 +2315,19 @@ export function sampleFacts(sample) {
   };
 }
 
+/** The samples in the order the interface lists them (#1215). The first keeps
+ * its place in both languages: it is the one that shows a decision conclusion
+ * (api/samples.py). In the Chinese interface the reports written in Chinese
+ * come next, because they show a visitor who reads the site in Chinese what
+ * they would get, and the landing has room for five; then the rest, in the
+ * order they were in. */
+export function samplesInOrder(samples) {
+  if (language() !== "Simplified Chinese") return samples;
+  const inChinese = (sample) => sample?.language === "Simplified Chinese";
+  const rest = samples.slice(1);
+  return [...samples.slice(0, 1), ...rest.filter(inChinese), ...rest.filter((sample) => !inChinese(sample))];
+}
+
 /** The key of the label of a brief's first step, by what the step is: a gate to settle,
  * the route the report prefers, or a plain step. Compare says it too. */
 const NEXT_LABELS = { gate: "brief_next_gate", route: "brief_next_route", step: "brief_next" };

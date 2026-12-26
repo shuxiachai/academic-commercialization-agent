@@ -78,6 +78,8 @@ SCENARIOS = (
     # The run header's fold for the model, the revision and a plain completion.
     "a_change_of_language_renames_the_tab_and_redraws_the_landing_samples",
     "a_run_topic_names_the_tab_in_each_language_and_other_panes_reset_it",
+    # The Chinese landing lists the sample written in Chinese second (#1215).
+    "the_chinese_sample_is_second_on_the_chinese_landing",
     # The two parts of the landing the page draws itself follow a change of language too.
     "a_change_of_language_redraws_the_scorecard_and_the_retention_line",
     # The caption under the scorecard names its sample and links to it (#883).
@@ -543,7 +545,7 @@ def test_the_landing_lists_the_sample_with_a_decision_conclusion_and_says_so():
     the one with a decision conclusion was the seventh and never among them."""
     from api import samples
 
-    assert "landingSamples.slice(0, 5)" in _APP
+    assert "result.samplesInOrder(landingSamples).slice(0, 5)" in _APP
     assert any(sample.decision for sample in samples.SAMPLES[:5])
     english, chinese = _strings_of("English"), _strings_of("Simplified Chinese")
     assert english["sample_decision"] == "With a decision conclusion" and chinese["sample_decision"] == "含决策结论"

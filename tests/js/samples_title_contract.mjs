@@ -141,6 +141,25 @@ if (scenario === "index") {
   expectTitle(titleOf(second, "Simplified Chinese"), "A language switch gives the Chinese name and suffix");
   await switchLanguage("English");
   expectTitle(titleOf(second), "And back");
+} else if (scenario === "order") {
+  // #1215: the reports written in Chinese follow the first sample in the
+  // Chinese interface. The cards move; which report /samples opens does not.
+  const cards = () => el("sample-list").children.map((card) => card.href);
+  const chinese = samples.slice(1).filter((s) => s.language === "Simplified Chinese");
+  assert(chinese.length && samples[1].language === "English", "The catalog has a Chinese report further down its list");
+  const listed = samples.map(pathOf);
+  const listedInChinese = [first, ...chinese, ...samples.slice(1).filter((s) => !chinese.includes(s))].map(pathOf);
+  await start("/samples");
+  assert.deepEqual(cards(), listed, "In English, the catalog's order");
+  await switchLanguage("Simplified Chinese");
+  assert.deepEqual(cards(), listedInChinese, "The switch draws the cards again in the Chinese order");
+  expectTitle(titleOf(first, "Simplified Chinese"), "with the same report open");
+  await click(chinese[0]);
+  await go("/samples");
+  expectTitle(titleOf(first, "Simplified Chinese"), "/samples opens the first sample in Chinese too");
+  assert.equal(shown(), `# ${first.slug}`);
+  await switchLanguage("English");
+  assert.deepEqual(cards(), listed, "And back");
 } else if (scenario === "article_lang") {
   // The catalog's one Chinese report and an English one: each keeps its own
   // language whatever the interface says, and a switch of the interface

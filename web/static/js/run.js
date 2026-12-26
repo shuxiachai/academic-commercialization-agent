@@ -742,6 +742,8 @@ const HEADER_STRINGS = {
     resume_note_quota: "Resuming uses one more of today's runs.",
     resume_note_step: "It starts again at {step} and reuses what was saved before it.",
     resume_note_step_first: "Resuming starts again at {step} and reuses what was saved before it.",
+    resume_note_either_model: "On the same model it starts again at {step} and reuses what was saved before it; on another model only the search results are reused.",
+    resume_note_search_only: "The search results are reused. Every step after them runs again, because saved steps can only be reused on the model that made them.",
     resume_note_model: "It will run on {model}.",
     resume_note_model_changed: "It will run on {model}, not on {ranOn}, which this run used.",
     resume_note_output_limit: "This run stopped at its model's output limit, and a resume is likely to stop there again: change the model under API keys first.",
@@ -933,6 +935,8 @@ const HEADER_STRINGS = {
     resume_note_quota: "续跑会再用 1 次今日额度。",
     resume_note_step: "它从{step}重新开始，之前已保存的部分会沿用。",
     resume_note_step_first: "续跑从{step}重新开始，之前已保存的部分会沿用。",
+    resume_note_either_model: "如果仍用同一个模型，它从{step}重新开始，并沿用之前已保存的部分；如果换了模型，则只沿用检索结果。",
+    resume_note_search_only: "会沿用已保存的检索结果，之后的每一步都要重做，因为保存的步骤只能由原来的模型沿用。",
     resume_note_model: "它会在 {model} 上运行。",
     resume_note_model_changed: "它会在 {model} 上运行，而不是这次运行所用的 {ranOn}。",
     resume_note_output_limit: "这次运行是撞上模型的输出上限停下的，续跑很可能再次停在这里：请先在“API Key”里换一个模型。",
@@ -2066,17 +2070,29 @@ export function resumeStep(committed) {
   return RESUME_STEPS.find((step) => !step.nodes.every((node) => saved.includes(node))) ?? RESUME_STEPS.at(-1);
 }
 
+/* What a resume does with saved steps when the model may differ from the
+ * run's: a saved step is reused only by the model that made it, the search
+ * results by any. "" when both models are known to be the same. */
+function modelReuse(step, model, ranOn) {
+  if (model && ranOn) return model === ranOn ? "" : headerLabel("resume_note_search_only");
+  return headerLabel("resume_note_either_model").replace("{step}", () => headerLabel(step.label));
+}
+
 /**
  * The toast once a resume has started: what it is expected to do again,
  * from the same preview the note beside the button read.
  * Until 2026-11-27 it said a recovery run had started "with fresh
  * credentials", when nobody had changed any.
  */
-export function resumedToast(committed, preview = null) {
+export function resumedToast(committed, preview = null, { model = null, ranOn = null } = {}) {
   if (!Array.isArray(committed) || !committed.includes("retrieval")) return headerLabel("resumed_toast_plain");
   const expected = Array.isArray(preview?.reused_nodes) ? preview.reused_nodes : committed;
   if (!expected.length) return headerLabel("resumed_toast_cold");
   const next = resumeStep(expected);
+  const otherwise = modelReuse(next, model, ranOn);
+  if (otherwise) {
+    return [headerLabel("resumed_toast_plain"), otherwise].join(uiLanguage() === "Simplified Chinese" ? "" : " ");
+  }
   if (next === RESUME_STEPS.at(-1)) return headerLabel("resumed_toast_last").replace("{step}", () => headerLabel(next.label));
   return headerLabel("resumed_toast").replace("{step}", () => headerLabel(next.label));
 }
@@ -2124,7 +2140,8 @@ export function resumeNote({ committed, quota = false, model = null, ranOn = nul
     if (preview?.reason === "pipeline_revision") parts.push(headerLabel("resume_note_revision"));
     else if (preview?.reason === "as_of_date") parts.push(headerLabel("resume_note_date"));
   } else {
-    parts.push(headerLabel(quota ? "resume_note_step" : "resume_note_step_first").replace("{step}", () => headerLabel(next.label)));
+    parts.push(modelReuse(next, model, ranOn)
+      || headerLabel(quota ? "resume_note_step" : "resume_note_step_first").replace("{step}", () => headerLabel(next.label)));
   }
   if (model) {
     parts.push(headerLabel(ranOn && ranOn !== model ? "resume_note_model_changed" : "resume_note_model")

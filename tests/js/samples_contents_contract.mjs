@@ -940,11 +940,22 @@ if (scenario === "each_sample") {
   assert.deepEqual(linksOf(), [
     ["a", "samples__neighbour", pathOf(samples[samples.length - 2]), `Previous: ${samples[samples.length - 2].title}`],
   ]);
+  // In Chinese the reports written in Chinese follow the first sample (#1215),
+  // and the block keeps to that order, as the cards do.
   await switchLanguage("Simplified Chinese");
   assert.equal(blocks()[0].attributes["aria-label"], "相邻示例");
+  const chinese = samples.find((sample) => sample.language === "Simplified Chinese");
+  const beforeLast = samples.filter((sample) => sample !== chinese).at(-2);
   assert.deepEqual(linksOf(), [
-    ["a", "samples__neighbour", pathOf(samples[samples.length - 2]), `上一份：${zhNameOf(samples[samples.length - 2])}`],
+    ["a", "samples__neighbour", pathOf(beforeLast), `上一份：${zhNameOf(beforeLast)}`],
   ], "The neighbour is named in the current language");
+  await click(chinese);
+  assert.deepEqual(linksOf(), [
+    ["a", "samples__neighbour", pathOf(opened), `上一份：${zhNameOf(opened)}`],
+    ["a", "samples__neighbour", pathOf(samples[1]), `下一份：${zhNameOf(samples[1])}`],
+  ], "The Chinese report has the cards either side of it in the Chinese list");
+  assert.deepEqual(cards().slice(0, 3).map((card) => card.href), [opened, chinese, samples[1]].map(pathOf));
+  await click(last);
   await switchLanguage("English");
   assert.deepEqual(linksOf(), [
     ["a", "samples__neighbour", pathOf(samples[samples.length - 2]), `Previous: ${samples[samples.length - 2].title}`],

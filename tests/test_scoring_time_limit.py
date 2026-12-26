@@ -251,11 +251,12 @@ def test_the_failure_page_names_the_cause_in_chinese_and_offers_the_resume(page,
 
 
 def test_the_toast_says_what_the_resume_does_again(page):
+    same = {"model": "model-a", "ranOn": "model-a"}
     only_scoring, from_evidence, unknown, english = page(
-        [ZH, "resumedToast", [SAVED]],
-        [ZH, "resumedToast", [["retrieval"]]],
+        [ZH, "resumedToast", [SAVED, None, same]],
+        [ZH, "resumedToast", [["retrieval"], None, same]],
         [ZH, "resumedToast", [None]],
-        [EN, "resumedToast", [SAVED]],
+        [EN, "resumedToast", [SAVED, None, same]],
     )
     assert only_scoring == "已从检查点续跑，只重做评分。"
     assert "证据分析" in from_evidence and "凭据" not in from_evidence

@@ -773,6 +773,23 @@ const scenarios = {
     }
     actualI18n.setLanguage("English");
   },
+  async resume_toast_on_another_model() {
+    // The message gets the two models as they were when Resume was pressed.
+    const f = fixture(new Map(), { language: "English" });
+    f.run(`activeRunId = "parent";
+      deploymentModel = "model-b";
+      paintActions("failed", { committed_nodes: ["retrieval", "academic"] }, true, {
+        funded_by: "deployment", usage: { agents: [{ model: "model-a" }] },
+      });`);
+    const button = f.get("#run-actions").children.find((el) => el.dataset?.resumeRun === "parent");
+    const pending = button.listeners.click();
+    f.run('deploymentModel = "model-a"');
+    f.respond(0, { run_id: "child", topic: "Synthetic resumed run" }, 202);
+    await pending;
+    const toast = f.get("#toasts").children.at(-1).textContent;
+    assert.ok(toast.includes("The search results are reused. Every step after them runs again"), toast);
+    actualI18n.setLanguage("English");
+  },
   async time_limit_without_a_checkpoint() {
     // The run page as a poll that ends the run draws it: the line under the
     // header, the toast and the buttons, from one reply.

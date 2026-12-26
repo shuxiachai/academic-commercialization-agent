@@ -67,7 +67,7 @@ const runView = await import("../../web/static/js/run.js");
 const { modelKind } = await import("../../web/static/js/model_kind.js");
 const compareView = await import("../../web/static/js/compare.js");
 // The real grading of a sample's score, so the list's words are the scorecard's.
-const { sampleFacts, sampleTitle } = await import("../../web/static/js/result.js");
+const { sampleFacts, samplesInOrder, sampleTitle } = await import("../../web/static/js/result.js");
 let source = fs.readFileSync(new URL("../../web/static/js/app.js", import.meta.url), "utf8")
   .replace(/^import .*;\r?\n/gm, "")
   + "\n" + fs.readFileSync(new URL("../../web/static/js/toast.js", import.meta.url), "utf8")
@@ -201,7 +201,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     // The real summary is built in tests/test_web_result_readability.py; here
     // it is a stand-in that keeps what it was given and, like the real one,
     // makes nothing of a scorecard without a readable score.
-    result: { sampleFacts, sampleTitle, renderScoreSummary: (scores) => {
+    result: { sampleFacts, samplesInOrder, sampleTitle, renderScoreSummary: (scores) => {
       summaries.push(scores);
       if (scores?.cannot_be_drawn) throw new TypeError("fixture: the scorecard could not be drawn");
       return typeof scores?.overall_score === "number" ? { className: "scorecard scorecard--summary", scores } : null;
@@ -784,6 +784,42 @@ const scenarios = {
     assert.deepEqual(list.children.map((item) => item.children[0].href), drawn.map((item) => item.children[0].href));
     assert.equal(f.requests.filter((r) => r.url === "/api/samples").length, 1, "...from the list it had already read");
   },
+  // The one sample written in Chinese is sixth in /api/samples, and the list
+  // shows five: on the Chinese landing all five were marked as reports in
+  // English, and nothing showed what a Chinese report reads like (#1215). It
+  // is second there now; the first, with the decision conclusion, stays first.
+  async the_chinese_sample_is_second_on_the_chinese_landing() {
+    const listed = [["perovskite-silicon-tandem", "Perovskite-silicon tandem solar cells", "钙钛矿-硅叠层太阳能电池"],
+      ["continuous-glucose-monitoring", "Continuous glucose monitoring for diabetes", "糖尿病连续血糖监测"],
+      ["robotic-assisted-surgery", "Robotic-assisted surgery", "机器人辅助手术"],
+      ["pig-kidney-xenotransplantation", "Pig kidney xenotransplantation", "猪肾异种移植"],
+      ["space-based-solar-power", "Space-based solar power", "空间太阳能发电"],
+      ["uhvdc-transmission-zh", "特高压直流输电", "", "Simplified Chinese"],
+      ["hyperloop", "Hyperloop", "超级高铁（Hyperloop）"],
+    ].map(([slug, title, title_zh, language = "English"]) => ({ slug, title, title_zh, language }));
+    const f = fixture({ access: refused(ACCOUNTS), replies: { "/api/samples": listed } });
+    await settle();
+    const list = () => f.get("#landing-sample-list").children.map(({ children: [link] }) => [link.href, link.textContent, link.children[0].textContent]);
+    const inEnglish = listed.slice(0, 5).map(({ slug, title }) => [`/samples/${slug}`, title, "Report in English"]);
+    assert.deepEqual(list(), inEnglish, "In English, the first five as /api/samples lists them");
+    const i18n = await import("../../web/static/js/i18n.js");
+    globalThis.document.documentElement ??= {};
+    i18n.setLanguage("Simplified Chinese");
+    f.get("#ui-lang").listeners.change();
+    await settle();
+    assert.deepEqual(list(), [
+      ["/samples/perovskite-silicon-tandem", "钙钛矿-硅叠层太阳能电池", "英文报告"],
+      ["/samples/uhvdc-transmission-zh", "特高压直流输电", "中文报告"],
+      ["/samples/continuous-glucose-monitoring", "糖尿病连续血糖监测", "英文报告"],
+      ["/samples/robotic-assisted-surgery", "机器人辅助手术", "英文报告"],
+      ["/samples/pig-kidney-xenotransplantation", "猪肾异种移植", "英文报告"],
+    ], "In Chinese, the Chinese report second and the others after it in their order");
+    i18n.setLanguage("English");
+    f.get("#ui-lang").listeners.change();
+    await settle();
+    assert.deepEqual(list(), inEnglish, "And back");
+    assert.equal(f.requests.filter((r) => r.url === "/api/samples").length, 1, "...from the list it had already read");
+  },
   // The caption under the scorecard names the sample the scorecard is, by its
   // title in /api/samples in the interface's language, and links to it as the
   // list does (#883). Until then it said only "A real run from November 2026"
@@ -1057,7 +1093,8 @@ const scenarios = {
     assert.equal(page.button("resume").className, "btn btn--secondary", "Resuming is still there, and is no longer the main thing");
     assert.match(page.advice, new RegExp(`^The model this run used, ${OCR}, does not look like a general chat model\\.`));
     assert.ok(!page.all.includes("run-compare"), "No report was written: nothing to compare");
-    assert.equal(page.note, "Resuming starts again at the evidence analysis and reuses what was saved before it.",
+    assert.equal(page.note, "On the same model it starts again at the evidence analysis and reuses what was saved before it; "
+      + "on another model only the search results are reused.",
       "No allowance on this deployment and no model known to the page: neither is guessed");
 
     // An ordinary model whose evidence answers were far shorter than any saved run's.
@@ -1118,8 +1155,9 @@ const scenarios = {
     f.run('deploymentModel = "qwen3.8-max"; quotaEnabled = true; lastQuota = { remaining: 2, limit: 3 }');
     page = paint("failed", { error_code: "provider_unreachable", funded_by: "deployment", artifacts: ["sources"],
       usage: { agents: agents("deepseek-v4.1-flash-1017", 900) } });
-    assert.equal(page.note, "Resuming uses one more of today's runs. It starts again at the evidence analysis and reuses what "
-      + "was saved before it. It will run on qwen3.8-max, not on deepseek-v4.1-flash-1017, which this run used.");
+    assert.equal(page.note, "Resuming uses one more of today's runs. The search results are reused. Every step after them runs "
+      + "again, because saved steps can only be reused on the model that made them. It will run on qwen3.8-max, not on "
+      + "deepseek-v4.1-flash-1017, which this run used.");
     // An account's own keys: the model saved with the account now, asked of the server.
     // The page's client is a module and cannot be changed in place: the name is given another object with two answers of its own.
     f.run(`accountMode = true; accountKeysSaved = true;

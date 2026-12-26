@@ -59,6 +59,13 @@ export function sampleTitle(sample) {
   const named = uiLanguage() === "Simplified Chinese" && typeof sample?.title_zh === "string" && sample.title_zh.trim();
   return named ? sample.title_zh.trim() : String(sample?.title ?? sample?.slug ?? "");
 }
+// The order as the real samplesInOrder gives it: in the Chinese interface the Chinese reports follow the first.
+export function samplesInOrder(samples) {
+  if (uiLanguage() !== "Simplified Chinese") return samples;
+  const inChinese = (sample) => sample?.language === "Simplified Chinese";
+  const rest = samples.slice(1);
+  return [...samples.slice(0, 1), ...rest.filter(inChinese), ...rest.filter((sample) => !inChinese(sample))];
+}
 // The card's facts as the real sampleFacts shapes them, in words a test can tell apart.
 export function sampleFacts(sample) {
   const scored = typeof sample?.overall_score === "number";
@@ -73,7 +80,7 @@ export function sampleFacts(sample) {
 
 
 @pytest.mark.parametrize("scenario", [
-    "index", "each_sample", "history", "language", "article_lang",
+    "index", "each_sample", "history", "language", "order", "article_lang",
     "article_lang_unknown", "unknown_slug",
     "stale_response", "list_failed", "empty_list",
 ])
