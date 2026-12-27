@@ -107,6 +107,9 @@
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
 .console__dialog {
+  /* A dialog is centred by its automatic margins, and the page's reset takes
+     every margin away (base.css): without this it opened in the top left corner. */
+  margin: auto;
   width: min(32rem, calc(100vw - 2 * var(--space-5)));
   padding: var(--space-6);
   border: 1px solid var(--border-default);
