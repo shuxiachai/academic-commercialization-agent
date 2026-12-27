@@ -6,6 +6,8 @@ import json
 import re
 import shutil
 import subprocess
+from collections import Counter
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -563,6 +565,142 @@ def test_smooth_scrolling_only_when_the_reader_has_no_motion_preference():
                 smooth += 1
                 assert re.search(r"prefers-reduced-motion\s*:\s*no-preference", media), path.name
     assert smooth, "a reader with no preference still gets smooth scrolling"
+
+
+# Every place where a script sets an example text: (script, variable) -> how
+# often, and the field's tag and class in index.html or in the script itself.
+# i18n.js sets it only on fields that have data-i18n-placeholder in the page.
+SCRIPT_PLACEHOLDERS = {
+    ("app.js", "topic"): (2, "textarea", "composer__input"),
+    ("byok_fields.js", "model"): (1, "input", "gate__input"),
+    ("i18n.js", "node"): (1, None, None),
+    ("result.js", "search"): (1, "input", "sources__search"),
+}
+
+
+def _script_placeholders(scripts: dict[str, str]) -> Counter:
+    """How often each script sets a placeholder, by script and variable."""
+    found = Counter()
+    for name, source in scripts.items():
+        for match in re.finditer(
+                r"""([\w$.]*)(?:\.placeholder\s*=(?!=)"""
+                r"""|\[["']placeholder["']\]\s*=(?!=)"""
+                r"""|\.setAttribute\(\s*["']placeholder["'])"""
+                r"""|(?<![\w$-])["']?placeholder["']?\s*:""", source):
+            found[name, match.group(1) or ""] += 1
+    return found
+
+
+class _PlaceholderFields(HTMLParser):
+    """The fields of a page that have an example text, each with its ancestors.
+
+    An element is (tag, classes, id), and a field's path ends with the field.
+    """
+
+    def __init__(self, html: str):
+        super().__init__()
+        self.open: list[tuple[str, set[str], str]] = []
+        self.fields: list[list[tuple[str, set[str], str]]] = []
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        element = (tag, set((attributes.get("class") or "").split()), attributes.get("id") or "")
+        if tag in ("input", "textarea") and {"placeholder", "data-i18n-placeholder"} & attributes.keys():
+            self.fields.append([*self.open, element])
+        if tag not in ("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+                       "source", "track", "wbr"):
+            self.open.append(element)
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.open) - 1, -1, -1):
+            if self.open[index][0] == tag:
+                del self.open[index:]
+                return
+
+
+def _selects(selector: str, path: list[tuple[str, set[str], str]]) -> bool:
+    """Whether a selector of tags, classes and ids, with spaces between, is for the path's last element.
+
+    Anything else, such as a state, doesn't count: the field isn't always in it.
+    """
+    def fits(compound: str, element: tuple[str, set[str], str]) -> bool:
+        if not re.fullmatch(r"[\w-]*(?:[.#][\w-]+)*", compound):
+            return False
+        tag, classes, identifier = element
+        return (re.match(r"[\w-]*", compound).group() in ("", tag)
+                and set(re.findall(r"\.([\w-]+)", compound)) <= classes
+                and set(re.findall(r"#([\w-]+)", compound)) <= {identifier})
+
+    *outer, last = selector.split()
+    if not fits(last, path[-1]):
+        return False
+    ancestors = iter(path[:-1])
+    return all(any(fits(compound, element) for element in ancestors) for compound in outer)
+
+
+def _fields_without_placeholder_rule(html: str, css: str) -> list[str]:
+    """The page's fields with an example text that no ::placeholder rule outside @media is for."""
+    selectors = [selector.removesuffix("::placeholder")
+                 for media, selectors, _, _ in _style_rules(css) if not media
+                 for selector in selectors if re.search(r"\S::placeholder$", selector)]
+    return [f"<{path[-1][0]} id={path[-1][2]!r} class={' '.join(sorted(path[-1][1]))!r}>"
+            for path in _PlaceholderFields(html).fields
+            if not any(_selects(selector, path) for selector in selectors)]
+
+
+def _page_css(html: str) -> str:
+    return "\n".join((ROOT / f"web/static/css/{name}.css").read_text(encoding="utf-8")
+                     for name in re.findall(r'<link rel="stylesheet" href="/static/css/([\w-]+)\.css">', html))
+
+
+def test_every_field_with_an_example_text_has_a_placeholder_rule():
+    """#1414: without a rule the browser picks its own grey, 3.65:1 on the dark theme.
+
+    test_small_text_colours_reach_aa_contrast_in_both_palettes measures the
+    colours of the rules that exist.
+    """
+    pages = {path.name: path.read_text(encoding="utf-8") for path in sorted((ROOT / "web").glob("*.html"))}
+    assert _PlaceholderFields(pages["index.html"]).fields, "no field found: the page reader is broken"
+    for name, html in pages.items():
+        missing = _fields_without_placeholder_rule(html, _page_css(html))
+        assert not missing, f"{name}: no ::placeholder rule for {', '.join(missing)}"
+
+    scripts = {path.name: path.read_text(encoding="utf-8")
+               for path in sorted((ROOT / "web/static/js").glob("*.js"))}
+    listed = {place: count for place, (count, _, _) in SCRIPT_PLACEHOLDERS.items()}
+    found = _script_placeholders(scripts)
+    changed = [f"{script}: {variable or 'a field'}" for script, variable in sorted(found.keys() | listed.keys())
+               if found[script, variable] != listed.get((script, variable), 0)]
+    assert not changed, f"SCRIPT_PLACEHOLDERS doesn't match where scripts set a placeholder: {', '.join(changed)}"
+    for (script, variable), (_, tag, class_name) in SCRIPT_PLACEHOLDERS.items():
+        if tag is None:
+            continue
+        assert class_name in scripts[script] + INDEX, f"{script}: {variable} has another class now"
+        missing = _fields_without_placeholder_rule(
+            f'<{tag} class="{class_name}" placeholder="">', _page_css(INDEX))
+        assert not missing, f"{script}: no ::placeholder rule for {variable}, {missing[0]}"
+
+
+def test_a_field_without_a_placeholder_rule_is_found():
+    """The readers behind the test above, on made-up fields."""
+    css = ".a::placeholder, .box input::placeholder { color: red; }"
+    page = '<div class="box"><br><input id="in"></div><textarea class="{}" id="new" placeholder="x"></textarea>'
+    assert _fields_without_placeholder_rule(page.format("a"), css) == []
+    assert _fields_without_placeholder_rule(page.format("b"), css) == ["<textarea id='new' class='b'>"]
+    inside, outside = '<div class="box"><p><input placeholder="x"></p></div>', '<input placeholder="x">'
+    assert _fields_without_placeholder_rule(inside, css) == []
+    assert _fields_without_placeholder_rule(outside, css) == ["<input id='' class=''>"]
+    # Neither rule applies to the field at all times
+    for partial in ("@media print { .a::placeholder { color: red; } }",
+                    ".a:disabled::placeholder { color: red; }"):
+        assert _fields_without_placeholder_rule(page.format("a"), partial), partial
+
+    for source in ('box.placeholder = t("x");', 'box.setAttribute("placeholder", "x");',
+                   'box["placeholder"] = "x";'):
+        assert _script_placeholders({"new.js": source}) == {("new.js", "box"): 1}, source
+    assert _script_placeholders({"new.js": 'Object.assign(box, { placeholder: "x" });'}) == {("new.js", ""): 1}
+    assert not _script_placeholders({"new.js": 'const x = { topic_placeholder: "x" }; box.placeholder == "x";'})
 
 
 def test_a_toast_lasts_as_long_as_its_message_and_waits_for_the_pointer():
