@@ -1722,6 +1722,11 @@
   font-size: var(--text-sm);
   color: var(--danger);
 }
+.gate__note {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
 .gate__hint {
   font-size: var(--text-xs);
   color: var(--text-tertiary);

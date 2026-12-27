@@ -338,7 +338,8 @@ function restoreScrollFor(view) {
 function paintViewerNote(gone) {
   const note = $("#viewer-note");
   if (!note) return;
-  const key = gone ? "viewer_note_gone" : "viewer_note";
+  // Someone whose own session ended is not told that a report was shared with them.
+  const key = viewerSessionEnded ? "msg_session_ended" : gone ? "viewer_note_gone" : "viewer_note";
   if (note.dataset.i18n === key) return;
   note.dataset.i18n = key;
   note.textContent = t(key);
@@ -3292,7 +3293,18 @@ function paintCapacityLabel() {
 
 let sessionEndHandled = false;
 
+/* The stored session was refused before the page knew who is visiting: it
+ * ended while no page was open. Any of the boot's early requests can be the
+ * one that learns it, and api.js has removed the session by the time the
+ * access check is read, so it is noted here, where the refusal is noticed.
+ * decideAccess says it, once. The pages of an emailed link answer that link
+ * and say nothing about a session; their address changes before the check. */
+let endedBeforeBoot = false;
+const signInEnded = () => endedBeforeBoot && Boolean(authConfig?.enabled);
+const openedByEmail = location.pathname === "/verify" || location.pathname === "/reset";
+
 function handleSessionEnded() {
+  if (!accountMode && !openedByEmail) endedBeforeBoot = true;
   if (!accountMode || sessionEndHandled) return;
   sessionEndHandled = true;
   accountMode = false;
@@ -4150,14 +4162,23 @@ function sharedPath() {
  * card in front of the report, so the person a link was for had to create
  * an account to read one. They read it now. What they are not given is
  * anything that belongs to an identity: no history, no composer, nothing
- * that changes the run. The bar is the way in, through the same card. */
-function enterViewer() {
+ * that changes the run. The bar is the way in, through the same card.
+ *
+ * `sessionEnded`: this browser had a session and the server refused it. The
+ * report may be the reader's own, so the bar says that instead and offers only
+ * "Sign in". It is shown even if the other notice was closed in this tab. */
+let viewerSessionEnded = false;
+
+function enterViewer({ sessionEnded = false } = {}) {
   viewerMode = true;
+  viewerSessionEnded = sessionEnded;
   $("#workbench").dataset.viewer = "true";
-  $("#viewer-bar").hidden = noticeWasHidden();
+  $("#viewer-bar").hidden = !sessionEnded && noticeWasHidden();
+  paintViewerNote(false);
   $("#viewer-close").onclick = hideViewerNotice;
-  $("#viewer-create").hidden = !authConfig?.signup_open;
+  $("#viewer-create").hidden = sessionEnded || !authConfig?.signup_open;
   $("#viewer-sign-in").hidden = false;
+  $("#viewer-sign-in").className = `btn btn--${sessionEnded ? "primary" : "secondary"}`;
   let opening = false;
   const open = (creating) => async () => {
     if (opening) return;
@@ -4341,12 +4362,12 @@ async function showLanding() {
   $("#landing-key-guide-trial").hidden = !(authConfig?.trial_runs > 0);
   let opening = false;
   await new Promise((resolve) => {
-    const open = (creating) => async () => {
+    const open = (creating, noteKey = null) => async () => {
       if (opening) return;
       opening = true;
       try {
         // "back" is the card put down again: the landing stays, buttons live.
-        if (await showGate(null, { creating, back: true }) !== "back") resolve();
+        if (await showGate(null, { creating, back: true, noteKey }) !== "back") resolve();
       } finally {
         opening = false;
       }
@@ -4365,7 +4386,9 @@ async function showLanding() {
     }
     // A button pressed while the check was out is the later wish of the two.
     const wanted = landingPress ?? named;
-    if (wanted !== undefined) open(wanted)();
+    // Someone whose session ended has an account: the sign-in, and why.
+    if (signInEnded()) open(false, "msg_session_ended")();
+    else if (wanted !== undefined) open(wanted)();
   });
   landing.hidden = true;
   workbench.hidden = false;
@@ -4822,7 +4845,7 @@ async function decideAccess() {
   // A shared run or comparison is read without an identity; everything
   // else on a gated deployment is the workbench, which needs one.
   if (sharedPath()) {
-    enterViewer();
+    enterViewer({ sessionEnded: signInEnded() });
     return;
   }
   if (landingWanted()) await showLanding();
@@ -4891,7 +4914,8 @@ function keyProblem(verdict, creds) {
  * resolving "back" instead of letting anyone in. Both are the landing's. */
 // `reset` is the token from a reset link: the card opens on the new-password form.
 // `opener` is the control the key form was opened from, which gets focus back.
-function showGate(errorKey = null, { keysOnly = false, creating: startCreating = false, back = false, reset = null, reason = null, opener = null } = {}) {
+// `noteKey` is a sentence over the sign-in form that says why the card is there.
+function showGate(errorKey = null, { keysOnly = false, creating: startCreating = false, back = false, reset = null, reason = null, opener = null, noteKey = null } = {}) {
   // The card is who is visiting, as far as the page will know until it is
   // put down. What the boot asked for early is dropped: the card may stay
   // open for minutes, and the identity it ends with may be another one.
@@ -5298,6 +5322,15 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     const inviteShown = creating && (authConfig?.signup === "invite" || inviteNeeded);
     showInvite(inviteShown);
     syncBack();
+    // Not over the form for a new account, whose reader has no session to end.
+    const note = $("#account-note");
+    const noted = Boolean(noteKey) && !creating;
+    note.hidden = !noted;
+    if (noted) say(note, noteKey);
+    // The card opens with the focus in this field: a screen reader reads the
+    // sentence with it.
+    if (noted) $("#account-email-input").setAttribute("aria-describedby", "account-note");
+    else $("#account-email-input").removeAttribute("aria-describedby");
     $("#account-email-input").focus();
   };
   const showInvite = (shown) => {
