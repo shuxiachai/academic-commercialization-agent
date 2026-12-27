@@ -204,6 +204,23 @@ _COMPOUND_PATTERN = (
     r"(?![\w°℃%/^²³·*]))"
 )
 
+_POW10_EXP = (
+    r"(?:[ \t]*\^[ \t]*(?:\{[+\-−–?\d. \t]*\}|\([+\-−?\d. \t]*\)|"
+    r"(?:[+\-−–?]+(?:\d+(?:\.\d+)*)?|\d+(?:\.\d+)*))"
+    r"|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+"
+    r"|−\d+(?:\.\d+)*)"
+)
+_PLAIN_NUMBER = r"(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
+_POW10_ITEM = r"(?:" + _PLAIN_NUMBER + r"[ \t]*[×*x][ \t]*)?10" + _POW10_EXP
+_RANGE_SEP = r"[ \t]*[–—\-−][ \t]*"
+_POWER_OF_TEN_RE = re.compile(
+    r"(?P<sign>[+\-−]\s*)?10(?:"
+    r"[ \t]*\^[ \t]*(?P<caret>\{[ \t]*[+\-−–]?\d+[ \t]*\}|[+\-−–]?\d+)"
+    r"|(?P<sup>[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
+    r"|−(?P<minus>[1-9])"
+    r")"
+)
+
 _FIGURE_RE = re.compile(
     # Consume the entire exponent and a spaced unary sign. Otherwise 1e-3%
     # restarts at the exponent suffix and a detached minus becomes unsigned.
@@ -211,9 +228,13 @@ _FIGURE_RE = re.compile(
     # Also consume an attached ± uncertainty so "a ± b unit" and "(a ± b) unit"
     # bind `unit` to `a` without emitting `b` as a separate figure.
     # Do not start right after '@' in metric thresholds like "mAP@0.5" or "AP@50".
-    r"(?<![\w.@])(?P<num>(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
+    r"(?<![\w.@])(?P<num>(?:[+\-−]\s*)?(?:"
+    # A range with a power of ten at either end is one notation.
+    + _PLAIN_NUMBER + _RANGE_SEP + _POW10_ITEM +
+    r"|" + _POW10_ITEM + r"(?:" + _RANGE_SEP + r"(?:" + _POW10_ITEM + r"|" + _PLAIN_NUMBER + r"))?"
+    r"|(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
     r"(?:e[\d+\-−. \t]*|[ \t]*[×*][ \t]*10[ \t]*\^[+\-−\d. \t]*"
-    r"|[ \t]*[–—-][ \t]*\d+(?:\.\d+)?)?)"
+    r"|[ \t]*[–—-][ \t]*\d+(?:\.\d+)?)?))"
     r"(?:\s*±\s*(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:\s*\))?)?"
     r"\s*(?P<unit>" + _SPECIFIC_UNIT_PATTERN + r"|" + _COMPOUND_PATTERN + r"|" + _UNIT_PATTERN + r")?",
     re.IGNORECASE,
@@ -424,12 +445,47 @@ class GroundingReport:
 _DECIMAL_COMMA = re.compile(r"^([+\-−]?\d+),(\d{1,2})$")
 
 
+def _power_of_ten(raw: str) -> str | None:
+    """Return a scientific string (`1eN`) for a clear standalone power of ten."""
+    if len(raw) > 128:
+        return None
+    match = _POWER_OF_TEN_RE.fullmatch(raw)
+    if not match:
+        return None
+    sign = match.group("sign")
+    sign_clean = re.sub(r"\s+", "", (sign or "").replace("−", "-")).lstrip("+")
+    if match.group("minus") is not None:
+        # "-10−2" can be a range from -10 to 2 rather than -(10^-2).
+        if sign is not None:
+            return None
+        exp = -int(match.group("minus"))
+    elif match.group("sup") is not None:
+        exp = int(match.group("sup").translate(_SUPERSCRIPT_EXPONENTS))
+    else:
+        exp = int(match.group("caret").strip("{}").strip().replace("−", "-").replace("–", "-"))
+    return f"{sign_clean}1e{exp}"
+
+
+def _is_bounded_power(raw: str, before: str) -> bool:
+    """Whether this is a power of ten behind a bound word or `≈`.
+
+    It is a round number even when a negative exponent makes it a decimal.
+    """
+    return _power_of_ten(raw) is not None and bool(
+        before.rstrip().endswith("≈") or _BOUND_QUALIFIERS.search(before)
+    )
+
+
 def _normalize_number(raw: str) -> str:
     """'1,250.0' -> '1250'. Thousands separators and trailing zeros are
     formatting, not content, and a claim that writes 26.10% against a source
     that writes 26.1% is quoting the same figure."""
     raw = _DECIMAL_COMMA.sub(r"\1.\2", raw.strip())
-    cleaned = re.sub(r"\s+", "", raw.replace(",", "").replace("−", "-")).lstrip("+").rstrip(".")
+    power = _power_of_ten(raw)
+    if power is not None:
+        cleaned = power
+    else:
+        cleaned = re.sub(r"\s+", "", raw.replace(",", "").replace("−", "-")).lstrip("+").rstrip(".")
     if len(cleaned) > 128:
         raise ValueError("numeric notation exceeds screen bounds")
     if not re.fullmatch(r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", cleaned):
@@ -526,7 +582,8 @@ def checkable_figures(text: str) -> list[tuple[str, str]]:
         # shape — "more than 10 years", "above 100 GPa" — and all three were
         # sound sentences. A check that reports correct reasoning as
         # fabrication is one people stop reading.
-        if "." not in number and _BOUND_QUALIFIERS.search(text[: match.start()]):
+        before = text[: match.start()]
+        if ("." not in number and _BOUND_QUALIFIERS.search(before)) or _is_bounded_power(raw, before):
             continue
 
         # A recognised base with an unsupported suffix (1 cm², 2 kg/foo) is
@@ -679,6 +736,19 @@ def _stated_with_unknown_unit(number: str, haystack: str) -> bool:
     return False
 
 
+def _stated_as_bounded_power(number: str, haystack: str) -> bool:
+    """Whether a cited source states this value as a bounded power of ten.
+
+    `checkable_figures()` leaves out "~10^-2 S/cm" as a round number. That is no
+    reason to report a claim of "10⁻² S/cm" as absent from its source.
+    """
+    return any(
+        _is_bounded_power(match.group("num"), haystack[: match.start()])
+        and _same_numeric_value(number, _normalize_number(match.group("num")))
+        for match in _FIGURE_RE.finditer(haystack)
+    )
+
+
 def _c_unit_collision(number: str, unit: str, present: list[tuple[str, str]],
                       haystack: str) -> bool:
     """Whether a C-rate or a temperature claim meets a source it can't be judged by.
@@ -781,8 +851,8 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
             elif "–" in number or any(
                 "–" in source_number or source_unit == _UNKNOWN_UNIT + "numeric notation"
                 for source_number, source_unit in present
-            ) or _stated_with_unknown_unit(number, haystack) or _c_unit_collision(
-                number, unit, present, haystack):
+            ) or _stated_with_unknown_unit(number, haystack) or _stated_as_bounded_power(
+                number, haystack) or _c_unit_collision(number, unit, present, haystack):
                 source_unknown_collision = True
             else:
                 miss.append(_render(number, unit))

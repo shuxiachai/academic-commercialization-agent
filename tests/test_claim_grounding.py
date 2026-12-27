@@ -1191,3 +1191,140 @@ class BatteryCRateTests(TestCase):
             with self.subTest(source=source):
                 check = self._check("The cell was cycled at 0.5 C.", source)
                 self.assertEqual((check.status, check.ungrounded), ("unverifiable", ()))
+
+
+class PowerOfTenTests(TestCase):
+    """Standalone powers of ten are read whole; ambiguous forms abstain."""
+
+    @staticmethod
+    def _result(claim, source):
+        return check_report(_Report(
+            [_Finding("F1", claim, ["A1"])], [_Source("A1", _abstract(source))],
+        ))
+
+    def test_table_one_extraction_and_as_finding_and_as_source(self):
+        cases = (
+            ("~10^-2 S/cm", [], "unrelated prose", None, "-2 S/cm", "ungrounded"),
+            ("10−2 S/cm", [("0.01", "s/cm")], "0.01 S/cm", "grounded", "0.01 S/cm", "grounded"),
+            ("10^5 cycles", [("100000", "cycles")], "100,000 cycles", "grounded", "100,000 cycles", "grounded"),
+            ("1.2 × 10−2 S/cm", [("1.2 × 10−2", "?unknown:numeric notation")],
+             "1.2 S/cm", "unverifiable", "1.2 S/cm", "unverifiable"),
+            ("2.5 x 10^5 cycles", [("2.5 x 10^5", "?unknown:numeric notation")],
+             "5 cycles", "unverifiable", "5 cycles", "unverifiable"),
+            ("1.2 × 10⁻² S/cm", [("1.2 × 10⁻²", "?unknown:numeric notation")],
+             "1.2 S/cm", "unverifiable", "1.2 S/cm", "unverifiable"),
+            ("10⁻² S/cm", [("0.01", "s/cm")], "0.01 S/cm", "grounded", "0.01 S/cm", "grounded"),
+            ("10−2 S cm−1", [("0.01", "?unknown:S")], "0.01 S/cm", "unverifiable", "0.01 S/cm", "unverifiable"),
+            ("10⁵ cycles", [("100000", "cycles")], "100,000 cycles", "grounded", "100,000 cycles", "grounded"),
+            ("1.2×10^-2 S/cm", [("1.2×10^-2", "?unknown:numeric notation")],
+             "1.2 S/cm", "unverifiable", "1.2 S/cm", "unverifiable"),
+        )
+        for text, expected, finding_peer, finding_status, source_peer, source_status in cases:
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), expected)
+                as_finding = self._result(text, finding_peer).checks
+                self.assertEqual(as_finding[0].status if as_finding else None, finding_status)
+                as_source = self._result(source_peer, text).checks
+                self.assertEqual(as_source[0].status if as_source else None, source_status)
+        self.assertEqual(self._result("2 S/cm", "10−2 S cm−1").checks[0].status, "ungrounded")
+
+    def test_table_two_as_finding_and_as_source(self):
+        cases = (
+            ("~10^-2 S/cm", "≈10−2 S cm−1", None, None),
+            ("~10^-2 S/cm", "10⁻² S/cm", None, "unverifiable"),
+            ("10^5 cycles", "100,000 cycles", "grounded", "grounded"),
+            ("10^5 cycles", "10^6 cycles, after 5 cycles of forming", "ungrounded", "ungrounded"),
+            ("1.2 × 10⁻² S/cm", "1.2 × 10⁻³ S/cm", "unverifiable", "unverifiable"),
+        )
+        for finding, source, forward_status, reverse_status in cases:
+            with self.subTest(finding=finding, source=source):
+                forward = self._result(finding, source).checks
+                self.assertEqual(forward[0].status if forward else None, forward_status)
+                reverse = self._result(source, finding).checks
+                self.assertEqual(reverse[0].status if reverse else None, reverse_status)
+        reversed_row4 = self._result("10^6 cycles, after 5 cycles of forming", "10^5 cycles").checks[0]
+        self.assertEqual((reversed_row4.grounded, reversed_row4.ungrounded), ((), ("1000000 cycles", "5 cycles")))
+
+    def test_real_difference_is_still_flagged_across_spellings(self):
+        for finding in (
+            "a conductivity of 10^-2 S/cm",
+            "a conductivity of 10⁻² S/cm",
+            "a conductivity of 10−2 S/cm",
+            "a conductivity of 10^{-2} S/cm",
+            "a conductivity of 10^{−2} S/cm",
+        ):
+            with self.subTest(finding=finding):
+                check = self._result(finding, "a conductivity of 10⁻³ S/cm").checks[0]
+                self.assertEqual((check.status, check.ungrounded), ("ungrounded", ("0.01 s/cm",)))
+
+    def test_clear_variants_unreadable_forms_and_exact_comparison(self):
+        for text, expected in (
+            ("10^{-2} S/cm", [("0.01", "s/cm")]),
+            ("10^{−2} S/cm", [("0.01", "s/cm")]),
+            ("10^−2 S/cm", [("0.01", "s/cm")]),
+            ("10^–2 S/cm", [("0.01", "s/cm")]),
+            ("10^{–2} S/cm", [("0.01", "s/cm")]),
+            ("10⁺⁵ cycles", [("100000", "cycles")]),
+            ("10−1 S/cm", [("0.1", "s/cm")]),
+            ("10−9 S/cm", [("0.000000001", "s/cm")]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), expected)
+        for text in (
+            "10−10 S/cm",
+            "10−15 MPa",
+            "10−0 S/cm",
+            "−10−2 S/cm",
+            "10^(?8) S/cm",
+            "10⁻³–10⁻² S/cm",
+            "10^-3–10^-2 S/cm",
+            "10^5–10^6 cycles",
+            "10−3–10−2 S/cm",
+            "10⁻³−10⁻² S/cm",
+            "0.1–10^-2 S/cm",
+            "10-10^2 K",
+            "10^-2–1 S/cm",
+            "1.2*10^-2 S/cm",
+            "1.2x10⁻² S/cm",
+            "1.2 × 10⁻²–1.5 × 10⁻¹ S/cm",
+        ):
+            with self.subTest(text=text):
+                figures = checkable_figures(text)
+                self.assertEqual(len(figures), 1, figures)
+                self.assertEqual(figures[0][1], "?unknown:numeric notation")
+        self.assertEqual(self._result("10⁻¹⁰⁰ S/cm", "1e-100 S/cm").checks[0].status, "grounded")
+        self.assertEqual(self._result("10⁻¹⁰⁰ S/cm", "10⁻⁹⁹ S/cm").checks[0].status, "ungrounded")
+
+    def test_ambiguous_minus_and_unchanged_forms(self):
+        self.assertEqual(self._result("10−15 MPa", "15 MPa").checks[0].status, "unverifiable")
+        self.assertEqual(self._result("15 MPa", "10−15 MPa").checks[0].status, "unverifiable")
+        self.assertEqual(checkable_figures("10-2 S/cm"), [("10–2", "s/cm")])
+        self.assertEqual(checkable_figures("10–15 MPa"), [("10–15", "mpa")])
+        self.assertEqual(checkable_figures("108 cycles"), [("108", "cycles")])
+        self.assertEqual(checkable_figures("1.2e-2 S/cm"), [("0.012", "s/cm")])
+        five_power = checkable_figures("5 ×10^3 K")
+        self.assertEqual(len(five_power), 1)
+        self.assertEqual(five_power[0][1], "?unknown:numeric notation")
+
+    def test_bound_words_before_powers_of_ten_give_no_figure(self):
+        for text in (
+            "exceeding 10⁻³ S/cm",
+            "above 10^-2 S/cm",
+            "more than 10^5 cycles",
+            "~10^-2 S/cm",
+            "≈10−2 S cm−1",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [])
+        self.assertEqual(checkable_figures("≈26%"), [("26", "%")])
+
+    def test_a_bounded_power_in_the_source_is_no_proof_of_absence(self):
+        for finding, source in (
+            ("10^5 cycles", "more than 10^5 cycles"),
+            ("100,000 cycles", "more than 10^5 cycles"),
+            ("10⁻² S/cm", "~10^-2 S/cm"),
+            ("0.01 S/cm", "≈10−2 S/cm"),
+        ):
+            with self.subTest(finding=finding, source=source):
+                self.assertEqual(self._result(finding, source).checks[0].status, "unverifiable")
+        self.assertEqual(self._result("10^4 cycles", "more than 10^5 cycles").checks[0].status, "ungrounded")
