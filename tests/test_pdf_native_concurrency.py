@@ -48,6 +48,10 @@ def install_native_probe(monkeypatch, lock, *, concurrent=False, fail=False):
                 raise ValueError("malformed native page")
             return "Public fixture abstract"
 
+        def count_chars(self):
+            lock.assert_owned()
+            return len("Public fixture abstract")
+
         def close(self):
             lock.assert_owned()
             closed.append("text")

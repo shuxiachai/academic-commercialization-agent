@@ -12,6 +12,7 @@ the double was cleaner than the real upstream, so the bug lived in the gap.
 
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +22,7 @@ from pydantic import ValidationError
 
 from academic_agent.pdf_extractor import (
     _MAX_PAGES_SCANNED,
+    _PAPER_EXTRACTION_SYSTEM_PROMPT,
     _pages_to_scan,
     PaperContribution,
     extract_paper_contribution,
@@ -274,3 +276,227 @@ class SampledPageLabellingTests(unittest.TestCase):
         for page in (0, 1, 2, total - 2, total - 1):
             with self.subTest(page=page):
                 self.assertIn(f"marker{page}", text)
+
+
+_LINE = ("Times-Roman", 10, 0)
+_RAISED = ("Times-Roman", 7, 3.6)
+_SIGN = ("Vera", 7, 3.6)
+#: The issue's example: "grown at 10⁻⁸ mbar, 5 × 5 mm".
+_GROWN_AT = [
+    (*_LINE, "grown at 10"), (*_SIGN, "\N{MINUS SIGN}"), (*_RAISED, "8"), (*_LINE, " mbar, 5 "),
+    ("Vera", 10, 0, "\N{MULTIPLICATION SIGN}"), (*_LINE, " 5 mm"),
+]
+
+
+def _typeset(*lines: list[tuple], named: str | None = "as they are", matrix=None) -> Path:
+    """Write lines of (font, size, rise, text) parts.
+
+    named is the entry that the minus and the times sign get in the font's
+    table of characters; None removes the table.
+    """
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen import canvas
+
+    path = Path(tempfile.mkdtemp()) / "paper.pdf"
+    # ReportLab brings this font with it, and it has both signs.
+    pdfmetrics.registerFont(TTFont("Vera", "Vera.ttf"))
+    page = canvas.Canvas(str(path), pageCompression=0)
+    if matrix:
+        page.transform(*matrix)
+    for number, parts in enumerate(lines):
+        text = page.beginText(60, 700 - 20 * number)
+        for font, size, rise, part in parts:
+            text.setFont(font, size)
+            text.setRise(rise)
+            text.textOut(part)
+        page.drawText(text)
+    page.save()
+    data = path.read_bytes()
+    if named is None:
+        data = re.sub(rb"/ToUnicode \d+ 0 R", lambda match: b" " * len(match.group()), data)
+    elif named != "as they are":
+        assert b"<2212>" in data or b"<00D7>" in data
+        data = data.replace(b"<2212>", named.encode()).replace(b"<00D7>", named.encode())
+    path.write_bytes(data)
+    return path
+
+
+def _read(*lines: list[tuple], **options) -> str:
+    return extract_pdf_text(_typeset(*lines, **options)).removeprefix("[Page 1]\n")
+
+
+class ExponentTests(unittest.TestCase):
+    """10⁻⁸ mbar was read as "108 mbar", and nothing showed that a sign was
+    missing. The model could take the figure over into the key metrics."""
+
+    def test_a_readable_exponent_is_marked(self):
+        self.assertEqual(_read(_GROWN_AT), "grown at 10^-8 mbar, 5 × 5 mm")
+
+    def test_a_sign_without_a_usable_name_is_marked_as_unread(self):
+        for named in ("<0002>", "<0000>", None):
+            with self.subTest(named=named):
+                self.assertEqual(_read(_GROWN_AT, named=named), "grown at 10^(?8) mbar, 5 � 5 mm")
+
+    def test_an_exponent_without_a_sign(self):
+        self.assertEqual(_read([(*_LINE, "at 10"), (*_RAISED, "8"), (*_LINE, " cells")]), "at 10^8 cells")
+        self.assertEqual(_read([(*_LINE, "at 10"), (*_RAISED, "+12"), (*_LINE, " cells")]), "at 10^+12 cells")
+
+    def test_the_numbers_around_it_do_not_hide_the_ten(self):
+        for before in ("5 x 10", "5x10", "(10", "~10", "10"):
+            with self.subTest(before=before):
+                self.assertEqual(_read([(*_LINE, before), (*_RAISED, "8"), (*_LINE, ") m")]), f"{before}^8) m")
+
+    def test_several_exponents_in_one_line(self):
+        parts = [(*_LINE, "10"), (*_SIGN, "\N{MINUS SIGN}"), (*_RAISED, "8"), (*_LINE, " to 10"),
+                 (*_SIGN, "\N{MINUS SIGN}"), (*_RAISED, "10"), (*_LINE, " mbar")]
+        self.assertEqual(_read(parts), "10^-8 to 10^-10 mbar")
+        self.assertEqual(_read(parts, named="<0002>"), "10^(?8) to 10^(?10) mbar")
+
+    def test_an_exponent_at_the_end_of_a_line_keeps_the_line_break(self):
+        text = _read([(*_LINE, "grown at 10"), (*_RAISED, "8")], [(*_LINE, "mbar and more")])
+        self.assertEqual(text.splitlines(), ["grown at 10^8", "mbar and more"])
+
+    def test_a_minus_drawn_as_a_line_is_marked_as_unread(self):
+        """The line is no character. All that is left of it is the gap."""
+        from reportlab.pdfgen import canvas
+
+        path = Path(tempfile.mkdtemp()) / "paper.pdf"
+        page = canvas.Canvas(str(path))
+        for x, y, size, text in ((60, 700, 10, "10"), (74.8, 703.6, 7, "8"), (81, 700, 10, "mbar")):
+            page.setFont("Times-Roman", size)
+            page.drawString(x, y, text)
+        page.line(70.6, 705.7, 74.3, 705.7)
+        page.save()
+        self.assertEqual(extract_pdf_text(path), "[Page 1]\n10^(?8) mbar")
+
+    def test_scaled_and_turned_text(self):
+        """A size of its own says nothing: PDFs write size 1 and scale it, and
+        wide tables stand on their side."""
+        tenth = [(font, size / 10, rise / 10, text) for font, size, rise, text in _GROWN_AT]
+        self.assertEqual(_read(tenth, matrix=(10, 0, 0, 10, -540, -6300)), "grown at 10^-8 mbar, 5 × 5 mm")
+        self.assertEqual(_read(_GROWN_AT, matrix=(0, 1, -1, 0, 900, 100)), "grown at 10^-8 mbar, 5 × 5 mm")
+
+    def test_the_system_prompt_explains_the_marks(self):
+        for mark in ("10^-8", "10^(?8)", "�"):
+            self.assertIn(mark, _PAPER_EXTRACTION_SYSTEM_PROMPT)
+
+
+class UnchangedTextTests(unittest.TestCase):
+    """A mark in the wrong place is as bad as a missing one."""
+
+    def _assert_unchanged(self, *lines: list[tuple], **options) -> str:
+        import pypdfium2 as pdfium
+
+        path = _typeset(*lines, **options)
+        with pdfium.PdfDocument(str(path)) as document:
+            before = document[0].get_textpage().get_text_range().strip()
+        self.assertEqual(extract_pdf_text(path), f"[Page 1]\n{before}")
+        return before
+
+    def test_a_number_on_the_line(self):
+        self.assertEqual(self._assert_unchanged([(*_LINE, "at 108 mbar")]), "at 108 mbar")
+
+    def test_other_raised_and_lowered_text(self):
+        lowered = ("Times-Roman", 7, -2)
+        for name, parts in {
+            "reference after a word": [(*_LINE, "10 cells"), (*_RAISED, "12"), (*_LINE, " were")],
+            "ordinal": [(*_LINE, "the 1"), (*_RAISED, "st"), (*_LINE, " of 10")],
+            "tenth": [(*_LINE, "the 10"), (*_RAISED, "th"), (*_LINE, " of May")],
+            "formula": [(*_LINE, "10 H"), (*lowered, "2"), (*_LINE, "O")],
+            "index": [(*_LINE, "x10"), (*lowered, "2"), (*_LINE, " is")],
+            "year": [(*_LINE, "in 2010"), (*_RAISED, "12"), (*_LINE, " we")],
+            "longer number": [(*_LINE, "all 110"), (*_RAISED, "3"), (*_LINE, " were")],
+            "decimal": [(*_LINE, "p of 0.10"), (*_RAISED, "3"), (*_LINE, " was")],
+            "name": [(*_LINE, "the PM10"), (*_RAISED, "3"), (*_LINE, " value")],
+            "several references": [(*_LINE, "all 10"), (*_RAISED, "3,4"), (*_LINE, " were")],
+            "next word's own number": [(*_LINE, "10 "), (*_RAISED, "40"), (*_LINE, "Ca ions")],
+        }.items():
+            with self.subTest(name):
+                self._assert_unchanged(parts)
+
+    def test_the_next_word_s_number_without_a_space_character(self):
+        """Many PDFs only leave a gap between words, as a drawn minus does."""
+        import pypdfium2 as pdfium
+        from reportlab.pdfgen import canvas
+
+        path = Path(tempfile.mkdtemp()) / "paper.pdf"
+        page = canvas.Canvas(str(path))
+        for x, y, size, text in ((60, 700, 10, "10"), (74, 703.6, 7, "40"), (81, 700, 10, "Ca ions")):
+            page.setFont("Times-Roman", size)
+            page.drawString(x, y, text)
+        page.save()
+        with pdfium.PdfDocument(str(path)) as document:
+            before = document[0].get_textpage().get_text_range().strip()
+        self.assertEqual(extract_pdf_text(path), f"[Page 1]\n{before}")
+
+    def test_a_fraction_after_the_number(self):
+        self._assert_unchanged([(*_LINE, "10"), (*_RAISED, "3"), ("Times-Roman", 7, 0, "/4"), (*_LINE, " in")])
+
+    def test_a_lost_character_that_is_raised(self):
+        """Units need rules of their own, and are not marked yet."""
+        self._assert_unchanged(
+            [(*_LINE, "10 cm"), (*_SIGN, "\N{MINUS SIGN}"), (*_RAISED, "1"), (*_LINE, " wide")], named="<0002>")
+
+    def test_the_hyphen_of_a_split_word(self):
+        """PDFium gives it the code U+0002, like a character it can't name."""
+        self._assert_unchanged([(*_LINE, "10 thin mem-")], [(*_LINE, "branes")])
+
+    def test_a_space_without_a_name(self):
+        from reportlab.pdfgen import canvas
+
+        path = Path(tempfile.mkdtemp()) / "paper.pdf"
+        _typeset(_GROWN_AT)  # registers the font
+        page = canvas.Canvas(str(path), pageCompression=0)
+        page.setFont("Vera", 10)
+        page.drawString(60, 700, "10 thin films")
+        page.save()
+        data = path.read_bytes()
+        self.assertIn(b"<20> <0020>", data)
+        path.write_bytes(data.replace(b"<20> <0020>", b"<20> <0002>"))
+        self.assertNotIn("�", extract_pdf_text(path))
+
+    def test_identifiers(self):
+        lost = ("Vera", 10, 0, "\N{MULTIPLICATION SIGN}")
+        for parts in (
+            [(*_LINE, "doi:10.1000/ab"), lost, (*_LINE, "10 and on")],
+            [(*_LINE, "doi:10.1000/ab-10"), (*_RAISED, "3"), (*_LINE, " and on")],
+            [(*_LINE, "arXiv:2501.01234"), lost, (*_LINE, " and on")],
+        ):
+            with self.subTest(parts[0][-1]):
+                self._assert_unchanged(parts, **({"named": "<0002>"} if lost in parts else {}))
+
+    def test_a_page_of_which_nothing_can_be_read(self):
+        """With marks it would count as text, and be sent to the model."""
+        path = _typeset([("Vera", 10, 0, "\N{MULTIPLICATION SIGN} \N{MINUS SIGN}")], named="<0002>")
+        self.assertEqual(extract_pdf_text(path), "")
+
+    def test_a_document_without_any_of_these(self):
+        import pypdfium2 as pdfium
+
+        path = _pdf([f"Page {i} has 10 films of 10.5 nm\nand 3 (10%) more-\nover {i}10 others" for i in range(1, 6)])
+        with pdfium.PdfDocument(str(path)) as document:
+            before = [page.get_textpage().get_text_range().strip() for page in document]
+        self.assertEqual(
+            extract_pdf_text(path, max_chars=100_000),
+            "\n\n".join(f"[Page {i}]\n{text}" for i, text in enumerate(before, 1)))
+
+    def test_text_beyond_the_basic_plane_keeps_its_place(self):
+        """PDFium counts such a character twice, which moves what follows."""
+        text = _read(
+            [("Vera", 10, 0, "\N{MULTIPLICATION SIGN}"), (*_LINE, " is 10"), (*_RAISED, "8"), (*_LINE, " mbar")],
+            named="<D835DC00>")
+        self.assertEqual(text, "\U0001d400 is 10^8 mbar")
+
+
+class LostCharacterTests(unittest.TestCase):
+
+    def test_several_in_a_row_get_one_mark(self):
+        parts = [(*_LINE, "a "), ("Vera", 10, 0, "\N{MULTIPLICATION SIGN}" * 3), (*_LINE, " b")]
+        for named in ("<0002>", "<0000>"):
+            with self.subTest(named=named):
+                self.assertEqual(_read(parts, named=named), "a � b")
+
+    def test_one_at_the_end_of_the_page(self):
+        self.assertEqual(
+            _read([(*_LINE, "width 5 "), ("Vera", 10, 0, "\N{MULTIPLICATION SIGN}")], named="<0002>"), "width 5 �")
