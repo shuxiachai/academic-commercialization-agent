@@ -331,5 +331,19 @@ class WhatItMayDoTests(_Console):
         self.assertEqual(self._login(ALICE, "made-by-the-shared-generator-x").status_code, 200)
 
 
+class LandmarkTests(unittest.TestCase):
+    """#1448: the console page marks its content, so a screen reader can jump to it."""
+
+    def test_the_console_content_is_one_main_between_the_header_and_the_dialogs(self):
+        page = (Path(__file__).resolve().parents[1] / "web" / "admin.html").read_text(encoding="utf-8")
+        self.assertEqual(page.count("<main"), 1)
+        start, end = page.index("<main"), page.index("</main>")
+        self.assertGreater(start, page.index("</header>"), "the header stays outside")
+        self.assertLess(end, page.index("<dialog"), "the dialogs stay outside")
+        inside = page[start:end]
+        for marker in ('class="samples__intro"', 'id="console-denied"', 'id="console-body"'):
+            self.assertIn(marker, inside)
+
+
 if __name__ == "__main__":
     unittest.main()
