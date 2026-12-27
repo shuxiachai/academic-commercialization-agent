@@ -316,6 +316,7 @@ if (input.scores) {
                  receipt: nodes.some(n => n.className === "scorecard__cap-receipt"),
                  receipt_text: nodes.find(n => n.className === "scorecard__cap-receipt")?.textContent ?? null };
   out.scorecard_asset_note = nodes.find(n => n.className === "scorecard__asset-note")?.textContent ?? null;
+  out.scorecard_profile = nodes.find(n => n.className === "scorecard__profile")?.textContent ?? null;
 }
 if (input.card) {
   const index = mod.citationIndex(input.card.markdown);
@@ -932,6 +933,20 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual(why[1]["cites"], [])
         zh_why = self._run(scores=scores, language="Simplified Chinese")["why"]
         self.assertEqual(zh_why[0]["sources_label"], "依据：")
+
+    def test_the_scorecard_names_the_profile_behind_its_weights(self):
+        scores = {"overall_score": 67.1, "market_accessibility": 3}
+        cases = (
+            ({"weight_profile": "industrial"}, "English", "Scoring profile: Industrial"),
+            ({"weight_profile": "biomedical"}, "Simplified Chinese", "评分所用的领域：生物医药"),
+            ({"weight_profile": "nautical"}, "English", None),
+            ({}, "English", None),
+            (None, "English", None),
+        )
+        for sources, language, line in cases:
+            with self.subTest(sources=sources, language=language):
+                out = self._run(scores=scores, sources_for_scorecard=sources, language=language)
+                self.assertEqual(out["scorecard_profile"], line)
 
     def test_a_run_without_a_cap_record_says_so_rather_than_unreadable(self):
         """A run from before the receipt existed never wrote one. "Record

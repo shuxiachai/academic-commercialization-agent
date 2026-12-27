@@ -957,6 +957,9 @@ function marketCapSummary(scores, cap) {
     .replace("{to}", () => String(cap.post_cap_score));
 }
 
+// The choices in the profile menu, each with a name in i18n.js.
+const SCORING_PROFILES = new Set(["industrial", "material_science", "biomedical", "clean_tech", "software_ai"]);
+
 // Exported for the sample reader, which shows a committed run's scorecard with
 // no source registry behind it (sources stays null there).
 /** The verdict and the five bars of a scorecard, and nothing else: for a
@@ -993,6 +996,11 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
     el("span", "scorecard__band", name),
     el("span", "scorecard__label", t("readiness")),
   );
+  // The form's "Auto profile" chooses the weights itself, so the reader is told which ones it took.
+  const profile = sources?.weight_profile;
+  if (SCORING_PROFILES.has(profile)) {
+    caption.append(el("span", "scorecard__profile", t("aria_profile") + t("verdict_label_colon") + t(`profile_${profile}`)));
+  }
   head.append(figure, caption);
   wrap.append(head);
   // The scorer rates the technology in the topic and was never told the asset.
