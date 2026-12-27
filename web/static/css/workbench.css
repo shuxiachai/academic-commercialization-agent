@@ -1751,7 +1751,13 @@
    or that rule's colour wins. */
 #pane-run .run-advice { color: var(--warning); }
 #pane-run .run-resume-note, #pane-run .run-leave { color: var(--text-tertiary); }
-.run-leave .gate__switch { margin: 0 0 0 var(--space-2); }
+.run-leave:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-2);
+}
+.run-leave .gate__switch { align-self: baseline; margin: 0; }
 .gate__switch {
   align-self: center;
   margin-top: var(--space-1);

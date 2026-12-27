@@ -780,7 +780,7 @@ const HEADER_STRINGS = {
     fix_model: "Change the model",
     fix_keys: "Check your API keys",
     // While a run is going: it does not need the page.
-    leave_note: "You can close this page. When the assessment finishes, it is in the history on the left.",
+    leave_note: "You can close this page. Find the finished assessment in your run history.",
     leave_notify: "Email me when it finishes",
     outcome_refunded: "This run did not count toward today's quota: it failed before any work began.",
     outcome_refunded_unreachable: "This run did not count toward today's quota: the model provider could not be reached, which nothing in your request caused.",
@@ -967,7 +967,7 @@ const HEADER_STRINGS = {
     resumed_toast_plain: "已从检查点续跑。",
     fix_model: "更换模型",
     fix_keys: "检查 API Key",
-    leave_note: "可以关掉这个页面，完成后在左侧历史里找到它。",
+    leave_note: "可以关掉这个页面，评估完成后可在历史记录中查看。",
     leave_notify: "完成时发邮件给我",
     outcome_refunded: "本次运行未计入今日额度：它在开始工作前就失败了。",
     outcome_refunded_unreachable: "本次运行未计入今日额度：模型服务暂时无法连接，与你的请求无关。",
