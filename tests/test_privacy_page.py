@@ -344,9 +344,9 @@ class EmailAndAccountClaimsTests(unittest.TestCase):
         # The page's name for the box is the box's.
         strings = (Path(__file__).resolve().parents[1] / "web/static/js/i18n.js").read_text(encoding="utf-8")
         self.assertIn('byok_to_account: "Save these keys to my account"', strings)
-        self.assertIn('byok_to_account: "把这些密钥保存到我的账号"', strings)
+        self.assertIn('byok_to_account: "把这些 API Key 保存到我的账号"', strings)
         self.assertEqual(_PAGE.count("Save these keys to my account"), 2)
-        self.assertEqual(_PAGE.count("把这些密钥保存到我的账号"), 2)
+        self.assertEqual(_PAGE.count("把这些 API Key 保存到我的账号"), 2)
 
     def test_wrong_passwords_are_counted_against_the_network_address_and_the_page_says_so(self):
         keys = [key for key, _ in accounts._throttle_keys("a@example.org", "203.0.113.9")]

@@ -69,7 +69,7 @@ COPY = {
     "zh-CN": {
         "unverified": "请先验证邮箱：打开我们发给你的链接，或在侧栏重新发送。",
         "keys_title": "使用自己的 API Key",
-        "keys_required": "开始前请先添加你的 API Key：账号运行使用自己的密钥。",
+        "keys_required": "开始前请先添加你的 API Key：账号运行需使用自己的 Key。",
         "notice": f"请验证邮箱：验证链接已发到 {EMAIL}，打开后即可开始评估。",
         "verified_sign_in": "邮箱已验证，请登录后继续。",
         "expired": "这个验证链接已过期。请登录后重新发送。",

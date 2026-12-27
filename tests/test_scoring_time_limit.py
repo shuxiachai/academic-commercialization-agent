@@ -60,7 +60,7 @@ SCORER = f"Commercialization Readiness Scorer for {TOPIC}"
 # What the run had saved when the scorer was refused (production, 2026-11-27).
 SAVED = ["retrieval", "academic", "patent", "market", "writer", "reviewer"]
 NOT_YOURS_EN = "Nothing in your topic or keys caused this."
-NOT_YOURS_ZH = "这不是你的题目或 Key 的问题。"
+NOT_YOURS_ZH = "这不是你的课题或 API Key 的问题。"
 
 
 def _refusal_text(remaining: float = 200.8, required: float = 300.0) -> str:

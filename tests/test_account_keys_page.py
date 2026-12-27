@@ -196,7 +196,7 @@ def test_the_saved_model_field_is_named_by_a_label_a_reader_can_see(strings):
     label = re.search(r'<label\b[^>]*\bfor="byok-saved-model"[^>]*>', index)[0]
     assert 'data-i18n="aria_saved_model"' in label and "hidden" not in label
     assert labels[0] == english("aria_saved_model") == "Model used with the saved keys"
-    assert chinese("aria_saved_model") == "已保存密钥所用的模型"
+    assert chinese("aria_saved_model") == "已保存 API Key 所用的模型"
     # The label is the field's accessible name: nothing on the field overrides it.
     field = re.search(r'<input\b[^>]*\bid="byok-saved-model"[^>]*>', index)[0]
     assert "aria-label" not in field and "aria-labelledby" not in field
@@ -229,7 +229,7 @@ def test_what_the_page_says_about_keys_is_what_happens_to_them(strings):
         for slot in ("{provider}", "{model}", "{llm}", "{search}", "{searchKey}"):
             assert slot in table("byok_saved_summary"), slot
     # The submit button keeps its own words: the box's strings must not take its key.
-    assert english("byok_save") == "Save keys" and chinese("byok_save") == "保存密钥"
+    assert english("byok_save") == "Save keys" and chinese("byok_save") == "保存 API Key"
     for table in text.split('"Simplified Chinese": {', 1):
         keys = re.findall(r"^    ([a-z0-9_]+): ", table, re.M)
         assert len(keys) == len(set(keys)), sorted(key for key in set(keys) if keys.count(key) > 1)
@@ -468,10 +468,10 @@ def test_key_form_opened_from_output_limit_names_reason_focuses_model_and_recogn
     assert "deepseek-v4.1-flash" in zh["runCase"]["reasonText"]
     assert "输出上限" in zh["runCase"]["reasonText"]
     assert zh["runCase"]["focused"] == "byok-saved-model"
-    assert "请添加运行时使用的密钥" not in zh["runCase"]["accountNote"]
+    assert "请添加运行时使用的 API Key" not in zh["runCase"]["accountNote"]
     assert "已加密保存到你的账号里" in zh["runCase"]["accountNote"]
 
     assert zh["menuCase"]["reasonHidden"] is True
     assert zh["menuCase"]["focused"] == "byok-title"
-    assert "请添加运行时使用的密钥" in zh["noSavedCase"]["accountNote"]
+    assert "请添加运行时使用的 API Key" in zh["noSavedCase"]["accountNote"]
     assert zh["noSavedCase"]["focused"] == "byok-model"

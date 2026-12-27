@@ -730,7 +730,7 @@ class UsageSummaryTests(unittest.TestCase):
         the run used, and the page words that pair."""
         own = self._outcome_line(language="Simplified Chinese", state="failed", error=self._OWN_KEY,
                                  error_code="provider_auth", funded_by="own_keys", daily_charge="not_charged")
-        self.assertEqual(own, "有一个服务商拒绝了你的密钥。请在“API Key”里检查模型密钥和检索密钥，然后重新开始。"
+        self.assertEqual(own, "有一个服务商拒绝了你的 Key。请在“API Key”里检查模型 Key 和检索 Key，然后重新开始。"
                               "本次运行不占用每日额度。")
         coded = self._outcome_line(language="Simplified Chinese", state="failed", error=self._OPERATOR_SIDE,
                                    error_code="provider_request_rejected", funded_by="deployment",
@@ -743,7 +743,7 @@ class UsageSummaryTests(unittest.TestCase):
                 self.assertEqual(
                     self._outcome_line(language="Simplified Chinese", state="failed", error="English.",
                                        error_code="insufficient_evidence", funded_by=funded_by),
-                    "系统未能为这个主题收集到足够的已校验证据。请稍后重试或调整主题。")
+                    "系统未能为这个课题收集到足够的已校验证据。请稍后重试或调整课题。")
         self.assertEqual(
             self._outcome_line(language="Simplified Chinese", state="cancelled", error="Cancelled by request.",
                                error_code="cancelled"), "已按请求取消。")

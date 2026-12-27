@@ -3605,7 +3605,7 @@ class CheckWordingTests(unittest.TestCase):
             "同一篇稿件（整篇转载，已收录 www.congress.gov 上的那一份）：'A report'",
             "百科条目不作为市场证据：'Topic - Wikipedia'",
             "证据摘要过短（31 个字符）：'Short'",
-            "专利标题与主题不相关（相关度 0.1）：'Chair'",
+            "专利标题与课题不相关（相关度 0.1）：'Chair'",
             "Crossref 中没有与该标题匹配的元数据 'Some paper' (3 candidates)",
             "Crossref 的发表日期在未来",
             "OpenAlex 记录没有标题",

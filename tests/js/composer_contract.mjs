@@ -753,7 +753,7 @@ const scenarios = {
   async resume_preview() {
     for (const [language, allAgain, revision] of [
       ["English", "every step again", "analysis has been updated"],
-      ["Simplified Chinese", "从头重做每一步", "分析程序更新过"],
+      ["Simplified Chinese", "从头重做每一步", "评估程序更新过"],
     ]) {
       const f = fixture(new Map(), { language });
       const saved = ["retrieval", "academic", "patent", "market", "writer", "reviewer"];
@@ -815,7 +815,7 @@ const scenarios = {
     const API_SENTENCE = "The API's sentence, which names the checkpoint.";
     const FIRST = {
       English: "The analysis reached its time limit. Nothing in your topic or keys caused this.",
-      "Simplified Chinese": "分析超出了时间限制。这不是你的题目或 Key 的问题。",
+      "Simplified Chinese": "评估超出了时间限制。这不是你的课题或 API Key 的问题。",
     };
     const NEXT = {
       English: " Nothing was saved to resume from, so start a new run.",
@@ -1436,7 +1436,7 @@ const scenarios = {
       "Simplified Chinese": [
         ["run_still_running", "本次评估仍在进行，请等待运行结束后再试。"],
         ["run_already_completed", "本次评估已经完成，请打开已完成的报告。"],
-        ["run_progress_unusable", "无法复用本次运行已保存的进度。请对同一主题开始新的评估。"],
+        ["run_progress_unusable", "无法复用本次运行已保存的进度。请对同一课题开始新的评估。"],
         ["run_not_found", "找不到本次运行。"],
         ["run_authorization_unavailable", "暂时无法确认本次运行的操作权限，请稍后重试。"],
       ],

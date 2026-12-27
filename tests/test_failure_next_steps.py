@@ -419,11 +419,11 @@ def test_a_quality_checks_failure_names_the_agent_and_the_check(page):
         sentence,
     ]
     assert chinese == [
-        "学术分析员的回答 3 次都没有通过分析的检查：有结论引用了本次来源里没有的编号。",
-        "报告撰写员的回答 2 次都没有通过分析的检查。",
-        "学术分析员的回答 3 次都没有通过分析的检查：有结论引用了本次来源里没有的编号。"
+        "学术分析员的回答 3 次都没有通过评估的检查：有结论引用了本次来源里没有的编号。",
+        "报告撰写员的回答 2 次都没有通过评估的检查。",
+        "学术分析员的回答 3 次都没有通过评估的检查：有结论引用了本次来源里没有的编号。"
         "如果再次出现，请在“API Key”里换一个模型。",
-        "模型的回答没有按要求的格式返回，因此没有通过分析的检查。",
+        "模型的回答没有按要求的格式返回，因此没有通过评估的检查。",
     ]
 
 
@@ -513,7 +513,7 @@ def test_the_outcome_line_no_longer_carries_the_resume_sentence(page):
 TIME_LIMIT = {
     EN: ("The analysis reached its time limit. Nothing in your topic or keys caused this.",
          " Nothing was saved to resume from, so start a new run."),
-    ZH: ("分析超出了时间限制。这不是你的题目或 Key 的问题。", "没有保存下可以续跑的进度，请重新开始一次运行。"),
+    ZH: ("评估超出了时间限制。这不是你的课题或 API Key 的问题。", "没有保存下可以续跑的进度，请重新开始一次运行。"),
 }
 
 
@@ -671,7 +671,7 @@ def test_a_topic_never_turned_into_english_is_said_so_in_each_language(page):
         english, chinese = page([EN, "failureText", [facts]], [ZH, "failureText", [facts]])
         assert code == "topic_not_translated"
         assert english == sentence and "nothing was searched" in english
-        assert chinese.startswith("题目没有被转成英文检索词，所以没有进行任何检索。")
+        assert chinese.startswith("课题没有被转成英文检索词，所以没有进行任何检索。")
         assert ("API Key" in chinese) == (funded_by == "own_keys")
         assert "已校验证据" not in chinese
 
@@ -706,7 +706,7 @@ def test_resume_note_uses_the_validated_prefix_and_explains_a_cold_preview(page)
     saved = ["retrieval", "academic", "patent", "market", "writer", "reviewer"]
     for language, all_again, revision, day in (
         (EN, "every step again", "analysis has been updated", "different UTC day"),
-        (ZH, "从头重做每一步", "分析程序更新过", "UTC 日期"),
+        (ZH, "从头重做每一步", "评估程序更新过", "UTC 日期"),
     ):
         for reason, explanation in (("pipeline_revision", revision), ("as_of_date", day)):
             note = page([language, "resumeNote", [{"committed": saved, "quota": True, "model": "fixture-model",
@@ -763,7 +763,7 @@ def test_a_topic_left_untranslated_because_the_model_never_answered_says_so(page
         assert english.startswith(("The model did not answer the request to translate the topic",
                                    "Your model did not answer the request to translate the topic"))
         assert "write the topic in english" in english.lower() and "try again later" in english
-        assert "译成英文的请求" in chinese and "用英文填写题目" in chinese and "稍后再试" in chinese
+        assert "译成英文的请求" in chinese and "用英文填写课题" in chinese and "稍后再试" in chinese
         assert ("API Key" in chinese) == ("API keys" in english) == (funded_by == "own_keys")
         # Not Run again first; on the reader's own keys the key form stays first.
         assert guide(page, error_code=code, funded_by=funded_by, auxiliary_usage=failed)["primary"] == (
@@ -773,7 +773,7 @@ def test_a_topic_left_untranslated_because_the_model_never_answered_says_so(page
             before = {**facts, "auxiliary_usage": record}
             english, chinese = page([EN, "failureText", [before]], [ZH, "failureText", [before]])
             assert english == sentence
-            assert chinese.startswith("题目没有被转成英文检索词，所以没有进行任何检索。")
+            assert chinese.startswith("课题没有被转成英文检索词，所以没有进行任何检索。")
             assert guide(page, error_code=code, funded_by=funded_by, auxiliary_usage=record)["primary"] == (
                 "keys" if funded_by == "own_keys" else "again")
     # Another cause with the same record is not touched.
@@ -803,7 +803,7 @@ def test_a_preview_whose_request_failed_says_so_and_warns_for_a_topic_it_cannot_
     assert keys == [key for *_, key in cases]
     for language, failed_words, count, english_words in (
         (EN, "request to the model failed", "one of today's runs", "write the topic in English"),
-        (ZH, "调用模型的请求失败", "今日额度", "用英文填写题目"),
+        (ZH, "调用模型的请求失败", "今日额度", "用英文填写课题"),
     ):
         unsearched, searched = page([language, "planLabel", ["call_failed_unsearched"]],
                                     [language, "planLabel", ["call_failed"]])
@@ -831,5 +831,5 @@ def test_a_preview_without_a_search_phrase_says_so_and_warns_for_a_topic_it_cann
     assert ("choose its own search terms" in english) == ("自动确定检索词" in chinese) == searched
     for warning, text in (("most likely stop before searching", english), ("one of today's runs", english),
                           ("Write the topic in English", english), ("很可能在检索前就停止", chinese),
-                          ("仍会占用一次今日额度", chinese), ("用英文填写题目", chinese)):
+                          ("仍会占用一次今日额度", chinese), ("用英文填写课题", chinese)):
         assert (warning in text) == (not searched), warning

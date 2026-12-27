@@ -786,7 +786,7 @@ if (scenario === "each_sample") {
   await click(second);
   expectNext("Run one on your own topic.", label, href);
   await switchLanguage("Simplified Chinese");
-  expectNext("用你自己的主题跑一份。", labelZh, href);
+  expectNext("用你自己的课题跑一份。", labelZh, href);
   await go("/samples/not-a-sample");
   assert.deepEqual(shape(), ["empty-note"], "No report, no next step after it");
   assert.equal(accessReads.length, 1, "Asked once for the page, not once for each report");
