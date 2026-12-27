@@ -1268,7 +1268,8 @@ def _loading_journey(browser, base: str) -> int:
         context.close()
 
     # Reuse the signed-in fixture for the account panel's keyboard handoff.
-    answers = {"/api/access/check": signed_in, "/api/runs": {"runs": [], "total": 0}, "/health": health}
+    answers = {"/api/access/check": signed_in, "/api/auth/me": {**account, "pending_email": None,
+               "pending_email_expires_at": None}, "/api/runs": {"runs": [], "total": 0}, "/health": health}
     for viewport in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
         context, page, _ = visit("/", answers, session=True, viewport=viewport)
         try:

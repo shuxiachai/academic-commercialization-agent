@@ -200,6 +200,40 @@ def reset_message(link: str, *, minutes: int = 60) -> tuple[str, str, str]:
     return subject, text, html_body
 
 
+def email_change_message(link: str) -> tuple[str, str, str]:
+    """Proof goes only to the candidate mailbox; opening the page changes nothing."""
+    host = _service_host()
+    title = ("确认更换邮箱", "Confirm email change")
+    body = ("有人要求将 {host} 上的账号改用这个邮箱。链接 24 小时内有效，只能使用一次。打开页面后，请明确确认；确认前原邮箱仍在使用。",
+            "Someone asked to use this email for an account at {host}. The link works once, for 24 hours. "
+            "Open the page and explicitly confirm; the old address stays active until then.")
+    note = ("如果不是你申请的，忽略这封邮件即可，不会更改邮箱。", "If this was not you, ignore this message; nothing changes.")
+    text = f"{title[0]} / {title[1]}\n\n{body[0].replace('{host}', host)}\n{body[1].replace('{host}', host)}\n{link}\n\n{note[0]}\n{note[1]}"
+    return (f"{title[0]} / {title[1]} · {host}", text,
+            _card_html(link, host=host, title=title, body=body, button=("查看并确认", "Review and confirm"), note=note))
+
+
+def email_change_notice_message(link: str, *, completed: bool, contact: str | None) -> tuple[str, str, str]:
+    """Notify the old mailbox without disclosing the replacement address."""
+    host = _service_host()
+    if completed:
+        title = ("账号邮箱已更换", "Account email changed")
+        body = ("你在 {host} 上的账号已更换邮箱，所有设备都已退出登录。",
+                "Your account at {host} now uses a different email address. All sessions have ended.")
+        operator = contact or "the operator of this service / 本站运营者"
+        note = (f"如果不是你操作的，请联系：{operator}。", f"If this was not you, contact {operator}.")
+    else:
+        title = ("有人申请更换账号邮箱", "Account email change requested")
+        body = ("有人申请更换你在 {host} 上的账号邮箱。目前仍使用这个邮箱，直到新邮箱通过确认。",
+                "Someone asked to change your account email at {host}. This address stays active until the new mailbox is confirmed.")
+        note = ("如果不是你申请的，请登录，在账号面板取消更换，然后修改密码。",
+                "If this was not you, sign in, drop the change in the Account panel and change the password.")
+    text = f"{title[0]} / {title[1]}\n\n{body[0].replace('{host}', host)}\n{body[1].replace('{host}', host)}\n{link}\n\n{note[0]}\n{note[1]}"
+    return (f"{title[0]} / {title[1]} · {host}", text,
+            _card_html(link, host=host, title=title, body=body, button=("打开网站", "Open the site"),
+                       note=tuple(html.escape(p) for p in note)))
+
+
 def run_notice_message(link: str, *, topic: str, state: str, minutes: int | None = None,
                        cause: str | None = None) -> tuple[str, str, str]:
     """(subject, text, html) telling an account that one of its runs has ended.

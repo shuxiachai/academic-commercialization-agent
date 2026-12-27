@@ -1231,6 +1231,15 @@
          heading: it used to put the cursor in "Current password", as if
          changing the password were what the panel was for, and that form's
          button was the one primary button on it. -->
+    <section id="email-change-confirm" hidden aria-labelledby="email-change-confirm-title">
+      <h2 class="gate__title" id="email-change-confirm-title" tabindex="-1" data-i18n="email_change_confirm_title">Confirm email change</h2>
+      <p class="gate__sub" id="email-change-confirm-address"></p>
+      <p class="gate__hint" data-i18n="email_change_sessions">Confirming signs this account out on every device, including this one. Sign in again using the new address. An unrelated account signed in here is not changed.</p>
+      <p class="gate__error" id="email-change-confirm-error" role="alert" hidden></p>
+      <p class="gate__hint" id="email-change-confirm-status" role="status" hidden></p>
+      <button type="button" class="btn btn--primary" id="email-change-confirm-submit" data-i18n="email_change_confirm_submit" disabled>Confirm change</button>
+      <a class="gate__switch" href="/" data-i18n="email_change_home">Continue to sign in</a>
+    </section>
     <div id="account-settings" hidden>
       <div class="gate__head">
         <h2 class="gate__title" id="account-settings-title" tabindex="-1" data-i18n="account_settings_title">Account</h2>
@@ -1250,6 +1259,29 @@
           <button type="submit" class="btn btn--secondary" id="settings-email-submit" data-i18n="email_correct_submit">Correct address and send link</button>
           <button type="button" class="btn btn--secondary" id="settings-email-resend" data-i18n="verify_resend" hidden>Send again</button>
         </form>
+      </section>
+      <section class="gate__part" id="settings-change-row" aria-labelledby="settings-change-title" hidden>
+        <h3 class="gate__section" id="settings-change-title" data-i18n="email_change_title">Change email address</h3>
+        <p class="gate__hint" data-i18n="email_change_hint">Your current address stays in use until you confirm the link sent to the new inbox. Your assessments, keys and settings stay with this account.</p>
+        <p class="gate__hint" id="settings-change-admin" data-i18n="email_change_admin" hidden>Administrator access follows your email. If the new address is not on the administrator list, you will lose that access when you confirm.</p>
+        <div id="settings-change-pending" hidden>
+          <p class="gate__hint" id="settings-change-pending-text"></p>
+          <button type="button" class="btn btn--secondary" id="settings-change-resend" data-i18n="verify_resend">Send again</button>
+          <button type="button" class="btn btn--secondary" id="settings-change-cancel" data-i18n="email_change_cancel">Drop change</button>
+        </div>
+        <form id="settings-change-form">
+          <label class="gate__label" for="settings-change-email" data-i18n="email_correct_address">New email address</label>
+          <input class="gate__input" id="settings-change-email" type="email" autocomplete="email" required maxlength="254">
+          <label class="gate__label" for="settings-change-password" data-i18n="account_current_password">Current password</label>
+          <input class="gate__input" id="settings-change-password" type="password" autocomplete="current-password" required maxlength="200">
+          <div id="settings-change-invite-row" hidden>
+            <label class="gate__label" for="settings-change-invite" data-i18n="account_invite_placeholder">Invite code</label>
+            <input class="gate__input" id="settings-change-invite" type="password" autocomplete="off" maxlength="200">
+          </div>
+          <button type="submit" class="btn btn--secondary" id="settings-change-submit" data-i18n="email_change_submit">Send confirmation link</button>
+        </form>
+        <p class="gate__hint" id="settings-change-status" role="status" hidden></p>
+        <p class="gate__error" id="settings-change-error" role="alert" hidden></p>
       </section>
       <!-- Only when the deployment can send mail (auth config `notices`):
            a message to the account's own address when one of its runs

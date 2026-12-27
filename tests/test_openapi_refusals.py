@@ -89,7 +89,8 @@ _ACCOUNT_ROUTE_CODES = {
     },
     ("POST", "/api/auth/password"): {
         401: {"invalid_credentials"}, 404: {"accounts_disabled"},
-        422: {"weak_password"}, 429: {"locked"},
+        403: {"disabled"}, 409: {"email_changed"},
+        422: {"weak_password", "unknown_account"}, 429: {"locked"},
     },
     ("POST", "/api/auth/delete-account"): {
         401: {"invalid_credentials"}, 404: {"accounts_disabled"},
@@ -106,6 +107,30 @@ _ACCOUNT_ROUTE_CODES = {
         409: {"own_account"}, 429: {"locked"},
     },
 }
+
+_ACCOUNT_ROUTE_CODES.update({
+    ("POST", "/api/auth/email-change"): {
+        401: {"invalid_credentials"}, 403: {"disabled", "invite_required"}, 404: {"accounts_disabled"},
+        409: {"email_change_unverified", "email_taken"},
+        422: {"invalid_email", "email_unchanged", "weak_password", "unknown_account"},
+        429: {"locked", "verification_cooldown", "email_change_limit", "email_link_limit"}, 503: {"mail_unavailable"},
+    },
+    ("POST", "/api/auth/email-change/resend"): {
+        403: {"disabled"}, 404: {"accounts_disabled"}, 409: {"email_change_missing"}, 422: {"unknown_account"},
+        429: {"verification_cooldown", "email_link_limit"}, 503: {"mail_unavailable"},
+    },
+    ("DELETE", "/api/auth/email-change"): {
+        403: {"disabled"}, 404: {"accounts_disabled"}, 422: {"unknown_account"},
+    },
+    ("GET", "/api/auth/email-change/confirm"): {
+        400: {"email_change_invalid"}, 403: {"disabled"}, 404: {"accounts_disabled"},
+        410: {"email_change_expired"}, 422: {"unknown_account"},
+    },
+    ("POST", "/api/auth/email-change/confirm"): {
+        400: {"email_change_invalid"}, 403: {"disabled", "invite_required"}, 404: {"accounts_disabled"},
+        409: {"email_taken", "email_change_unverified"}, 410: {"email_change_expired"}, 422: {"unknown_account"},
+    },
+})
 
 
 def _functions(tree: ast.Module) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
