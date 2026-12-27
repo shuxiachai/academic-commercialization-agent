@@ -168,7 +168,7 @@ if (scenario === "measured") {
 } else if (scenario === "language") {
   await start("qwen");
   await language("Simplified Chinese");
-  assert.match(note(), /专门留作测试的主题/);
+  assert.match(note(), /专门留作测试的课题/);
   assert.match(note(), /并非不支持/);
   assert.doesNotMatch(note(), JARGON);
   expectChips(qwen);
