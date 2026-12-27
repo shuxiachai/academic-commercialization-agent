@@ -753,6 +753,9 @@ class TavilyClient:
     """
 
     _SITE_TOKEN = re.compile(r"\bsite:(\S+)")
+    # gl and hl below change nothing in the request, so one query asked by two
+    # clients of different locales is one search, paid for twice.
+    ignores_locale = True
 
     def __init__(
         self,
