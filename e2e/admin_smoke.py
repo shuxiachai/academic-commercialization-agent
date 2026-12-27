@@ -357,6 +357,9 @@ def _admin_journey(browser, base: str, locale: str) -> dict:
         response = page.goto(f"{base}/admin", wait_until="domcontentloaded")
         assert response is not None and response.ok, "The admin fixture page did not load."
         expect(page.locator("#console-body")).to_be_visible()
+        # The console's content is the page's one visible main landmark.
+        expect(page.locator("main:visible")).to_have_count(1)
+        expect(page.locator("main:visible #console-body")).to_have_count(1)
 
         service = page.locator("#service-facts")
         expect(service).to_be_visible()
@@ -585,6 +588,9 @@ def _denial_journey(browser, base: str, locale: str, identity: str) -> None:
         expect(denial).to_be_visible()
         expect(denial).to_have_text(COPY[locale]["non_admin" if identity == "non_admin" else "signed_out"])
         expect(page.locator("#console-body")).to_be_hidden()
+        # The refusal sits inside the one visible main landmark.
+        expect(page.locator("main:visible")).to_have_count(1)
+        expect(page.locator("main:visible #console-denied")).to_have_count(1)
         for name in ("accounts", "backups", "health", "helper_calls", "funnel", "probe", "reset", "disabled"):
             assert not audit[name], (name, audit[name])
         assert not audit["unexpected"], audit["unexpected"]

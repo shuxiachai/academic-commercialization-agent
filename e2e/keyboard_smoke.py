@@ -1000,6 +1000,12 @@ def _told_to_wait_journey(browser, scratch: Page, base: str, scheme: str, log: d
         context.close()
 
 
+def _expect_one_main(page: Page, selector: str) -> None:
+    """Exactly one main landmark can be seen, and it is the one named by `selector`."""
+    expect(page.locator("main:visible")).to_have_count(1)
+    expect(page.locator(f"{selector}:visible")).to_have_count(1)
+
+
 def _open_finished_run(page: Page, base: str, keys: Keyboard, audit: Audit) -> None:
     """Sign in with the code and open run A from its row in the sidebar."""
     page.goto(base)
@@ -1008,11 +1014,13 @@ def _open_finished_run(page: Page, base: str, keys: Keyboard, audit: Audit) -> N
     keys.press("Enter")
     expect(page.locator("#gate")).to_be_hidden()
     expect(page.locator("#topic")).to_be_focused()
+    _expect_one_main(page, "main#main")
     audit.tab_to(f'.runitem[data-run-id="{RUN_A}"]', audited=True)
     keys.press("Enter")
     expect(page).to_have_url(f"{base}/run/{RUN_A}")
     expect(page.locator("#run-title")).to_have_text(FINISHED_TOPIC)
     expect(page.locator('#run-body .tab[aria-selected="true"]')).to_be_visible()
+    _expect_one_main(page, "main#main")
 
 
 def _finished_run_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
@@ -1152,6 +1160,7 @@ def _signed_in(page: Page, base: str, keys: Keyboard) -> None:
     keys.press("Enter")
     expect(page.locator("#gate")).to_be_hidden()
     expect(page.locator("#topic")).to_be_focused()
+    _expect_one_main(page, "main#main")
 
 
 def _row_delete(run_id: str) -> str:
@@ -1360,6 +1369,8 @@ def _landing_theme_journey(browser, scratch: Page, base: str, scheme: str, log: 
     try:
         page.goto(base)
         expect(page.locator("#landing")).to_be_visible()
+        # The start page's content is its one visible main landmark (#1448).
+        _expect_one_main(page, "main.landing__main")
         # The access check has answered and the landing stays: its capture is named.
         expect(shot).to_have_attribute("data-file", re.compile(rf"-desktop-{scheme}-en\.png$"))
         # Nothing is chosen yet, so the page follows the system and both buttons say so.
