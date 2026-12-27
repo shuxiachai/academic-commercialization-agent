@@ -90,6 +90,10 @@ from api.models import (  # noqa: E402
     EmailVerified,
     EmailCorrection,
     EmailCorrected,
+    EmailChange,
+    EmailChangePreview,
+    EmailChangeDone,
+    EmailChangeSent,
     MailStatus,
     VerifyEmail,
     AuthSession,
@@ -678,7 +682,7 @@ def _is_page_asset(path: str) -> bool:
     """The files a page is made of, the documents that load them, and the two
     documents a crawler reads before any of those (api/crawlers.py)."""
     return (path.startswith("/static/")
-            or path in ("/", "/history", "/privacy", "/samples", "/admin", "/verify", "/reset", "/robots.txt", "/sitemap.xml")
+            or path in ("/", "/history", "/privacy", "/samples", "/admin", "/verify", "/reset", "/email-change", "/robots.txt", "/sitemap.xml")
             or path.startswith(("/run/", "/compare/", "/samples/")))
 
 
@@ -906,6 +910,11 @@ async def _security_headers(request: Request, call_next):
     response = await call_next(request)
     for name, value in _SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
+    # Pending destinations and token previews are private even on validation,
+    # authentication or rate-limit refusals that bypass the route handler.
+    if (request.url.path in ("/api/auth/me", "/api/access/check", "/email-change")
+            or request.url.path.startswith("/api/auth/email-change")):
+        response.headers["Cache-Control"] = "no-store"
     if account_export.is_download(request.scope):
         response.body_iterator = account_export.cut_if_broken(request.scope, response.body_iterator)
     return response
@@ -930,14 +939,14 @@ async def _unhandled_error(_request: Request, _exc: Exception) -> PlainTextRespo
 
 
 _AUTH_OPEN_PATHS = {
-    "GET": ("/api/auth/config",),
+    "GET": ("/api/auth/config", "/api/auth/email-change/confirm"),
     # Opening a verification link is also how a visitor becomes someone: the
     # token in it is the credential, and the browser it is opened in may not
     # be the one that signed up.
     # A reset link is opened by someone who has no password, and the form
     # that asks for one is for the same person.
     "POST": ("/api/auth/register", "/api/auth/login", "/api/auth/verify",
-             "/api/auth/password/forgot", "/api/auth/password/reset"),
+             "/api/auth/password/forgot", "/api/auth/password/reset", "/api/auth/email-change/confirm"),
 }
 
 
@@ -1231,10 +1240,7 @@ def access_check(http_request: Request) -> dict:
                "daily_quota": bool(runs.daily_cap_for(who.tag if who.kind == "user" else None if who.kind == "none" else "code"))}
     if accounts.enabled():
         payload["accounts"] = _accounts_config()
-        payload["account"] = ({"email": who.user.email, "admin": who.is_admin, "verified": who.user.verified,
-                               "notify_done": who.user.notify_done, "trial_runs_left": _trial_left(who.user),
-                               "keys_saved": account_keys.saved(who.user)}
-                              if who.kind == "user" else None)
+        payload["account"] = _account_view(who.user).model_dump() if who.kind == "user" else None
     return payload
 
 
@@ -1296,6 +1302,8 @@ def _account_refusal(exc: accounts.AccountError) -> HTTPException:
               "verification_invalid": 400, "verification_expired": 410, "verification_cooldown": 429,
               "already_verified": 409, "email_changed": 409, "email_change_limit": 429,
               "address_reserved": 403, "mail_unavailable": 503, "reset_invalid": 400, "reset_expired": 410}.get(exc.code, 422)
+    status = {"email_change_invalid": 400, "email_change_expired": 410, "email_change_unverified": 409,
+              "email_change_missing": 409, "email_link_limit": 429}.get(exc.code, status)
     headers = {"X-Error-Code": exc.code, "Cache-Control": "no-store"}
     if exc.code == "locked":
         headers["Retry-After"] = str(accounts.LOCKOUT_SECONDS)
@@ -1525,6 +1533,116 @@ def auth_correct_email(request: EmailCorrection, http_request: Request, response
     return EmailCorrected(**_account_view(corrected).model_dump(), verification_sent=sent)
 
 
+_EMAIL_CHANGE_REFUSALS = {
+    400: _account_error_response("Invalid or spent proof", "email_change_invalid"),
+    401: _account_error_response("Current password rejected", "invalid_credentials"),
+    403: _account_error_response("Disabled account or reserved address", "disabled", "invite_required"),
+    404: _account_error_response("Not an account session, or accounts disabled", "accounts_disabled"),
+    409: _account_error_response("Unverified account, no pending change, or target taken",
+                                 "email_change_unverified", "email_change_missing", "email_taken"),
+    410: _account_error_response("Expired proof", "email_change_expired"),
+    422: _account_error_response("Invalid or password-equal address", "invalid_email", "email_unchanged",
+                                 "weak_password", "unknown_account", validation=True),
+    429: _account_error_response("Wait before sending again", "locked", "rate_limited", "verification_cooldown",
+                                 "email_change_limit", "email_link_limit"),
+    503: _refusal_response("Mail unconfigured; request not created", "mail_unavailable"),
+}
+
+
+def _email_change_responses(*codes: str) -> dict:
+    """Use the common descriptions without claiming another route's refusals."""
+    selected = {}
+    for status, response in _EMAIL_CHANGE_REFUSALS.items():
+        headers = response["headers"]
+        description = headers["X-Error-Code"]
+        allowed = [code for code in description["schema"]["enum"] if code in codes or code == "rate_limited"]
+        if allowed:
+            selected[status] = {**response, "headers": {**headers, "X-Error-Code": {
+                **description, "schema": {"type": "string", "enum": allowed}}}}
+    return _merge_refusal_responses(selected)
+
+
+def _email_change_mail(user: accounts.User, to: str, message: tuple[str, str, str]) -> bool:
+    try:
+        mail.send(to, *message)
+    except mail.MailError:
+        # No destination, token, invite or provider error text enters logs.
+        _LOGGER.warning("Email change message for account %d not sent", user.id)
+        return False
+    return True
+
+
+def _email_change_reply(user: accounts.User, target: str, token: str, response: Response, *, notice: bool) -> EmailChangeSent:
+    # Each accepted request attempts one notice and one proof, after commit.
+    # Try both even when either fails, and never disguise durable pending state.
+    notice_sent = (_email_change_mail(user, user.email, mail.email_change_notice_message(
+        f"{mail.public_url()}/", completed=False, contact=_operator_contact())) if notice else None)
+    sent = _email_change_mail(user, target, mail.email_change_message(f"{mail.public_url()}/email-change?token={token}"))
+    response.headers["Cache-Control"] = "no-store"
+    return EmailChangeSent(**_account_view(user).model_dump(), verification_sent=sent, notice_sent=notice_sent)
+
+
+@app.post("/api/auth/email-change", response_model=EmailChangeSent, status_code=202, tags=["accounts"],
+          responses=_email_change_responses("invalid_credentials", "disabled", "invite_required", "accounts_disabled",
+              "email_change_unverified", "email_taken", "invalid_email", "email_unchanged", "weak_password", "unknown_account",
+              "locked", "verification_cooldown", "email_change_limit", "email_link_limit", "mail_unavailable"))
+def auth_request_email_change(request: EmailChange, http_request: Request, response: Response) -> EmailChangeSent:
+    user = _signed_in_account(http_request)
+    try:
+        current, target, token = accounts.request_email_change(user, request.new_email, request.current_password,
+                                                               invite=request.invite, client=_client_address(http_request))
+    except accounts.AccountError as exc:
+        raise _account_refusal(exc) from None
+    return _email_change_reply(current, target, token, response, notice=True)
+
+
+@app.post("/api/auth/email-change/resend", response_model=EmailChangeSent, status_code=202, tags=["accounts"],
+          responses=_email_change_responses("disabled", "accounts_disabled", "email_change_missing", "unknown_account",
+              "verification_cooldown", "email_link_limit", "mail_unavailable"))
+def auth_resend_email_change(http_request: Request, response: Response) -> EmailChangeSent:
+    try:
+        current, target, token = accounts.resend_email_change(_signed_in_account(http_request))
+    except accounts.AccountError as exc:
+        raise _account_refusal(exc) from None
+    return _email_change_reply(current, target, token, response, notice=False)
+
+
+@app.delete("/api/auth/email-change", status_code=204, tags=["accounts"],
+            responses=_email_change_responses("disabled", "accounts_disabled", "unknown_account"))
+def auth_cancel_email_change(http_request: Request) -> Response:
+    try:
+        accounts.cancel_email_change(_signed_in_account(http_request))
+    except accounts.AccountError as exc:
+        raise _account_refusal(exc) from None
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/auth/email-change/confirm", response_model=EmailChangePreview, tags=["accounts"],
+         responses=_email_change_responses("email_change_invalid", "email_change_expired", "disabled", "accounts_disabled", "unknown_account"))
+def auth_preview_email_change(response: Response, token: str = Query(max_length=128)) -> EmailChangePreview:
+    """The link alone may disclose its destination, but can never spend proof."""
+    try:
+        email = accounts.preview_email_change(token)
+    except accounts.AccountError as exc:
+        raise _account_refusal(exc) from None
+    response.headers["Cache-Control"] = "no-store"
+    return EmailChangePreview(email=email)
+
+
+@app.post("/api/auth/email-change/confirm", response_model=EmailChangeDone, tags=["accounts"],
+          responses=_email_change_responses("email_change_invalid", "email_change_expired", "disabled", "accounts_disabled",
+              "invite_required", "email_taken", "email_change_unverified", "unknown_account"))
+def auth_confirm_email_change(request: VerifyEmail, response: Response) -> EmailChangeDone:
+    try:
+        user, old = accounts.confirm_email_change(request.token)
+    except accounts.AccountError as exc:
+        raise _account_refusal(exc) from None
+    sent = _email_change_mail(user, old, mail.email_change_notice_message(
+        f"{mail.public_url()}/", completed=True, contact=_operator_contact()))
+    response.headers["Cache-Control"] = "no-store"
+    return EmailChangeDone(email=user.email, notice_sent=sent)
+
+
 @app.post("/api/auth/password/forgot", status_code=202, tags=["accounts"],
           responses={404: _refusal_response("Accounts are disabled; use another deployment"),
                      503: _refusal_response("Email is unavailable; contact the operator", "mail_unavailable")})
@@ -1607,7 +1725,7 @@ def auth_me(http_request: Request) -> AuthMe:
 def _account_view(user: accounts.User) -> AuthMe:
     return AuthMe(email=user.email, admin=user.admin, verified=user.verified,
                   notify_done=user.notify_done, trial_runs_left=_trial_left(user),
-                  keys_saved=account_keys.saved(user))
+                  keys_saved=account_keys.saved(user), **accounts.pending_email(user))
 
 
 def _signed_in_account(http_request: Request) -> accounts.User:
@@ -1737,11 +1855,13 @@ def auth_notify(request: NotifyPreference, http_request: Request) -> Response:
 @app.post("/api/auth/password", status_code=204, tags=["accounts"],
           responses={
               401: _account_error_response("The current password was not accepted", "invalid_credentials"),
+              403: _account_error_response("The account was disabled", "disabled"),
+              409: _account_error_response("The address changed while this request waited", "email_changed"),
               404: _account_error_response(
                   "Not signed in with an account; X-Error-Code accounts_disabled means accounts were turned off while the request ran",
                   "accounts_disabled"),
               422: _account_error_response(
-                  "The new password does not meet the policy", "weak_password", validation=True),
+                  "The new password does not meet the policy or account disappeared", "weak_password", "unknown_account", validation=True),
               429: _account_error_response(
                   "Too many failed attempts", "locked", "rate_limited"),
           })
@@ -2264,6 +2384,7 @@ if _WEB_ROOT.is_dir():
     @app.api_route("/compare/{run_id}/{other_run_id}", methods=_DOCUMENT_METHODS, include_in_schema=False)
     @app.api_route("/verify", methods=_DOCUMENT_METHODS, include_in_schema=False)
     @app.api_route("/reset", methods=_DOCUMENT_METHODS, include_in_schema=False)
+    @app.api_route("/email-change", methods=_DOCUMENT_METHODS, include_in_schema=False)
     def _spa(http_request: Request, run_id: str = "", other_run_id: str = "") -> Response:
         """Serve the single page for every client-side route.
 

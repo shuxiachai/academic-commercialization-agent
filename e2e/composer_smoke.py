@@ -659,9 +659,39 @@ def _plan_wait_journey(browser, base: str) -> int:
         context.close()
 
 
+# Each field of the decision context as it is drawn: where it starts, how wide
+# it is, and how far its top is below the end of its label's words.
+_CONTEXT_FIELDS = """() => [...document.querySelectorAll("#decision-context .decision-context__grid label")]
+    .map((label) => {
+        const field = label.querySelector("input, textarea, select");
+        const box = field.getBoundingClientRect();
+        return { id: field.id, left: box.left, width: box.width,
+                 below: box.top - label.querySelector("span").getBoundingClientRect().bottom };
+    })"""
+
+
+def _check_context_fields(page: Page, state: str, widths: tuple[int, ...]) -> None:
+    """Fields stand under their labels, in one column up to 640 px (#1418).
+
+    The counters under the fields share a class with the counter in the bar
+    below the topic. A phone rule for that one gave each label columns of its
+    own, and the fields stood beside the labels.
+    """
+    for width in widths:
+        page.set_viewport_size({"width": width, "height": 844})
+        fields = page.evaluate(_CONTEXT_FIELDS)
+        where = f"{state}, {width} px: {fields}"
+        assert len(fields) == 9 and all(field["width"] > 0 for field in fields), f"All fields are shown: {where}"
+        assert all(field["below"] >= 0 for field in fields), f"Each field is under its label: {where}"
+        for side in ("left", "width"):
+            sizes = [field[side] for field in fields]
+            assert max(sizes) - min(sizes) < 1, f"The fields have the same {side}: {where}"
+
+
 def _decision_context_journey(browser, base: str) -> int:
     """Picks fill the starred fields, the line says when a GO/NO_GO is possible,
-    and the folded details still reach the run request."""
+    and the folded details still reach the run request. On a phone the fields
+    stand under their labels."""
     context = browser.new_context(locale=SMOKE_LOCALE)
     posts, unexpected, errors = [], [], []
     page = context.new_page()
@@ -732,6 +762,22 @@ def _decision_context_journey(browser, base: str) -> int:
         }
         _json(posts[0], {"detail": "Fixture rejection"}, status=422)
         expect(page.locator("#run-btn")).to_be_enabled()
+
+        for language in ("English", "Simplified Chinese"):
+            page.locator("#ui-lang").select_option(language)
+            _check_context_fields(page, language, (320, 390, 440, 640))
+        page.set_viewport_size({"width": 390, "height": 844})
+        before = page.evaluate(_CONTEXT_FIELDS)
+        fields = page.locator("#decision-context [data-context-field][maxlength]")
+        for index in range(fields.count()):
+            fields.nth(index).fill("x" * int(fields.nth(index).get_attribute("maxlength")))
+        counters = page.locator("#decision-context .composer__count")
+        for index in range(counters.count()):
+            expect(counters.nth(index)).not_to_be_empty()
+        _check_context_fields(page, "at the limit", (390,))
+        after = page.evaluate(_CONTEXT_FIELDS)
+        assert [field["width"] for field in after] == [field["width"] for field in before], (
+            f"A counter does not narrow its field: {before} then {after}")
         assert not errors, errors
         assert not unexpected, unexpected
         return len(posts)
@@ -1268,7 +1314,8 @@ def _loading_journey(browser, base: str) -> int:
         context.close()
 
     # Reuse the signed-in fixture for the account panel's keyboard handoff.
-    answers = {"/api/access/check": signed_in, "/api/runs": {"runs": [], "total": 0}, "/health": health}
+    answers = {"/api/access/check": signed_in, "/api/auth/me": {**account, "pending_email": None,
+               "pending_email_expires_at": None}, "/api/runs": {"runs": [], "total": 0}, "/health": health}
     for viewport in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
         context, page, _ = visit("/", answers, session=True, viewport=viewport)
         try:

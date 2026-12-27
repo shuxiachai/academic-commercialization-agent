@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -79,6 +81,8 @@ COPY = {
             "byok-search": "Web search service", "byok-search-key": "Search API key",
         },
         "settings_labels": {
+            "settings-change-email": "New email address",
+            "settings-change-password": "Current password",
             "settings-current-password": "Current password",
             "settings-new-password": "New password (at least 10 characters)",
             "settings-delete-password": "Password, to confirm",
@@ -105,6 +109,8 @@ COPY = {
             "byok-search": "联网检索服务", "byok-search-key": "检索 API Key",
         },
         "settings_labels": {
+            "settings-change-email": "新邮箱地址",
+            "settings-change-password": "当前密码",
             "settings-current-password": "当前密码",
             "settings-new-password": "新密码（至少 10 个字符）",
             "settings-delete-password": "输入密码以确认",
@@ -425,7 +431,7 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
             elif request.method == "GET" and answer_landing_read(route):
                 pass
             elif request.method in {"GET", "HEAD", "OPTIONS"} and (
-                path == "/" or path.startswith("/static/")
+                path in {"/", "/email-change"} or path.startswith("/static/")
             ):
                 route.continue_()
             else:
@@ -466,6 +472,15 @@ def _sign_in(page: Page, password: str) -> None:
 def _visible_text(locator, text: str) -> None:
     expect(locator).to_be_visible()
     expect(locator).to_contain_text(text)
+
+
+def _email_evidence(page: Page, name: str) -> None:
+    """Optional review evidence from the real 390px browser, outside the repo."""
+    directory = os.getenv("E2E_ARTIFACT_DIR")
+    if directory:
+        path = Path(directory)
+        path.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(path / f"{name}.png"))
 
 
 def _assert_keys_absent(page: Page) -> None:
@@ -790,6 +805,7 @@ def _correction_journey(browser, base: str, locale: str) -> dict:
         _tab_to(page, "#verify-correct")
         page.keyboard.press("Enter")
         expect(page.locator("#settings-email")).to_be_focused()
+        _email_evidence(page, f"email-correction-{locale}-390")
         page.keyboard.press("ControlOrMeta+A")
         page.keyboard.type("correct@example.test")
         page.keyboard.press("Tab")
@@ -879,6 +895,120 @@ def _correction_journey(browser, base: str, locale: str) -> dict:
     return audit
 
 
+def _email_change_journey(browser, base: str, locale: str) -> dict:
+    """Verified change, resend/cancel, and explicit anonymous confirmation at 390px."""
+    audit = _audit()
+    state = {"saved": True, "model": MODEL, "notify": False, "password": OLD_PASSWORD,
+             "deleted": False, "session_active": False, "pending": None}
+    context = browser.new_context(locale=locale, viewport=PHONE)
+    _routes(context, base, audit, state)
+    changes, confirmations = [], []
+    def view():
+        return {"email": EMAIL, "admin": True, "verified": True, "notify_done": False,
+                "trial_runs_left": 0, "keys_saved": True, "pending_email": state["pending"],
+                "pending_email_expires_at": 1900086400 if state["pending"] else None}
+    def change_route(route: Route):
+        path, method = urlsplit(route.request.url).path, route.request.method
+        if path == "/api/auth/me":
+            _json(route, view())
+        elif path == "/api/auth/email-change/confirm":
+            if method == "GET":
+                _json(route, {"email": "new@example.test"})
+            else:
+                confirmations.append(_body(route.request, audit))
+                _json(route, {"email": "new@example.test", "notice_sent": True})
+        elif path == "/api/auth/email-change":
+            if method == "DELETE":
+                changes.append("cancel")
+                state["pending"] = None
+                route.fulfill(status=204)
+            else:
+                body = _body(route.request, audit)
+                changes.append(body)
+                if body["current_password"] != OLD_PASSWORD:
+                    _refusal(route)
+                elif body["new_email"] == "reserved@example.test" and not body["invite"]:
+                    _json(route, {"detail": "Reserved"}, status=403, code="invite_required")
+                else:
+                    state["pending"] = body["new_email"]
+                    _json(route, {**view(), "verification_sent": True, "notice_sent": True}, status=202)
+        elif path == "/api/auth/email-change/resend":
+            changes.append("resend")
+            _json(route, {**view(), "verification_sent": False, "notice_sent": None}, status=202)
+        else:
+            route.fallback()
+    context.route("**/api/**", change_route)
+    page = context.new_page()
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    try:
+        page.goto(f"{base}/#sign-in", wait_until="domcontentloaded")
+        _sign_in(page, OLD_PASSWORD)
+        expect(page.locator("#gate")).to_be_hidden()
+        page.locator("#topic").fill("Keep this topic during email change")
+        _open_menu_item(page, "#account-manage")
+        expect(page.locator("#settings-change-row")).to_be_visible()
+        expect(page.locator("#settings-change-admin")).to_be_visible()
+        expect(page.locator("#settings-email-row")).to_be_hidden()
+        page.locator("#settings-change-email").fill("reserved@example.test")
+        page.locator("#settings-change-password").fill(OLD_PASSWORD)
+        page.locator("#settings-change-submit").click()
+        expect(page.locator("#settings-change-invite-row")).to_be_visible()
+        expect(page.locator("#settings-change-password")).to_have_value("")
+        expect_labels(page, "#settings-change-form", {
+            "settings-change-email": "新邮箱地址" if locale == "zh-CN" else "New email address",
+            "settings-change-password": "当前密码" if locale == "zh-CN" else "Current password",
+            "settings-change-invite": "邀请码" if locale == "zh-CN" else "Invite code",
+        })
+        page.locator("#settings-change-email").fill("new@example.test")
+        _tab_to(page, "#settings-change-password")
+        page.keyboard.type(OLD_PASSWORD)
+        page.keyboard.press("Enter")
+        expect(page.locator("#settings-change-pending-text")).to_contain_text("new@example.test")
+        expect(page.locator("#account-settings-email")).to_contain_text(EMAIL)
+        page.locator("#settings-change-title").scroll_into_view_if_needed()
+        _email_evidence(page, f"email-change-{locale}-390")
+        assert page.locator("#account-settings").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        _tab_to(page, "#settings-change-resend")
+        page.keyboard.press("Enter")
+        _visible_text(page.locator("#settings-change-status"), "未能发出" if locale == "zh-CN" else "could not be sent")
+        _tab_to(page, "#settings-change-cancel")
+        page.keyboard.press("Enter")
+        expect(page.locator("#settings-change-pending")).to_be_hidden()
+        expect(page.locator("#topic")).to_have_value("Keep this topic during email change")
+        assert changes[0]["invite"] is None
+        assert changes[-2:] == ["resend", "cancel"]
+        # An unsigned browser previews the token. A scanner-like page load
+        # must never emit the mutating POST, including after the preview reply.
+        anonymous = browser.new_context(locale=locale, viewport=PHONE)
+        _routes(anonymous, base, audit, state)
+        anonymous.route("**/api/**", change_route)
+        try:
+            confirm = anonymous.new_page()
+            confirm.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+            confirm.goto(f"{base}/email-change?token=fixture-proof", wait_until="domcontentloaded")
+            expect(confirm.locator("#email-change-confirm-submit")).to_be_enabled()
+            expect(confirm.locator("#email-change-confirm-address")).to_contain_text("new@example.test")
+            expect(confirm.locator("#email-change-confirm")).to_contain_text("所有设备" if locale == "zh-CN" else "every device")
+            assert confirmations == [], confirmations
+            assert "token=" not in confirm.url
+            _email_evidence(confirm, f"email-change-confirm-{locale}-390")
+            _tab_to(confirm, "#email-change-confirm-submit")
+            confirm.keyboard.press("Enter")
+            expect(confirm.locator("#email-change-confirm-status")).to_be_visible()
+            expect(confirm.locator("#email-change-confirm-submit")).to_be_disabled()
+            assert confirmations == [{"token": "fixture-proof"}]
+        finally:
+            anonymous.close()
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - retain visible evidence for a broken account journey
+        capture_failure(page, {"locale": locale, "changes": changes, **audit})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
 def main() -> None:
     app = FastAPI()
     reached_server: list[str] = []
@@ -893,6 +1023,7 @@ def main() -> None:
     app.mount("/static", StaticFiles(directory=PROJECT_ROOT / "web/static"), name="static")
 
     @app.get("/")
+    @app.get("/email-change")
     def index():
         return FileResponse(PROJECT_ROOT / "web/index.html")
 
@@ -904,6 +1035,8 @@ def main() -> None:
                 _journey(browser, base, "zh-CN", phone=False),
                 _correction_journey(browser, base, "en-US"),
                 _correction_journey(browser, base, "zh-CN"),
+                _email_change_journey(browser, base, "en-US"),
+                _email_change_journey(browser, base, "zh-CN"),
             ]
         finally:
             browser.close()

@@ -24,7 +24,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from api import account_admin, account_keys, accounts, admin, mail, papers, runs
+from api import account_admin, account_backup, account_keys, accounts, admin, mail, papers, runs
 from api.main import app
 
 PASSWORD = "a sufficiently long password"
@@ -144,7 +144,7 @@ class SignUpTests(_Case):
         self.assertFalse(session["verified"])
         self.assertEqual(self.client.get("/api/auth/me", headers=self._bearer(session["token"])).json(),
                          {"email": "alice@example.com", "admin": False, "verified": False, "notify_done": False,
-                          "trial_runs_left": 0, "keys_saved": False})
+                          "trial_runs_left": 0, "keys_saved": False, "pending_email": None, "pending_email_expires_at": None})
         self.assertFalse(self.client.get("/api/access/check", headers=self._bearer(session["token"])).json()["account"]["verified"])
         messages = self._messages()
         self.assertEqual(len(messages), 1)
@@ -567,7 +567,7 @@ class EmailCorrectionTests(_Case):
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertEqual(response.json(), {"email": "correct@example.com", "admin": False, "verified": False,
                                              "notify_done": True, "trial_runs_left": 0, "keys_saved": True,
-                                             "verification_sent": True})
+                                             "verification_sent": True, "pending_email": None, "pending_email_expires_at": None})
             self.assertNotIn("token", response.json())
             for token in (self.session["token"], other):
                 me = self.client.get("/api/auth/me", headers=self._bearer(token))
@@ -911,6 +911,407 @@ else:
                                 text=True, capture_output=True, timeout=10, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "email_change_limit")
+
+
+class VerifiedEmailChangeTests(_Case):
+    """A pending mailbox must never become an identity before its own proof."""
+
+    def setUp(self):
+        super().setUp()
+        clock = patch.object(accounts.time, "time", return_value=1900000000)
+        self.now = clock.start()
+        self.addCleanup(clock.stop)
+        self.user = accounts.register("old@example.com", PASSWORD)
+        accounts.mark_verified(self.user.email)
+        self.user = accounts.User(self.user.id, self.user.email)
+        self.token, _ = accounts.login(self.user.email, PASSWORD)
+        self.headers = self._bearer(self.token)
+
+    def _ask(self, email="new@example.com", **extra):
+        return self.client.post("/api/auth/email-change", headers=self.headers,
+                                json={"new_email": email, "current_password": PASSWORD, **extra})
+
+    def _change_token(self):
+        message = next(m for m in reversed(self._messages()) if "/email-change?token=" in m["text"])
+        return message["text"].split("/email-change?token=", 1)[1].split()[0]
+
+    def _confirm(self, token=None, **kwargs):
+        return self.client.post("/api/auth/email-change/confirm", json={"token": token or self._change_token()}, **kwargs)
+
+    def _code(self, response, status, code):
+        self.assertEqual(response.status_code, status, response.text)
+        self.assertEqual(response.headers.get("x-error-code"), code)
+
+    def test_login_reset_and_private_state_follow_only_the_proven_address(self):
+        """The pending address cannot log in or receive resets; the old one loses both after confirmation."""
+        response = self._ask()
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(response.json()["email"], self.user.email)
+        self.assertEqual(response.json()["pending_email"], "new@example.com")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        me = self.client.get("/api/auth/me", headers=self.headers).json()
+        boot = self.client.get("/api/access/check", headers=self.headers).json()["account"]
+        self.assertEqual(me, boot)
+        self.assertEqual(me["pending_email"], "new@example.com")
+        self.assertEqual(self.client.post("/api/auth/login", json={"email": self.user.email, "password": PASSWORD}).status_code, 200)
+        self._code(self.client.post("/api/auth/login", json={"email": "new@example.com", "password": PASSWORD}), 401, "invalid_credentials")
+        self.assertIsNone(accounts.issue_password_reset("new@example.com"))
+        _, reset = accounts.issue_password_reset(self.user.email)
+        self.assertEqual(self._confirm().status_code, 200)
+        self.assertIsNone(accounts.session_user(self.token))
+        self.assertIsNone(accounts.issue_password_reset(self.user.email))
+        self.assertIsNotNone(accounts.issue_password_reset("new@example.com"))
+        self._code(self.client.post("/api/auth/login", json={"email": self.user.email, "password": PASSWORD}), 401, "invalid_credentials")
+        self.assertEqual(self.client.post("/api/auth/login", json={"email": "new@example.com", "password": PASSWORD}).status_code, 200)
+        with self.assertRaises(accounts.AccountError):
+            accounts.redeem_reset_link(reset, "a replacement password")
+        with accounts._database() as db:
+            self.assertIsNone(db.execute("SELECT key FROM login_throttle WHERE key = ?", (f"source:{self.user.email}|unknown",)).fetchone())
+
+    def test_get_only_previews_and_another_signed_in_account_cannot_be_changed(self):
+        """Mail scanners and unrelated signed-in browsers cannot accidentally spend the link."""
+        self.assertEqual(self._ask().status_code, 202)
+        token = self._change_token()
+        other = accounts.register("other@example.com", PASSWORD)
+        other_token, _ = accounts.login(other.email, PASSWORD)
+        for headers in ({}, self._bearer(other_token)):
+            preview = self.client.get("/api/auth/email-change/confirm", params={"token": token}, headers=headers)
+            self.assertEqual(preview.status_code, 200, preview.text)
+            self.assertEqual(preview.json()["email"], "new@example.com")
+            self.assertEqual(preview.headers["cache-control"], "no-store")
+        self.assertEqual(accounts.session_user(self.token).email, self.user.email)
+        self.assertEqual(self._confirm(token, headers=self._bearer(other_token)).status_code, 200)
+        self.assertEqual(accounts.session_user(other_token).id, other.id)
+        self._code(self._confirm(token), 400, "email_change_invalid")
+
+    def test_replacement_resend_cancel_and_expiry_do_not_accept_obsolete_links(self):
+        """Each state transition retires earlier proof without changing the active address."""
+        self.assertEqual(self._ask().status_code, 202)
+        first = self._change_token()
+        self.now.return_value += 60
+        self.assertEqual(self._ask("second@example.com").status_code, 202)
+        second = self._change_token()
+        self._code(self._confirm(first), 400, "email_change_invalid")
+        self.now.return_value += 60
+        resent = self.client.post("/api/auth/email-change/resend", headers=self.headers)
+        self.assertEqual(resent.status_code, 202, resent.text)
+        third = self._change_token()
+        self._code(self._confirm(second), 400, "email_change_invalid")
+        self.assertEqual(self.client.delete("/api/auth/email-change", headers=self.headers).status_code, 204)
+        self._code(self._confirm(third), 400, "email_change_invalid")
+        self.now.return_value += 60
+        self.assertEqual(self._ask().status_code, 202)
+        self.now.return_value += 86400
+        self._code(self._confirm(), 410, "email_change_expired")
+        self.assertEqual(accounts.session_user(self.token).email, self.user.email)
+
+    def test_taken_address_is_checked_at_request_and_again_at_confirmation(self):
+        """Pending state does not reserve an address against a later sign-up."""
+        accounts.register("taken@example.com", PASSWORD)
+        self._code(self._ask("taken@example.com"), 409, "email_taken")
+        self.assertEqual(self._ask().status_code, 202)
+        accounts.register("new@example.com", PASSWORD)
+        self._code(self._confirm(), 409, "email_taken")
+        self.assertEqual(accounts.session_user(self.token).email, self.user.email)
+
+    def test_shared_correction_budget_and_cooldown_precede_address_checks(self):
+        """Verification cannot turn the correction budget into a second daily allowance."""
+        with accounts._database() as db, db:
+            db.executemany("INSERT INTO email_corrections VALUES (?, ?)", [(self.user.id, self.now.return_value - 100)] * 3)
+        self._code(self._ask("bad"), 429, "email_change_limit")
+        self._code(self._ask("bad", current_password="wrong"), 401, "invalid_credentials")
+        self.now.return_value += 86400
+        self.assertEqual(self._ask().status_code, 202)
+        self._code(self._ask("bad"), 429, "verification_cooldown")
+        self.client.delete("/api/auth/email-change", headers=self.headers)
+        self._code(self._ask("bad"), 429, "verification_cooldown")
+
+    def test_reserved_approval_is_boolean_and_admin_rights_follow_the_completed_address(self):
+        """Neither a pending reservation nor an old admin address grants post-transition rights."""
+        with patch.dict(os.environ, {"ACCOUNTS_ADMIN_EMAILS": "boss@example.com", "ACCOUNTS_INVITE_CODE": "secret-code",
+                                     "ACCOUNTS_SIGNUP": "closed"}):
+            self._code(self._ask("boss@example.com"), 403, "invite_required")
+            self.assertEqual(self._ask("boss@example.com", invite="secret-code").status_code, 202)
+            self.assertFalse(accounts.session_user(self.token).admin)
+            with accounts._database() as db:
+                pending = dict(db.execute("SELECT * FROM pending_email_changes").fetchone())
+            self.assertEqual(pending["invite_accepted"], 1)
+            self.assertNotIn("secret-code", str(pending))
+            # Accepted proof survives invite rotation: no code or code hash is retained.
+            os.environ["ACCOUNTS_INVITE_CODE"] = "rotated-code"
+            self.assertEqual(self._confirm().status_code, 200)
+            token, user = accounts.login("boss@example.com", PASSWORD)
+            self.assertTrue(user.admin)
+            self.headers = self._bearer(token)
+            self.now.return_value += 60
+            self.assertEqual(self._ask("ordinary@example.com").status_code, 202)
+            self.assertTrue(accounts.session_user(token).admin)
+            self.assertEqual(self._confirm().status_code, 200)
+            self.assertFalse(accounts.login("ordinary@example.com", PASSWORD)[1].admin)
+
+    def test_newly_reserved_target_and_disabled_account_are_refused(self):
+        """Live policy and account status must be read under the confirmation lock."""
+        self.assertEqual(self._ask().status_code, 202)
+        with patch.dict(os.environ, {"ACCOUNTS_ADMIN_EMAILS": "new@example.com"}):
+            self._code(self._confirm(), 403, "invite_required")
+        with accounts._database() as db, db:
+            db.execute("UPDATE users SET disabled=1 WHERE id=?", (self.user.id,))
+        self._code(self._confirm(), 403, "disabled")
+
+    def test_password_transitions_cancel_pending_but_asking_for_reset_does_not(self):
+        """Every actual password replacement retires pending mailbox proof in its own transaction."""
+        for operation in ("change", "operator", "redeem"):
+            with self.subTest(operation=operation):
+                self.now.return_value += 86401
+                self.user = accounts.User(self.user.id, self.user.email)
+                self.assertEqual(self._ask().status_code, 202)
+                token = self._change_token()
+                _, reset = accounts.issue_password_reset(self.user.email)
+                self.assertEqual(self.client.get("/api/auth/email-change/confirm", params={"token": token}).status_code, 200)
+                if operation == "change":
+                    accounts.change_password(self.user, PASSWORD, "replacement password", keep_token=self.token)
+                elif operation == "operator":
+                    accounts.reset_password(self.user.email, "replacement password")
+                else:
+                    accounts.redeem_reset_link(reset, "replacement password")
+                self._code(self._confirm(token), 400, "email_change_invalid")
+                accounts.reset_password(self.user.email, PASSWORD)
+                self.token, _ = accounts.login(self.user.email, PASSWORD)
+                self.headers = self._bearer(self.token)
+
+    def test_both_old_address_notices_are_bilingual_and_never_name_the_new_address(self):
+        """An old employer's mailbox must not learn the researcher's replacement address."""
+        self.assertEqual(self._ask().status_code, 202)
+        self.now.return_value += 60
+        self.client.post("/api/auth/email-change/resend", headers=self.headers)
+        self.assertEqual(len([m for m in self._messages() if m["to"] == [self.user.email]]), 1)
+        self.assertEqual(self._confirm().status_code, 200)
+        notices_to_old = [m for m in self._messages() if m["to"] == [self.user.email]]
+        self.assertEqual(len(notices_to_old), 2)
+        for message in notices_to_old:
+            self.assertNotIn("new@example.com", json.dumps(message))
+            self.assertIn('lang="en"', message["html"])
+            self.assertRegex(message["text"], r"[\u4e00-\u9fff]")
+        self.assertIn("change the password", notices_to_old[0]["text"])
+        self.assertIn("contact", notices_to_old[1]["text"])
+
+    def test_partial_mail_failure_reports_committed_state_and_confirmation_is_not_rolled_back(self):
+        """A lost delivery must never make the client retry an already committed mutation."""
+        with patch.object(mail, "send", side_effect=mail.MailError("fixture failure")):
+            response = self._ask()
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertFalse(response.json()["verification_sent"])
+        self.assertFalse(response.json()["notice_sent"])
+        self.assertEqual(response.json()["pending_email"], "new@example.com")
+        self.now.return_value += 60
+        self.client.post("/api/auth/email-change/resend", headers=self.headers)
+        with patch.object(mail, "send", side_effect=mail.MailError("fixture failure")):
+            done = self._confirm()
+        self.assertEqual(done.status_code, 200, done.text)
+        self.assertFalse(done.json()["notice_sent"])
+        self.assertEqual(accounts.login("new@example.com", PASSWORD)[1].id, self.user.id)
+
+    def test_saved_runs_keys_preferences_and_trial_remain_with_the_same_account(self):
+        """Switching the address must not create an empty account or move its secrets."""
+        with patch.dict(os.environ, {"ACCOUNT_KEYS_SECRET": "a" * 40}):
+            account_keys.save(self.user, provider="deepseek", model="deepseek-chat", llm_api_key="fixture-key",
+                              search="tavily", search_api_key="fixture-search")
+            accounts.set_notify_done(self.user, True)
+            with accounts._database() as db, db:
+                db.execute("UPDATE users SET trial_used=1 WHERE id=?", (self.user.id,))
+            output = Path(self._tmp.name) / "runs"
+            run_id = "20260101T000000Z-aaaaaaaaaa"
+            directory = output / run_id
+            directory.mkdir(parents=True)
+            (directory / ".owner").write_text(self.user.owner)
+            (directory / "commercialization_report.md").write_text("# Synthetic report\n")
+            with patch.object(runs, "DEFAULT_OUTPUT_ROOT", output):
+                self.assertEqual(self._ask().status_code, 202)
+                self.assertEqual(self._confirm().status_code, 200)
+                session, user = accounts.login("new@example.com", PASSWORD)
+                self.assertEqual(user.owner, self.user.owner)
+                self.assertTrue(user.notify_done)
+                self.assertEqual(account_keys.load(user).llm_api_key, "fixture-key")
+                history = self.client.get("/api/runs", headers=self._bearer(session)).json()
+                self.assertIn(run_id, [r["run_id"] for r in history["runs"]])
+                with accounts._database() as db:
+                    self.assertEqual(db.execute("SELECT trial_used FROM users WHERE id=?", (user.id,)).fetchone()[0], 1)
+
+    def test_restore_and_deletion_do_not_resurrect_pending_mailbox_proof(self):
+        """Backups and cascading deletion must retire candidate addresses and tokens."""
+        self.assertEqual(self._ask().status_code, 202)
+        token = self._change_token()
+        destination = Path(self._tmp.name) / "backup.sqlite3"
+        account_backup.backup(destination)
+        account_backup.restore(destination)
+        self._code(self._confirm(token), 400, "email_change_invalid")
+        self.token, _ = accounts.login(self.user.email, PASSWORD)
+        self.headers = self._bearer(self.token)
+        self.now.return_value += 60
+        self.assertEqual(self._ask().status_code, 202)
+        token = self._change_token()
+        accounts.delete_account(self.user, PASSWORD)
+        self._code(self._confirm(token), 400, "email_change_invalid")
+        with accounts._database() as db:
+            for table in ("pending_email_changes", "email_change_issuances", "email_corrections"):
+                self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+
+    def test_two_concurrent_confirmations_have_exactly_one_winner(self):
+        """Independent connections must not spend the same mailbox proof twice."""
+        self.assertEqual(self._ask().status_code, 202)
+        token = self._change_token()
+        barrier = Barrier(2)
+        def confirm():
+            barrier.wait(timeout=5)
+            try:
+                accounts.confirm_email_change(token)
+                return "confirmed"
+            except accounts.AccountError as exc:
+                return exc.code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: confirm(), range(2)))
+        self.assertCountEqual(results, ["confirmed", "email_change_invalid"])
+
+    def test_confirmation_serializes_with_cancellation_and_password_change(self):
+        """A write lock keeps competing account transitions from accepting stale reads."""
+        from concurrent.futures import TimeoutError as FutureTimeout
+        for operation in ("cancel", "password"):
+            with self.subTest(operation=operation):
+                self.now.return_value += 86401
+                self.assertEqual(self._ask().status_code, 202)
+                token = self._change_token()
+                acquired, release, started = Event(), Event(), Event()
+                original = accounts._email_change_proof
+                def paused(*args, original=original, acquired=acquired, release=release):
+                    row = original(*args)
+                    acquired.set()
+                    self.assertTrue(release.wait(timeout=5))
+                    return row
+                def competing(started=started, operation=operation):
+                    started.set()
+                    try:
+                        if operation == "cancel":
+                            accounts.cancel_email_change(self.user)
+                        else:
+                            accounts.change_password(self.user, PASSWORD, "replacement password")
+                        return "done"
+                    except accounts.AccountError as exc:
+                        return exc.code
+                with patch.object(accounts, "_email_change_proof", side_effect=paused), ThreadPoolExecutor(max_workers=2) as pool:
+                    first = pool.submit(accounts.confirm_email_change, token)
+                    self.assertTrue(acquired.wait(timeout=5))
+                    second = pool.submit(competing)
+                    self.assertTrue(started.wait(timeout=5))
+                    try:
+                        with self.assertRaises(FutureTimeout):
+                            second.result(timeout=0.1)
+                    finally:
+                        release.set()
+                    self.assertEqual(first.result(timeout=5)[0].email, "new@example.com")
+                    self.assertEqual(second.result(timeout=5), "done" if operation == "cancel" else "email_changed")
+                # Start the next race from another proven current address.
+                self.token, self.user = accounts.login("new@example.com", PASSWORD)
+                self.headers = self._bearer(self.token)
+                accounts.reset_password(self.user.email, PASSWORD)
+                with accounts._database() as db, db:
+                    db.execute("UPDATE users SET email='old@example.com' WHERE id=?", (self.user.id,))
+                self.token, self.user = accounts.login("old@example.com", PASSWORD)
+                self.headers = self._bearer(self.token)
+
+    def test_cancel_and_password_change_winning_first_invalidate_confirmation(self):
+        """Both competing transitions must retire proof, not just lose to a confirmation."""
+        for operation in ("cancel", "password"):
+            with self.subTest(operation=operation):
+                self.now.return_value += 86401
+                self.assertEqual(self._ask().status_code, 202)
+                token = self._change_token()
+                if operation == "cancel":
+                    accounts.cancel_email_change(self.user)
+                else:
+                    accounts.change_password(self.user, PASSWORD, "replacement password", keep_token=self.token)
+                self._code(self._confirm(token), 400, "email_change_invalid")
+                self.assertEqual(accounts.session_user(self.token).email, self.user.email)
+
+    def test_link_cap_survives_cancellation_and_a_fresh_process(self):
+        """Resending consumes a persistent budget instead of allowing unlimited mail."""
+        self.assertEqual(self._ask().status_code, 202)
+        for _ in range(9):
+            self.now.return_value += 60
+            self.assertEqual(self.client.post("/api/auth/email-change/resend", headers=self.headers).status_code, 202)
+        self.now.return_value += 60
+        self.client.delete("/api/auth/email-change", headers=self.headers)
+        self._code(self._ask(), 429, "email_link_limit")
+        script = """import json,sys
+from api import accounts
+token,stamp=json.load(sys.stdin)
+try:
+    accounts.request_email_change(accounts.session_user(token, now=stamp), 'later@example.com', 'a sufficiently long password', now=stamp)
+except accounts.AccountError as exc:
+    print(exc.code)
+"""
+        result = subprocess.run([sys.executable, "-c", script], input=json.dumps([self.token, self.now.return_value]),
+                                text=True, capture_output=True, timeout=10, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "email_link_limit")
+
+    def test_rejections_preserve_pending_proof_and_both_budgets(self):
+        """Bad passwords, invalid destinations and disabled mail must not replace accepted proof."""
+        self.assertEqual(self._ask().status_code, 202)
+        token = self._change_token()
+        self.now.return_value += 60
+        for address, extra, status, code in (("bad", {}, 422, "invalid_email"),
+                (self.user.email, {}, 422, "email_unchanged"),
+                ("different@example.com", {"current_password": "wrong"}, 401, "invalid_credentials")):
+            self._code(self._ask(address, **extra), status, code)
+        with patch.object(mail, "configured", return_value=False):
+            self._code(self._ask(), 503, "mail_unavailable")
+        with accounts._database() as db:
+            for table in ("email_corrections", "email_change_issuances"):
+                self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 1)
+        self.assertEqual(self._confirm(token).status_code, 200)
+
+    def test_wrong_password_lockout_cannot_be_bypassed_with_a_different_target(self):
+        """Failed confirmation passwords use the existing sign-in lockout."""
+        for _ in range(accounts.LOCKOUT_FAILURES):
+            self._code(self._ask("bad", current_password="wrong"), 401, "invalid_credentials")
+        response = self._ask()
+        self._code(response, 429, "locked")
+        self.assertIn("retry-after", response.headers)
+        self.assertEqual(self._messages(), [])
+
+    def test_mail_quota_can_fail_only_one_delivery_without_undoing_pending_state(self):
+        """The global allowance must report each attempted delivery separately."""
+        with patch.dict(os.environ, {"MAIL_PER_DAY": "1"}):
+            response = self._ask()
+        self.assertEqual(response.status_code, 202)
+        self.assertTrue(response.json()["notice_sent"])
+        self.assertFalse(response.json()["verification_sent"])
+        self.assertEqual(response.json()["pending_email"], "new@example.com")
+        self.assertEqual([m["to"] for m in self._messages()], [[self.user.email]])
+
+    def test_confirmation_removes_old_lockout_records_but_preserves_other_accounts(self):
+        """The former address/source must not survive a later deletion or affect another account."""
+        for email in (self.user.email, "other@example.com"):
+            with self.assertRaises(accounts.AccountError):
+                accounts.login(email, "wrong", client="fixture-source")
+        with accounts._database() as db:
+            before = {row["key"]: row["failures"] for row in db.execute("SELECT key, failures FROM login_throttle")}
+        old = {f"email:{self.user.email}", f"source:{self.user.email}|fixture-source"}
+        self.assertTrue(old <= before.keys())
+        self.assertEqual(self._ask().status_code, 202)
+        self.assertEqual(self._confirm().status_code, 200)
+        with accounts._database() as db:
+            after = {row["key"]: row["failures"] for row in db.execute("SELECT key, failures FROM login_throttle")}
+        self.assertEqual(after, {key: value for key, value in before.items() if key not in old})
+
+    def test_private_state_and_scanner_page_are_never_cached_even_on_refusal(self):
+        """A pending destination or token validation error must not enter shared caches."""
+        for path, headers in (("/api/auth/me", self.headers), ("/api/access/check", self.headers),
+                              ("/api/auth/email-change/confirm", {}), ("/email-change?token=scanner", {})):
+            response = self.client.get(path, headers=headers)
+            self.assertEqual(response.headers.get("cache-control"), "no-store", path)
+        self.assertEqual(self.client.get("/email-change").status_code, 200)
+        self.assertEqual(self.client.get("/email-change").headers["x-robots-tag"], "noindex, nofollow")
 
 
 if __name__ == "__main__":

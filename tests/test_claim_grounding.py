@@ -1074,3 +1074,120 @@ class RangeAndRateUnitTests(TestCase):
             sources=[_Source("A1", _abstract("The unit operated at 10–20% efficiency across trials."))],
         )
         self.assertEqual(check_report(report).checks[0].status, "unverifiable")
+
+
+class BatteryCRateTests(TestCase):
+    """A battery C-rate is a unit of its own, read only where it is plainly a rate (#1393)."""
+
+    @staticmethod
+    def _check(claim, source):
+        return check_report(_Report(
+            [_Finding("F1", claim, ["A1"])], [_Source("A1", _abstract(source))],
+        )).checks[0]
+
+    def test_the_same_rate_in_claim_and_source_is_found(self):
+        source = "The cell retained 82.4% of its capacity after 900 cycles at 0.5 C."
+        for claim in (
+            "The cell kept 82.4% of its capacity after 900 cycles at 0.5 C.",
+            "The cell kept 82.4% of its capacity after 900 cycles at 0.5C.",
+            "The cell kept 82.4% of its capacity after 900 cycles at a 0.5 C-rate.",
+        ):
+            with self.subTest(claim=claim):
+                check = self._check(claim, source)
+                self.assertEqual(check.status, "grounded")
+                self.assertIn("0.5 C-rate", check.grounded)
+
+    def test_a_range_of_rates_is_read_like_other_ranges(self):
+        source = "The anode was cycled at 0.2–2 C with stable capacity."
+        self.assertEqual(checkable_figures(source), [("0.2–2", "C-rate")])
+        self.assertEqual(self._check("The anode was cycled at 0.2–2 C rates.", source).status, "grounded")
+
+    def test_another_rate_in_the_source_is_not_support(self):
+        check = self._check(
+            "The cell kept 82.4% of its capacity after 900 cycles at 0.5 C.",
+            "The cell retained 82.4% of its capacity after 900 cycles at 1.5 C.",
+        )
+        self.assertEqual((check.status, check.ungrounded), ("ungrounded", ("0.5 C-rate",)))
+
+    def test_a_rate_and_a_temperature_never_support_each_other(self):
+        for claim, source in (
+            ("The cell was cycled at 0.5 C for 900 cycles.",
+             "The chamber drifted by 0.5 °C during 900 cycles."),
+            ("The chamber drifted by 0.5 °C during 900 cycles.",
+             "The cell was cycled at 0.5 C for 900 cycles."),
+        ):
+            with self.subTest(claim=claim):
+                check = self._check(claim, source)
+                self.assertEqual(check.status, "unverifiable")
+                self.assertNotIn("0.5 C-rate", check.grounded)
+                self.assertNotIn("0.5 °c", check.grounded)
+
+    def test_other_meanings_of_c_keep_todays_result(self):
+        for text in ("The cells were stored at 25 C before cycling.",
+                     "The samples were stored at 4 C.",
+                     "A charge of 1.5 C of charge passed during cycling.",
+                     "Deposition left 1.5 C/cm2 on the electrode.",
+                     "The C–C bonds of the binder broke.",
+                     "Each capsule held vitamin C."):
+            with self.subTest(text=text):
+                for _figure, unit in checkable_figures(text):
+                    self.assertNotEqual(unit, "C-rate")
+        self.assertEqual(checkable_figures("The samples were stored at 4 C."), [])
+        self.assertEqual(checkable_figures("1.5 C of charge passed during cycling."),
+                         [("1.5", "?unknown:C")])
+
+    def test_a_c_without_rate_words_or_with_temperature_words_stays_unknown(self):
+        for text in ("Held at 0.5 C.", "The temperature rose by 0.5 C during charging."):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [("0.5", "?unknown:C")])
+
+    def test_whole_number_rates_are_still_dropped(self):
+        self.assertEqual(checkable_figures("The cell was cycled at 1 C and 2C."), [])
+
+    def test_a_rate_written_as_a_fraction_sets_the_claim_aside(self):
+        check = self._check(
+            "The cell kept 82.4% of its capacity after 900 cycles at 0.5 C.",
+            "The cell retained 82.4% of its capacity after 900 cycles at C/2.",
+        )
+        self.assertEqual((check.status, check.ungrounded), ("unverifiable", ()))
+
+    def test_a_bare_c_after_other_words_keeps_todays_result(self):
+        rate = "The cell was cycled at 1.5 C with stable capacity."
+        for claim, source in (
+            (rate, "The total charge passed during deposition was 1.5 C."),
+            (rate, "A charge of 1.5 C was passed through the electrode."),
+            (rate, "The cells were stored at 1.5 C before cycling."),
+            (rate, "The furnace followed a ramp rate of 1.5 C per minute."),
+            (rate, "The furnace heated at a rate of 1.5 C each minute."),
+            (rate, "A heating rate of 1.5 C min-1 was used."),
+            (rate, "The modules were thermally cycled at 1.5 C for a week."),
+            (rate, "Limiting the rise to 1.5 C requires more storage capacity."),
+            ("The cell was charged at 4.5 C for ten minutes.",
+             "Vaccine lost no capacity to bind when kept at 4.5 C."),
+            ("The total charge passed during deposition was 1.5 C.", rate),
+        ):
+            with self.subTest(claim=claim, source=source):
+                check = self._check(claim, source)
+                self.assertEqual((check.status, check.grounded, check.ungrounded),
+                                 ("unverifiable", (), ()))
+
+    def test_other_fraction_forms_set_the_claim_aside(self):
+        for claim, source in (
+            ("The cell was cycled at 0.5 C.", "The cell was cycled at 1C/2 for many hours."),
+            ("The cell was cycled at 0.4 C.", "The cell was cycled at C/2.5 for many hours."),
+        ):
+            with self.subTest(source=source):
+                check = self._check(claim, source)
+                self.assertEqual((check.status, check.ungrounded), ("unverifiable", ()))
+
+    def test_a_named_rate_is_read_in_its_usual_wordings(self):
+        for text in ("The cell was cycled at a rate of 0.5 C.", "The discharge rate of 0.5 C was kept.",
+                     "A C-rate of 0.5 C was used."):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [("0.5", "C-rate")])
+
+    def test_a_rate_in_a_chinese_source_is_not_reported_missing(self):
+        for source in ("电池以0.5C倍率循环900次。", "电池以 0.5 C 倍率循环900次。", "电池以C/2倍率循环900次。"):
+            with self.subTest(source=source):
+                check = self._check("The cell was cycled at 0.5 C.", source)
+                self.assertEqual((check.status, check.ungrounded), ("unverifiable", ()))

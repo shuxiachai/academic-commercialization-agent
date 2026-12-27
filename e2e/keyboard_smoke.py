@@ -39,6 +39,9 @@ journeys also run in each scheme with forced colours active:
   row's Delete button, on the row above's when the last row went, and on New
   analysis when no row is left. Once more in a list filtered by the search
   box (the browser answers the DELETE as it answers every request).
+- The visibility check itself, on small pages made for it: a link over two
+  lines, free and with either part covered, and links that are covered, off
+  screen or too small.
 - The sample reader at /samples/<slug>, a committed sample's own files: Tab
   goes through the sample list, the contents list, the report and every
   citation, and Enter on "Skip to the report" moves focus into the report.
@@ -136,16 +139,23 @@ _DESCRIBE = """() => {
     + ' "' + label.trim().replace(/\\s+/g, ' ').slice(0, 40) + '"';
 }"""
 
-# On screen, at least 4 x 4 CSS px, and the topmost element at its centre.
+# On screen, at least 4 x 4 CSS px, and topmost at each part's centre.
 _VISIBLE = """() => {
   const el = document.activeElement;
   const r = el.getBoundingClientRect();
   if (r.width < 4 || r.height < 4) return `is ${r.width}x${r.height} px`;
   if (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) return 'is off screen';
-  const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
-  const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
-  const top = document.elementFromPoint(x, y);
-  if (top && top !== el && !el.contains(top)) return `is covered by ${top.id ? '#' + top.id : top.className || top.tagName}`;
+  const parts = [...el.getClientRects()].filter((p) =>
+    p.width > 0 && p.height > 0 && p.right > 0 && p.bottom > 0 && p.left < innerWidth && p.top < innerHeight);
+  if (!parts.length) return 'is off screen';
+  for (const p of parts) {
+    const x = Math.min(Math.max(p.left + p.width / 2, 0), innerWidth - 1);
+    const y = Math.min(Math.max(p.top + p.height / 2, 0), innerHeight - 1);
+    const top = document.elementFromPoint(x, y);
+    if (top && top !== el && !el.contains(top)) {
+      return `is covered by ${top.id ? '#' + top.id : top.className || top.tagName}`;
+    }
+  }
   return '';
 }"""
 
@@ -1244,6 +1254,49 @@ def _delete_while_filtered_journey(browser, scratch: Page, base: str, scheme: st
         context.close()
 
 
+def _focus_check_journey(browser) -> dict:
+    """Check _VISIBLE on small pages: two-line links, covers, off screen and tiny boxes."""
+    two_line = (
+        "<!doctype html><style>body,p{margin:0}p{text-indent:300px;line-height:40px}</style>"
+        '<p><a href="#">one<br>two</a></p>'
+    )
+    # Covers stay off y=40 so the bounding-rect centre stays on the paragraph.
+    cover_first = '<div id="cover" style="position:absolute;left:300px;top:0;width:400px;height:38px"></div>'
+    cover_second = '<div id="cover" style="position:absolute;left:0;top:42px;width:300px;height:38px"></div>'
+    cases = [
+        ("two-line free", two_line, ""),
+        ("two-line first covered", two_line + cover_first, "is covered by #cover"),
+        ("two-line second covered", two_line + cover_second, "is covered by #cover"),
+        ("one-line covered", '<!doctype html><style>body{margin:0}</style><a href="#">one</a>'
+         '<div id="cover" style="position:absolute;left:0;top:0;width:300px;height:40px"></div>',
+         "is covered by #cover"),
+        ("off screen", '<!doctype html><a href="#" style="position:absolute;left:-500px">one</a>', "is off screen"),
+        ("tiny", '<!doctype html><a href="#" style="display:block;width:2px;height:2px;overflow:hidden">one</a>',
+         "is 2x2 px"),
+    ]
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport=WIDE)
+    page = context.new_page()
+    keys = Keyboard(page)
+    try:
+        for name, html, expected in cases:
+            page.set_content(html)
+            keys.press("Tab")
+            expect(page.locator("a")).to_be_focused()
+            if name == "two-line free":
+                not_on_link = page.evaluate("""() => {
+                  const el = document.activeElement;
+                  const r = el.getBoundingClientRect();
+                  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                  return Boolean(top) && top !== el && !el.contains(top);
+                }""")
+                assert not_on_link, f"{name}: bounding-rect centre hit the link or nothing"
+            got = page.evaluate(_VISIBLE)
+            assert got == expected, f"{name}: got {got!r}, expected {expected!r}"
+        return {"rings": {}, "presses": dict(keys.presses)}
+    finally:
+        context.close()
+
+
 def _sample_reader_journey(browser, scratch: Page, base: str, scheme: str, log: dict) -> dict:
     """The sample reader: every control from the skip link round to it, then the skip link itself."""
     context, page = _context(browser, base, scheme, WIDE, log, sample=SAMPLE)
@@ -1430,6 +1483,7 @@ def main() -> None:
         scratch_context = browser.new_context(locale=SMOKE_LOCALE)
         scratch = scratch_context.new_page()
         try:
+            results["focus_check"] = _focus_check_journey(browser)
             for scheme in ("light", "dark"):
                 results[f"desktop_{scheme}"] = _byok_journey(browser, scratch, base, scheme, log)
                 for size in KEY_FORM_SIZES:

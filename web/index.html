@@ -331,7 +331,7 @@
       <details class="landing__question">
         <summary data-i18n="landing_faq_q6">What if an assessment fails partway? Am I charged?</summary>
         <div class="landing__answer">
-          <p data-i18n="landing_faq_a6">Its page says why it stopped. If the report had been written, the page keeps it as a draft, marked as unreviewed or unscored. You can resume the run from its last checkpoint: it starts again at the step that failed and reuses what was saved before it, and it uses one more of today's runs. Model tokens your provider has already billed stay billed by that provider, as for any run: this service cannot refund them. If the run failed because the model service could not be reached, it does not count toward today's runs, up to three such runs a day per account. A run that a restart of this service stopped does not count either, also up to three a day per account.</p>
+          <p data-i18n="landing_faq_a6">Its page says why it stopped. If the report had been written, the page keeps it as a draft, marked as unreviewed or unscored. You can resume the run from its last checkpoint, which uses one more of today's runs: on the same model it starts again at the step that failed and reuses what was saved before it; on another model only the search results are reused. Model tokens your provider has already billed stay billed by that provider, as for any run: this service cannot refund them. If the run failed because the model service could not be reached, it does not count toward today's runs, up to three such runs a day per account. A run that a restart of this service stopped does not count either, also up to three a day per account.</p>
         </div>
       </details>
     </section>
@@ -990,6 +990,8 @@
          and app.js shows it in the create mode. -->
     <form id="account-form" hidden>
       <h2 class="gate__title" id="account-title" data-i18n="account_title">Sign in</h2>
+      <!-- Why the card is open, when it was not asked for (app.js showGate, noteKey). -->
+      <p class="gate__note" id="account-note" hidden></p>
       <p class="gate__intro" data-i18n="gate_intro">Assess how close a technology is to market: the app searches papers, patents and market sources, then writes a cited report with a readiness score.</p>
       <p class="gate__sub run-time" data-run-time hidden></p>
       <p class="gate__sub" id="account-sub-trial" data-i18n="account_sub_trial" hidden>A new account's first assessment is free and needs no API keys. After that, runs are paid for with API keys you add: they are saved with your account, encrypted, so you add them once, and are used only for the operations you start.</p>
@@ -1225,6 +1227,15 @@
       </div>
     </form>
 
+    <section id="email-change-confirm" hidden aria-labelledby="email-change-confirm-title">
+      <h2 class="gate__title" id="email-change-confirm-title" tabindex="-1" data-i18n="email_change_confirm_title">Confirm email change</h2>
+      <p class="gate__sub" id="email-change-confirm-address"></p>
+      <p class="gate__hint" data-i18n="email_change_sessions">Confirming signs this account out on every device, including this one. Sign in again using the new address. An unrelated account signed in here is not changed.</p>
+      <p class="gate__error" id="email-change-confirm-error" role="alert" hidden></p>
+      <p class="gate__hint" id="email-change-confirm-status" role="status" hidden></p>
+      <button type="button" class="btn btn--primary" id="email-change-confirm-submit" data-i18n="email_change_confirm_submit" disabled>Confirm change</button>
+      <a class="gate__switch" href="/" data-i18n="email_change_home">Continue to sign in</a>
+    </section>
     <!-- Account self-service, opened from the account menu or the verification
          notice. Separate forms keep Enter scoped to the action being typed.
          Sensitive changes ask for the password again. Opening it focuses the
@@ -1250,6 +1261,29 @@
           <button type="submit" class="btn btn--secondary" id="settings-email-submit" data-i18n="email_correct_submit">Correct address and send link</button>
           <button type="button" class="btn btn--secondary" id="settings-email-resend" data-i18n="verify_resend" hidden>Send again</button>
         </form>
+      </section>
+      <section class="gate__part" id="settings-change-row" aria-labelledby="settings-change-title" hidden>
+        <h3 class="gate__section" id="settings-change-title" data-i18n="email_change_title">Change email address</h3>
+        <p class="gate__hint" data-i18n="email_change_hint">Your current address stays in use until you confirm the link sent to the new inbox. Your assessments, keys and settings stay with this account.</p>
+        <p class="gate__hint" id="settings-change-admin" data-i18n="email_change_admin" hidden>Administrator access follows your email. If the new address is not on the administrator list, you will lose that access when you confirm.</p>
+        <div id="settings-change-pending" hidden>
+          <p class="gate__hint" id="settings-change-pending-text"></p>
+          <button type="button" class="btn btn--secondary" id="settings-change-resend" data-i18n="verify_resend">Send again</button>
+          <button type="button" class="btn btn--secondary" id="settings-change-cancel" data-i18n="email_change_cancel">Drop change</button>
+        </div>
+        <form id="settings-change-form">
+          <label class="gate__label" for="settings-change-email" data-i18n="email_correct_address">New email address</label>
+          <input class="gate__input" id="settings-change-email" type="email" autocomplete="email" required maxlength="254">
+          <label class="gate__label" for="settings-change-password" data-i18n="account_current_password">Current password</label>
+          <input class="gate__input" id="settings-change-password" type="password" autocomplete="current-password" required maxlength="200">
+          <div id="settings-change-invite-row" hidden>
+            <label class="gate__label" for="settings-change-invite" data-i18n="account_invite_placeholder">Invite code</label>
+            <input class="gate__input" id="settings-change-invite" type="password" autocomplete="off" maxlength="200">
+          </div>
+          <button type="submit" class="btn btn--secondary" id="settings-change-submit" data-i18n="email_change_submit">Send confirmation link</button>
+        </form>
+        <p class="gate__hint" id="settings-change-status" role="status" hidden></p>
+        <p class="gate__error" id="settings-change-error" role="alert" hidden></p>
       </section>
       <!-- Only when the deployment can send mail (auth config `notices`):
            a message to the account's own address when one of its runs

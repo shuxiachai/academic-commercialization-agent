@@ -338,7 +338,8 @@ function restoreScrollFor(view) {
 function paintViewerNote(gone) {
   const note = $("#viewer-note");
   if (!note) return;
-  const key = gone ? "viewer_note_gone" : "viewer_note";
+  // Someone whose own session ended is not told that a report was shared with them.
+  const key = viewerSessionEnded ? "msg_session_ended" : gone ? "viewer_note_gone" : "viewer_note";
   if (note.dataset.i18n === key) return;
   note.dataset.i18n = key;
   note.textContent = t(key);
@@ -2147,6 +2148,7 @@ let accountMode = false;
 // sign-in answer said and as the key form has changed it since.
 let accountKeysSaved = false;
 let accountEmail = null;
+let accountPendingEmail = null;
 // False only for an account that has not yet opened its verification link.
 // Such an account can sign in, save keys and preview; a run is refused, here
 // before any intent is recorded and on the server with email_unverified.
@@ -3291,7 +3293,18 @@ function paintCapacityLabel() {
 
 let sessionEndHandled = false;
 
+/* The stored session was refused before the page knew who is visiting: it
+ * ended while no page was open. Any of the boot's early requests can be the
+ * one that learns it, and api.js has removed the session by the time the
+ * access check is read, so it is noted here, where the refusal is noticed.
+ * decideAccess says it, once. The pages of an emailed link answer that link
+ * and say nothing about a session; their address changes before the check. */
+let endedBeforeBoot = false;
+const signInEnded = () => endedBeforeBoot && Boolean(authConfig?.enabled);
+const openedByEmail = location.pathname === "/verify" || location.pathname === "/reset";
+
 function handleSessionEnded() {
+  if (!accountMode && !openedByEmail) endedBeforeBoot = true;
   if (!accountMode || sessionEndHandled) return;
   sessionEndHandled = true;
   accountMode = false;
@@ -3316,6 +3329,7 @@ function applyAccountMode(me) {
   invalidateSidebar();
   accountMode = true;
   accountEmail = me.email;
+  accountPendingEmail = me.pending_email ?? null;
   api.setAccessCode(null);
   // Whether the account's keys are saved with it: then nothing asks for
   // keys, on this device or any other, and its requests carry none.
@@ -3352,6 +3366,7 @@ function syncAccountEmail(me) {
   if (typeof me?.email !== "string") return;
   if (me.email !== accountEmail) accountGeneration++;
   accountEmail = me.email;
+  accountPendingEmail = me.pending_email ?? null;
   accountVerified = me.verified !== false;
   accountAdmin = me.admin === true;
   accountNotify = me.notify_done === true;
@@ -3461,6 +3476,47 @@ async function consumeVerificationLink() {
     return { retryable: true, token, err };
   }
   return { key: "verify_done", variant: "success" };
+}
+
+/* The page an email-change link opens (/email-change?token=…). Opening it
+ * changes nothing: only the button confirms. */
+async function showEmailChangeConfirmation() {
+  const token = new URLSearchParams(location.search).get("token") || "";
+  try { history.replaceState({}, "", "/email-change"); } catch { /* still usable without history */ }
+  for (const id of ["#gate-form", "#byok-form", "#account-form", "#forgot-form", "#reset-form", "#account-settings"]) $(id).hidden = true;
+  $("#landing").hidden = $("#workbench").hidden = true;
+  $("#email-change-confirm").hidden = false;
+  $("#gate").hidden = false;
+  const button = $("#email-change-confirm-submit");
+  const error = $("#email-change-confirm-error");
+  button.disabled = true;
+  try {
+    const preview = await api.previewEmailChange(token);
+    $("#email-change-confirm-address").textContent = t("email_change_confirm_address").replace("{email}", () => preview.email);
+    button.disabled = false;
+  } catch (err) {
+    error.textContent = emailChangeError(err);
+    error.hidden = false;
+  }
+  $("#email-change-confirm-title").focus();
+  button.onclick = async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    error.hidden = true;
+    try {
+      const result = await api.confirmEmailChange(token);
+      const status = $("#email-change-confirm-status");
+      status.textContent = t(result.notice_sent === false ? "email_change_done_mail" : "email_change_done");
+      status.hidden = false;
+      // The server revokes the target account's sessions. Keep any unrelated
+      // local identity untouched; this page never signs into the target.
+    } catch (err) {
+      error.textContent = err.status ? emailChangeError(err) : t("email_change_confirm_unknown");
+      error.hidden = false;
+      // Do not retry an uncertain mutation or ask a scanner to spend proof.
+      button.disabled = true;
+    }
+  };
 }
 
 /* The page a reset link opens (/reset?token=…). Only the token is read here;
@@ -3786,6 +3842,107 @@ for (const place of EXPORT_BUTTONS) $(place).addEventListener("click", () => dow
  * same kind of moment: the page stops and asks who you are again. Both
  * actions send the password; the server refuses a session alone. */
 let correctingEmail = false;
+let changingEmail = false;
+let emailChangeGeneration = 0;
+let emailChangePanel = 0;
+
+function emailChangeError(err) {
+  const key = {
+    invalid_credentials: "account_error_current", invalid_email: "account_error_email",
+    email_taken: "account_error_taken", email_unchanged: "email_change_same",
+    weak_password: "email_correct_password", locked: "account_error_locked", invite_required: "email_change_invite",
+    email_change_limit: "email_change_limit", email_link_limit: "email_change_link_limit",
+    verification_cooldown: "email_change_wait", email_change_unverified: "email_change_unverified",
+    email_change_missing: "email_change_missing", email_change_invalid: "email_change_invalid",
+    email_change_expired: "email_change_expired", mail_unavailable: "verify_failed",
+  }[err.code];
+  return key ? t(key).replace("{seconds}", String(err.retryAfter ?? 60)) : errorText(err);
+}
+
+function paintPendingEmail() {
+  $("#settings-change-row").hidden = !accountMode || !accountVerified || !authConfig?.notices;
+  $("#settings-change-admin").hidden = !accountAdmin;
+  $("#settings-change-pending").hidden = !accountPendingEmail;
+  $("#settings-change-pending-text").textContent = accountPendingEmail
+    ? t("email_change_pending").replace("{email}", () => accountPendingEmail) : "";
+  for (const id of ["submit", "resend", "cancel"]) $("#settings-change-" + id).disabled = changingEmail;
+}
+
+function setupEmailChange() {
+  const generation = accountGeneration;
+  const panelGeneration = ++emailChangePanel;
+  const readGeneration = emailChangeGeneration;
+  const current = () => generation === accountGeneration && panelGeneration === emailChangePanel && accountMode;
+  const status = $("#settings-change-status"), error = $("#settings-change-error");
+  $("#settings-change-form").reset();
+  $("#settings-change-invite-row").hidden = true;
+  status.hidden = error.hidden = true;
+  paintPendingEmail();
+  if (accountVerified && authConfig?.notices && !changingEmail) {
+    api.me().then((me) => {
+      if (!current() || changingEmail || readGeneration !== emailChangeGeneration) return;
+      syncAccountEmail(me);
+      paintPendingEmail();
+    }).catch(() => {});
+  }
+  const mutate = async (action) => {
+    if (!current() || changingEmail) return;
+    changingEmail = true;
+    // Invalidate the opening read before it can repaint an older pending state.
+    const requestGeneration = ++emailChangeGeneration;
+    const accepted = () => current() && requestGeneration === emailChangeGeneration;
+    paintPendingEmail();
+    status.hidden = error.hidden = true;
+    try {
+      const sent = action();
+      $("#settings-change-password").value = $("#settings-change-invite").value = "";
+      const me = await sent;
+      if (!accepted()) return;
+      if (me) syncAccountEmail(me);
+      else accountPendingEmail = null;
+      status.textContent = t(!me ? "email_change_dropped"
+        : me.verification_sent === false || me.notice_sent === false ? "email_change_mail" : "email_change_sent");
+      status.hidden = false;
+    } catch (err) {
+      if (!accepted()) return;
+      if (err.code === "invite_required") $("#settings-change-invite-row").hidden = false;
+      error.textContent = emailChangeError(err);
+      if (!err.status) {
+        error.textContent = t("email_change_unknown");
+        try {
+          const me = await api.me();
+          if (!accepted()) return;
+          syncAccountEmail(me);
+        } catch { /* an unknown outcome never automatically repeats the mutation */ }
+      }
+      error.hidden = false;
+    } finally {
+      changingEmail = false;
+      paintPendingEmail();
+      // A panel reopened while this request was out skipped its initial
+      // read. Reconcile that panel without erasing anything typed into it.
+      if (!current() && accountMode && !$("#account-settings").hidden) {
+        const panel = emailChangePanel, read = emailChangeGeneration, identity = accountGeneration;
+        api.me().then((me) => {
+          if (identity !== accountGeneration || panel !== emailChangePanel || read !== emailChangeGeneration || changingEmail) return;
+          syncAccountEmail(me);
+          paintPendingEmail();
+        }).catch(() => {});
+      }
+    }
+  };
+  const run = async (action) => {
+    if (!current() || changingEmail) return;
+    await mutate(action);
+  };
+  $("#settings-change-form").onsubmit = (event) => {
+    event.preventDefault();
+    return run(() => api.requestEmailChange($("#settings-change-email").value, $("#settings-change-password").value,
+      $("#settings-change-invite").value || null));
+  };
+  $("#settings-change-resend").onclick = () => run(api.resendEmailChange);
+  $("#settings-change-cancel").onclick = () => run(api.cancelEmailChange);
+}
 
 function showAccountSettings() {
   const gate = $("#gate");
@@ -3829,6 +3986,7 @@ function showAccountSettings() {
     return key ? t(key) : errorText(err);
   };
   $("#settings-close").onclick = close;
+  setupEmailChange();
   const emailForm = $("#settings-email-form");
   const emailError = $("#settings-email-error");
   const emailStatus = $("#settings-email-status");
@@ -4004,14 +4162,23 @@ function sharedPath() {
  * card in front of the report, so the person a link was for had to create
  * an account to read one. They read it now. What they are not given is
  * anything that belongs to an identity: no history, no composer, nothing
- * that changes the run. The bar is the way in, through the same card. */
-function enterViewer() {
+ * that changes the run. The bar is the way in, through the same card.
+ *
+ * `sessionEnded`: this browser had a session and the server refused it. The
+ * report may be the reader's own, so the bar says that instead and offers only
+ * "Sign in". It is shown even if the other notice was closed in this tab. */
+let viewerSessionEnded = false;
+
+function enterViewer({ sessionEnded = false } = {}) {
   viewerMode = true;
+  viewerSessionEnded = sessionEnded;
   $("#workbench").dataset.viewer = "true";
-  $("#viewer-bar").hidden = noticeWasHidden();
+  $("#viewer-bar").hidden = !sessionEnded && noticeWasHidden();
+  paintViewerNote(false);
   $("#viewer-close").onclick = hideViewerNotice;
-  $("#viewer-create").hidden = !authConfig?.signup_open;
+  $("#viewer-create").hidden = sessionEnded || !authConfig?.signup_open;
   $("#viewer-sign-in").hidden = false;
+  $("#viewer-sign-in").className = `btn btn--${sessionEnded ? "primary" : "secondary"}`;
   let opening = false;
   const open = (creating) => async () => {
     if (opening) return;
@@ -4195,12 +4362,12 @@ async function showLanding() {
   $("#landing-key-guide-trial").hidden = !(authConfig?.trial_runs > 0);
   let opening = false;
   await new Promise((resolve) => {
-    const open = (creating) => async () => {
+    const open = (creating, noteKey = null) => async () => {
       if (opening) return;
       opening = true;
       try {
         // "back" is the card put down again: the landing stays, buttons live.
-        if (await showGate(null, { creating, back: true }) !== "back") resolve();
+        if (await showGate(null, { creating, back: true, noteKey }) !== "back") resolve();
       } finally {
         opening = false;
       }
@@ -4219,7 +4386,9 @@ async function showLanding() {
     }
     // A button pressed while the check was out is the later wish of the two.
     const wanted = landingPress ?? named;
-    if (wanted !== undefined) open(wanted)();
+    // Someone whose session ended has an account: the sign-in, and why.
+    if (signInEnded()) open(false, "msg_session_ended")();
+    else if (wanted !== undefined) open(wanted)();
   });
   landing.hidden = true;
   workbench.hidden = false;
@@ -4464,7 +4633,7 @@ function identityKnown() {
  * main on 2026-11-28 with DevTools' Slow 4G, each saved a full round trip
  * (about 0.6 s) before the run or the history appeared. */
 function startBootReads() {
-  if (location.pathname === "/reset" || location.pathname === "/verify") return;
+  if (["/reset", "/verify", "/email-change"].includes(location.pathname)) return;
   // The address as routeFromLocation reads it, so openRun asks for the same id.
   const shared = location.pathname.match(/^\/run\/([^/]+)$/);
   if (shared) {
@@ -4526,6 +4695,7 @@ function paintBootFailure(err) {
 
 function finishBoot() {
   if (bootFailure) return;
+  if (location.pathname === "/email-change") { markBoot("ready"); return; }
   if (api.storageDegraded()) showStorageNotice();
   routeFromLocation();
   refreshSidebar();
@@ -4535,6 +4705,10 @@ function finishBoot() {
 }
 
 async function decideAccess() {
+  if (location.pathname === "/email-change") {
+    await showEmailChangeConfirmation();
+    return;
+  }
   if (location.pathname === "/reset") {
     // The person holding the link has no password, so no session decides
     // anything here: the gate opens on the new-password form, and signs
@@ -4671,7 +4845,7 @@ async function decideAccess() {
   // A shared run or comparison is read without an identity; everything
   // else on a gated deployment is the workbench, which needs one.
   if (sharedPath()) {
-    enterViewer();
+    enterViewer({ sessionEnded: signInEnded() });
     return;
   }
   if (landingWanted()) await showLanding();
@@ -4740,7 +4914,8 @@ function keyProblem(verdict, creds) {
  * resolving "back" instead of letting anyone in. Both are the landing's. */
 // `reset` is the token from a reset link: the card opens on the new-password form.
 // `opener` is the control the key form was opened from, which gets focus back.
-function showGate(errorKey = null, { keysOnly = false, creating: startCreating = false, back = false, reset = null, reason = null, opener = null } = {}) {
+// `noteKey` is a sentence over the sign-in form that says why the card is there.
+function showGate(errorKey = null, { keysOnly = false, creating: startCreating = false, back = false, reset = null, reason = null, opener = null, noteKey = null } = {}) {
   // The card is who is visiting, as far as the page will know until it is
   // put down. What the boot asked for early is dropped: the card may stay
   // open for minutes, and the identity it ends with may be another one.
@@ -5147,6 +5322,15 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     const inviteShown = creating && (authConfig?.signup === "invite" || inviteNeeded);
     showInvite(inviteShown);
     syncBack();
+    // Not over the form for a new account, whose reader has no session to end.
+    const note = $("#account-note");
+    const noted = Boolean(noteKey) && !creating;
+    note.hidden = !noted;
+    if (noted) say(note, noteKey);
+    // The card opens with the focus in this field: a screen reader reads the
+    // sentence with it.
+    if (noted) $("#account-email-input").setAttribute("aria-describedby", "account-note");
+    else $("#account-email-input").removeAttribute("aria-describedby");
     $("#account-email-input").focus();
   };
   const showInvite = (shown) => {

@@ -54,6 +54,9 @@ SCENARIOS = (
     # that offers the way in; and what the way in says when a first
     # assessment is free.
     "anonymous_deep_link_signup_closed", "anonymous_compare_link", "anonymous_other_path_still_meets_the_card",
+    # Someone whose own session ended is told that, on the page they opened.
+    "a_session_that_ended_is_said_once_on_the_page_it_was_opened_for",
+    "a_session_that_ended_is_not_said_after_another_answer",
     "viewer_signs_in", "trial_said_on_the_way_in", "the_link_under_the_buttons_opens_the_key_guide",
     # The sample reader's "Create account" and "Sign in" are links to / that
     # name the form; and what the landing's own sample list says of each.
@@ -795,7 +798,10 @@ def test_the_landing_answers_six_questions_and_each_answer_is_already_written_do
     # Resume: the button's name, where it starts and what it costs, as the run page says.
     assert page["resume"] == "Resume from checkpoint" and "resume the run from its last checkpoint" in a6
     assert "starts again at {step} and reuses what was saved before it" in run_en
-    assert "starts again at the step that failed and reuses what was saved before it" in a6
+    assert ("on the same model it starts again at the step that failed and reuses what was saved "
+            "before it; on another model only the search results are reused") in a6
+    assert ("如果仍用同一个模型，它从失败的那一步重新开始，并沿用之前已保存的部分；"
+            "如果换了模型，则只沿用检索结果") in a6_zh
     assert "Resuming uses one more of today's runs." in run_en and "uses one more of today's runs" in a6
     assert "续跑" in a6_zh and "再用 1 次今日额度" in a6_zh
     # The provider's charge is the provider's: the privacy page's term.

@@ -137,19 +137,20 @@ def test_the_slots_line_starts_hidden():
     assert "display: none" in rule(".capacity[hidden], .capacity__dots[hidden]")
 
 
-def test_the_account_panel_has_five_parts_and_deleting_is_last_and_apart():
+def test_the_account_panel_has_six_parts_and_deleting_is_last_and_apart():
     panel = [node for node in TREE.tags if "account-settings" in node["inside"]]
     parts = [node for node in panel if node["tag"] == "section"]
     assert [part.get("id") or part["aria-labelledby"] for part in parts] == [
-        "settings-email-row", "settings-notify-row", "settings-export-row", "settings-password-title", "settings-danger-title"]
-    assert [part["class"] for part in parts] == ["gate__part", "gate__part", "gate__part", "gate__part", "gate__part gate__part--danger"]
+        "settings-email-row", "settings-change-row", "settings-notify-row", "settings-export-row", "settings-password-title", "settings-danger-title"]
+    assert [part["class"] for part in parts] == ["gate__part"] * 5 + ["gate__part gate__part--danger"]
     headings = [node for node in panel if node["tag"] == "h3"]
-    assert [heading["data-i18n"] for heading in headings] == ["email_correct_title", "account_notify_title", "account_export_title",
+    assert [heading["data-i18n"] for heading in headings] == ["email_correct_title", "email_change_title", "account_notify_title", "account_export_title",
                                                              "account_password_title", "account_danger_title"]
     for part, heading in zip(parts, headings, strict=True):
         assert part["aria-labelledby"] == heading["id"]
     assert "hidden" in parts[0], "The correction part is only for unverified accounts where mail is available"
-    assert "hidden" in parts[1], "The notice part is shown only where the deployment sends mail"
+    assert "hidden" in parts[1], "The change part is only for verified accounts where mail is available"
+    assert "hidden" in parts[2], "The notice part is shown only where the deployment sends mail"
     # Close is at the top, beside the title, which is what takes focus.
     title, close = BY_ID["account-settings-title"], BY_ID["settings-close"]
     assert title["tag"] == "h2" and title["tabindex"] == "-1"

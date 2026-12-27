@@ -224,17 +224,25 @@ class EmailAndAccountClaimsTests(unittest.TestCase):
 
     def test_every_kind_of_message_the_code_can_send_is_described(self):
         builders = sorted(name for name in vars(mail) if name.endswith("_message") and not name.startswith("_"))
-        self.assertEqual(builders, ["reset_message", "run_notice_message", "verification_message"],
+        self.assertEqual(builders, ["email_change_message", "email_change_notice_message", "reset_message", "run_notice_message", "verification_message"],
                          "a new kind of email must be described on the privacy page")
         senders = {path.name for path in (_ROOT / "api").glob("*.py")
                    if path.name != "mail.py" and "mail.send(" in path.read_text(encoding="utf-8")}
         self.assertEqual(senders, {"main.py", "notices.py"}, "a new place that sends email must be described too")
-        self.assertIn("three kinds of message and no others", self.email_en)
+        self.assertIn("sends only the following account messages", self.email_en)
         for words in ("verify the address", "choose a new password", "completes or fails"):
             self.assertIn(words, self.email_en)
-        self.assertIn("只发三类邮件", self.email_zh)
+        self.assertIn("只发送以下账号邮件", self.email_zh)
         for words in ("验证邮箱", "设置新密码", "完成或失败"):
             self.assertIn(words, self.email_zh)
+
+    def test_pending_mailbox_and_limit_records_are_disclosed_in_both_languages(self):
+        """Pending addresses are stored separately from address-free limit records."""
+        for words in ("candidate address", "no invite code or code hash", "ten-link", "do not disclose the new address"):
+            self.assertIn(words, self.english)
+        for words in ("待确认记录保存新邮箱", "不保存邀请码或其哈希", "每天十次", "不透露新邮箱"):
+            self.assertIn(words, self.chinese)
+        self.assertEqual(accounts.EMAIL_CHANGE_LINKS_PER_DAY, 10)
 
     def test_the_link_lifetimes_are_the_codes(self):
         self.assertEqual(accounts.VERIFY_SECONDS, 24 * 3600)
@@ -288,7 +296,7 @@ class EmailAndAccountClaimsTests(unittest.TestCase):
                           if not row[0].startswith("sqlite_")}
                 columns = {row[1] for row in db.execute("PRAGMA table_info(users)")}
             db.close()
-        self.assertEqual(tables, {"users", "sessions", "login_throttle", "email_tokens", "trial_days", "account_keys", "email_corrections"},
+        self.assertEqual(tables, {"users", "sessions", "login_throttle", "email_tokens", "trial_days", "account_keys", "email_corrections", "pending_email_changes", "email_change_issuances"},
                          "a new table in the account store must be described on the privacy page")
         self.assertEqual(columns, {"id", "email", "password_hash", "created_at", "disabled", "verified_at", "notify_done",
                                    "trial_used"},
@@ -365,6 +373,64 @@ class EmailAndAccountClaimsTests(unittest.TestCase):
         self.assertEqual((int(english[3]), months.index(english[2]) + 1, int(english[1])),
                          (int(chinese[1]), int(chinese[2]), int(chinese[3])))
         self.assertGreaterEqual((int(english[3]), months.index(english[2]) + 1, int(english[1])), (2026, 11, 13))
+
+
+class BrowserStorageClaimsTests(unittest.TestCase):
+    # api.js credentialSlot writes whichever key its callers pass in.
+    _SLOT_HELPER_WRITE = ("api.js", "storage", "key")
+    _CLAIMS = {
+        "ui-language": ("your language choice", "语言选择"),
+        "session-token": ("your sign-in session", "登录会话"),
+        "byok-remember-off": ("that choice is remembered in local storage as a mark that holds no key",
+                              "这个选择会记在本地存储里，只是一个不含密钥的标记"),
+        "aca-theme": ("the light or dark theme if you chose one", "你选过的浅色或深色主题"),
+        "sidebar-collapsed": ("whether the sidebar is collapsed", "侧栏是否收起"),
+        "aca-shortcut-n": ("whether the N shortcut is on", "N 快捷键是否开启"),
+        "access-code": ("where a deployment uses access codes, the code you entered", "在使用访问码的部署上你输入的访问码"),
+        "byok-credentials": ("API keys you chose not to save", "你选择不保存的 API Key"),
+        "byok-runs": ("if you use the service with keys alone and no account, the list of assessments you started "
+                      "in that tab, with their topics", "如果你只用密钥、没有账号，还有你在这个标签页里发起的评估列表及其主题"),
+        "paid-receipt-keys-v1": ("a random code for each operation you started whose reply has not arrived",
+                                 "你发起后尚未收到回复的每项操作的一个随机代码"),
+        "paid-request-unconfirmed-v1": ("a mark that there is one, so that a lost reply can be found again",
+                                        "表示存在这种操作的标记，用于找回丢失的回复"),
+        "viewer-notice-hidden": ("that you closed the sign-in notice on a shared assessment",
+                                 "你关闭过共享评估上的登录提示这一选择"),
+    }
+
+    def setUp(self):
+        self.english, self.chinese = _PAGE.split('data-lang-block="zh"')
+        self.browser_en = _between(self.english, "<h2>Your browser</h2>", "<h2>")
+        self.browser_zh = _between(self.chinese, "<h2>你的浏览器</h2>", "<h2>")
+
+    def test_every_browser_storage_key_written_by_a_script_is_on_the_page(self):
+        js_root = _ROOT / "web" / "static" / "js"
+        scripts = sorted(js_root.rglob("*.js"))
+        self.assertTrue(scripts, f"no JavaScript files found under {js_root}")
+        found, unresolved = set(), []
+        for path in scripts:
+            rel = path.relative_to(js_root).as_posix()
+            text = path.read_text(encoding="utf-8")
+            consts = {n: v for n, _, v in re.findall(
+                r'\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(["\'])([^"\'\\]*)\2(?=\s*(?:[;,]|//|/\*|$))', text, re.M)}
+            args = [arg.strip() for rcv, arg in re.findall(r"(\w+)?\.setItem\(\s*([^,)]*)", text)
+                    if (rel, rcv, arg.strip()) != self._SLOT_HELPER_WRITE]
+            args += [arg.strip() for _, arg in re.findall(
+                r'\bcredentialSlot\(\s*(["\'])(?:localStorage|sessionStorage)\1\s*,\s*([^,)]*)', text)]
+            for arg in args:
+                lit = re.fullmatch(r'(["\'])([^"\'\\]*)\1', arg)
+                key = lit[2] if lit else consts.get(arg)
+                if key is None:
+                    unresolved.append(f"{rel}: {arg}")
+                else:
+                    found.add(key)
+        self.assertEqual(unresolved, [], f"unresolved storage keys: {unresolved}")
+        expected = set(self._CLAIMS)
+        extra, missing = sorted(found - expected), sorted(expected - found)
+        self.assertEqual(found, expected, f"unlisted: {extra}; not written: {missing}")
+        for key, (english, chinese) in self._CLAIMS.items():
+            self.assertIn(english, self.browser_en, key)
+            self.assertIn(chinese, self.browser_zh, key)
 
 
 if __name__ == "__main__":

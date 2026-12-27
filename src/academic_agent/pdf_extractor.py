@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
+import math
 import re
 import threading
 import urllib.parse
@@ -198,6 +200,278 @@ def _pages_to_scan(n: int) -> list[int]:
     return sorted(set(head + middle + tail))
 
 
+#: What PDFium returns for a character it can't name: the code of the glyph, or
+#: nothing at all. Tab and line breaks are not among them.
+_UNNAMED_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffe\uffff]")
+_UNREADABLE = "\N{REPLACEMENT CHARACTER}"
+#: The plain hyphen is last, so that it is no range inside a character class.
+_SIGNS = "+\N{MINUS SIGN}\N{HYPHEN}\N{NON-BREAKING HYPHEN}\N{EN DASH}-"
+_EXPONENT_RE = re.compile(f"([{_SIGNS}]?)([0-9]+)")
+_UNCLEAR_EXPONENT_RE = re.compile(f"(?=.*[0-9])(?=.*{_UNREADABLE})[0-9{_UNREADABLE}{_SIGNS}]+")
+
+
+class _Glyph(NamedTuple):
+    """Where a character stands, measured along and across its own line."""
+
+    size: float
+    along: float
+    up: float
+    left: float
+    right: float
+    blank: bool
+
+
+class _PageCharacters:
+    """The characters of one page as PDFium lists them.
+
+    The list has characters that the page's text leaves out. Every method
+    calls PDFium, so an instance may only be used while _PDFIUM_LOCK is held.
+    """
+
+    def __init__(self, textpage: Any, count: int) -> None:
+        import pypdfium2.raw as pdfium_c
+
+        self._pdfium = pdfium_c
+        self._textpage = textpage
+        self._glyphs: dict[int, _Glyph | None] = {}
+        self._next_in_text = (0, -1, 0)
+        self.codes = "".join(
+            chr(pdfium_c.FPDFText_GetUnicode(textpage, i)) for i in range(count)
+        )
+
+    def __len__(self) -> int:
+        return len(self.codes)
+
+    def generated(self, i: int) -> bool:
+        """Whether PDFium added this space or line break itself."""
+        return self.codes[i] in " \r\n" and self._pdfium.FPDFText_IsGenerated(self._textpage, i) == 1
+
+    def next_drawn(self, i: int) -> int:
+        """The first character from i on that is in the PDF itself."""
+        while i < len(self) and self.generated(i):
+            i += 1
+        return i
+
+    def unnamed(self, i: int) -> bool:
+        """Whether something is drawn here that PDFium can't name.
+
+        The hyphen of a word split over two lines has the code U+0002 too, and
+        a font can leave its space without a name. Neither has lost anything.
+        """
+        if not _UNNAMED_RE.match(self.codes[i]):
+            return False
+        if self._pdfium.FPDFText_IsHyphen(self._textpage, i) == 1:
+            return False
+        glyph = self.glyph(i)
+        return glyph is not None and not glyph.blank
+
+    def guessed(self, i: int) -> bool:
+        """Whether the font gives no name and PDFium shows the glyph's code."""
+        return self._pdfium.FPDFText_HasUnicodeMapError(self._textpage, i) == 1
+
+    def in_text(self, i: int) -> bool:
+        return self._pdfium.FPDFText_GetTextIndexFromCharIndex(self._textpage, i) >= 0
+
+    def text_index(self, i: int) -> int | None:
+        """Where the text has the first character from i on that is in it.
+
+        A page can have thousands of lost characters in a row, and each of
+        them asks for the same place. So the last answer is kept.
+        """
+        asked, found, index = self._next_in_text
+        if not asked <= i <= found:
+            index = None
+            for found in range(i, len(self)):
+                position = self._pdfium.FPDFText_GetTextIndexFromCharIndex(self._textpage, found)
+                if position >= 0:
+                    index = position
+                    break
+            self._next_in_text = (i, found, index)
+        return index
+
+    def glyph(self, i: int) -> _Glyph | None:
+        if i not in self._glyphs:
+            self._glyphs[i] = self._measure(i)
+        return self._glyphs[i]
+
+    def _measure(self, i: int) -> _Glyph | None:
+        c = self._pdfium
+        matrix = c.FS_MATRIX()
+        x, y, left, right, bottom, top = (ctypes.c_double() for _ in range(6))
+        if not (
+            c.FPDFText_GetMatrix(self._textpage, i, matrix)
+            and c.FPDFText_GetCharOrigin(self._textpage, i, x, y)
+            and c.FPDFText_GetCharBox(self._textpage, i, left, right, bottom, top)
+        ):
+            return None
+        # A PDF can set size 1 and scale the text, or turn a table on its side.
+        width = math.hypot(matrix.a, matrix.b)
+        if not width:
+            return None
+        cos, sin = matrix.a / width, matrix.b / width
+        height = abs(matrix.a * matrix.d - matrix.b * matrix.c) / width
+        size = c.FPDFText_GetFontSize(self._textpage, i) * height
+        if size <= 0:
+            return None
+        edges = [cos * px + sin * py for px in (left.value, right.value) for py in (bottom.value, top.value)]
+        return _Glyph(
+            size=size,
+            along=cos * x.value + sin * y.value,
+            up=cos * y.value - sin * x.value,
+            left=min(edges),
+            right=max(edges),
+            blank=min(right.value - left.value, top.value - bottom.value) < 0.01 * size,
+        )
+
+    def on_the_line(self, i: int) -> bool:
+        """False for raised or lowered text, judged by the largest neighbour."""
+        glyph = self.glyph(i)
+        if glyph is None:
+            return False
+        neighbours = []
+        for j in range(max(0, i - 4), min(len(self), i + 5)):
+            other = None if j == i or self.generated(j) else self.glyph(j)
+            if other and abs(glyph.up - other.up) < other.size and abs(glyph.along - other.along) < 6 * other.size:
+                neighbours.append(other)
+        if not neighbours:
+            return True
+        largest = max(neighbours, key=lambda other: other.size)
+        return glyph.size > 0.9 * largest.size or abs(glyph.up - largest.up) < 0.1 * largest.size
+
+
+def _stands_alone(page: _PageCharacters, i: int) -> bool:
+    """Whether the "10" at i is a number of its own, not the end of another."""
+    if i == 0 or page.generated(i - 1):
+        return True
+    before = page.codes[i - 1]
+    if before in ".,":
+        return i < 2 or not page.codes[i - 2].isdigit()
+    if before in "xX":  # "5x10"
+        return i < 2 or not page.codes[i - 2].isalpha()
+    return not before.isalnum()
+
+
+def _exponent_after(page: _PageCharacters, zero: int) -> tuple[str, int] | None:
+    """The mark for a raised number after the "10" that ends at zero.
+
+    Returns it with the index of the first character after the number, or None
+    if there is no such number.
+    """
+    base = page.glyph(zero)
+    if base is None:
+        return None
+    run: list[int] = []
+    edge = base.right
+    end = zero + 1
+    while (i := page.next_drawn(end)) < len(page):
+        glyph = page.glyph(i)
+        if (
+            glyph is None
+            or page.codes[i].isspace()
+            or glyph.size > 0.9 * base.size
+            or not 0.15 * base.size < glyph.up - base.up < base.size
+            or not -0.5 * base.size < glyph.left - edge < base.size
+        ):
+            break
+        end = i + 1
+        edge = max(edge, glyph.right)
+        if not glyph.blank:
+            run.append(i)
+    first = page.glyph(run[0]) if run else None
+    if first is None:
+        return None
+
+    raised = "".join(_UNREADABLE if page.unnamed(i) or page.guessed(i) else page.codes[i] for i in run)
+    after = page.next_drawn(end)
+    follower = page.glyph(after) if after < len(page) else None
+    if follower and not (abs(follower.up - base.up) < 0.5 * base.size and follower.along > base.along):
+        follower = None  # it is on another line
+    if follower and page.codes[after] in "/\N{FRACTION SLASH}" and follower.size < 0.9 * base.size:
+        return None  # "10" and a fraction
+
+    if match := _EXPONENT_RE.fullmatch(raised):
+        sign, digits = match.groups()
+        # A minus drawn as a line is no character. It leaves a gap.
+        if sign or first.left - base.right < 0.45 * first.size:
+            mark = f"10^{'-' if sign and sign != '+' else sign}{digits}"
+        elif follower and page.codes[after].isalpha() and follower.left - edge < 0.15 * base.size:
+            return None  # the raised number belongs to what follows, as in "10 ⁴⁰Ca"
+        else:
+            mark = f"10^(?{digits})"
+    elif _UNCLEAR_EXPONENT_RE.fullmatch(raised):
+        mark = f"10^(?{raised.removeprefix(_UNREADABLE)})"
+    else:
+        return None
+
+    # PDFium takes the step back down for a new line.
+    if follower and "\n" in page.codes[end:after]:
+        apart = follower.left - edge > 0.15 * base.size
+        mark += " " if apart and not page.codes[after].isspace() else ""
+        end = after
+    return mark, end
+
+
+def _page_text(textpage: Any) -> str:
+    """The text of a page, with exponents of ten and lost characters marked.
+
+    Plain text has no raised numbers, so "10⁻⁸" can read "108". Only what is
+    listed here is changed; all other text is returned as PDFium gives it.
+
+    - ``10^-8``: the raised number was read.
+    - ``10^(?8)``: part of it was not, or there is a gap where a sign can be.
+    - ``\N{REPLACEMENT CHARACTER}``: a character on the line that PDFium can't name.
+    """
+    text = textpage.get_text_range()
+    # PDFium counts in UTF-16 units, so every index below does too.
+    units = "".join(map(chr, memoryview(text.encode("utf-16-le")).cast("H")))
+    count = textpage.count_chars()
+    # Reading each character costs more than reading the page, so skip a page
+    # that has neither a "10" nor a character without a name.
+    if count == len(units) and "10" not in units and not _UNNAMED_RE.search(units):
+        return text
+    # A page of which nothing can be read must not look like one with text.
+    if not any(char.isalnum() for char in units):
+        return text
+
+    page = _PageCharacters(textpage, count)
+    # Identifiers are searched in this text. A mark must not get into one.
+    identifiers = [
+        match.span() for pattern in (_DOI_RE, _ARXIV_RE, _ARXIV_URL_RE) for match in pattern.finditer(units)
+    ]
+    pieces: list[str] = []
+    done = 0
+
+    def replace(start: int | None, stop: int | None, mark: str) -> None:
+        nonlocal done
+        start = len(units) if start is None else start
+        stop = len(units) if stop is None else stop
+        if start < done or any(start <= last and stop >= first for first, last in identifiers):
+            return
+        pieces.extend((units[done:start], mark))
+        done = stop
+
+    i = 0
+    marked = -2
+    while i < len(page):
+        if page.codes.startswith("10", i) and _stands_alone(page, i):
+            if found := _exponent_after(page, i + 1):
+                mark, end = found
+                replace(page.text_index(i), page.text_index(end), mark)
+                i = end
+                continue
+        elif page.unnamed(i) and (marked == i - 1 or page.on_the_line(i)):
+            start = page.text_index(i)
+            stop = start + 1 if start is not None and page.in_text(i) else start
+            # Several in a row get one mark.
+            replace(start, stop, "" if marked == i - 1 else _UNREADABLE)
+            marked = i
+        i += 1
+    if not pieces:
+        return text
+    pieces.append(units[done:])
+    return "".join(pieces).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")
+
+
 def extract_pdf_text(
     pdf_path: str | Path, max_chars: int = 7000, *, coverage: dict | None = None,
 ) -> str:
@@ -231,7 +505,7 @@ def extract_pdf_text(
             # Relying on garbage collection can close a native handle after
             # the mutex is released. Close children first, including on error.
             with closing(doc[i]) as page, closing(page.get_textpage()) as tp:
-                page_texts[i] = tp.get_text_range().strip()
+                page_texts[i] = _page_text(tp).strip()
 
         head_idx  = set(range(min(3, n)))
         tail_idx  = set(range(max(0, n - 2), n))
@@ -438,6 +712,10 @@ Rules:
 - core_contribution must describe this paper's novel contribution only.
 - commercialization_topic must be specific enough to distinguish related work.
 - search_keywords must target patents and market applications, not general academic terms.
+- In paper_text, ^ marks an exponent: 10^-8 is ten to the power of minus eight.
+- (?...) and \N{REPLACEMENT CHARACTER} stand for something that could not be read. In 10^(?8) the sign
+  of the exponent is unknown. Never guess it, and never write such a figure as
+  if it were complete: leave it out, or say that the exponent is unclear.
 - Return no Markdown and no prose outside the JSON object."""
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -125,8 +126,162 @@ class CommandConstructionTests(TestCase):
         self.assertEqual(
             sorted(cli._WEIGHT_PROFILE_NAMES), sorted(_WEIGHT_PROFILES))
 
+    def test_the_key_names_match_the_model_configuration(self):
+        """Copied for the same reason. A provider added there and not here
+        would have its key check skipped."""
+        from academic_agent.llm_config import _PROVIDER_KEY_NAMES
+
+        self.assertEqual(cli._MODEL_KEY_NAMES, _PROVIDER_KEY_NAMES)
+
+
+_KEY_VARIABLES = ("LLM_PROVIDER", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY",
+                  "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+                  "TAVILY_API_KEY", "SERPER_API_KEY")
+
+
+def _isolate_keys(case: TestCase, **values: str) -> Path:
+    """Leave only `values` of the key variables set, and point the CLI at a
+    .env that does not exist yet, so no test reads the developer's own."""
+    tmp = tempfile.TemporaryDirectory()
+    case.addCleanup(tmp.cleanup)
+    env_file = Path(tmp.name) / ".env"
+    environment = mock.patch.dict(os.environ, values)
+    environment.start()  # restores the whole environment, .env values included
+    case.addCleanup(environment.stop)
+    for name in _KEY_VARIABLES:
+        if name not in values:
+            os.environ.pop(name, None)
+    patched = mock.patch.object(cli, "_ENV_FILE", env_file)
+    patched.start()
+    case.addCleanup(patched.stop)
+    return env_file
+
+
+class MissingKeyTests(TestCase):
+    """Without keys the worker made a run directory and ended in a traceback
+    that named one of the two search keys and no model key (#1420)."""
+
+    def _refusal(self, **values: str) -> str:
+        """The message of a run that must be refused before it exists."""
+        _isolate_keys(self, **values)
+        return self._refusal_as_set_up()
+
+    def _refusal_as_set_up(self, *args: str) -> str:
+        argv = ["academic_agent", *(args or ("--topic", "valid"))]
+        with mock.patch.object(cli.subprocess, "run") as spawn, \
+             mock.patch.object(cli, "create_run_id") as create, \
+             mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(sys, "stderr", new_callable=io.StringIO) as stderr, \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+        self.assertEqual(exit_ctx.exception.code, 2)
+        create.assert_not_called()
+        spawn.assert_not_called()
+        return stderr.getvalue()
+
+    def _assert_starts(self) -> None:
+        completed = subprocess.CompletedProcess(args=[], returncode=0)
+        with mock.patch.object(cli.subprocess, "run", return_value=completed) as spawn, \
+             mock.patch.object(sys, "argv", ["academic_agent", "--topic", "valid"]), \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+        self.assertEqual(exit_ctx.exception.code, 0)
+        spawn.assert_called_once()
+
+    def test_without_any_key_both_kinds_are_named(self):
+        message = self._refusal()
+        self.assertIn("- a model key: set one of DEEPSEEK_API_KEY, DASHSCOPE_API_KEY, "
+                      "ANTHROPIC_API_KEY or OPENAI_API_KEY\n", message)
+        self.assertIn("- a web search key: set TAVILY_API_KEY or SERPER_API_KEY\n", message)
+        self.assertIn(".env", message)
+
+    def test_with_only_a_model_key_only_the_search_keys_are_named(self):
+        for name in ("DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY",
+                     "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+            with self.subTest(name=name):
+                message = self._refusal(**{name: "made-up"})
+                self.assertIn("a web search key", message)
+                self.assertNotIn("a model key", message)
+
+    def test_with_only_a_search_key_only_the_model_keys_are_named(self):
+        for name in ("TAVILY_API_KEY", "SERPER_API_KEY"):
+            with self.subTest(name=name):
+                message = self._refusal(**{name: "made-up"})
+                self.assertIn("a model key", message)
+                self.assertNotIn("a web search key", message)
+
+    def test_a_chosen_provider_is_told_the_keys_it_reads(self):
+        message = self._refusal(LLM_PROVIDER="qwen", DEEPSEEK_API_KEY="made-up",
+                                TAVILY_API_KEY="made-up")
+        self.assertIn("LLM_PROVIDER=qwen: set DASHSCOPE_API_KEY or OPENAI_API_KEY\n", message)
+        self.assertNotIn("DEEPSEEK_API_KEY", message)
+
+    def test_a_chosen_provider_starts_with_any_key_it_reads(self):
+        for name in ("DASHSCOPE_API_KEY", "OPENAI_API_KEY"):
+            with self.subTest(name=name):
+                _isolate_keys(self, LLM_PROVIDER=" Qwen ", SERPER_API_KEY="made-up",
+                              **{name: "made-up"})
+                self._assert_starts()
+
+    def test_an_unknown_provider_is_left_to_the_worker(self):
+        """The worker names the providers it knows; a key would not help."""
+        _isolate_keys(self, LLM_PROVIDER="made-up", TAVILY_API_KEY="made-up")
+        self._assert_starts()
+
+    def test_keys_that_are_only_in_the_env_file_are_found(self):
+        env_file = _isolate_keys(self)
+        env_file.write_text(
+            "DEEPSEEK_API_KEY=made-up\nTAVILY_API_KEY=made-up\n", encoding="utf-8")
+        self._assert_starts()
+
+    def test_the_environment_wins_over_the_env_file(self):
+        """Also when it is empty: the worker would not see the file's value."""
+        env_file = _isolate_keys(self, LLM_PROVIDER="qwen", TAVILY_API_KEY="")
+        env_file.write_text(
+            "LLM_PROVIDER=deepseek\nDEEPSEEK_API_KEY=made-up\nTAVILY_API_KEY=made-up\n",
+            encoding="utf-8")
+        message = self._refusal_as_set_up()
+        self.assertIn("LLM_PROVIDER=qwen", message)
+        self.assertIn("a web search key", message)
+
+    def test_an_empty_value_counts_as_missing(self):
+        env_file = _isolate_keys(self, OPENAI_API_KEY="  ")
+        env_file.write_text("DEEPSEEK_API_KEY=\nTAVILY_API_KEY=\n", encoding="utf-8")
+        message = self._refusal_as_set_up()
+        self.assertIn("a model key", message)
+        self.assertIn("a web search key", message)
+
+    def test_no_value_is_ever_printed(self):
+        env_file = _isolate_keys(self, LLM_PROVIDER="qwen",
+                                 DEEPSEEK_API_KEY="value-in-environment")
+        env_file.write_text("ANTHROPIC_API_KEY=value-in-file\n", encoding="utf-8")
+        self.assertNotIn("value-in", self._refusal_as_set_up())
+
+        # A key pasted into the wrong variable
+        self.assertNotIn("value-in", self._refusal(LLM_PROVIDER="value-in-provider"))
+
+    def test_help_and_argument_errors_need_no_keys(self):
+        _isolate_keys(self)
+        with mock.patch.object(sys, "argv", ["academic_agent", "--help"]), \
+             mock.patch.object(sys, "stdout", new_callable=io.StringIO) as stdout, \
+             self.assertRaises(SystemExit) as exit_ctx:
+            cli.run()
+        self.assertEqual(exit_ctx.exception.code, 0)
+        self.assertIn("--topic", stdout.getvalue())
+
+        for args, expected in ((("--topci", "x"), "--topci"),
+                               (("--topic", ""), "1 to 300 characters"),
+                               (("--topic", "solid", "state"), "quotes")):
+            with self.subTest(args=args):
+                message = self._refusal_as_set_up(*args)
+                self.assertIn(expected, message)
+                self.assertNotIn("API keys", message)
+
 
 class ExitBehaviourTests(TestCase):
+
+    def setUp(self):
+        _isolate_keys(self, DEEPSEEK_API_KEY="made-up", TAVILY_API_KEY="made-up")
 
     def _run_cli(self, returncode: int):
         completed = subprocess.CompletedProcess(args=[], returncode=returncode)

@@ -75,6 +75,8 @@ class SerperConstructionTests(unittest.TestCase):
         with self.assertRaises(SourceCollectionError) as ctx:
             SerperClient()
         self.assertIn("SERPER_API_KEY", str(ctx.exception))
+        # Reached with neither key set, when either of the two is enough
+        self.assertIn("TAVILY_API_KEY", str(ctx.exception))
 
 
 # ---------------------------------------------------------------------------

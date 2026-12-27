@@ -57,6 +57,7 @@ if (["unreadable_keys_never_see_the_landing", "a_boot_that_stops_at_the_card_ask
 }
 if (["signed_in", "a_signed_in_account_without_keys_reads_a_report_without_the_key_form", "logout_goes_home", "a_signed_in_boot_told_to_wait_keeps_the_session",
   "a_signed_in_visit_asks_for_its_history_beside_the_check", "a_boot_that_stops_at_the_card_asks_again_after_it",
+  "a_session_that_ended_is_said_once_on_the_page_it_was_opened_for", "a_session_that_ended_is_not_said_after_another_answer",
 ].includes(scenario)) {
   disk.set("session-token", "fixture-token");
 }
@@ -656,6 +657,69 @@ const scenarios = {
     await settle();
     assert.equal(shown(f).gate, true);
     assert.equal(f.get("#viewer-bar").hidden, true);
+  },
+  async a_session_that_ended_is_said_once_on_the_page_it_was_opened_for() {
+    const said = "msg_session_ended";
+    const bar = (f) => ({ bar: !f.get("#viewer-bar").hidden, note: f.get("#viewer-note").textContent,
+      create: !f.get("#viewer-create").hidden, signIn: f.get("#viewer-sign-in").className });
+    const card = (f) => ({ title: f.get("#account-title").textContent, note: !f.get("#account-note").hidden });
+    for (const pathname of [DEEP_LINK, "/compare/20260926T121212Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/20260927T121212Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]) {
+      api.setSessionToken("fixture-token");
+      const f = fixture({ pathname, access: refused(ACCOUNTS) });
+      await settle();
+      assert.deepEqual(shown(f), { landing: false, workbench: true, gate: false }, "The report can be read as before");
+      assert.deepEqual(bar(f), { bar: true, note: said, create: false, signIn: "btn btn--primary" });
+      f.run("showGone()");
+      assert.equal(f.get("#viewer-note").textContent, said, "Still said over a run that cannot be opened");
+      // A reader who never signed in is told what they were told before.
+      const reader = fixture({ pathname, access: refused(ACCOUNTS) });
+      await settle();
+      assert.equal(api.getSessionToken(), null, "The refused session is gone");
+      assert.deepEqual(bar(reader), { bar: true, note: "viewer_note", create: true, signIn: "btn btn--secondary" });
+    }
+
+    api.setSessionToken("fixture-token");
+    const f = fixture({ access: refused(ACCOUNTS) });
+    await settle();
+    assert.deepEqual(shown(f), { landing: true, workbench: false, gate: true }, "On / the card opens at once");
+    assert.deepEqual(card(f), { title: "account_title", note: true });
+    assert.equal(f.get("#account-note").textContent, said);
+    assert.equal(f.get("#account-email-input").attributes["aria-describedby"], "account-note");
+    f.get("#account-toggle").onclick();
+    assert.deepEqual(card(f), { title: "account_title_create", note: false }, "Not over the form for a new account");
+    f.get("#account-toggle").onclick();
+    assert.deepEqual(card(f), { title: "account_title", note: true });
+    f.get("#gate-back").onclick();
+    await settle();
+    assert.deepEqual(shown(f), { landing: true, workbench: false, gate: false }, "Back leads to the start page");
+    f.get("#landing-sign-in").onclick();
+    await settle();
+    assert.deepEqual(card(f), { title: "account_title", note: false }, "Said once per visit");
+    assert.equal(f.get("#account-email-input").attributes["aria-describedby"], undefined);
+  },
+  async a_session_that_ended_is_not_said_after_another_answer() {
+    const nothing = (f, why) => {
+      assert.notEqual(f.get("#viewer-note").textContent, "msg_session_ended", why);
+      assert.notEqual(f.get("#account-note").textContent, "msg_session_ended", why);
+    };
+    // The pages of an emailed link answer that link; both leave "/" in the address bar.
+    for (const [pathname, replies] of [["/verify", { "/api/auth/verify": { email: ACCOUNT.email, verified: true } }],
+      ["/reset", { "/api/auth/config": { ...ACCOUNTS, enabled: false } }]]) {
+      api.setSessionToken("fixture-token");
+      const f = fixture({ pathname, search: "?token=fixture", access: refused(ACCOUNTS), replies });
+      await settle();
+      nothing(f, pathname);
+    }
+    for (const [why, access] of [
+      ["a refusal with a reason of its own", { ...refused(ACCOUNTS), headers: { "X-Error-Code": "keys_required" } }],
+      ["a server that could not answer", { status: 503, body: { detail: "Unavailable." } }],
+      ["a deployment that has no accounts any more", refused(null)],
+    ]) {
+      for (const pathname of ["/", DEEP_LINK]) {
+        api.setSessionToken("fixture-token");
+        nothing((await (async () => { const f = fixture({ pathname, access }); await settle(); return f; })()), `${why} on ${pathname}`);
+      }
+    }
   },
   async viewer_signs_in() {
     const f = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS) });
