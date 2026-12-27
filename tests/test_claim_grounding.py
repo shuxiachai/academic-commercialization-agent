@@ -1158,6 +1158,9 @@ class BatteryCRateTests(TestCase):
             (rate, "A charge of 1.5 C was passed through the electrode."),
             (rate, "The cells were stored at 1.5 C before cycling."),
             (rate, "The furnace followed a ramp rate of 1.5 C per minute."),
+            (rate, "The furnace heated at a rate of 1.5 C each minute."),
+            (rate, "A heating rate of 1.5 C min-1 was used."),
+            (rate, "The modules were thermally cycled at 1.5 C for a week."),
             (rate, "Limiting the rise to 1.5 C requires more storage capacity."),
             ("The cell was charged at 4.5 C for ten minutes.",
              "Vaccine lost no capacity to bind when kept at 4.5 C."),
@@ -1175,4 +1178,16 @@ class BatteryCRateTests(TestCase):
         ):
             with self.subTest(source=source):
                 check = self._check(claim, source)
+                self.assertEqual((check.status, check.ungrounded), ("unverifiable", ()))
+
+    def test_a_named_rate_is_read_in_its_usual_wordings(self):
+        for text in ("The cell was cycled at a rate of 0.5 C.", "The discharge rate of 0.5 C was kept.",
+                     "A C-rate of 0.5 C was used."):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [("0.5", "C-rate")])
+
+    def test_a_rate_in_a_chinese_source_is_not_reported_missing(self):
+        for source in ("电池以0.5C倍率循环900次。", "电池以 0.5 C 倍率循环900次。", "电池以C/2倍率循环900次。"):
+            with self.subTest(source=source):
+                check = self._check("The cell was cycled at 0.5 C.", source)
                 self.assertEqual((check.status, check.ungrounded), ("unverifiable", ()))

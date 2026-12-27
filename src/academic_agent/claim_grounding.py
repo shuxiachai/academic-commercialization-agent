@@ -277,15 +277,18 @@ def _parse_rate_unit(candidate: str) -> str | None:
 #: temperature that lost its degree sign, coulombs, carbon or a name, and words
 #: like "charge" or "capacity" sit next to those too. So the bare letter is read
 #: as a rate only when the figure is a decimal no larger than 10 that follows
-#: "cycled at", "charged at", "rate of" and the like. Anything less clear keeps
-#: the unknown unit it had before (#1393).
+#: "cycled at", "charged at a rate of", "discharge rate of" and the like. A
+#: "rate of" alone is as often one of heating. Anything less clear keeps the
+#: unknown unit it had before (#1393).
 _C_RATE = "C-rate"
 _C_RATE_MAX = 10
 _C_RATE_LEAD = re.compile(
-    r"\b(?:cycl(?:ed|es|ing)|(?:dis)?charged)\s+at\s+$|\brate\s+of\s+$", re.IGNORECASE)
+    r"(?<!thermally )\b(?:cycl(?:ed|es|ing)|(?:dis)?charged)\s+at\s+(?:a\s+rate\s+of\s+)?$"
+    r"|\b(?:C|(?:dis)?charg(?:e|ing)|cycling)[\s-]rate\s+of\s+$", re.IGNORECASE)
 #: "C/2", "1C/2" and "C/2.5" name a rate the screen does not convert, so a
-#: C-rate claim abstains.
-_C_FRACTION_RATE = re.compile(r"(?<![\w/.])(?:\d+(?:\.\d+)?\s*)?C\s*/\s*\d+(?:\.\d+)?(?!\w|\.\d)")
+#: C-rate claim abstains. ASCII, because Chinese text puts no space around it.
+_C_FRACTION_RATE = re.compile(
+    r"(?<![\w/.])(?:\d+(?:\.\d+)?\s*)?C\s*/\s*\d+(?:\.\d+)?(?!\w|\.\d)", re.ASCII)
 
 
 def _reads_as_c_rate(match: re.Match, text: str, suffix: str) -> bool:
@@ -682,9 +685,13 @@ def _c_unit_collision(number: str, unit: str, present: list[tuple[str, str]],
 
     A C-rate and a temperature are never the same figure, but the same value
     under the other one, or a rate written as "C/2", is no proof of absence:
-    the screen may have read the letter wrongly, or can't convert the form.
+    the screen may have read the letter wrongly, or can't convert the form. Nor
+    is a rate that touches a Chinese character, which the screen doesn't read.
     """
-    if unit == _C_RATE and _C_FRACTION_RATE.search(haystack):
+    if unit == _C_RATE and (
+        _C_FRACTION_RATE.search(haystack)
+        or re.search(rf"(?<![\w.]){re.escape(number)}\s*C(?!\w)", haystack, re.ASCII)
+    ):
         return True
     other = {_C_RATE: "°c", "°c": _C_RATE}.get(unit)
     return other is not None and any(
