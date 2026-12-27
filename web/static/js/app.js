@@ -410,6 +410,11 @@ function timingLine(id, text) {
   line.hidden = !text;
 }
 
+const runTitleToggle = result.createTitleToggleTracker({ expandedClass: "pane__title--expanded" })
+  .bind($("#run-title"), $("#run-title-toggle"));
+document.fonts?.ready?.then?.(() => runTitleToggle.refresh());
+document.fonts?.addEventListener?.("loadingdone", () => runTitleToggle.refresh());
+
 function paintHeader(progress) {
   const {
     topic, state, elapsed_seconds, source_counts, usage, usage_accounting, auxiliary_usage, started_with_search_plan,
@@ -418,8 +423,12 @@ function paintHeader(progress) {
     llm_model, lineage, run_id, continued_by,
   } = progress;
   if (topic) {
-    $("#run-title").textContent = topic;
-    markTopicLanguage($("#run-title"), topic);
+    const title = $("#run-title");
+    const changed = title.textContent !== topic;
+    title.textContent = topic;
+    markTopicLanguage(title, topic);
+    if (changed) runTitleToggle.reset();
+    else runTitleToggle.refresh();
   }
   document.title = currentTitle();
 
@@ -1815,6 +1824,7 @@ async function openRun(runId, { known, push = true, scroll, tab, focusTitle = fa
     const at = document.activeElement;
     if (!at || at === document.body || at.closest("[hidden]")) $("#run-title").focus();
   };
+  runTitleToggle.reset();
   paintHeader({ topic: known?.topic ?? "…", state: known?.state ?? "unknown" });
   paintActions(known?.state ?? "unknown", known?.checkpointing, mayModify(known), known ?? null);
   // A route selected by Back, Forward or a direct link already has its URL.

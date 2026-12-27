@@ -353,6 +353,84 @@ if (input.followed_source !== undefined) {
     disclosures: rows.map(row => row.excerpt.open),
   };
 }
+if (input.title_toggle) {
+  const savedRO = globalThis.ResizeObserver;
+  const savedRAF = globalThis.requestAnimationFrame;
+  const savedActive = globalThis.document.activeElement;
+  let observerCb = null;
+  let observed = [];
+  if (input.title_toggle.resize_observer) {
+    globalThis.ResizeObserver = class {
+      constructor(cb) { observerCb = cb; }
+      observe(target) { observed.push(target); }
+      disconnect() { observed = []; }
+    };
+    globalThis.requestAnimationFrame = (fn) => fn();
+  } else {
+    delete globalThis.ResizeObserver;
+  }
+  const makeTitle = (text, scrollHeight, clientHeight) => {
+    const classes = new Set();
+    return {
+      id: "test-title",
+      textContent: text,
+      scrollHeight,
+      clientHeight,
+      classList: {
+        add: (name) => classes.add(name),
+        remove: (name) => classes.delete(name),
+        has: (name) => classes.has(name),
+      },
+      classes,
+    };
+  };
+  const snap = (title, button) => ({
+    hidden: button.hidden,
+    text: button.textContent,
+    ariaExpanded: button.attributes["aria-expanded"],
+    ariaControls: button.attributes["aria-controls"],
+    expanded: title.classes.has("pane__title--expanded"),
+  });
+  try {
+    const title = makeTitle(input.title_toggle.text, input.title_toggle.scroll_height, input.title_toggle.client_height);
+    const button = new Node("button");
+    button.textContent = "Show full title";
+    const tracker = mod.createTitleToggleTracker({ expandedClass: "pane__title--expanded" });
+    const handle = tracker.bind(title, button);
+    const states = { initial: snap(title, button), observed: observed.length };
+    if (observerCb) {
+      observerCb([{ target: title }]);
+      states.after_observe = snap(title, button);
+    }
+    button.listeners.click();
+    states.after_expand = snap(title, button);
+    title.scrollHeight = 51;
+    title.clientHeight = 51;
+    if (observerCb) observerCb([{ target: title }]);
+    states.after_widen_expanded = snap(title, button);
+    globalThis.document.activeElement = button;
+    button.listeners.click();
+    states.after_collapse_focused = snap(title, button);
+    globalThis.document.activeElement = null;
+    button.listeners.blur();
+    states.after_blur = snap(title, button);
+    title.scrollHeight = 102;
+    handle.refresh();
+    states.after_refresh_clipped = snap(title, button);
+    button.listeners.click();
+    i18n.setLanguage?.("Simplified Chinese");
+    handle.reset();
+    states.after_reset_zh = snap(title, button);
+    title.scrollHeight = 51;
+    handle.refresh();
+    states.after_refresh_unclipped = snap(title, button);
+    out.title_toggle = states;
+  } finally {
+    globalThis.ResizeObserver = savedRO;
+    globalThis.requestAnimationFrame = savedRAF;
+    globalThis.document.activeElement = savedActive;
+  }
+}
 if (input.feedback) {
   const clicks = [];
   const nodes = flat(mod._testFeedbackView(input.feedback, (answer, part) => clicks.push([answer, part])));
@@ -4196,6 +4274,59 @@ class MarketFiguresUnavailableTests(unittest.TestCase):
         res = self._run_scorecard(artifacts=["scores"])
         self.assertTrue(res["caveat_present"])
         self.assertIsNone(res["block"])
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class TitleToggleTests(unittest.TestCase):
+    """Shared title toggle used by Sources titles and the run heading."""
+
+    @classmethod
+    def setUpClass(cls):
+        ResultReadabilityTests.setUpClass()
+        cls._work = ResultReadabilityTests._work
+
+    @classmethod
+    def tearDownClass(cls):
+        ResultReadabilityTests.tearDownClass()
+
+    def test_resize_observer_tracks_overflow_focus_and_reset(self):
+        res = ResultReadabilityTests._run(self, language="English", title_toggle={
+            "resize_observer": True, "text": "x" * 100, "scroll_height": 102, "client_height": 51,
+        })["title_toggle"]
+        self.assertEqual(res["observed"], 1)
+        self.assertTrue(res["initial"]["hidden"])
+        self.assertEqual(res["initial"]["ariaControls"], "test-title")
+        self.assertEqual(res["after_observe"], {
+            "hidden": False, "text": "Show full title", "ariaExpanded": "false",
+            "ariaControls": "test-title", "expanded": False,
+        })
+        self.assertEqual(res["after_expand"], {
+            "hidden": False, "text": "Show less", "ariaExpanded": "true",
+            "ariaControls": "test-title", "expanded": True,
+        })
+        self.assertFalse(res["after_widen_expanded"]["hidden"])
+        self.assertTrue(res["after_widen_expanded"]["expanded"])
+        self.assertFalse(res["after_collapse_focused"]["hidden"])
+        self.assertFalse(res["after_collapse_focused"]["expanded"])
+        self.assertTrue(res["after_blur"]["hidden"])
+        self.assertFalse(res["after_refresh_clipped"]["hidden"])
+        self.assertEqual(res["after_reset_zh"], {
+            "hidden": False, "text": "显示完整标题", "ariaExpanded": "false",
+            "ariaControls": "test-title", "expanded": False,
+        })
+        self.assertTrue(res["after_refresh_unclipped"]["hidden"])
+
+    def test_without_resize_observer_falls_back_to_character_length(self):
+        short = ResultReadabilityTests._run(self, language="English", title_toggle={
+            "resize_observer": False, "text": "x" * 37, "scroll_height": 102, "client_height": 51,
+        })["title_toggle"]
+        long = ResultReadabilityTests._run(self, language="English", title_toggle={
+            "resize_observer": False, "text": "x" * 300, "scroll_height": 51, "client_height": 51,
+        })["title_toggle"]
+        self.assertTrue(short["initial"]["hidden"])
+        self.assertFalse(long["initial"]["hidden"])
+        self.assertEqual(long["after_expand"]["text"], "Show less")
+        self.assertEqual(long["after_reset_zh"]["text"], "显示完整标题")
 
 
 if __name__ == "__main__":

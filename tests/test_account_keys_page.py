@@ -337,6 +337,7 @@ function makeFixture(language) {
     fetch: fakeFetch,
     api,
     runView,
+    result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) },
     i18n,
     t: i18n.t,
     modelKind: () => null,

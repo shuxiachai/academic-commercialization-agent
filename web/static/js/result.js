@@ -3887,33 +3887,75 @@ function admitSavedSources(collection) {
   return admitted;
 }
 
-// Character count cannot tell whether a title wraps past six lines (especially
-// for CJK on a phone), so ResizeObserver shows the control for measured visual
-// overflow. Titles over this threshold always get a tooltip; without
-// ResizeObserver, the control also uses the threshold as its fallback.
+// Character count cannot tell whether a title wraps past its line clamp
+// (especially for CJK on a phone), so ResizeObserver shows the control for
+// measured visual overflow. Without ResizeObserver, the control also uses this
+// threshold as its fallback; Sources titles over it always keep a tooltip.
 const LONG_SOURCE_TITLE = 160;
 let savedSourceTitleId = 0;
 
-function addSavedSourceTitleControl(body, title, titleObserver, titleControls, updateTitleControlVisibility) {
-  const button = el("button", "source__title-toggle", t("sources_title_expand"));
+function configureTitleToggle(button, title, hidden) {
   button.type = "button";
-  button.hidden = titleObserver ? true : title.textContent.length <= LONG_SOURCE_TITLE;
+  button.hidden = hidden;
   button.setAttribute("aria-expanded", "false");
   button.setAttribute("aria-controls", title.id);
-  const control = { button, expanded: false };
-  titleControls.set(title, control);
-  button.addEventListener("click", () => {
-    control.expanded = !control.expanded;
-    if (control.expanded) title.classList.add("source__link--expanded");
-    else title.classList.remove("source__link--expanded");
-    const label = t(control.expanded ? "sources_title_collapse" : "sources_title_expand");
-    button.textContent = label;
-    button.setAttribute("aria-expanded", String(control.expanded));
-    if (!control.expanded) updateTitleControlVisibility(title);
-  });
-  button.addEventListener("blur", () => updateTitleControlVisibility(title));
-  body.append(title, button);
-  titleObserver?.observe(title);
+}
+
+export function createTitleToggleTracker({ expandedClass, fallbackLength = LONG_SOURCE_TITLE }) {
+  const controls = new WeakMap();
+  const isClipped = (title) => title.scrollHeight > title.clientHeight + 1;
+  // An expanded title's height no longer describes its compact preview, and a
+  // focused button stays reachable instead of vanishing mid-use; collapsing
+  // and blur re-check, since neither changes the title's size.
+  const update = (title, clipped) => {
+    const control = controls.get(title);
+    if (!control) return;
+    const overflowing = observer
+      ? (clipped ?? isClipped(title))
+      : String(title.textContent ?? "").length > fallbackLength;
+    control.button.hidden = !control.expanded && control.button !== document.activeElement && !overflowing;
+  };
+  // Each caller owns its observer: a late Sources GET may paint a detached old
+  // panel, and disconnecting it cannot stop another view's measurements.
+  const observer = typeof ResizeObserver === "function"
+    ? new ResizeObserver(entries => {
+        const measured = entries.map(({ target }) => (
+          { target, clipped: isClipped(target) }
+        ));
+        const write = () => measured.forEach(
+          ({ target, clipped }) => update(target, clipped),
+        );
+        // Batch reads before deferred writes so showing a button cannot cause a ResizeObserver loop.
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(write);
+        else write();
+      })
+    : null;
+  const paint = (title, control) => {
+    if (control.expanded) title.classList?.add(expandedClass);
+    else title.classList?.remove(expandedClass);
+    control.button.textContent = t(control.expanded ? "sources_title_collapse" : "sources_title_expand");
+    control.button.setAttribute("aria-expanded", String(control.expanded));
+    if (!control.expanded) update(title);
+  };
+  const bind = (title, button) => {
+    configureTitleToggle(button, title, observer ? true : String(title.textContent ?? "").length <= fallbackLength);
+    const control = { button, expanded: false };
+    controls.set(title, control);
+    button.addEventListener("click", () => {
+      control.expanded = !control.expanded;
+      paint(title, control);
+    });
+    button.addEventListener("blur", () => update(title));
+    observer?.observe(title);
+    return {
+      refresh: () => update(title),
+      reset: () => {
+        control.expanded = false;
+        paint(title, control);
+      },
+    };
+  };
+  return { bind, disconnect: () => observer?.disconnect() };
 }
 
 // source_pipeline.py writes "Individual inventor" (with the inventors' names
@@ -3944,8 +3986,7 @@ const savedSourcePublisher = (source) => (
   source.group === "academic_sources" && DATABASE_PUBLISHERS.includes(source.publisher.text)
     ? null : shownPublisher(source.publisher.text));
 
-function renderSavedSource(source, titleObserver = null, titleControls = new WeakMap(),
-                           updateTitleControlVisibility = () => {}) {
+function renderSavedSource(source, titleToggles = null) {
   const li = el("li", "source");
   const id = el("span", "source__id", source.source_id.text ?? t("sources_id_unavailable"));
   const body = el("div", "source__body");
@@ -3972,7 +4013,10 @@ function renderSavedSource(source, titleObserver = null, titleControls = new Wea
   }
   const age = marketSourceAge(source.source_id.text, source.published_date.text, source.accessed_date.text);
   if (age) meta.append(el("span", "source__age", ageText(age)));
-  addSavedSourceTitleControl(body, title, titleObserver, titleControls, updateTitleControlVisibility);
+  const button = el("button", "source__title-toggle", t("sources_title_expand"));
+  if (titleToggles) titleToggles.bind(title, button);
+  else configureTitleToggle(button, title, shown.length <= LONG_SOURCE_TITLE);
+  body.append(title, button);
   body.append(meta);
   if (source.invalid) body.append(el("p", "source__fault", t("sources_record_partial")));
 
@@ -4017,30 +4061,7 @@ export function openSoleReadableSavedExcerpt(results) {
 function renderSources(collection) {
   const wrap = el("div", "sources sources--browser");
   const admitted = admitSavedSources(collection);
-  const titleControls = new WeakMap();
-  // An expanded title's height no longer describes its compact preview, and a
-  // focused button stays reachable instead of vanishing mid-use; collapsing
-  // and blur re-check, since neither changes the title's size.
-  const updateTitleControlVisibility = (title, clipped = title.scrollHeight > title.clientHeight + 1) => {
-    const control = titleControls.get(title);
-    if (!control) return;
-    control.button.hidden = !control.expanded && control.button !== document.activeElement && !clipped;
-  };
-  // Each panel owns its observer. A late GET may paint a detached old panel,
-  // but disconnecting that observer cannot stop the live panel's measurements.
-  const titleObserver = typeof ResizeObserver === "function"
-    ? new ResizeObserver(entries => {
-        const measured = entries.map(({ target }) => (
-          { target, clipped: target.scrollHeight > target.clientHeight + 1 }
-        ));
-        const write = () => measured.forEach(
-          ({ target, clipped }) => updateTitleControlVisibility(target, clipped),
-        );
-        // Batch reads before deferred writes so showing a button cannot cause a ResizeObserver loop.
-        if (typeof requestAnimationFrame === "function") requestAnimationFrame(write);
-        else write();
-      })
-    : null;
+  const titleToggles = createTitleToggleTracker({ expandedClass: "source__link--expanded" });
   // Plain words first; the exact statement under it is the fine print, and is
   // validated word for word by the saved-source rehearsal, so it stays as it is.
   wrap.append(el("p", "sources__plain", t("sources_plain")));
@@ -4079,7 +4100,7 @@ function renderSources(collection) {
   const paint = () => {
     // Search and paging replace this panel's rows, so only its observer is
     // disconnected before the fresh titles are observed below.
-    titleObserver?.disconnect();
+    titleToggles.disconnect();
     results.replaceChildren();
     const start = page * SOURCE_PAGE_SIZE;
     const visible = matches.slice(start, start + SOURCE_PAGE_SIZE);
@@ -4090,9 +4111,7 @@ function renderSources(collection) {
       results.append(el("h2", "sources__title", `${t(heading)} · ${count}`));
       const list = el("ul", "sources__list");
       for (const row of rows) {
-        list.append(renderSavedSource(
-          row, titleObserver, titleControls, updateTitleControlVisibility,
-        ));
+        list.append(renderSavedSource(row, titleToggles));
       }
       results.append(list);
     }
