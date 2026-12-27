@@ -22,11 +22,14 @@ already claimed.
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
 import warnings
 from pathlib import Path
+
+from dotenv import load_dotenv
 
 from academic_agent.report_display import HEADING_TRANSLATIONS
 from academic_agent.run_output import DEFAULT_OUTPUT_ROOT, create_run_id
@@ -48,6 +51,19 @@ _WEIGHT_PROFILE_NAMES = (
     "material_science",
     "software_ai",
 )
+
+# The variables each model provider reads its key from, in the order in which a
+# provider is chosen when LLM_PROVIDER is not set. A copy of `llm_config`'s
+# table, for the same reason as the names above.
+_MODEL_KEY_NAMES = {
+    "deepseek": ("DEEPSEEK_API_KEY", "OPENAI_API_KEY"),
+    "qwen": ("DASHSCOPE_API_KEY", "OPENAI_API_KEY"),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+    "openai": ("OPENAI_API_KEY",),
+}
+_SEARCH_KEY_NAMES = ("TAVILY_API_KEY", "SERPER_API_KEY")
+# The same file api/main.py loads.
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 _LANGUAGE_NAMES = ("English", "Chinese", *HEADING_TRANSLATIONS.keys())
@@ -103,6 +119,39 @@ def _paper_json_path_error(raw: str) -> str | None:
     if not path.is_file():
         return f"--paper-json path is not a regular file: {path}"
     return None
+
+
+def _missing_keys_error() -> str | None:
+    """Return a CLI error message naming every kind of API key that is not set.
+
+    Only names are ever printed, never a value. Whether a key is right is not
+    checked: only a request could tell.
+    """
+    def any_set(names: tuple[str, ...]) -> bool:
+        return any(os.getenv(name, "").strip() for name in names)
+
+    missing = []
+    provider = os.getenv("LLM_PROVIDER", "").lower().strip()
+    if not provider:
+        # Each provider's own variable; the fallbacks repeat OpenAI's.
+        names = tuple(own for own, *_ in _MODEL_KEY_NAMES.values())
+        if not any_set(names):
+            missing.append(
+                f"- a model key: set one of {', '.join(names[:-1])} or {names[-1]}")
+    # The worker refuses an unknown provider itself, and names the known ones.
+    elif provider in _MODEL_KEY_NAMES and not any_set(_MODEL_KEY_NAMES[provider]):
+        missing.append(f"- a model key for LLM_PROVIDER={provider}: set "
+                       + " or ".join(_MODEL_KEY_NAMES[provider]))
+    if not any_set(_SEARCH_KEY_NAMES):
+        missing.append("- a web search key: set " + " or ".join(_SEARCH_KEY_NAMES))
+    if not missing:
+        return None
+    return "\n".join([
+        "A run needs API keys that are not set:",
+        *missing,
+        "Put them in a file named .env in the project's folder. "
+        'See "Run a new analysis" in the README.',
+    ])
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -173,6 +222,13 @@ def run() -> None:
         paper_error = _paper_json_path_error(args.paper_json)
         if paper_error is not None:
             parser.error(paper_error)
+    # Keys usually live in .env, which only the worker used to load. Loaded
+    # here and not at import, because the worker imports this module. A value
+    # already in the environment wins, as it does in the worker.
+    load_dotenv(_ENV_FILE)
+    keys_error = _missing_keys_error()
+    if keys_error is not None:
+        parser.error(keys_error)
 
     run_id = create_run_id()
     run_dir = DEFAULT_OUTPUT_ROOT / run_id

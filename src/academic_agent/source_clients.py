@@ -686,7 +686,9 @@ class SerperClient:
     ) -> None:
         self.api_key = api_key or os.getenv("SERPER_API_KEY")
         if not self.api_key:
-            raise SourceCollectionError("SERPER_API_KEY is required for source retrieval.")
+            # default_web_search_client() ends here when neither key is set.
+            raise SourceCollectionError(
+                "TAVILY_API_KEY or SERPER_API_KEY is required for source retrieval.")
         self.n_results = n_results
         self.timeout = timeout
         self.gl = gl

@@ -109,7 +109,8 @@
     <p>Each assessment has a long random address. Anyone who has that address can read the assessment without signing in, which is what lets you share a report. Cancelling, deleting or resuming an assessment made under an account needs that account. Share the link only with people who should read the report.</p>
 
     <h2>Your browser</h2>
-    <p>The page keeps your language choice and your sign-in session in the browser's local storage. Until you choose one, the page opens in Chinese if your browser lists Chinese first and in English otherwise; that is decided in the browser and not stored. API keys are in the browser only if you chose not to save them to your account: then they are in session storage for the open tab, and gone when it closes. If you unticked the box, that choice is remembered in local storage as a mark that holds no key. There are no cookies. Nothing on the page loads from another site.</p>
+    <p>The page keeps these in the browser's local storage, where they stay after you close the tab: your language choice, the light or dark theme if you chose one, whether the sidebar is collapsed, whether the N shortcut is on, your sign-in session and, where a deployment uses access codes, the code you entered. Until you choose one, the page opens in Chinese if your browser lists Chinese first and in English otherwise; that is decided in the browser and not stored. API keys are in the browser only if you chose not to save them to your account: then they are in session storage for the open tab, and gone when it closes. If you unticked the box, that choice is remembered in local storage as a mark that holds no key. There are no cookies. Nothing on the page loads from another site.</p>
+    <p>Session storage belongs to one tab and is gone when the tab closes. Besides API keys you chose not to save, it can hold: a random code for each operation you started whose reply has not arrived, and a mark that there is one, so that a lost reply can be found again; if you use the service with keys alone and no account, the list of assessments you started in that tab, with their topics; and that you closed the sign-in notice on a shared assessment.</p>
 
     <h2>Operational records</h2>
     <p>The server logs each request's path and result, without its body, your keys or your password. Where the operator has enabled tracing, it records timings and outcomes of each stage; it excludes your topic, your text, prompts and keys.</p>
@@ -189,7 +190,8 @@
     <p>每条评估有一个很长的随机地址。拿到这个地址的人无需登录就能阅读该评估，这也是报告可以分享的原因。取消、删除或恢复账号名下的评估需要登录该账号。请只把链接发给应该读到报告的人。</p>
 
     <h2>你的浏览器</h2>
-    <p>页面把语言选择和登录会话保存在浏览器的本地存储里；你选择语言之前，浏览器设置里排在第一位的是中文时页面用中文打开，否则用英文，这只在浏览器里判断，不会保存。只有在你选择不把 API Key 保存到账号时，密钥才会留在浏览器里：保存在当前标签页的会话存储里，关闭标签页即消失。如果你取消过勾选，这个选择会记在本地存储里，只是一个不含密钥的标记。没有 Cookie，页面上没有任何内容从其他网站加载。</p>
+    <p>页面把以下内容保存在浏览器的本地存储里，关闭标签页后仍然保留：语言选择、你选过的浅色或深色主题、侧栏是否收起、N 快捷键是否开启、登录会话，以及在使用访问码的部署上你输入的访问码。你选择语言之前，浏览器设置里排在第一位的是中文时页面用中文打开，否则用英文，这只在浏览器里判断，不会保存。只有在你选择不把 API Key 保存到账号时，密钥才会留在浏览器里：保存在当前标签页的会话存储里，关闭标签页即消失。如果你取消过勾选，这个选择会记在本地存储里，只是一个不含密钥的标记。没有 Cookie，页面上没有任何内容从其他网站加载。</p>
+    <p>会话存储只属于一个标签页，关闭标签页即消失。除了你选择不保存的 API Key，其中还可能有：你发起后尚未收到回复的每项操作的一个随机代码，以及表示存在这种操作的标记，用于找回丢失的回复；如果你只用密钥、没有账号，还有你在这个标签页里发起的评估列表及其主题；以及你关闭过共享评估上的登录提示这一选择。</p>
 
     <h2>运行记录</h2>
     <p>服务器日志记录每个请求的路径和结果，不记录请求内容、密钥或密码。运营者启用追踪时，会记录各阶段的耗时与结果，其中不包含你的主题、文本、提示词和密钥。</p>
