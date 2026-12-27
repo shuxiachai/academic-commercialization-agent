@@ -46,6 +46,8 @@ Copy-Item .env.example .env
 uv sync
 ```
 
+`OPENALEX_MAILTO` and `CROSSREF_MAILTO` are optional contact addresses. Without them, requests still work but carry no contact address. When set, the address is sent in the `User-Agent` header of every request to that service, as `AcademicAgentSourceCollector/1.0 (mailto:me@example.com)`, so use one you are willing to give them. OpenAlex reads `OPENALEX_MAILTO`, then `CROSSREF_MAILTO`; Crossref reads only `CROSSREF_MAILTO`, so an address set for Crossref also goes to OpenAlex. Crossref gives requests that carry an address [higher rate limits](https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/). OpenAlex [retired its polite pool](https://help.openalex.org/api/deprecations/) in February 2026, so an address there does not raise its limits and does not replace `OPENALEX_API_KEY`.
+
 For Qwen, explicitly set `LLM_PROVIDER=qwen`, `DASHSCOPE_API_KEY` and
 `QWEN_MODEL`. The public deployment rotates through Model Studio's free-quota
 models (1M tokens per model in the Beijing region, 90 days) by changing
