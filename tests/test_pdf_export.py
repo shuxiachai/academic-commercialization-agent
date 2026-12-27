@@ -10,6 +10,7 @@ carries an embedded face (its file size).
 
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,14 +26,15 @@ from reportlab.platypus import HRFlowable, Paragraph, Spacer, Table, paragraph
 from ui.pdf_export import (
     _CID_FONT_MAP,
     _CJK_LINE_END_MARKS,
-    _CJK_TTF_CANDIDATES,
-    _EMBEDDED_FONT_NAME,
     _FALLBACK_FONT,
+    _TTF_CANDIDATES,
     _UNICODE_FIX,
     _build_styles,
     _cell_widths,
     _drawable,
+    _embedded_font_name,
     _generate_pdf,
+    _is_embedded_font,
     _make_story_parser,
     _resolve_font,
     decision_card_story,
@@ -112,7 +114,7 @@ class ResolveFontTests(unittest.TestCase):
         fallback — passing on a machine that happens to have the font and
         failing everywhere else.
         """
-        self.assertEqual(_resolve_font("Simplified Chinese"), _EMBEDDED_FONT_NAME)
+        self.assertTrue(_is_embedded_font(_resolve_font("Simplified Chinese")))
         self.assertTrue(mock_reg.called)
 
     @patch("ui.pdf_export.Path.is_file", return_value=True)
@@ -127,7 +129,7 @@ class ResolveFontTests(unittest.TestCase):
             used_path = mock_ttf.call_args[0][1]
             # Read the table off the module rather than the import binding, so
             # the assertion follows any patched candidate list.
-            self.assertEqual(used_path, pdf_export._CJK_TTF_CANDIDATES["Japanese"][0])
+            self.assertEqual(used_path, pdf_export._TTF_CANDIDATES["Japanese"][0])
 
     @patch("ui.pdf_export.Path.is_file", return_value=False)
     def test_falls_back_to_cid_when_no_ttf_present(self, _mock_isfile):
@@ -155,7 +157,42 @@ class ResolveFontTests(unittest.TestCase):
     def test_every_cjk_language_has_candidates(self):
         for lang in _CID_FONT_MAP:
             with self.subTest(language=lang):
-                self.assertTrue(_CJK_TTF_CANDIDATES.get(lang))
+                self.assertTrue(_TTF_CANDIDATES.get(lang))
+
+    def test_russian_has_dejavu_first_on_linux(self):
+        linux = [path for path in _TTF_CANDIDATES["Russian"] if path.startswith("/usr/share/fonts/")]
+        self.assertEqual(linux[0], "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+
+    @patch("ui.pdf_export.Path.is_file", return_value=False)
+    def test_russian_without_a_font_file_gets_helvetica(self, _mock_isfile):
+        """There is no CID face for Russian, so nothing stands between."""
+        self.assertEqual(_resolve_font("Russian"), _FALLBACK_FONT)
+
+    def test_each_font_file_has_a_name_of_its_own(self):
+        names = {_embedded_font_name(path) for paths in _TTF_CANDIDATES.values() for path in paths}
+        files = {path for paths in _TTF_CANDIDATES.values() for path in paths}
+        self.assertEqual(len(names), len(files))
+        for name in names:
+            with self.subTest(name=name):
+                self.assertTrue(_is_embedded_font(name))
+        for name in (_FALLBACK_FONT, "Courier", *_CID_FONT_MAP.values()):
+            with self.subTest(name=name):
+                self.assertFalse(_is_embedded_font(name))
+
+    def test_russian_and_then_chinese_each_keep_their_own_font(self):
+        """ReportLab's registry is one for the process and keeps the first font
+        under a name: with one shared name, a server that had exported a Russian
+        report drew every later Chinese one in the Russian font. The two files
+        are ReportLab's own, on every host."""
+        import reportlab
+
+        fonts = Path(reportlab.__file__).parent / "fonts"
+        files = {"Russian": str(fonts / "Vera.ttf"), "Simplified Chinese": str(fonts / "VeraBd.ttf")}
+        with patch.dict("ui.pdf_export._TTF_CANDIDATES", {language: [path] for language, path in files.items()}):
+            for language in ("Russian", "Simplified Chinese", "Russian"):
+                with self.subTest(language=language):
+                    font = pdfmetrics.getFont(_resolve_font(language))
+                    self.assertEqual(font.face.filename, files[language])
 
 
 # ---------------------------------------------------------------------------
@@ -496,7 +533,7 @@ class CodeFontTests(unittest.TestCase):
                 self.assertEqual(faces[code], ("Courier", 8))
 
     def test_chinese_code_is_in_the_text_of_the_pdf_where_a_font_is_installed(self):
-        if _resolve_font("Simplified Chinese") != _EMBEDDED_FONT_NAME:
+        if not _is_embedded_font(_resolve_font("Simplified Chinese")):
             self.skipTest("no embedded CJK face on this host")
         with tempfile.TemporaryDirectory() as folder:
             pdf = _generate_pdf(self.REPORT, Path(folder), "Simplified Chinese")
@@ -508,6 +545,41 @@ class CodeFontTests(unittest.TestCase):
         for code in ("钙钛矿", "加粗码", "晶硅", "TRL 等级", "碲化镉", "代码块 = run()"):
             with self.subTest(code=code):
                 self.assertIn(code, text)
+
+
+class RussianPdfTests(unittest.TestCase):
+    """A Russian report's headings and text were black boxes: Helvetica, the
+    font of every language but Chinese, Japanese and Korean, has no Cyrillic
+    (#1206)."""
+
+    REPORT = (
+        "# Оценка коммерциализации\n\nТвёрдый электролит достигает проводимости ≥ 1 мС/см.\n\n"
+        "## Рынок\n\n- Объём рынка растёт\n- Патентный поиск\n\n"
+        "| Показатель | Значение |\n|---|---|\n| Готовность | Уровень 4 |\n"
+    )
+
+    def test_a_russian_report_embeds_a_font_with_cyrillic_where_one_is_installed(self):
+        font_name = _resolve_font("Russian")
+        if not _is_embedded_font(font_name):
+            self.skipTest("no embedded face with Cyrillic on this host")
+        face = pdfmetrics.getFont(font_name).face
+        for letter in "ЖжЁёЩщЯя":
+            with self.subTest(letter=letter):
+                self.assertIn(ord(letter), face.charToGlyph)
+        with tempfile.TemporaryDirectory() as folder:
+            data = _generate_pdf(self.REPORT, Path(folder), "Russian").read_bytes()
+        document = pdfium.PdfDocument(data)
+        try:
+            text = document[0].get_textpage().get_text_range()
+        finally:
+            document.close()
+        for words in ("Оценка коммерциализации", "Твёрдый электролит", "Рынок", "Патентный поиск", "Готовность"):
+            with self.subTest(words=words):
+                self.assertIn(words, text)
+        # The font file is in the PDF, as a subset under the face's own name.
+        name = face.name if isinstance(face.name, bytes) else face.name.encode("ascii")
+        self.assertIn(b"/FontFile2", data)
+        self.assertRegex(data, rb"/FontName /[A-Z]{6}\+" + re.escape(name))
 
 
 class StoryEscapingTests(unittest.TestCase):
@@ -858,11 +930,11 @@ class BulletTests(unittest.TestCase):
                 self.assertIn("1. Patent search", texts)
 
     def test_the_mark_of_each_language_is_in_its_embedded_face(self):
-        for language in ("English", *_CJK_TTF_CANDIDATES):
+        for language in ("English", *_TTF_CANDIDATES):
             with self.subTest(language=language):
                 font = _resolve_font(language)
                 mark = _texts(markdown_to_story("- item\n", _build_styles(font)))[0][0]
-                if font == _EMBEDDED_FONT_NAME:
+                if _is_embedded_font(font):
                     self.assertIn(ord(mark), pdfmetrics.getFont(font).face.charToGlyph)
                 else:
                     self.assertEqual(mark, "•")
@@ -935,9 +1007,10 @@ class EmDashTests(unittest.TestCase):
 
     def test_the_image_font_keeps_it_where_installed(self):
         """Where WenQuanYi Zen Hei is installed, a Chinese PDF has "——"."""
-        if _resolve_font("Simplified Chinese") != _EMBEDDED_FONT_NAME:
+        font_name = _resolve_font("Simplified Chinese")
+        if not _is_embedded_font(font_name):
             self.skipTest("no embedded CJK face on this host")
-        if ord("—") not in pdfmetrics.getFont(_EMBEDDED_FONT_NAME).face.charToGlyph:
+        if ord("—") not in pdfmetrics.getFont(font_name).face.charToGlyph:
             self.skipTest("the installed embedded face has no em dash")
         with tempfile.TemporaryDirectory() as folder:
             pdf = _generate_pdf("# 报告\n\n证据较为充分——2026年出现了第一批示范项目。\n",
@@ -1183,7 +1256,7 @@ class GeneratePdfTests(unittest.TestCase):
         self.assertIsNotNone(en_pdf)
         self.assertIsNotNone(zh_pdf)
 
-        if _resolve_font("Simplified Chinese") == _EMBEDDED_FONT_NAME:
+        if _is_embedded_font(_resolve_font("Simplified Chinese")):
             self.assertGreater(zh_pdf.stat().st_size, en_pdf.stat().st_size * 3)
         else:
             # No CJK font on this host: the CID fallback still has to produce
@@ -1195,8 +1268,8 @@ class GeneratePdfTests(unittest.TestCase):
         """Whatever face this host resolves to, it must resolve to it every time."""
         first = _resolve_font("Simplified Chinese")
         self.assertEqual(first, _resolve_font("Simplified Chinese"))
-        self.assertIn(first, {_EMBEDDED_FONT_NAME, _CID_FONT_MAP["Simplified Chinese"],
-                              _FALLBACK_FONT})
+        self.assertTrue(_is_embedded_font(first)
+                        or first in {_CID_FONT_MAP["Simplified Chinese"], _FALLBACK_FONT})
 
     def test_all_cjk_languages_produce_output(self):
         for lang in _CID_FONT_MAP:

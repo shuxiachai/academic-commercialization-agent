@@ -21,7 +21,10 @@ FROM python:${PYTHON_VERSION}-slim AS base
 #   face and reports render as blank boxes for anyone whose reader lacks the
 #   typeface. WenQuanYi Zen Hei is TrueType, registers cleanly, and was
 #   verified to cover Simplified, Traditional, Japanese and Korean glyphs.
-#   Its path is already among _CJK_TTF_CANDIDATES, so no code change is needed.
+#   Its path is already among _TTF_CANDIDATES, so no code change is needed.
+# fonts-dejavu-core: DejaVu Sans, the embedded font of a Russian report. It
+#   has the Cyrillic letters, and "•", "₽" and "≥", which WenQuanYi Zen Hei
+#   lacks ("•", "₽") although it has the letters. About 2.3 MB installed.
 # tini: the UI launches each pipeline run as a subprocess and cancels it with
 #   proc.terminate() (ui/runner.py). A bare Python PID 1 neither forwards
 #   signals nor reaps children, so cancelled runs would linger as zombies and
@@ -29,6 +32,7 @@ FROM python:${PYTHON_VERSION}-slim AS base
 # util-linux: provides setpriv, used by docker-entrypoint.sh to drop from
 #   root to appuser via exec (no wrapper process left behind, unlike su/gosu).
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        fonts-dejavu-core \
         fonts-wqy-zenhei \
         tini \
         util-linux \
@@ -91,9 +95,10 @@ ENV PATH="/app/.venv/bin:$PATH" \
 # container start, since the mount replaces whatever this RUN set.
 RUN mkdir -p /app/outputs && chown appuser:appuser /app/outputs
 
-# Fail the build if no CJK font resolved. Without this the failure is silent:
-# _resolve_font() degrades to a CID font and then to Helvetica, so a Chinese
-# report renders as blank boxes for whoever opens it and nothing logs an error.
+# Fail the build if no CJK or Russian font resolved. Without this the failure
+# is silent: _resolve_font() degrades to a CID font and then to Helvetica, so a
+# Chinese or Russian report renders as blank boxes for whoever opens it and
+# nothing logs an error.
 # Debian has moved these files between releases, so the check asks the
 # application's own resolver rather than testing a hard-coded path.
 RUN python scripts/verify_container_fonts.py

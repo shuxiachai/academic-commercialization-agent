@@ -28,6 +28,7 @@ class DevcontainerContractTests(unittest.TestCase):
         if isinstance(post_create, list):
             post_create = " ".join(post_create)
         self.assertIn("fonts-wqy-zenhei", post_create)
+        self.assertIn("fonts-dejavu-core", post_create)
         self.assertNotIn("fonts-noto-cjk", post_create)
         self.assertIn("/usr/local/bin", post_create)
         self.assertIn("uv sync", post_create)
