@@ -216,6 +216,11 @@ def restore(source: Path, *, now: float | None = None) -> Restored:
         with contextlib.closing(sqlite3.connect(str(live), timeout=_LOCK_WAIT_SECONDS)) as db, db:
             ended = db.execute("DELETE FROM sessions").rowcount
             db.execute("DELETE FROM login_throttle")
+            # A backup must not resurrect proof for a cancelled mailbox change.
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_email_changes'").fetchone():
+                db.execute("DELETE FROM pending_email_changes")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'email_tokens'").fetchone():
+                db.execute("DELETE FROM email_tokens WHERE purpose = ?", (accounts._CHANGE,))
             # Saved API keys go the way of sessions: keys an account removed
             # or replaced since the backup must not come back into use.
             # A backup from before the table existed has none to clear.

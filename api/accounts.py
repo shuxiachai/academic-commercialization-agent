@@ -70,6 +70,8 @@ VERIFY_RESEND_SECONDS = 60
 EMAIL_CORRECTIONS_PER_DAY = 3
 EMAIL_CORRECTION_WINDOW = 24 * 3600
 _VERIFY = "verify"
+_CHANGE = "email_change"
+EMAIL_CHANGE_LINKS_PER_DAY = 10
 # A password-reset link works this long and once. A second request for the
 # same address within RESET_REQUEST_SECONDS sends nothing, so the form cannot
 # be used to fill someone's inbox; it is short because the one-hour link that
@@ -124,6 +126,17 @@ CREATE TABLE IF NOT EXISTS email_corrections (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS email_corrections_user_time ON email_corrections(user_id, created_at);
+CREATE TABLE IF NOT EXISTS pending_email_changes (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    invite_accepted INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS email_change_issuances (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS email_change_issuances_user_time ON email_change_issuances(user_id, created_at);
 CREATE TABLE IF NOT EXISTS account_keys (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     sealed TEXT NOT NULL,
@@ -493,6 +506,153 @@ def correct_email(user: User, new: object, password: object, *,
         return User(id=user.id, email=email, verified=False, notify_done=current.notify_done), token
 
 
+def _email_user(db, user_id: int) -> User:
+    """Read live identity only after the email transition's write lock."""
+    row = db.execute("SELECT id, email, disabled, verified_at, notify_done FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        raise AccountError("unknown_account", "No account has this id.")
+    if row["disabled"]:
+        raise AccountError("disabled", "This account is disabled.")
+    return User(row["id"], row["email"], row["verified_at"] is not None, bool(row["notify_done"]))
+
+
+def _drop_email_change(db, user_id: int) -> None:
+    db.execute("DELETE FROM pending_email_changes WHERE user_id = ?", (user_id,))
+    db.execute("DELETE FROM email_tokens WHERE user_id = ? AND purpose = ?", (user_id, _CHANGE))
+
+
+def pending_email(user: User, *, now: float | None = None) -> dict:
+    """Private pending state; expired destinations are discarded on access."""
+    stamp = int(now if now is not None else time.time())
+    with _email_database() as db:
+        db.execute("DELETE FROM pending_email_changes WHERE expires_at <= ?", (stamp,))
+        db.execute("DELETE FROM email_tokens WHERE purpose = ? AND expires_at <= ?", (_CHANGE, stamp))
+        row = db.execute("SELECT email, expires_at FROM pending_email_changes WHERE user_id = ?", (user.id,)).fetchone()
+        return {"pending_email": row["email"] if row else None,
+                "pending_email_expires_at": row["expires_at"] if row else None}
+
+
+def _change_mail_limit(db, user_id: int, stamp: int) -> None:
+    rows = db.execute("SELECT created_at FROM email_change_issuances WHERE user_id = ? AND created_at > ? "
+                      "ORDER BY created_at", (user_id, stamp - EMAIL_CORRECTION_WINDOW)).fetchall()
+    if rows and stamp - rows[-1]["created_at"] < VERIFY_RESEND_SECONDS:
+        raise AccountError("verification_cooldown", "Wait before sending another email change link.",
+                           retry_after=VERIFY_RESEND_SECONDS - (stamp - rows[-1]["created_at"]))
+    _verification_cooldown(db, user_id, stamp)
+    if len(rows) >= EMAIL_CHANGE_LINKS_PER_DAY:
+        raise AccountError("email_link_limit", "This account has reached its daily email change mail limit.",
+                           retry_after=max(1, rows[0]["created_at"] + EMAIL_CORRECTION_WINDOW - stamp))
+
+
+def _change_token(db, user_id: int, stamp: int) -> str:
+    token = _replace_email_token(db, user_id, _CHANGE, stamp, VERIFY_SECONDS)
+    db.execute("DELETE FROM email_change_issuances WHERE created_at <= ?", (stamp - EMAIL_CORRECTION_WINDOW,))
+    db.execute("INSERT INTO email_change_issuances VALUES (?, ?)", (user_id, stamp))
+    db.execute("UPDATE pending_email_changes SET expires_at = ? WHERE user_id = ?", (stamp + VERIFY_SECONDS, user_id))
+    return token
+
+
+def request_email_change(user: User, new: object, password: object, *, invite: object = None,
+                         client: str | None = None, now: float | None = None) -> tuple[User, str, str]:
+    """Ask for proof without assigning or reserving the candidate address."""
+    if not mail.configured():
+        raise AccountError("mail_unavailable", "This deployment cannot send email at the moment.")
+    stamp = int(now if now is not None else time.time())
+    with _email_database() as db:
+        current = _email_user(db, user.id)
+        _confirm_password(db, current, password, client, stamp)
+        if not current.verified:
+            raise AccountError("email_change_unverified", "Verify or correct your current email first.")
+        _change_mail_limit(db, user.id, stamp)
+        recent = db.execute("SELECT created_at FROM email_corrections WHERE user_id = ? AND created_at > ? "
+                            "ORDER BY created_at", (user.id, stamp - EMAIL_CORRECTION_WINDOW)).fetchall()
+        if len(recent) >= EMAIL_CORRECTIONS_PER_DAY:
+            raise AccountError("email_change_limit", "This account has reached its daily email change limit.",
+                               retry_after=max(1, recent[0]["created_at"] + EMAIL_CORRECTION_WINDOW - stamp))
+        email = normalize_email(new)
+        _check_email(email)
+        accepted = _invited(invite)
+        if email in admin_emails() and not accepted:
+            raise AccountError("invite_required", "This address is reserved. Enter the invite code.")
+        if email == current.email:
+            raise AccountError("email_unchanged", "This is already your address.")
+        _check_password(password, email)
+        if db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone():
+            raise AccountError("email_taken", "An account with this email already exists.")
+        # Only the fact of approval is retained, never the code or its hash.
+        db.execute("INSERT OR REPLACE INTO pending_email_changes VALUES (?, ?, ?, ?)",
+                   (user.id, email, int(accepted), stamp + VERIFY_SECONDS))
+        token = _change_token(db, user.id, stamp)
+        db.execute("DELETE FROM email_corrections WHERE created_at <= ?", (stamp - EMAIL_CORRECTION_WINDOW,))
+        db.execute("INSERT INTO email_corrections VALUES (?, ?)", (user.id, stamp))
+        return current, email, token
+
+
+def resend_email_change(user: User, *, now: float | None = None) -> tuple[User, str, str]:
+    """Replace only the pending proof, without repeating the old-mail notice."""
+    if not mail.configured():
+        raise AccountError("mail_unavailable", "This deployment cannot send email at the moment.")
+    stamp = int(now if now is not None else time.time())
+    with _email_database() as db:
+        current = _email_user(db, user.id)
+        _change_mail_limit(db, user.id, stamp)
+        row = db.execute("SELECT email FROM pending_email_changes WHERE user_id = ?", (user.id,)).fetchone()
+        if row is None:
+            raise AccountError("email_change_missing", "There is no pending email change.")
+        return current, row["email"], _change_token(db, user.id, stamp)
+
+
+def cancel_email_change(user: User) -> None:
+    """Cancellation retires proof but never refunds either persistent budget."""
+    with _email_database() as db:
+        _email_user(db, user.id)
+        _drop_email_change(db, user.id)
+
+
+def _email_change_proof(db, token: object, stamp: int):
+    if not isinstance(token, str) or not token or len(token) > 128:
+        raise AccountError("email_change_invalid", "This email change link is not valid.")
+    row = db.execute("SELECT p.*, t.expires_at AS token_expiry FROM email_tokens t "
+                     "JOIN pending_email_changes p ON p.user_id = t.user_id "
+                     "WHERE t.token_hash = ? AND t.purpose = ?", (_token_hash(token), _CHANGE)).fetchone()
+    if row is None:
+        raise AccountError("email_change_invalid", "This email change link is not valid.")
+    if row["token_expiry"] <= stamp:
+        raise AccountError("email_change_expired", "This email change link has expired. Ask for a new one.")
+    return row
+
+
+def preview_email_change(token: object, *, now: float | None = None) -> str:
+    """Read-only token check for a scanner-safe explicit confirmation page."""
+    stamp = int(now if now is not None else time.time())
+    with _email_database() as db:
+        row = _email_change_proof(db, token, stamp)
+        _email_user(db, row["user_id"])
+        return row["email"]
+
+
+def confirm_email_change(token: object, *, now: float | None = None) -> tuple[User, str]:
+    """Spend proof and switch identity, links and sessions in a single write."""
+    stamp = int(now if now is not None else time.time())
+    with _email_database() as db:
+        row = _email_change_proof(db, token, stamp)
+        current = _email_user(db, row["user_id"])
+        if not current.verified:
+            raise AccountError("email_change_unverified", "Verify your current email first.")
+        if row["email"] in admin_emails() and not row["invite_accepted"]:
+            raise AccountError("invite_required", "This address is now reserved. Ask again with the invite code.")
+        try:
+            db.execute("UPDATE users SET email = ?, verified_at = ? WHERE id = ?", (row["email"], stamp, current.id))
+        except sqlite3.IntegrityError:
+            raise AccountError("email_taken", "An account with this email already exists.") from None
+        db.execute("DELETE FROM login_throttle WHERE key = ? OR key LIKE ?",
+                   (f"email:{current.email}", f"source:{current.email}|%"))
+        db.execute("DELETE FROM sessions WHERE user_id = ?", (current.id,))
+        db.execute("DELETE FROM email_tokens WHERE user_id = ?", (current.id,))
+        _drop_email_change(db, current.id)
+        return User(current.id, row["email"], True, current.notify_done), current.email
+
+
 def issue_verification(user: User, *, now: float | None = None, cooldown: bool = True) -> str:
     """Make the one-time token for a verification link and return it, once.
 
@@ -633,6 +793,7 @@ def redeem_reset_link(token: object, new: object, *, now: float | None = None) -
             db.execute("UPDATE users SET password_hash = ?, verified_at = COALESCE(verified_at, ?) WHERE id = ?",
                        (hash_password(new), stamp, row["id"]))
             db.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+            _drop_email_change(db, row["id"])
             db.execute("DELETE FROM email_tokens WHERE user_id = ? AND purpose IN (?, ?)",
                        (row["id"], _RESET, _VERIFY))
             db.execute("DELETE FROM login_throttle WHERE key = ? OR key LIKE ?",
@@ -783,12 +944,13 @@ def reset_password(email: object, new: object) -> int:
     """
     email = normalize_email(email)
     _check_password(new, email)
-    with _database() as db, db:
+    with _email_database() as db:
         row = db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
         if row is None:
             raise AccountError("unknown_account", "No account has this email address.")
         db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new), row["id"]))
         ended = db.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],)).rowcount
+        _drop_email_change(db, row["id"])
         db.execute("DELETE FROM login_throttle WHERE key = ? OR key LIKE ?",
                    (f"email:{email}", f"source:{email}|%"))
         return ended
@@ -803,7 +965,10 @@ def change_password(user: User, current: object, new: object, *, keep_token: obj
     change (`keep_token`) stays signed in. Returns how many sessions ended.
     """
     stamp = int(now if now is not None else time.time())
-    with _database() as db:
+    with _email_database() as db:
+        live = _email_user(db, user.id)
+        if live.email != user.email:
+            raise AccountError("email_changed", "The account's address changed. Sign in again.")
         _confirm_password(db, user, current, client, stamp)
         _check_password(new, user.email)
         if new == current:
@@ -811,6 +976,7 @@ def change_password(user: User, current: object, new: object, *, keep_token: obj
         keep = _token_hash(keep_token) if isinstance(keep_token, str) and keep_token else ""
         with db:
             db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new), user.id))
+            _drop_email_change(db, user.id)
             return db.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
                               (user.id, keep)).rowcount
 

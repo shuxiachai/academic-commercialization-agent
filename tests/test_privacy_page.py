@@ -224,17 +224,25 @@ class EmailAndAccountClaimsTests(unittest.TestCase):
 
     def test_every_kind_of_message_the_code_can_send_is_described(self):
         builders = sorted(name for name in vars(mail) if name.endswith("_message") and not name.startswith("_"))
-        self.assertEqual(builders, ["reset_message", "run_notice_message", "verification_message"],
+        self.assertEqual(builders, ["email_change_message", "email_change_notice_message", "reset_message", "run_notice_message", "verification_message"],
                          "a new kind of email must be described on the privacy page")
         senders = {path.name for path in (_ROOT / "api").glob("*.py")
                    if path.name != "mail.py" and "mail.send(" in path.read_text(encoding="utf-8")}
         self.assertEqual(senders, {"main.py", "notices.py"}, "a new place that sends email must be described too")
-        self.assertIn("three kinds of message and no others", self.email_en)
+        self.assertIn("sends only the following account messages", self.email_en)
         for words in ("verify the address", "choose a new password", "completes or fails"):
             self.assertIn(words, self.email_en)
-        self.assertIn("只发三类邮件", self.email_zh)
+        self.assertIn("只发送以下账号邮件", self.email_zh)
         for words in ("验证邮箱", "设置新密码", "完成或失败"):
             self.assertIn(words, self.email_zh)
+
+    def test_pending_mailbox_and_limit_records_are_disclosed_in_both_languages(self):
+        """Pending addresses are stored separately from address-free limit records."""
+        for words in ("candidate address", "no invite code or code hash", "ten-link", "do not disclose the new address"):
+            self.assertIn(words, self.english)
+        for words in ("待确认记录保存新邮箱", "不保存邀请码或其哈希", "每天十次", "不透露新邮箱"):
+            self.assertIn(words, self.chinese)
+        self.assertEqual(accounts.EMAIL_CHANGE_LINKS_PER_DAY, 10)
 
     def test_the_link_lifetimes_are_the_codes(self):
         self.assertEqual(accounts.VERIFY_SECONDS, 24 * 3600)
@@ -288,7 +296,7 @@ class EmailAndAccountClaimsTests(unittest.TestCase):
                           if not row[0].startswith("sqlite_")}
                 columns = {row[1] for row in db.execute("PRAGMA table_info(users)")}
             db.close()
-        self.assertEqual(tables, {"users", "sessions", "login_throttle", "email_tokens", "trial_days", "account_keys", "email_corrections"},
+        self.assertEqual(tables, {"users", "sessions", "login_throttle", "email_tokens", "trial_days", "account_keys", "email_corrections", "pending_email_changes", "email_change_issuances"},
                          "a new table in the account store must be described on the privacy page")
         self.assertEqual(columns, {"id", "email", "password_hash", "created_at", "disabled", "verified_at", "notify_done",
                                    "trial_used"},

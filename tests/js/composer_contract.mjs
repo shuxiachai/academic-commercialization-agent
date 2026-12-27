@@ -88,6 +88,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     if (url === "/api/access/check") return new Promise(() => {});
     assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/me", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/runs/running-one?intent=delete", "/api/quota"].includes(url)
       || url === "/api/auth/email/correct" || url === "/api/auth/verify/resend"
+      || url === "/api/auth/email-change" || url === "/api/auth/email-change/resend"
       || (healthReads && url === "/health")
       || (runReads && /^\/api\/runs\/[^/?]+$/.test(url))
       || /^\/api\/runs\/[^/?]+\?intent=delete$/.test(url)
@@ -4275,6 +4276,62 @@ const scenarios = {
       }
       assert.equal(f.get("#settings-email-submit").disabled, false);
       assert.equal(f.requests.filter(({url}) => url === "/api/auth/email/correct").length, 1);
+    }
+  },
+  async email_change_late_replies() {
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    const old = {email: "old@example.com", verified: true, keys_saved: true, pending_email: null};
+    const pending = {...old, pending_email: "new@example.com", verification_sent: true, notice_sent: true};
+    const f = fixture();
+    f.run(`authConfig = {enabled: true, notices: true}; applyAccountMode(${JSON.stringify(old)}); showAccountSettings()`);
+    f.topic("Keep this topic");
+    f.get("#settings-change-email").value = pending.pending_email;
+    f.get("#settings-change-password").value = "fixture-password";
+    const sending = f.get("#settings-change-form").onsubmit({preventDefault() {}});
+    assert.equal(f.requests[1].url, "/api/auth/email-change");
+    assert.equal(f.get("#settings-change-password").value, "");
+    f.respond(1, pending, 202); await sending;
+    f.respond(0, old); await turn();
+    assert.equal(f.run("accountPendingEmail"), pending.pending_email, "A stale opening read cannot erase the accepted request");
+    assert.equal(f.run("accountEmail"), old.email);
+    assert.equal(f.get("#topic").value, "Keep this topic");
+    const cancel = f.get("#settings-change-cancel").onclick();
+    f.requests[2].resolve(new Response(null, {status: 204})); await cancel;
+    assert.equal(f.run("accountPendingEmail"), null);
+    // A request from A cannot set pending state or disclose its address in B's panel.
+    f.get("#settings-change-password").value = "fixture-password";
+    const late = f.get("#settings-change-form").onsubmit({preventDefault() {}});
+    f.run(`applyAccountMode({email: "other@example.com", verified: true, keys_saved: true}); showAccountSettings()`);
+    f.respond(3, pending, 202); await late;
+    assert.equal(f.run("accountEmail"), "other@example.com");
+    assert.equal(f.run("accountPendingEmail"), null);
+    assert.equal(f.get("#settings-change-status").hidden, true);
+    assert.equal(f.get("#settings-change-submit").disabled, false);
+    assert.equal(f.requests[4].url, "/api/auth/me");
+    f.respond(4, {email: "other@example.com", verified: true, pending_email: "other-new@example.com"}); await turn();
+    assert.equal(f.run("accountPendingEmail"), "other-new@example.com");
+  },
+  async email_change_unknown_reply() {
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    const old = {email: "old@example.com", verified: true, keys_saved: true};
+    const pending = {...old, pending_email: "new@example.com", verification_sent: false, notice_sent: false};
+    for (const network of [false, true]) {
+      const f = fixture();
+      f.run(`authConfig = {enabled: true, notices: true}; applyAccountMode(${JSON.stringify(old)}); showAccountSettings()`);
+      f.respond(0, old); await turn();
+      f.get("#settings-change-email").value = pending.pending_email;
+      f.get("#settings-change-password").value = "fixture-password";
+      const sending = f.get("#settings-change-form").onsubmit({preventDefault() {}});
+      if (network) {
+        f.requests[1].reject(new TypeError("lost reply")); await turn();
+        assert.equal(f.requests[2].url, "/api/auth/me");
+        f.respond(2, pending);
+      } else f.respond(1, pending, 202);
+      await sending;
+      assert.equal(f.run("accountPendingEmail"), pending.pending_email);
+      assert.equal(f.run("accountEmail"), old.email);
+      assert.equal(f.requests.filter(({url}) => url === "/api/auth/email-change").length, 1);
+      assert.equal(f.get("#settings-change-submit").disabled, false);
     }
   },
   async email_correction_next_step() {
