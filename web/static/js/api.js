@@ -6,7 +6,7 @@
  */
 
 export class ApiError extends Error {
-  constructor(status, detail, code = null, auxiliary_usage = null, body = null) {
+  constructor(status, detail, code = null, auxiliary_usage = null, body = null, retryAfter = null) {
     super(detail || `Request failed (${status})`);
     this.name = "ApiError";
     this.status = status;
@@ -16,7 +16,17 @@ export class ApiError extends Error {
     // The parsed JSON refusal, when there was one: a 401 from the access
     // check carries the sign-in options the gate needs.
     this.body = body;
+    // The seconds the server asks to wait, or null when it named none.
+    this.retryAfter = retryAfter;
   }
+}
+
+// Retry-After may also hold a date, or be missing: only a whole number of
+// seconds above 0 can be put into a sentence.
+function retryAfterSeconds(headers) {
+  const value = headers.get("Retry-After") ?? "";
+  const seconds = /^\d+$/.test(value) ? Number(value) : 0;
+  return seconds > 0 && Number.isSafeInteger(seconds) ? seconds : null;
 }
 
 /* ── Access code ───────────────────────────────────────────────────────
@@ -337,7 +347,7 @@ async function request(path, options = {}, responseBody = "auto") {
     if (sessionDropped) {
       for (const listener of sessionEndedListeners) listener();
     }
-    throw new ApiError(response.status, detail, code, auxiliary, parsed);
+    throw new ApiError(response.status, detail, code, auxiliary, parsed, retryAfterSeconds(response.headers));
   }
 
   if (response.status === 204) return null;
