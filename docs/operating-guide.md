@@ -831,7 +831,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v25`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v26`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -891,6 +891,8 @@ Windows or macOS. Its headings and text were black boxes, in the first page's
 summary too. Each font file is registered under a name of its own, so a
 server that exports a Russian report and then a Chinese one draws each in its
 own font.
+In v26, an uploaded paper's synthetic placeholder DOI link is shown as a phrase
+with no link, without the sentence explaining the placeholder identifier.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
@@ -1021,6 +1023,15 @@ issuer share in [its own](results-2026-11-17-market-issuer-share.md). That
 result also records what was measured and left without a rule: a report
 beside the release announcing it, a news item beside the release it reports,
 and dates for pages whose metadata gives none.
+
+`academia.edu` and its subdomains are treated as a paper-hosting site rather
+than a university, so market search rejects them as `market host is blocked or
+not approved`. On any site, a market result whose whole title matches one of
+the run's academic sources (after removing one leading `[PDF]` or `(PDF)`,
+ignoring case, punctuation and spacing, and keeping every script) is dropped
+as `duplicates academic title`. Titles shorter than five words (or ten Han/kana
+characters) are not compared, and this rule never compares market sources with
+each other.
 
 Web search returns market sources undated. After the relevance filter, each
 accepted market source is read once for the publication date its own page
@@ -2503,7 +2514,11 @@ the collector the operator chose.
 The shipped browser sends a new `Idempotency-Key` on each explicit analysis,
 PDF extraction or recovery-child request. It stores only the random key and
 operation in tab-session storage before dispatch, never the submitted topic,
-PDF bytes or provider credentials. When a reply is lost or a document refreshes,
+PDF bytes or provider credentials. While the visitor is still editing an unsent
+new-assessment form, the browser keeps the unsent form fields (and a boolean
+flag when a paper was attached, never the PDF) in tab-session storage under
+`composer-draft`, scoped to the signed-in account and cleared on accepted
+start, sign-out, account switch or tab close. When a reply is lost or a document refreshes,
 use **Find saved receipts (read only)**, then explicitly open the recovered run
 or attach the recovered paper. This performs GETs only. Unknown/missing/unreadable
 results are not proof of zero cost; acknowledging the warning is not a retry.

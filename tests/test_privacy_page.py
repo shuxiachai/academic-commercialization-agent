@@ -396,6 +396,11 @@ class BrowserStorageClaimsTests(unittest.TestCase):
                                         "表示存在这种操作的标记，用于找回丢失的回复"),
         "viewer-notice-hidden": ("that you closed the sign-in notice on a shared assessment",
                                  "你关闭过共享评估上的登录提示这一选择"),
+        "composer-draft": ("your unsent new-assessment form (topic, report language, scoring profile, decision context "
+                           "and whether a paper was attached, never the paper file itself), tied to the signed-in "
+                           "account and cleared when an assessment starts, when you sign out, when another account "
+                           "signs in or when you close the tab",
+                           "你尚未提交的新评估表单（课题、报告语言、评分领域、决策场景以及是否附带过论文，不含论文文件本身），绑定到当前登录账号，并在评估开始、退出登录、切换其他账号或关闭标签页时清除"),
     }
 
     def setUp(self):

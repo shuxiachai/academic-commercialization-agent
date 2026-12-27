@@ -69,6 +69,9 @@ COPY = {
         "reset_done": "Password set. Sign in with the new one.",
         "reset_load_failed_title": "Could not open the password-reset page",
         "reset_load_failed_text": "The server could not answer just now. Try again in a moment to open your reset link.",
+        "link_missing_title": "Open the link in your email again",
+        "link_missing_text": "This page needs the link from the email. Opening it again is safe if you have not finished yet.",
+        "link_missing_home": "Go to the start page",
         "retry": "Try again",
         "email_label": "Email",
         "password_label": "Password",
@@ -94,6 +97,9 @@ COPY = {
         "reset_done": "密码已设置，请用新密码登录。",
         "reset_load_failed_title": "暂时无法打开重置密码页面",
         "reset_load_failed_text": "服务器暂时没有答复。请稍后重试以打开你的重置链接。",
+        "link_missing_title": "请从邮件里重新打开链接",
+        "link_missing_text": "这个页面需要邮件里的链接。如果还没有完成操作，可以放心再打开一次。",
+        "link_missing_home": "返回首页",
         "retry": "重试",
         "email_label": "邮箱",
         "password_label": "密码",
@@ -341,6 +347,41 @@ def _account_journey(browser, base: str, locale: str, *, phone: bool) -> dict:
     return audit
 
 
+def _assert_token_not_kept(page: Page, token: str) -> None:
+    assert token not in page.url and "token=" not in page.url, page.url
+    kept = page.evaluate("""token => {
+        const has = store => {
+            for (let i = 0; i < store.length; i++) {
+                const key = store.key(i);
+                if (key.includes(token) || String(store.getItem(key)).includes(token)) return true;
+            }
+            return false;
+        };
+        return {
+            local: has(localStorage),
+            session: has(sessionStorage),
+            state: JSON.stringify(history.state).includes(token),
+        };
+    }""", token)
+    assert kept == {"local": False, "session": False, "state": False}, kept
+
+
+def _expect_link_missing(page: Page, copy: dict) -> None:
+    missing = page.locator("#email-link-missing")
+    expect(missing).to_be_visible()
+    expect(page.locator("#email-link-missing-title")).to_have_text(copy["link_missing_title"])
+    expect(page.locator("#email-link-missing-title")).to_be_focused()
+    expect(missing).to_contain_text(copy["link_missing_text"])
+    home = page.locator("#email-link-missing-home")
+    expect(home).to_have_text(copy["link_missing_home"])
+    expect(home).to_have_attribute("href", "/")
+    expect(missing.locator("form, button")).to_have_count(0)
+    expect(page.locator("#reset-form")).to_be_hidden()
+    expect(page.locator("#email-change-confirm")).to_be_hidden()
+    expect(page.locator("#account-form")).to_be_hidden()
+    expect(page.locator("#gate-form")).to_be_hidden()
+
+
 def _reset_journey(browser, base: str, locale: str) -> dict:
     copy = COPY[locale]
     audit = {"login": [], "register": [], "forgot": [], "reset": [], "unexpected": [], "page_errors": []}
@@ -348,11 +389,54 @@ def _reset_journey(browser, base: str, locale: str) -> dict:
     _routes(context, base, audit)
     page = context.new_page()
     page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    api_seen: list[str] = []
+
+    def record_api(request) -> None:
+        path = urlsplit(request.url).path
+        if path.startswith("/api/") or path == "/health":
+            api_seen.append(f"{request.method} {path}")
+
+    page.on("request", record_api)
     try:
         response = page.goto(f"{base}/reset?token={RESET_TOKEN}", wait_until="domcontentloaded")
         assert response is not None and response.ok, "The reset-link page did not load."
         expect(page.locator("#reset-form")).to_be_visible()
         expect(page.locator("#reset-form .gate__title")).to_have_text(copy["reset_title"])
+        expect(page.locator("#reset-password")).to_be_focused()
+        expect(page).to_have_url(f"{base}/reset")
+        _assert_token_not_kept(page, RESET_TOKEN)
+
+        # Reloading drops into the reopen-link page without sending any request.
+        api_seen.clear()
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_load_state("networkidle")
+        _expect_link_missing(page, copy)
+        expect(page).to_have_url(f"{base}/reset")
+        assert api_seen == [], api_seen
+        assert audit["reset"] == [], audit["reset"]
+
+        page.goto(f"{base}/reset", wait_until="domcontentloaded")
+        page.wait_for_load_state("networkidle")
+        _expect_link_missing(page, copy)
+        assert api_seen == [], api_seen
+
+        # Opening the link again works, and Back to sign in returns to /.
+        response = page.goto(f"{base}/reset?token={RESET_TOKEN}", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The reset-link page did not load."
+        expect(page.locator("#reset-form")).to_be_visible()
+        expect(page).to_have_url(f"{base}/reset")
+        _assert_token_not_kept(page, RESET_TOKEN)
+        page.locator("#reset-back").click()
+        _expect_mode(page, copy, creating=False)
+        expect(page).to_have_url(f"{base}/")
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#landing")).to_be_visible()
+        expect(page.locator("#email-link-missing")).to_be_hidden()
+
+        # Opening the link once more and setting the password also returns to /.
+        response = page.goto(f"{base}/reset?token={RESET_TOKEN}", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The reset-link page did not load."
+        expect(page.locator("#reset-form")).to_be_visible()
         new_password = page.locator("#reset-password")
         expect(new_password).to_be_focused()
         new_password.fill("replacement-password")
@@ -360,8 +444,12 @@ def _reset_journey(browser, base: str, locale: str) -> dict:
         page.locator("#reset-submit").click()
         expect(page.locator("#toasts")).to_contain_text(copy["reset_done"])
         _expect_mode(page, copy, creating=False)
+        expect(page).to_have_url(f"{base}/")
         expect(page.locator("#account-email-input")).to_have_value(EMAIL)
         expect(page.locator("#account-password")).to_be_focused()
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#landing")).to_be_visible()
+        expect(page.locator("#email-link-missing")).to_be_hidden()
         page.wait_for_load_state("networkidle")
         assert audit["reset"] == [{"token": RESET_TOKEN, "new_password": "replacement-password"}], audit["reset"]
         assert not audit["unexpected"], audit["unexpected"]
@@ -388,7 +476,8 @@ def _reset_retry_journey(browser, base: str, locale: str) -> dict:
         expect(page.locator("#boot-failure-title")).to_have_text(copy["reset_load_failed_title"])
         expect(page.locator("#boot-failure-text")).to_have_text(copy["reset_load_failed_text"])
         expect(page.locator("#boot-failure-retry")).to_have_text(copy["retry"])
-        expect(page).to_have_url(f"{base}/")
+        expect(page).to_have_url(f"{base}/reset")
+        _assert_token_not_kept(page, RESET_TOKEN)
         expect(page.locator("#reset-form")).to_be_hidden()
 
         page.locator("#boot-failure-retry").click()
@@ -400,6 +489,7 @@ def _reset_retry_journey(browser, base: str, locale: str) -> dict:
         new_password.fill("replacement-password")
         page.locator("#reset-submit").click()
         expect(page.locator("#toasts")).to_contain_text(copy["reset_done"])
+        expect(page).to_have_url(f"{base}/")
         page.wait_for_load_state("networkidle")
         assert audit["reset"] == [{"token": RESET_TOKEN, "new_password": "replacement-password"}], audit["reset"]
         assert not audit["unexpected"], audit["unexpected"]

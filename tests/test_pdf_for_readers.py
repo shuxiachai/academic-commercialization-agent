@@ -823,6 +823,111 @@ def test_a_cached_v8_export_is_regenerated_with_the_deferred_first_step(root):
     assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
 
 
+def _upload_report_run(root: Path, run_id: str, language: str, legend: str) -> tuple[Path, bytes]:
+    run_dir = root / run_id
+    run_dir.mkdir()
+    report = (
+        "# Academic Commercialization Assessment: solid electrolyte\n\n"
+        "## Executive Summary\n\n"
+        "The uploaded paper reports 25 mS/cm [A1].\n\n"
+        + "".join(f"Background paragraph {i}.\n\n" for i in range(60))
+        + f"## References\n\n{legend}\n\n"
+        "[A1] Solid Electrolyte Study. Kim et al.. Published: 2024-05-01. Accessed: 2026-12-27. "
+        "Type: academic_paper. Credibility: medium. Rationale: Uploaded paper; document identity and "
+        "claim support have not been independently checked. The document text carries no DOI or arXiv "
+        "identifier and arXiv lists no record with this title. The identifier shown is an upload "
+        "placeholder, not a registered DOI.. https://doi.org/10.0000/uploaded-a93f17cc55\n\n"
+        "[A2] Real DOI Paper. Some Journal. Published: 2024-05-01. Accessed: 2026-12-27. "
+        "Type: academic_paper. Credibility: high. Rationale: OpenAlex record. "
+        "https://doi.org/10.1234/uploaded-x\n\n"
+        "[A3] Preprint Paper. arXiv. Published: 2024-05-01. Accessed: 2026-12-27. "
+        "Type: academic_paper. Credibility: medium. Rationale: arXiv preprint. "
+        "https://arxiv.org/abs/2401.12345\n"
+    )
+    report_path = run_dir / "commercialization_report.md"
+    report_path.write_text(report, encoding="utf-8")
+    _status(run_dir, topic="solid electrolyte", output_language=language,
+            decision_gate=DecisionContext().gate_snapshot(), llm_model="deepseek-v4-pro")
+    return report_path, report_path.read_bytes()
+
+
+@pytest.mark.parametrize(("run_id", "language", "legend", "heading", "phrase", "kept"), [
+    ("20261227T090000Z-11111111111111111111111111111111", "English",
+     "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*",
+     "References", "Uploaded paper, no public link",
+     ("Solid Electrolyte Study", "Kim et al", "2024-05-01", "Type: Academic paper.", "Credibility: medium.")),
+    ("20261227T090000Z-22222222222222222222222222222222", "Simplified Chinese",
+     "*文献编码说明：**A** = 学术论文 · **P** = 专利 · **M** = 市场/行业来源*",
+     "参考文献", "上传的论文，没有公开链接",
+     ("SolidElectrolyteStudy", "Kimetal", "2024-05-01", "类型：学术论文", "可信度：中")),
+    ("20261227T090000Z-33333333333333333333333333333333", "Japanese",
+     "*引用コード：**A** = 学術論文 · **P** = 特許 · **M** = 市場/業界情報*",
+     "参考文献", "Uploaded paper, no public link",
+     ("Solid Electrolyte Study", "Kim et al", "2024-05-01", "Type: Academic paper.", "Credibility: medium.")),
+])
+def test_uploaded_paper_placeholder_doi_is_hidden_in_display_and_pdf_without_changing_saved_file(
+    root, run_id, language, legend, heading, phrase, kept,
+):
+    import fitz
+
+    report_path, saved_bytes = _upload_report_run(root, run_id, language, legend)
+    client = TestClient(app)
+    shown = client.get(f"/api/runs/{run_id}/report?view=display")
+    assert shown.status_code == 200
+    assert phrase in shown.text
+    assert "10.0000" not in shown.text
+    assert "upload placeholder" not in shown.text
+    assert "https://doi.org/10.1234/uploaded-x" in shown.text
+    assert "https://arxiv.org/abs/2401.12345" in shown.text
+
+    pdf_reply = _get(run_id)
+    pages, _info = _read(pdf_reply.content)
+    everything = _flat(" ".join(pages))
+    comparable = everything.replace(" ", "") if language == "Simplified Chinese" else everything
+    assert phrase in comparable
+    assert "10.0000" not in everything
+    assert "upload placeholder" not in everything
+    for item in kept:
+        assert item in comparable, item
+
+    links = _links(pdf_reply.content)
+    assert not any("10.0000" in link for link in links)
+    assert "https://doi.org/10.1234/uploaded-x" in links
+    assert "https://arxiv.org/abs/2401.12345" in links
+
+    document = fitz.open(stream=pdf_reply.content, filetype="pdf")
+    try:
+        internal = [(page.number, link) for page in document for link in page.get_links()
+                    if link["kind"] == fitz.LINK_GOTO]
+        references_page = dict(_outline(pdf_reply.content))[heading]
+        assert b"/Dest [" in pdf_reply.content
+        assert len(internal) == 1
+        assert internal[0][0] == 0 < references_page == internal[0][1]["page"]
+    finally:
+        document.close()
+
+    saved_reply = client.get(f"/api/runs/{run_id}/report")
+    assert saved_reply.status_code == 200
+    assert saved_reply.content == saved_bytes
+    assert report_path.read_bytes() == saved_bytes
+
+
+def test_a_cached_v25_export_is_regenerated_without_the_placeholder_doi(root):
+    run_id = "20261227T090000Z-44444444444444444444444444444444"
+    _upload_report_run(
+        root, run_id, "English",
+        "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*",
+    )
+    stale = b"%PDF-1.4 /Keywords (report-display:v25 decision-card:v1) old pages\n%%EOF"
+    (root / run_id / "commercialization_report.pdf").write_bytes(stale)
+    reply = _get(run_id)
+    assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
+    everything = _flat(" ".join(_read(reply.content)[0]))
+    assert "Uploaded paper, no public link" in everything
+    assert "10.0000" not in everything and not any("10.0000" in link for link in _links(reply.content))
+    assert _get(run_id).content == reply.content
+
+
 def test_a_fenced_code_reference_shape_does_not_create_a_dangling_link(tmp_path):
     """A reference-shaped fenced-code line cannot crash PDF destination resolution."""
     from ui.pdf_export import _generate_pdf

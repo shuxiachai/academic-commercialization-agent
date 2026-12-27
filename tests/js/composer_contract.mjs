@@ -126,12 +126,12 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     api, runView: { ...actualRunView }, compareView, Event, modelKind,
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
     sidebar: { paintDeleting: () => {}, refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
-    result: {}, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
+    result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
     i18n: { t: language ? actualI18n.t : (key) => translations[key] || key, language: () => language ?? "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
     document: fixtureDocument,
     window: { matchMedia: () => ({ matches: false }), addEventListener: (name, fn) => { windowEvents[name] = fn; } },
-    localStorage: globalThis.localStorage, history: { pushState: () => {} },
+    localStorage: globalThis.localStorage, sessionStorage: globalThis.sessionStorage, history: { pushState: () => {} },
     location: { pathname: "/", reload: () => reloads.push(true) },
     ...timing, AbortController,
     confirm: () => true, recordOpen: (id) => opened.push(id),
@@ -4647,6 +4647,80 @@ const scenarios = {
     asset.value = "x".repeat(490) + "y".repeat(10);
     asset.dispatch("input");
     assert.equal(live.textContent, "已达 500 字符上限，粘贴内容已截断，其余部分未添加。");
+  },
+  async composer_draft_persistence() {
+    const store = new Map();
+    const fakeStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const prevStorage = globalThis.sessionStorage;
+    globalThis.sessionStorage = fakeStorage;
+    try {
+      // 1. Account A fills form + attaches paper -> saved under account:a@example.com without paper bytes.
+      const a1 = fixture(new Map(), { language: "English" });
+      a1.run('authConfig = { enabled: true }; applyAccountMode({ email: "a@example.com", verified: true, keys_saved: true });');
+      a1.get("#topic").value = "Solid-state battery separator";
+      a1.get("#language").value = "Chinese";
+      a1.get("#profile").value = "deeptech";
+      a1.run('attachedPaper = { paper_id: "p1", title: "Paper.pdf" }; paintAttachment(attachedPaper, { suggestTopic: false });');
+      a1.run("syncComposer();");
+      const raw = store.get("composer-draft");
+      assert.ok(raw, "draft must be written to sessionStorage");
+      const saved = JSON.parse(raw);
+      assert.equal(saved.owner, "account:a@example.com");
+      assert.equal(saved.topic, "Solid-state battery separator");
+      assert.equal(saved.language, "Chinese");
+      assert.equal(saved.profile, "deeptech");
+      assert.equal(saved.had_paper, true);
+      assert.equal("paper_id" in saved, false);
+
+      // 2. Same account reloads -> restored, and re-attach notice is shown.
+      const a2 = fixture(new Map(), { language: "English" });
+      a2.run('authConfig = { enabled: true }; applyAccountMode({ email: "a@example.com", verified: true, keys_saved: true });');
+      assert.equal(a2.get("#topic").value, "Solid-state battery separator");
+      assert.equal(a2.get("#language").value, "Chinese");
+      assert.equal(a2.get("#profile").value, "deeptech");
+      assert.equal(a2.get("#rerun-note").hidden, false);
+      assert.match(a2.get("#rerun-note").textContent, /Attach it again/);
+
+      // 3. Unsigned-in visitor on an accounts deployment sees nothing.
+      const anon = fixture(new Map(), { language: "English" });
+      anon.run("authConfig = { enabled: true }; reconcileComposerDraft();");
+      assert.equal(anon.get("#topic").value, "");
+
+      // 4. Another account B signs in -> form is empty and A's draft is deleted.
+      const b1 = fixture(new Map(), { language: "English" });
+      b1.run('authConfig = { enabled: true }; applyAccountMode({ email: "b@example.com", verified: true, keys_saved: true });');
+      assert.equal(b1.get("#topic").value, "");
+      assert.equal(store.has("composer-draft"), false);
+
+      // 5. Starter / prefilled topic wins over a stored draft.
+      store.set("composer-draft", JSON.stringify({
+        owner: "account:b@example.com", topic: "Old draft", language: "Chinese", profile: "deeptech",
+        decision_context: {}, had_paper: false,
+      }));
+      const b2 = fixture(new Map(), { language: "English" });
+      b2.get("#topic").value = "Starter topic wins";
+      b2.run('authConfig = { enabled: true }; applyAccountMode({ email: "b@example.com", verified: true, keys_saved: true });');
+      assert.equal(b2.get("#topic").value, "Starter topic wins");
+
+      // 6. Throwing sessionStorage does not break the composer or show an error.
+      globalThis.sessionStorage = {
+        getItem() { throw new Error("SecurityError"); },
+        setItem() { throw new Error("QuotaExceededError"); },
+        removeItem() { throw new Error("SecurityError"); },
+      };
+      const broken = fixture(new Map(), { language: "English" });
+      broken.run('authConfig = { enabled: true }; applyAccountMode({ email: "a@example.com", verified: true, keys_saved: true });');
+      broken.get("#topic").value = "Works without storage";
+      broken.run("syncComposer(); saveComposerDraft(); clearComposerDraft();");
+      assert.equal(broken.get("#topic").value, "Works without storage");
+      assert.equal(broken.get("#toasts").children.length, 0);
+    } finally {
+      globalThis.sessionStorage = prevStorage;
+    }
   },
 };
 assert.ok(scenarios[process.argv[2]], "Unknown contract scenario");

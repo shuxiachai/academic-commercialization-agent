@@ -638,6 +638,12 @@
   overflow-wrap: anywhere;
   line-height: var(--leading-tight);
 }
+#pane-run .pane__title--expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
 .pane__meta {
   display: flex;
   align-items: center;
@@ -1991,18 +1997,19 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
 }
 .gate__part[hidden] { display: none; }
 .gate__part form { display: flex; flex-direction: column; gap: var(--space-3); }
-#settings-change-invite-row, #email-change-confirm {
+#settings-change-invite-row, #email-change-confirm, #email-link-missing {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
-#settings-change-invite-row[hidden], #email-change-confirm[hidden] { display: none; }
+#settings-change-invite-row[hidden], #email-change-confirm[hidden], #email-link-missing[hidden] { display: none; }
 #settings-change-submit, #settings-change-resend, #settings-change-cancel { white-space: normal; }
 #settings-change-pending { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 #settings-change-pending[hidden] { display: none; }
 #settings-change-pending-text { flex-basis: 100%; }
 #settings-change-pending-text, #email-change-confirm-address { overflow-wrap: anywhere; }
-#email-change-confirm:not([hidden]) ~ .gate__samples { display: none; }
+#email-change-confirm:not([hidden]) ~ .gate__samples,
+#email-link-missing:not([hidden]) ~ .gate__samples { display: none; }
 .gate__part .btn { justify-content: center; }
 /* The account's download, in its own part and beside the deletion: its text is
    wider than the panel at 320px, and both stay disabled while one runs. */
@@ -2463,6 +2470,7 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   #pane-loading,
   #run-actions,
   #run-notify,
+  #run-title-toggle,
   #pane-run .run-usage,
   .run-shared,
   .run-expiry,
