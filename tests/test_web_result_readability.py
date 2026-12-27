@@ -919,6 +919,39 @@ class ResultReadabilityTests(unittest.TestCase):
         refused = "[A1] Pilot. Published: 2021. https://user:secret@example.test/pilot_(experiment)."
         self.assertEqual(self._run(card={"ids": ["A1"], "markdown": refused})["card_links"], [])
 
+    def test_uploaded_paper_card_has_no_open_source_link_while_real_doi_card_keeps_it(self):
+        from academic_agent.report_display import report_for_display
+
+        note = (
+            "Uploaded paper; document identity and claim support have not been independently checked. "
+            "The document text carries no DOI or arXiv identifier and arXiv lists no record with this title. "
+            "The identifier shown is an upload placeholder, not a registered DOI."
+        )
+        entries = (
+            "[A1] Solid Electrolyte Study. Kim et al.. Published: 2024-05-01. Accessed: 2026-12-27. "
+            f"Type: academic_paper. Credibility: medium. Rationale: {note}. "
+            "https://doi.org/10.0000/uploaded-a93f17cc55\n\n"
+            "[A2] Real DOI Paper. Some Journal. Published: 2024-05-01. Accessed: 2026-12-27. "
+            "Type: academic_paper. Credibility: high. Rationale: OpenAlex record. "
+            "https://doi.org/10.1234/uploaded-x\n"
+        )
+        cases = (
+            ("English", "*Reference codes: **A** = Academic paper*",
+             "Published 2024-05-01 · Credibility medium"),
+            ("Simplified Chinese", "*文献编码说明：**A** = 学术论文*", "2024-05-01"),
+        )
+        for language, legend, meta_part in cases:
+            with self.subTest(language=language):
+                shown = report_for_display("# Report\n\nText [A1] [A2].\n\n## References\n\n" + legend + "\n\n" + entries)
+                uploaded = self._run(language=language, markdown=shown, card={"ids": ["A1"], "markdown": shown})
+                self.assertIsNone(uploaded["index"]["A1"]["url"])
+                self.assertEqual(uploaded["index"]["A1"]["label"], "Solid Electrolyte Study. Kim et al")
+                self.assertIn(meta_part, uploaded["card_meta"][0])
+                self.assertEqual(uploaded["card_links"], [])
+
+                real = self._run(language=language, card={"ids": ["A2"], "markdown": shown})
+                self.assertEqual(real["card_links"], ["https://doi.org/10.1234/uploaded-x"])
+
     def test_each_score_says_why_and_on_what(self):
         scores = {"overall_score": 41.9, "trl_score": 4, "mrl_score": 1, "patent_strength": 2,
                   "market_accessibility": 2.5, "evidence_confidence": 3,

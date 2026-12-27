@@ -112,7 +112,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: set in the report's own face, where it was a row of black boxes.
 #: v25: a Russian report is set in an embedded face that has Cyrillic letters,
 #: where its headings and text were black boxes.
-DISPLAY_MARK = "report-display:v25"
+#: v26: an uploaded paper's placeholder DOI link is shown as a phrase with no
+#: link, without the sentence explaining the placeholder identifier.
+DISPLAY_MARK = "report-display:v26"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

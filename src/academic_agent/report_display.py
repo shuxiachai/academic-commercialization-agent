@@ -55,7 +55,9 @@ badly as delivered:
   ("Type: company_disclosure"), and a patent's title as Google Patents served
   it, with " - Google Patents" on the end. Shown, the type is a phrase in the
   report's language, and the site's name is off the title (as result.js does
-  for the Sources tab and the brief).
+  for the Sources tab and the brief). An uploaded paper's synthetic placeholder
+  DOI (`https://doi.org/10.0000/uploaded-...`) is shown as a phrase with no
+  link, without the sentence explaining the placeholder identifier.
 
 Which language a report is in comes from its applicability paragraph where
 it has one. A report made from the command line has none, and was taken for
@@ -275,6 +277,19 @@ SOURCE_TYPES: dict[str, dict[str, str]] = {
     },
 }
 _TIERS_ZH = {"high": "高", "medium": "中", "low": "低"}
+
+# pdf_extractor._PLACEHOLDER_DOI_PREFIX, joined to https://doi.org/ by the
+# pinned evidence.py. Kept as a copy for the same reason _LEGENDS is one;
+# tests/test_report_display.py holds it to the original. Languages match
+# SOURCE_TYPES: anything outside it falls back to English.
+_UPLOAD_PLACEHOLDER_PREFIX = "10.0000/uploaded-"
+_UPLOAD_PLACEHOLDER_URL_PREFIX = f"https://doi.org/{_UPLOAD_PLACEHOLDER_PREFIX}"
+_UPLOAD_PLACEHOLDER_NOTE = "The identifier shown is an upload placeholder, not a registered DOI"
+_UPLOAD_PLACEHOLDER_NOTE_TAIL = re.compile(rf"[ \t]*{re.escape(_UPLOAD_PLACEHOLDER_NOTE)}$")
+_UPLOAD_PLACEHOLDER_TEXT: dict[str, str] = {
+    "English": "Uploaded paper, no public link",
+    "Simplified Chinese": "上传的论文，没有公开链接",
+}
 
 # Google Patents ends the page title it serves with " - Google Patents", and
 # evidence.py writes the title as served, then the publisher after a full
@@ -896,6 +911,10 @@ def _references(report: str, language: str, heading_language: str = "English") -
             head = _individual_inventor_zh(head)
         why = entry["why"].rstrip(". ")
         published = entry["published"]
+        url = entry["url"]
+        if url.startswith(_UPLOAD_PLACEHOLDER_URL_PREFIX):
+            why = _UPLOAD_PLACEHOLDER_NOTE_TAIL.sub("", why).rstrip(". ")
+            url = _UPLOAD_PLACEHOLDER_TEXT.get(language, _UPLOAD_PLACEHOLDER_TEXT["English"])
         # An unknown code (a type evidence.py did not have when this was
         # written) is shown as saved rather than guessed at.
         kind = SOURCE_TYPES.get(language, SOURCE_TYPES["English"]).get(entry["type"], entry["type"])
@@ -904,12 +923,12 @@ def _references(report: str, language: str, heading_language: str = "English") -
                 f"[{entry['id']}] {head}. 发布：{'未注明' if published == 'n.d.' else published} · "
                 f"访问：{entry['accessed']} · 类型：{kind} · "
                 f"可信度：{_TIERS_ZH[entry['credibility']]} · 依据：{note_in_chinese(why + '.') or why + '.'} "
-                f"{entry['url']}"
+                f"{url}"
             )
         else:
             lines.append(
                 f"[{entry['id']}] {head}. Published: {published.rstrip('.')}. Accessed: {entry['accessed']}. "
-                f"Type: {kind}. Credibility: {entry['credibility']}. Rationale: {why}. {entry['url']}"
+                f"Type: {kind}. Credibility: {entry['credibility']}. Rationale: {why}. {url}"
             )
     refs = "\n".join(lines)
     if language == "Simplified Chinese":
