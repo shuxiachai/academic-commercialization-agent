@@ -234,6 +234,7 @@ class _PageCharacters:
         self._pdfium = pdfium_c
         self._textpage = textpage
         self._glyphs: dict[int, _Glyph | None] = {}
+        self._next_in_text = (0, -1, 0)
         self.codes = "".join(
             chr(pdfium_c.FPDFText_GetUnicode(textpage, i)) for i in range(count)
         )
@@ -272,12 +273,21 @@ class _PageCharacters:
         return self._pdfium.FPDFText_GetTextIndexFromCharIndex(self._textpage, i) >= 0
 
     def text_index(self, i: int) -> int | None:
-        """Where the text has the first character from i on that is in it."""
-        for j in range(i, len(self)):
-            index = self._pdfium.FPDFText_GetTextIndexFromCharIndex(self._textpage, j)
-            if index >= 0:
-                return index
-        return None
+        """Where the text has the first character from i on that is in it.
+
+        A page can have thousands of lost characters in a row, and each of
+        them asks for the same place. So the last answer is kept.
+        """
+        asked, found, index = self._next_in_text
+        if not asked <= i <= found:
+            index = None
+            for found in range(i, len(self)):
+                position = self._pdfium.FPDFText_GetTextIndexFromCharIndex(self._textpage, found)
+                if position >= 0:
+                    index = position
+                    break
+            self._next_in_text = (i, found, index)
+        return index
 
     def glyph(self, i: int) -> _Glyph | None:
         if i not in self._glyphs:

@@ -500,3 +500,14 @@ class LostCharacterTests(unittest.TestCase):
     def test_one_at_the_end_of_the_page(self):
         self.assertEqual(
             _read([(*_LINE, "width 5 "), ("Vera", 10, 0, "\N{MULTIPLICATION SIGN}")], named="<0002>"), "width 5 �")
+
+    def test_a_long_row_does_not_search_the_page_again_for_each(self):
+        """20,000 in a row took two minutes, with the lock held for every other upload."""
+        import pypdfium2.raw as pdfium_c
+
+        lost = 2_000
+        path = _typeset([(*_LINE, "a "), ("Vera", 1, 0, "\N{MULTIPLICATION SIGN}" * lost), (*_LINE, " b")], named="<0002>")
+        ask = pdfium_c.FPDFText_GetTextIndexFromCharIndex
+        with patch.object(pdfium_c, "FPDFText_GetTextIndexFromCharIndex", side_effect=ask) as asked:
+            self.assertEqual(extract_pdf_text(path), "[Page 1]\na � b")
+        self.assertLess(asked.call_count, 5 * lost)
