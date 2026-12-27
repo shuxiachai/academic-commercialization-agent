@@ -3466,9 +3466,8 @@ async function consumeVerificationLink() {
   return { key: "verify_done", variant: "success" };
 }
 
-/* The page a reset link opens (/reset?token=…). Only the token is read here;
- * the gate asks for the new password and posts both. The address leaves the
- * location at once, as the verification token does. */
+/* The page an email-change link opens (/email-change?token=…). Opening it
+ * changes nothing: only the button confirms. */
 async function showEmailChangeConfirmation() {
   const token = new URLSearchParams(location.search).get("token") || "";
   try { history.replaceState({}, "", "/email-change"); } catch { /* still usable without history */ }
@@ -3508,6 +3507,9 @@ async function showEmailChangeConfirmation() {
   };
 }
 
+/* The page a reset link opens (/reset?token=…). Only the token is read here;
+ * the gate asks for the new password and posts both. The address leaves the
+ * location at once, as the verification token does. */
 function takeResetToken() {
   const token = new URLSearchParams(location.search).get("token") || "";
   try { history.replaceState({}, "", "/"); } catch { /* keep the URL; the token has been read */ }
