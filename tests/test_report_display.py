@@ -632,6 +632,58 @@ def test_individual_inventor_is_chinese_in_a_chinese_report_and_as_saved_in_an_e
     assert "Individual inventor. Published:" in en, en
 
 
+def test_uploaded_paper_placeholder_doi_is_shown_as_a_phrase_without_link():
+    from academic_agent import pdf_extractor
+
+    assert report_display._UPLOAD_PLACEHOLDER_PREFIX == pdf_extractor._PLACEHOLDER_DOI_PREFIX
+    note = (
+        "Uploaded paper; document identity and claim support have not been independently checked. "
+        "The document text carries no DOI or arXiv identifier and arXiv lists no record with this title. "
+        "The identifier shown is an upload placeholder, not a registered DOI."
+    )
+    entries = (
+        "[A1] Solid Electrolyte Study. Kim et al.. Published: 2024-05-01. Accessed: 2026-12-27. "
+        f"Type: academic_paper. Credibility: medium. Rationale: {note}. "
+        "https://doi.org/10.0000/uploaded-a93f17cc55\n\n"
+        "[A2] Real DOI Paper. Some Journal. Published: 2024-05-01. Accessed: 2026-12-27. "
+        f"Type: academic_paper. Credibility: high. Rationale: {note}. "
+        "https://doi.org/10.1234/uploaded-x\n\n"
+        "[A3] Other 10.0000 Paper. Some Journal. Published: 2024-05-01. Accessed: 2026-12-27. "
+        "Type: academic_paper. Credibility: high. Rationale: OpenAlex record. "
+        "https://doi.org/10.0000/other-x\n\n"
+        "[A4] No Hyphen Paper. Some Journal. Published: 2024-05-01. Accessed: 2026-12-27. "
+        "Type: academic_paper. Credibility: high. Rationale: OpenAlex record. "
+        "https://doi.org/10.0000/uploaded\n\n"
+        "[A5] Preprint Paper. arXiv. Published: 2024-05-01. Accessed: 2026-12-27. "
+        "Type: academic_paper. Credibility: medium. Rationale: arXiv preprint. "
+        "https://arxiv.org/abs/2401.12345\n"
+    )
+    cases = (
+        (EN_LEGEND, "Uploaded paper, no public link", "Published: 2024-05-01.", "Type: Academic paper.",
+         "Credibility: medium."),
+        (ZH_LEGEND, "上传的论文，没有公开链接", "发布：2024-05-01", "类型：学术论文", "可信度：中"),
+        (report_display._LEGENDS["Japanese"], "Uploaded paper, no public link", "Published: 2024-05-01.",
+         "Type: Academic paper.", "Credibility: medium."),
+    )
+    for legend, phrase, date_text, type_text, tier_text in cases:
+        shown = report_for_display("# 报告\n\n正文 [A1]。\n\n## References\n\n" + legend + "\n\n" + entries)
+        by_id = {line.split("]", 1)[0][1:]: line for line in shown.splitlines() if line.startswith("[A")}
+        a1 = by_id["A1"]
+        assert a1.endswith(phrase), a1
+        assert "10.0000/uploaded-a93f17cc55" not in a1
+        assert "upload placeholder" not in a1
+        for kept in ("Solid Electrolyte Study", "Kim et al", date_text, type_text, tier_text,
+                     "not been independently checked"):
+            assert kept in a1, (legend, kept, a1)
+        assert by_id["A2"].endswith("https://doi.org/10.1234/uploaded-x")
+        assert "upload placeholder" in by_id["A2"]
+        assert by_id["A3"].endswith("https://doi.org/10.0000/other-x")
+        assert by_id["A4"].endswith("https://doi.org/10.0000/uploaded")
+        assert by_id["A5"].endswith("https://arxiv.org/abs/2401.12345")
+        for other in ("A2", "A3", "A4", "A5"):
+            assert phrase not in by_id[other], (other, by_id[other])
+
+
 # Korean delivery saves an English gate over a Korean reference legend; German
 # saves its own gate. Both must read as sentences without altering that record.
 _LOCAL_SCOPE = {
