@@ -46,6 +46,20 @@ Copy-Item .env.example .env
 uv sync
 ```
 
+`OPENALEX_MAILTO` and `CROSSREF_MAILTO` are optional contact addresses.
+Without them, requests still work but carry no contact address. When set, the
+address is sent in the `User-Agent` header of every request to that service,
+as `AcademicAgentSourceCollector/1.0 (mailto:me@example.com)`, so use one you
+are willing to give them. OpenAlex reads `OPENALEX_MAILTO`, then
+`CROSSREF_MAILTO`; Crossref reads only `CROSSREF_MAILTO`, so an address set
+for Crossref also goes to OpenAlex. Crossref gives requests that carry an
+address [higher rate
+limits](https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/).
+OpenAlex [retired its polite
+pool](https://help.openalex.org/api/deprecations/) in February 2026, so an
+address there does not raise its limits and does not replace
+`OPENALEX_API_KEY`.
+
 For Qwen, explicitly set `LLM_PROVIDER=qwen`, `DASHSCOPE_API_KEY` and
 `QWEN_MODEL`. The public deployment rotates through Model Studio's free-quota
 models (1M tokens per model in the Beijing region, 90 days) by changing
@@ -817,7 +831,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v23`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v25`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -871,6 +885,12 @@ the scorer was never given the asset.
 In v24, code with a character that Courier does not have, such as Chinese, is
 set in the report's own face, in the text and in a code block; it was printed
 as black boxes. Other code is still set in Courier.
+In v25, a Russian report is set in an embedded font that has Cyrillic letters:
+DejaVu Sans in the image (`fonts-dejavu-core`), Arial where the server is
+Windows or macOS. Its headings and text were black boxes, in the first page's
+summary too. Each font file is registered under a name of its own, so a
+server that exports a Russian report and then a Chinese one draws each in its
+own font.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
@@ -964,7 +984,7 @@ assessment.
 | `academic_evidence.json`, `patent_evidence.json`, `market_evidence.json` | Source-linked findings, claim types, confidence and limitations |
 | `commercialization_report.md` | Delivered report |
 | `commercialization_scores.json` | Scorecard after deterministic validation |
-| `commercialization_report.pdf` | PDF export when generated; CJK-aware embedded font. The first page has the summary, every page a header and footer. For a decision-support run it opens with the decision-conclusion card, in the report's language, and its document information's Keywords carry `decision-card:v1`; an export cached without that mark, or without the current `report-display` mark, is rendered once more |
+| `commercialization_report.pdf` | PDF export when generated; embedded font for Chinese, Japanese, Korean and Russian. The first page has the summary, every page a header and footer. For a decision-support run it opens with the decision-conclusion card, in the report's language, and its document information's Keywords carry `decision-card:v1`; an export cached without that mark, or without the current `report-display` mark, is rendered once more |
 | `commercialization_draft.pdf` | PDF export of a stopped run's draft, when one was asked for |
 | `reviewer_notes.md` | Review changes separate from the main report |
 | `status.json`, `steps.jsonl`, `meta.json` | Progress, events and run metadata |
@@ -2341,10 +2361,11 @@ docker compose up --build
 ```
 
 Set up the `outputs/` bind mount and runtime `.env` first. API keys must
-not be baked into an image. The image uses embedded CJK-compatible TrueType
-fonts verified during build, `tini` for process supervision and one Uvicorn
-worker. The entrypoint fixes mounted output ownership then drops privileges;
-it also sets the non-root HOME needed by dependencies.
+not be baked into an image. The image uses embedded TrueType fonts for
+Chinese, Japanese, Korean and Russian, verified during build, `tini` for
+process supervision and one Uvicorn worker. The entrypoint fixes mounted
+output ownership then drops privileges; it also sets the non-root HOME needed
+by dependencies.
 
 On Railway use a persistent volume at `/app/outputs`. The image respects
 the platform PORT with a local default of 8000. Its entrypoint and Dockerfile

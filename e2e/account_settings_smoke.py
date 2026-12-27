@@ -129,12 +129,13 @@ EXPORT_HEADERS = {
 }
 
 
-def _json(route: Route, value, *, status: int = 200, code: str | None = None) -> None:
+def _json(route: Route, value, *, status: int = 200, code: str | None = None,
+          headers: dict[str, str] | None = None) -> None:
     route.fulfill(
         status=status,
         content_type="application/json",
         body=json.dumps(value),
-        headers={"X-Error-Code": code} if code else {},
+        headers={**({"X-Error-Code": code} if code else {}), **(headers or {})},
     )
 
 
@@ -280,9 +281,13 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 elif body.get("new_email") == "taken@example.test":
                     _json(route, {"detail": "Address taken"}, status=409, code="email_taken")
                 elif fault == "cooldown":
-                    _json(route, {"detail": "Wait"}, status=429, code="verification_cooldown")
+                    wait = state.get("retry_after")
+                    _json(route, {"detail": "Wait"}, status=429, code="verification_cooldown",
+                          headers={"Retry-After": wait} if wait else None)
                 elif fault == "reserved":
                     _json(route, {"detail": "Address reserved"}, status=403, code="address_reserved")
+                elif body["new_email"].strip().lower() == state["email"]:
+                    _json(route, {"detail": "Address unchanged"}, status=422, code="email_unchanged")
                 elif state.get("hold_correction"):
                     state["held_correction"] = route
                 else:
@@ -795,8 +800,42 @@ def _correction_journey(browser, base: str, locale: str) -> dict:
         _visible_text(error, copy["wrong_password"])
         expect(page.locator("#settings-email-password")).to_have_value("")
         expect(page.locator("#account-settings-email")).to_contain_text(EMAIL)
+        # Too soon after the last message: nothing was changed, and for how long to wait (#1385).
+        resend = page.locator("#settings-email-resend")
+        state["correction_fault"] = "cooldown"
+        for retry_after, wait in (("58", "请在 58 秒后再试。" if chinese else "Try again in 58 seconds."),
+                                  (None, "请一分钟后再试。" if chinese else "Try again in a minute.")):
+            state["retry_after"] = retry_after
+            _tab_to(page, "#settings-email-password")
+            page.keyboard.type(OLD_PASSWORD)
+            page.keyboard.press("Enter")
+            _visible_text(error, wait)
+            expect(error).to_contain_text("邮箱没有更正" if chinese else "Your address was not changed")
+            expect(page.locator("#settings-email")).to_have_value("correct@example.test")
+            expect(page.locator("#settings-email-password")).to_have_value("")
+            expect(page.locator("#account-settings-email")).to_contain_text(EMAIL)
+            expect(resend).to_be_hidden()
+            assert page.locator("#account-settings").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        state["correction_fault"] = None
+        # The address it already has: the button the message names is there, for the keyboard too.
+        _tab_to(page, "#settings-email")
+        page.keyboard.press("ControlOrMeta+A")
+        page.keyboard.type(EMAIL)
+        page.keyboard.press("Tab")
+        page.keyboard.type(OLD_PASSWORD)
+        page.keyboard.press("Enter")
+        _visible_text(error, "这已经是当前邮箱" if chinese else "This is already your address")
+        expect(resend).to_be_visible()
+        _tab_to(page, "#settings-email-resend")
+        page.keyboard.press("Enter")
+        wait_for_count(page, audit["resend"], 1, "verification resends for the same address")
+        _visible_text(page.locator("#settings-email-status"), "已发送" if chinese else "Sent.")
+        expect(error).to_be_hidden()
         # Correct credentials, entirely from the keyboard.
-        _tab_to(page, "#settings-email-password")
+        _tab_to(page, "#settings-email")
+        page.keyboard.press("ControlOrMeta+A")
+        page.keyboard.type("correct@example.test")
+        page.keyboard.press("Tab")
         page.keyboard.type(OLD_PASSWORD)
         page.keyboard.press("Enter")
         _visible_text(page.locator("#settings-email-status"),
@@ -822,14 +861,14 @@ def _correction_journey(browser, base: str, locale: str) -> dict:
         _visible_text(page.locator("#settings-email-status"), "验证链接未能发出" if chinese else "verification link could not be sent")
         expect(page.locator("#account-settings-email")).to_contain_text("mail-failed@example.test")
         assert len(audit["me"]) == account_reads, "A 202 mail failure already gives the committed account state"
-        page.locator("#settings-email-resend").click()
-        wait_for_count(page, audit["resend"], 1, "verification resends after correction")
+        resend.click()
+        wait_for_count(page, audit["resend"], 2, "verification resends after correction")
         _tab_to(page, "#settings-close")
         page.keyboard.press("Enter")
         expect(page.locator("#gate")).to_be_hidden()
-        assert audit["resend"] == ["mail-failed@example.test"], audit
+        assert audit["resend"] == [EMAIL, "mail-failed@example.test"], audit
         assert [body["new_email"] for body in audit["correction"]] == [
-            "correct@example.test", "correct@example.test", "mail-failed@example.test"], audit
+            *["correct@example.test"] * 3, EMAIL, "correct@example.test", "mail-failed@example.test"], audit
         assert not audit["unexpected"], audit["unexpected"]
         assert not audit["page_errors"], audit["page_errors"]
     except Exception:  # noqa: BLE001 - capture the real browser before closing it
