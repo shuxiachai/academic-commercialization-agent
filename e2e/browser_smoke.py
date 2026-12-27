@@ -5331,6 +5331,133 @@ def _refill_request_budget() -> None:
         api_main._rate_buckets.clear()
 
 
+def _exercise_sources_return(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
+    """Show in Sources returns to the exact citation at its height without new history entries."""
+    refused, errors = [], []
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1440, "height": 900})
+    context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+    context.route("**/*", lambda r: (refused.append(r.request.url), r.abort("blockedbyclient")) if (
+        urlsplit(r.request.url).hostname not in {"127.0.0.1", "localhost"} or r.request.method not in {"GET", "HEAD", "OPTIONS"}) else r.continue_())
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    back, search, summary = (page.locator(f'.panel[data-view="sources"] {s}') for s in (".sources__back", ".sources__search", "details.source__excerpt[open] > summary"))
+    report_tab, score_tab, sources_tab = (page.locator(f'button.tab[data-view="{v}"]') for v in ("report", "score", "sources"))
+    en, zh = "Back to where you were reading ([{id}])", "回到刚才读的地方（[{id}]）"
+    def in_view(label: str) -> None:
+        expect(back).to_have_text(label)
+        assert back.evaluate("n => { const r = n.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && n.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)); }")
+    def arrived(label: str, target: Locator) -> None:
+        _expect_open_tab(page, "sources")
+        expect(target).to_be_focused()
+        expect(target).to_have_accessible_description(label)
+        in_view(label)
+    def place(chip: Locator, scroller: str) -> float:
+        return chip.evaluate("(n, s) => { const p = document.querySelector(s); p.scrollTop += n.getBoundingClientRect().top - p.getBoundingClientRect().top - p.clientHeight / 2; return n.getBoundingClientRect().top; }", scroller)
+    def show(chip: Locator) -> None:
+        # A redraw or a change of tab still scrolls; that would close the card.
+        chip.scroll_into_view_if_needed()
+        page.evaluate(_READER_PAUSE)
+        chip.click()
+        page.locator(".cite-card__show").click()
+    def set_lang(lang: str, width: int) -> None:
+        if width == 390:
+            page.locator("#mobile-menu").click()
+            page.wait_for_function("() => document.querySelector('#sidebar').getBoundingClientRect().left >= 0")
+        page.locator("#ui-lang").select_option(lang)
+        if width == 390:
+            page.keyboard.press("Escape")
+    def no_back() -> None:
+        sources_tab.click()
+        expect(search).to_be_visible()
+        expect(back).to_have_count(0)
+    def trip(chip: Locator, scroller: str, tab: str, label: str, target: Locator, *, kb: bool = False) -> None:
+        top = place(chip, scroller)
+        if kb:
+            assert page.locator(scroller).evaluate("el => el.scrollTop") > 500
+            history_len = page.evaluate("history.length")
+            chip.focus()
+            page.keyboard.press("Enter")
+            # The card opens on its Close button; "Open source" comes next.
+            expect(page.locator(".cite-card__close")).to_be_focused()
+            page.keyboard.press("Tab")
+            page.keyboard.press("Tab")
+            expect(page.locator(".cite-card__show")).to_be_focused()
+            page.keyboard.press("Enter")
+        else:
+            show(chip)
+        arrived(label, target)
+        if kb:
+            assert page.evaluate("history.length") == history_len
+            for _ in range(8):
+                page.keyboard.press("Shift+Tab")
+                if search.evaluate("node => node === document.activeElement"):
+                    page.keyboard.press("Shift+Tab")
+                    expect(back).to_be_focused()
+                    break
+            else:
+                raise AssertionError("Shift+Tab did not pass Search to reach the back button.")
+            page.keyboard.press("Enter")
+        else:
+            back.click()
+        _expect_open_tab(page, tab)
+        expect(back).to_have_count(0)
+        expect(chip).to_be_focused()
+        assert abs(chip.evaluate("el => el.getBoundingClientRect().top") - top) <= 40
+        if kb:
+            assert page.evaluate("history.length") == history_len
+    try:
+        for width, height, scroller in ((1440, 900, "#run-body"), (390, 844, "#pane-run")):
+            _refill_request_budget()
+            page.set_viewport_size({"width": width, "height": height})
+            page.goto(base_url, wait_until="domcontentloaded")
+            expect(page.locator("#pane-compose")).to_be_visible()
+            page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+            no_back()
+            report_tab.click()
+            a3 = page.locator('article.prose .cite[data-cite="A3"]')
+            assert a3.count() >= 2
+            trip(a3.last, scroller, "report", en.format(id="A3"), summary, kb=True)
+            a54 = page.locator('article.prose .cite[data-cite="A54"]').first
+            place(a54, scroller)
+            show(a54)
+            arrived(en.format(id="A54"), search)
+            for step in (lambda: search.fill("A"), page.locator(".sources__next").click):
+                step()
+                expect(back).to_be_visible()
+            show(page.locator(".brief .cite").first)
+            in_view(en.format(id="P1"))
+            score_tab.click()
+            expect(back).to_have_count(0)
+            why = page.locator('.panel[data-view="score"] details.dim__why').first
+            why.locator("summary").click()
+            trip(why.locator('.cite[data-cite="A3"]'), scroller, "score", en.format(id="A3"), summary)
+            report_tab.click()
+            show(a3.last)
+            set_lang("Simplified Chinese", width)
+            expect(sources_tab).to_have_text("来源")
+            no_back()
+            report_tab.click()
+            trip(a3.last, scroller, "report", zh.format(id="A3"), summary)
+            set_lang("English", width)
+            expect(sources_tab).to_have_text("Sources")
+            show(a3.last)
+            expect(back).to_be_visible()
+            page.go_back()
+            expect(page).to_have_url(f"{base_url}/")
+            page.go_forward()
+            expect(page).to_have_url(f"{base_url}/run/{run_id}")
+            _expect_open_tab(page, "sources")
+            page.goto(f"{base_url}/run/{other_run_id}", wait_until="domcontentloaded")
+            no_back()
+        assert not refused and not errors, f"Unexpected requests/errors: {refused!r} {errors!r}"
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"refused": refused, "page_errors": errors})
+        raise
+    finally:
+        context.close()
+    return {"sources_return_widths": 2}
+
+
 def _exercise_landing_preview_frame(browser, base_url: str) -> dict[str, int]:
     """The landing's scorecard arrives without moving what is under it (#1327).
 
@@ -5631,6 +5758,11 @@ def main() -> None:
             save_source_collection(
                 json.dumps(_browser_source_fixture(), ensure_ascii=False), reading_run_id, output_root,
             )
+            sources_return_run_id = _write_completed_run(
+                output_root, access.owner_id(ACCESS_CODE), topic="Sources return fixture",
+                report_text="\n\n".join(["# R", "Early [A3] and [A54].", *[f"Filler {i} " + "text " * 18 for i in range(50)], "Later [A3].", *["Tail " * 20] * 6, "## References", "[A3] Title A3. Pub. Published: 2026-09-18. Credibility: high. https://example.test/a3", "[A54] Title A54. Pub. Published: 2026-09-18. Credibility: high. https://example.test/a54", "[P1] Patent. Pub. Published: 2026-09-18. Credibility: high. https://example.test/p1"]))
+            save_source_collection(json.dumps(_browser_source_fixture(), ensure_ascii=False), sources_return_run_id, output_root)
+            save_scores(json.dumps({"overall_score": 68, "trl_score": 4, "mrl_score": 4, "patent_strength": 4.5, "market_accessibility": 2, "evidence_confidence": 2, "trl_rationale": "Outside.", "trl_source_ids": ["A3"], "patent_source_ids": ["P1"]}), sources_return_run_id, output_root)
             sample_decision_id = _write_sample_decision_run(
                 output_root, access.owner_id("another-visitors-code"),
             )
@@ -5665,6 +5797,7 @@ def main() -> None:
                     late(_exercise_result_print, sample_decision_id, retry_run_id)
                     late(_exercise_run_history, history_saved)
                     late(_exercise_run_reading_position, contents_run_id, reading_run_id)
+                    late(_exercise_sources_return, sources_return_run_id, reading_run_id)
                     late(_exercise_resume_before_scoring, time_limit_id, access.owner_id(ACCESS_CODE))
                 finally:
                     browser.close()
