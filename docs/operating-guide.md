@@ -46,7 +46,19 @@ Copy-Item .env.example .env
 uv sync
 ```
 
-`OPENALEX_MAILTO` and `CROSSREF_MAILTO` are optional contact addresses. Without them, requests still work but carry no contact address. When set, the address is sent in the `User-Agent` header of every request to that service, as `AcademicAgentSourceCollector/1.0 (mailto:me@example.com)`, so use one you are willing to give them. OpenAlex reads `OPENALEX_MAILTO`, then `CROSSREF_MAILTO`; Crossref reads only `CROSSREF_MAILTO`, so an address set for Crossref also goes to OpenAlex. Crossref gives requests that carry an address [higher rate limits](https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/). OpenAlex [retired its polite pool](https://help.openalex.org/api/deprecations/) in February 2026, so an address there does not raise its limits and does not replace `OPENALEX_API_KEY`.
+`OPENALEX_MAILTO` and `CROSSREF_MAILTO` are optional contact addresses.
+Without them, requests still work but carry no contact address. When set, the
+address is sent in the `User-Agent` header of every request to that service,
+as `AcademicAgentSourceCollector/1.0 (mailto:me@example.com)`, so use one you
+are willing to give them. OpenAlex reads `OPENALEX_MAILTO`, then
+`CROSSREF_MAILTO`; Crossref reads only `CROSSREF_MAILTO`, so an address set
+for Crossref also goes to OpenAlex. Crossref gives requests that carry an
+address [higher rate
+limits](https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/).
+OpenAlex [retired its polite
+pool](https://help.openalex.org/api/deprecations/) in February 2026, so an
+address there does not raise its limits and does not replace
+`OPENALEX_API_KEY`.
 
 For Qwen, explicitly set `LLM_PROVIDER=qwen`, `DASHSCOPE_API_KEY` and
 `QWEN_MODEL`. The public deployment rotates through Model Studio's free-quota
@@ -819,7 +831,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v23`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v25`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -2350,9 +2362,10 @@ docker compose up --build
 
 Set up the `outputs/` bind mount and runtime `.env` first. API keys must
 not be baked into an image. The image uses embedded TrueType fonts for
-Chinese, Japanese, Korean and Russian, verified during build, `tini` for process supervision and one Uvicorn
-worker. The entrypoint fixes mounted output ownership then drops privileges;
-it also sets the non-root HOME needed by dependencies.
+Chinese, Japanese, Korean and Russian, verified during build, `tini` for
+process supervision and one Uvicorn worker. The entrypoint fixes mounted
+output ownership then drops privileges; it also sets the non-root HOME needed
+by dependencies.
 
 On Railway use a persistent volume at `/app/outputs`. The image respects
 the platform PORT with a local default of 8000. Its entrypoint and Dockerfile
