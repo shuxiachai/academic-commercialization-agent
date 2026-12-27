@@ -563,7 +563,12 @@ function renderCitationCard(ids, index, onShowInSources) {
       if (onShowInSources) {
         const show = el("button", "cite-card__show", t("cite_in_sources"));
         show.type = "button";
-        show.addEventListener("click", () => { closeCitationCard(); onShowInSources(id); });
+        show.addEventListener("click", () => {
+          const trigger = openCard?.trigger ?? null;
+          const top = trigger?.getBoundingClientRect?.().top ?? null;
+          closeCitationCard();
+          onShowInSources(id, { trigger, top });
+        });
         actions.append(show);
       }
       if (actions.childNodes.length) body.append(actions);
@@ -3024,11 +3029,40 @@ export async function render(container, runId, progress, { tab = null, onTab = n
       .catch(missing);
   }
 
-  async function showInSources(id) {
+  let sourceReturn = null;
+  function clearSourceReturn() {
+    if (!sourceReturn) return;
+    sourceReturn.described?.removeAttribute?.("aria-describedby");
+    sourceReturn.bar?.remove?.();
+    sourceReturn = null;
+  }
+  async function goBackToCitation() {
+    const back = sourceReturn;
+    if (!back || !lifecycle.active) return;
+    clearSourceReturn();
+    if (back.view && back.view !== activeView) await select(back.view, { reveal: false });
+    if (!lifecycle.active || !back.trigger?.isConnected) return;
+    // Measure from `panels` so an overflow-x table wrapper cannot be mistaken
+    // for the scrolling pane (#run-body on desktop, #pane-run on phone).
+    const scroller = reportScrollRoot(panels);
+    if (scroller && typeof back.top === "number") {
+      scroller.scrollTop += back.trigger.getBoundingClientRect().top - back.top;
+    } else {
+      back.trigger.scrollIntoView?.({ block: "center" });
+    }
+    back.trigger.focus({ preventScroll: true });
+  }
+
+  async function showInSources(id, origin = null) {
     // The card has already removed its focused button. From here, any new
     // focus belongs to the reader and a slow Sources read must not steal it.
     let focusMoved = false;
     const noteFocus = () => { focusMoved = true; };
+    const trigger = origin?.trigger ?? null;
+    const top = typeof origin?.top === "number" ? origin.top : trigger?.getBoundingClientRect?.().top ?? null;
+    clearSourceReturn();
+    const pending = { id, trigger, top, view: activeView, bar: null, described: null };
+    sourceReturn = pending;
     document.addEventListener("focusin", noteFocus);
     try {
       await select("sources");
@@ -3043,11 +3077,27 @@ export async function render(container, runId, progress, { tab = null, onTab = n
       search.dispatchEvent(new Event("input"));
       opened = openSoleReadableSavedExcerpt(panel.querySelector(".sources__results"));
     }
+    const excerpt = opened ? panel.querySelector("details.source__excerpt[open] > summary") : null;
+    const target = excerpt ?? search ?? panel;
+    if (panel && lifecycle.active && sourceReturn === pending && activeView === "sources") {
+      const bar = el("div", "sources__back-bar");
+      const button = el("button", "btn btn--secondary sources__back",
+        t("sources_back_to_reading").replace("{id}", () => id));
+      button.type = "button";
+      button.id = `run${set}-sources-back`;
+      button.addEventListener("click", goBackToCitation);
+      bar.append(button);
+      panel.prepend(bar);
+      pending.bar = bar;
+      if (target) {
+        pending.described = target;
+        target.setAttribute("aria-describedby", button.id);
+      }
+    }
     if (focusMoved) return;
     // Without an excerpt to open, the search field; a failed read has no
     // control at all, so the panel itself. Scrolled to, so focus is seen.
-    const excerpt = opened ? panel.querySelector("details.source__excerpt[open] > summary") : null;
-    (excerpt ?? search ?? panel)?.focus();
+    target?.focus();
   }
 
   // The report tab, with the strip of tabs at the top of the window. The focus
@@ -3139,6 +3189,7 @@ export async function render(container, runId, progress, { tab = null, onTab = n
    * its own header. The first tab is at the strip's start anyway. */
   async function select(id, { reveal = true } = {}) {
     closeGap?.();
+    if (id !== "sources") clearSourceReturn();
     activeView = id;
     // Not shown over the open report; its line stays (result.css), so that a
     // change of tab moves nothing.

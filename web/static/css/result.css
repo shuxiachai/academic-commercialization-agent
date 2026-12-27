@@ -604,6 +604,26 @@
   padding: var(--space-3) var(--space-4);
   margin-bottom: var(--space-4);
 }
+.sources__back-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: var(--space-2) 0;
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+}
+.sources__back {
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+}
+.panel[data-view="sources"]:has(.sources__back-bar) :is(.sources__search, .source__excerpt > summary) {
+  scroll-margin-top: var(--space-16);
+}
+@media (pointer: coarse) {
+  .sources__back { min-height: 44px; }
+}
 .sources__controls {
   display: flex;
   flex-wrap: wrap;
@@ -1653,6 +1673,7 @@
   .tabs,
   .report-score__open,
   .report-toc,
+  .sources__back-bar,
   .cite-card {
     display: none;
   }
