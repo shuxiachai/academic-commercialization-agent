@@ -285,6 +285,22 @@
   font-size: max(.75rem, .82em);
 }
 
+/* A link inside the report's text is told from the words around it by an
+   underline, not by its colour alone: the accent against the text is 1.48:1
+   in the light theme and 1.10:1 in the dark one, and WCAG asks for 3:1 or
+   another mark (#1447). The line is thin and a little below the text, so an
+   address that runs over several lines can still be read. Only the screen
+   gets it: a printed report and the exported PDF look as before. The rule is
+   kept to ".prose a" so that buttons, citation marks (they are buttons) and
+   navigation do not change. */
+@media screen {
+  .prose a {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+  }
+}
+
 /* The reviewer's notes are a record for whoever audits the run, so the page
    folds them under one line that counts them (result.js, renderMarkdown).
    The line is set as a remark in the interface's face, not as report prose;

@@ -851,3 +851,17 @@ def test_the_landing_answers_six_questions_and_each_answer_is_already_written_do
 
     # Each question is a control a finger can press.
     assert re.search(r"\.landing__question > summary \{[^}]*min-height: 48px", _CSS)
+
+
+def test_the_start_page_content_is_a_main_landmark_between_the_header_and_the_footer():
+    # #1448: a screen reader jumps to the main content of a page that marks it.
+    # The workbench keeps id="main"; the start page's own <main> is never seen
+    # while the workbench is, because the page hides one of the two.
+    main = re.search(r'<main class="landing__main">', _INDEX)
+    assert main is not None
+    assert "<main" not in _INDEX[:main.start()].split('id="landing"')[1], "only one <main> before the start page's own"
+    closing = _INDEX.index("</main>", main.end())
+    assert _INDEX.rindex("</header>", 0, main.start()) < main.start()
+    assert _INDEX.rindex("</header>", 0, main.start()) > _INDEX.index('id="landing"'), "the header stays outside"
+    assert _INDEX.index('<footer class="landing__foot">', closing) > closing, "the footer stays outside"
+    assert _INDEX.count('<main class="main" id="main"') == 1, "the workbench keeps its own landmark"

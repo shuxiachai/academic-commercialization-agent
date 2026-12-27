@@ -231,6 +231,16 @@
   color: var(--text-tertiary);
   line-height: var(--leading-normal);
 }
+/* The sample's name in the caption stands in the middle of a sentence, so it
+   is underlined as well as coloured (#1447): the accent against the caption's
+   text is 1.16:1 in the light theme and 1.52:1 in the dark one. */
+@media screen {
+  .landing__figure figcaption a {
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+  }
+}
 
 /* Finished reports, listed from /api/samples so the titles are the real ones. */
 .landing__sample-list {
