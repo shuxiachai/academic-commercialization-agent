@@ -752,9 +752,9 @@ def test_the_landing_answers_six_questions_and_each_answer_is_already_written_do
         assert detect_language(topic) == "en", topic
     automatic_zh = re.findall(r'auto_lang: "([^"]+)"', _STRINGS)[1]
     said_zh = chinese["landing_faq_a2"].split(f"保持“{automatic_zh}”时，", 1)[1]
-    follows_zh, in_english_zh = said_zh.split("主题的报告使用主题的语言；", 1)
+    follows_zh, in_english_zh = said_zh.split("课题的报告使用课题的语言；", 1)
     assert re.split("、|或", follows_zh) == [name for _, _, name in detected.values()]
-    assert in_english_zh == "用拉丁字母书写的主题（例如德语或法语），报告用英语撰写。"
+    assert in_english_zh == "用拉丁字母书写的课题（例如德语或法语），报告用英语撰写。"
 
     # 3. Decision context: the four starred fields, and what the form's own line says of them.
     labels = [re.search(rf'    {key}: "([^"*]+) \*"', _STRINGS)[1].lower()

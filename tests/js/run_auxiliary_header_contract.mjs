@@ -165,7 +165,7 @@ if (plans) {
       /0\s*次/, /下限/,
       "保存失败", "不重复计算",
       "本次运行期间没有", "本次没有规划搜索",
-      "检索词（以及题目的翻译，如有）来自开始前的搜索预览：用同一个密钥发出的一次请求，未计入这里。"],
+      "检索词（以及课题的翻译，如有）来自开始前的搜索预览：用同一个 API Key 发出的一次请求，未计入这里。"],
   ]) {
     actualI18n.setLanguage(language);
     paint(plans.with_running); // Polled while running: its ledger is not finished yet.
