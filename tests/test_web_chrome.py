@@ -530,6 +530,27 @@ def _style_rules(css: str) -> list[tuple[str, list[str], str, int]]:
     return rules
 
 
+def test_links_in_a_report_and_in_the_start_pages_caption_are_underlined_on_screen_only():
+    """#1447: the accent is 1.48:1 (light) and 1.10:1 (dark) against a report's text, so colour alone fails WCAG 1.4.1."""
+    wanted = {"result.css": ".prose a", "landing.css": ".landing__figure figcaption a"}
+    for name, selector in wanted.items():
+        rules = _style_rules((ROOT / "web/static/css" / name).read_text(encoding="utf-8"))
+        found = [(media, body) for media, selectors, body, _ in rules if selector in selectors]
+        assert len(found) == 1, (name, found)
+        media, body = found[0]
+        # On the screen only: a printed report and the exported PDF look as before.
+        assert media == "@media screen", (name, media)
+        declared = dict(re.findall(r"([\w-]+)\s*:\s*([^;]+);", body))
+        assert declared["text-decoration"] == "underline", name
+        assert declared["text-decoration-thickness"] == "1px", name
+        assert declared["text-underline-offset"] == "0.2em", name
+    # Nothing wider: "a" in base.css would underline buttons, tabs and navigation too.
+    base = _style_rules((ROOT / "web/static/css/base.css").read_text(encoding="utf-8"))
+    for _, selectors, body, _ in base:
+        if "a" in selectors:
+            assert "text-decoration: none" in body
+
+
 def test_looping_animations_stop_when_the_reader_asks_for_less_motion():
     """#679: a running run's dot pulsed for ten minutes under prefers-reduced-motion.
 
