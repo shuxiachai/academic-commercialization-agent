@@ -171,7 +171,7 @@ class AcademicShortfallPageTests(unittest.TestCase):
             "The assessment stopped before a report was written. This run counted toward today's quota.")
         self.assertEqual(
             self._run(language="Simplified Chinese", outcome={**_FAILED, "daily_charge": "charged"})["outcome"],
-            "最终筛选后保留了 2 条学术来源，至少需要 3 条。被筛掉的 6 篇论文没有提到题目里的使用场景。"
+            "最终筛选后保留了 2 条学术来源，至少需要 3 条。被筛掉的 6 篇论文没有提到课题里的使用场景。"
             "评估在写报告前停止。本次运行已计入今日额度。")
 
     def test_low_scores_and_mixed_removals_are_said_as_they_are(self):
@@ -180,8 +180,8 @@ class AcademicShortfallPageTests(unittest.TestCase):
         cases = (
             (None, low, "The 1 paper it removed scored too low for relevance to the topic."),
             (None, mixed, "Of the 6 papers it removed, 4 made no mention of the setting named in the topic."),
-            ("Simplified Chinese", low, "被筛掉的 1 篇论文与题目的相关度不够。"),
-            ("Simplified Chinese", mixed, "被筛掉的 6 篇论文中，有 4 篇没有提到题目里的使用场景。"),
+            ("Simplified Chinese", low, "被筛掉的 1 篇论文与课题的相关度不够。"),
+            ("Simplified Chinese", mixed, "被筛掉的 6 篇论文中，有 4 篇没有提到课题里的使用场景。"),
         )
         for language, shortfall, sentence in cases:
             with self.subTest(language=language, shortfall=shortfall):
@@ -251,7 +251,7 @@ class AcademicShortfallPageTests(unittest.TestCase):
             "最终筛选去掉的论文：",
             "另有 7 篇标题对题的论文因为拿不到摘要没有采用，见下方查询审计。",
         ])
-        self.assertEqual(shown["removed"][0], "Removed paper 0 —— 没有提到题目里的使用场景（roofs、warehouse）")
+        self.assertEqual(shown["removed"][0], "Removed paper 0 —— 没有提到课题里的使用场景（roofs、warehouse）")
         self.assertEqual(shown["removed"][-1], "Weak paper —— 相关度 2，低于 3")
         self.assertEqual(shown["summaries"][2], "学术 · 最终筛选去掉 6 篇")
         self.assertEqual(shown["summaries"][-1], "学术 · 复查其他查询取回的 64 个候选 · 0 个通过")
@@ -299,9 +299,9 @@ class AcademicShortfallPageTests(unittest.TestCase):
             "run_again_edit_topic": "Edit the topic",
         })
         self.assertEqual(self._run(language="Simplified Chinese", keys=keys)["keys"], {
-            "run_retry_same": "按原题重试",
-            "run_retry_same_title": "用相同的题目和决策场景填好表单；你确认开始后才会发起新的评估。",
-            "run_again_edit_topic": "调整题目",
+            "run_retry_same": "按原课题重试",
+            "run_retry_same_title": "用相同的课题和决策场景填好表单；你确认开始后才会发起新的评估。",
+            "run_again_edit_topic": "调整课题",
         })
 
     def test_the_failed_page_offers_both_buttons_and_retry_reads_the_topic_again(self):

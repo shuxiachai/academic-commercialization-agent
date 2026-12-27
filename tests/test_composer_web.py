@@ -379,7 +379,7 @@ def test_a_funded_preview_says_who_paid_in_both_languages():
     strings = (Path(__file__).parents[1] / "web" / "static" / "js" / "run.js").read_text(encoding="utf-8")
     assert strings.count("lede_funded:") == 2
     assert "This check was paid for by this site, not with a key of yours, and does not use a daily run." in strings
-    assert "这一步的费用由本站承担，没有使用你的密钥，也不占用每日运行次数。" in strings
+    assert "这一步的费用由本站承担，没有使用你的 API Key，也不占用每日运行次数。" in strings
 
 
 def test_cancelling_is_said_in_both_languages():

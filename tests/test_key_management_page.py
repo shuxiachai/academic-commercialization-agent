@@ -176,7 +176,7 @@ def test_the_saved_model_has_a_field_of_its_own_and_a_button_that_is_not_a_submi
     # Named by its visible label (#913), not by an aria-label only a screen reader hears.
     assert "aria-label" not in field["attrs"] and "aria-labelledby" not in field["attrs"]
     assert english("aria_saved_model") == "Model used with the saved keys"
-    assert chinese("aria_saved_model") == "已保存密钥所用的模型"
+    assert chinese("aria_saved_model") == "已保存 API Key 所用的模型"
     assert field["attrs"]["list"] == "byok-saved-model-options" and by_id["byok-saved-model-options"]["tag"] == "datalist"
     assert "required" not in field["attrs"], "The form below is for new keys; this field is not part of it"
     assert button["tag"] == "button" and button["attrs"]["type"] == "button"
@@ -226,7 +226,7 @@ def test_what_changing_the_model_says_is_said_in_both_languages(strings):
         assert re.search(r"[\u4e00-\u9fff]", chinese(key)), key
         assert not re.search(r"[\u4e00-\u9fff]", english(key)), key
     # Changing a model must not be read as changing a key.
-    assert "The keys are unchanged." in english("byok_saved_model_changed") and "密钥没有变" in chinese("byok_saved_model_changed")
+    assert "The keys are unchanged." in english("byok_saved_model_changed") and "API Key 没有变" in chinese("byok_saved_model_changed")
     # The advice after a check names both ways out: the model above, the whole set below.
     assert "edit it above" in english("byok_saved_check_next") and "whole set" in english("byok_saved_check_next")
     assert "在上方直接修改" in chinese("byok_saved_check_next") and "整组" in chinese("byok_saved_check_next")
@@ -495,10 +495,10 @@ def test_the_fields_for_a_new_set_are_one_block_that_replace_keys_opens(page, st
     assert "byok-saved" in replace["within"], "It belongs to the saved set it replaces"
     assert replace["attrs"]["aria-controls"] == "byok-new" and replace["attrs"]["aria-expanded"] == "false"
     assert replace["attrs"]["data-i18n"] == "byok_replace"
-    assert (english("byok_replace"), chinese("byok_replace")) == ("Replace keys", "更换密钥")
+    assert (english("byok_replace"), chinese("byok_replace")) == ("Replace keys", "更换 API Key")
     # The saved set's summary names the button, where it used to point at fields "below".
     assert "Replace keys" in english("byok_saved_summary") and "below" not in english("byok_saved_summary")
-    assert "更换密钥" in chinese("byok_saved_summary") and "下方" not in chinese("byok_saved_summary")
+    assert "更换 API Key" in chinese("byok_saved_summary") and "下方" not in chinese("byok_saved_summary")
     # The card's heading takes the cursor when no field is shown to take it.
     assert by_id["byok-title"]["attrs"].get("tabindex") == "-1"
 

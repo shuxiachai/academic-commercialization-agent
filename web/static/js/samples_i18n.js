@@ -64,7 +64,7 @@ const STRINGS = {
     samples_previous: "上一份：{title}",
     samples_next_sample: "下一份：{title}",
     samples_neighbours: "相邻示例",
-    samples_next: "用你自己的主题跑一份。",
+    samples_next: "用你自己的课题跑一份。",
     samples_next_create: "创建账号",
     samples_next_signin: "登录",
     samples_next_open: "打开应用",
