@@ -61,7 +61,7 @@
   <main>
   <article class="prose legal__body" lang="en" data-lang-block="en">
     <h1>Privacy and terms</h1>
-    <p class="legal__updated">Last updated 15 November 2026.</p>
+    <p class="legal__updated">Last updated 27 December 2026.</p>
 
     <h2>In short</h2>
     <ul>
@@ -82,7 +82,7 @@
     <p>When you add your model and search API keys while signed in, they are saved with your account unless you untick “Save these keys to my account”. They are kept as one encrypted record: the provider, the model and both keys are inside it, and nothing about them can be read in the account store. The secret that opens the record is kept apart from the account store and is not part of its recovery copies.</p>
     <p>Saved keys are used only for what you start. To run an operation, they are handed to the worker that runs it and, by it, to the provider. When you press “Check these keys” in the key form, the server asks each provider whether it still accepts its key. They are never sent back to your browser; the page shows the provider, the model and the last four characters of each key, so that you can tell which key it is. You can replace or remove them in the key form at any time, deleting your account removes them, and if the account store is ever restored from a recovery copy, saved keys are cleared and you add them again.</p>
     <h3>Email sent to you</h3>
-    <p>Where this deployment sends email, it sends three kinds of message and no others, each to the account's own address: a one-time link to verify the address when you sign up, good for 24 hours; a one-time link to choose a new password when you ask for one, good for 60 minutes; and, only if you turn it on, a note when an assessment of yours completes or fails, with its topic and its link. The links are kept on this server only as hashes. There is no newsletter and no marketing. Until the address is verified you can sign in, save keys and preview a plan, but not start a paid operation. <span data-mail="on" hidden>This deployment sends email.</span><span data-mail="off" hidden>This deployment does not send email, so none of these messages is sent.</span></p>
+    <p>Where this deployment sends email, it sends three kinds of message and no others, each to the account's own address: a one-time link to verify the address when you sign up, good for 24 hours; a one-time link to choose a new password when you ask for one, good for 60 minutes; and, only if you turn it on, a note when an assessment of yours completes or fails, with its topic and its link. The links are kept on this server only as hashes. There is no newsletter and no marketing. Until the address is verified you can sign in and save keys, but the page does not preview a plan or start a paid operation. <span data-mail="on" hidden>This deployment sends email.</span><span data-mail="off" hidden>This deployment does not send email, so none of these messages is sent.</span></p>
     <h3>Your assessments</h3>
     <p>The topic you entered, the decision context if you gave one, the sources retrieved, the report, the scorecard and the automated checks. They are kept on this server <span data-retention="en">for the period this deployment sets</span>. <span data-retention-auto hidden>After that they are deleted automatically.</span> You can delete any assessment from its page at any time.</p>
     <h3>Papers you upload</h3>
@@ -119,7 +119,9 @@
       <li>Delete an assessment from its page.</li>
       <li>Replace or remove the API keys saved with your account from the key form (“API keys”).</li>
       <li>Change your password from the Account panel; other devices are signed out.</li>
-      <li>Turn on “Email me when an assessment finishes” in the Account panel to get a message at your address, with the run's topic and link, when an assessment of yours completes or fails. It is off by default, nothing is sent for a run you cancel, and the switch is the only record of the choice.</li>
+      <li>Correct your email address in the Account panel while it is not verified yet, where this deployment sends email. A new link goes to the new address, and you can do this up to three times in 24 hours.</li>
+      <li>Download your assessments with “Download all my assessments” in the Account panel: one ZIP file with the report, scores and sources of each. Assessments still running are left out.</li>
+      <li>Turn on “Email me when an assessment finishes” in the Account panel to get a message at your address, with the run's topic and link, when an assessment of yours completes or fails. It is off by default, nothing is sent for a run you cancel or one that reaches its time limit, and the switch is the only record of the choice.</li>
       <li>Delete your account from the Account panel. This removes every assessment, uploaded paper and receipt recorded under it, and cannot be undone. <span data-account-backup hidden>The service keeps recovery copies of the account list, so your email address, your password hash and, if you had saved keys, their encrypted record stay in those copies for up to <span data-account-backup-days></span> days after you delete the account, and are then gone. Assessments are not in those copies.</span></li>
     </ul>
     <p>If you lose your password, use “Forgot your password?” on the sign-in screen: a one-time link is sent to the account's address, and setting a new password signs the account out everywhere. Where this deployment cannot send email, contact the operator.</p>
@@ -139,7 +141,7 @@
 
   <article class="prose legal__body" lang="zh-CN" data-lang-block="zh">
     <h1>隐私与条款</h1>
-    <p class="legal__updated">最近更新：2026 年 11 月 15 日。</p>
+    <p class="legal__updated">最近更新：2026 年 12 月 27 日。</p>
 
     <h2>概要</h2>
     <ul>
@@ -160,7 +162,7 @@
     <p>登录后添加模型与检索 API Key 时，除非你取消勾选“把这些密钥保存到我的账号”，它们会保存到你的账号里。保存的是一条加密记录：服务商、模型和两个密钥都在记录内部，账号库里读不出其中任何内容。打开这条记录所需的密钥与账号库分开存放，也不在账号库的恢复副本里。</p>
     <p>保存的密钥只用于你发起的事情。运行操作时，交给执行该操作的工作进程，再由它交给服务商；你在密钥表单里点“检查这些密钥”时，由服务器向各服务商确认它是否仍接受对应的密钥。它们不会再发回你的浏览器；页面只显示服务商、模型和每个密钥的最后四位，方便你辨认是哪一个。你可以随时在密钥表单里更换或删除；注销账号会一并删除；如果账号库从恢复副本还原，保存的密钥会被清除，需要你重新添加。</p>
     <h3>发给你的邮件</h3>
-    <p>本站能发送邮件时，只发三类邮件，且都只发到账号自己的邮箱：注册时用于验证邮箱的一次性链接，24 小时内有效；你提出要求时用于设置新密码的一次性链接，60 分钟内有效；以及只有在你打开通知后，评估完成或失败时的一封提醒，其中包含该评估的主题和链接。这些链接在服务器上只保存哈希。没有订阅邮件，也没有营销邮件。邮箱通过验证之前，你可以登录、保存密钥和预览计划，但不能发起付费操作。<span data-mail="on" hidden>本站会发送邮件。</span><span data-mail="off" hidden>本站不发送邮件，上述邮件都不会发出。</span></p>
+    <p>本站能发送邮件时，只发三类邮件，且都只发到账号自己的邮箱：注册时用于验证邮箱的一次性链接，24 小时内有效；你提出要求时用于设置新密码的一次性链接，60 分钟内有效；以及只有在你打开通知后，评估完成或失败时的一封提醒，其中包含该评估的主题和链接。这些链接在服务器上只保存哈希。没有订阅邮件，也没有营销邮件。邮箱通过验证之前，你可以登录和保存密钥，但页面不会预览计划，也不会发起付费操作。<span data-mail="on" hidden>本站会发送邮件。</span><span data-mail="off" hidden>本站不发送邮件，上述邮件都不会发出。</span></p>
     <h3>你的评估</h3>
     <p>你输入的主题、填写的决策背景（如有）、检索到的来源、报告、评分卡和自动检查结果。它们在本服务器上保留<span data-retention="zh">本部署设定的期限</span>。<span data-retention-auto hidden>到期后自动删除。</span>你可以随时在评估页面删除任意一条。</p>
     <h3>你上传的论文</h3>
@@ -197,7 +199,9 @@
       <li>在评估页面删除该评估。</li>
       <li>在密钥表单（“API Key”）里更换或删除保存在账号里的 API Key。</li>
       <li>在"账号"面板修改密码，其他设备会随之退出登录。</li>
-      <li>在"账号"面板打开"评估结束后发邮件给我"，你的评估完成或失败时，会有一封含主题和链接的邮件发到你的邮箱。默认关闭；你自己取消的运行不会发；这个选择只记录在开关本身。</li>
+      <li>邮箱通过验证之前，可以在"账号"面板更正邮箱（需要本站能发送邮件）。新的验证链接会发到新邮箱，24 小时内最多更正三次。</li>
+      <li>在"账号"面板点"下载我的全部评估"，得到一个 ZIP 文件，包含每次评估的报告、评分和来源。仍在运行的评估不包括在内。</li>
+      <li>在"账号"面板打开"评估结束后发邮件给我"，你的评估完成或失败时，会有一封含主题和链接的邮件发到你的邮箱。默认关闭；你自己取消的运行和达到时间上限的运行不会发；这个选择只记录在开关本身。</li>
       <li>在"账号"面板注销账号。名下的全部评估、上传的论文和收据会一并删除，无法恢复。<span data-account-backup hidden>本服务会保留账号列表的恢复副本，所以注销账号后，你的邮箱地址、密码哈希，以及保存过的密钥的加密记录，最多还会在这些副本里保留 <span data-account-backup-days></span> 天，之后不再保留。评估内容不在这些副本里。</span></li>
     </ul>
     <p>忘记密码时，在登录页点"忘记密码？"，一次性链接会发到账号邮箱；设置新密码后，账号在所有设备上都会退出登录。本站无法发送邮件时，请联系运营者。</p>
