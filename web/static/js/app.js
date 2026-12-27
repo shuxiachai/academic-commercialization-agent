@@ -3478,11 +3478,20 @@ async function consumeVerificationLink() {
   return { key: "verify_done", variant: "success" };
 }
 
+function showEmailLinkMissing() {
+  for (const id of ["#gate-form", "#byok-form", "#account-form", "#forgot-form", "#reset-form", "#account-settings", "#email-change-confirm"]) $(id).hidden = true;
+  $("#landing").hidden = $("#workbench").hidden = true;
+  $("#email-link-missing").hidden = false;
+  $("#gate").hidden = false;
+  $("#email-link-missing-title").focus();
+}
+
 /* The page an email-change link opens (/email-change?token=…). Opening it
  * changes nothing: only the button confirms. */
 async function showEmailChangeConfirmation() {
   const token = new URLSearchParams(location.search).get("token") || "";
   try { history.replaceState({}, "", "/email-change"); } catch { /* still usable without history */ }
+  if (!token) { showEmailLinkMissing(); return; }
   for (const id of ["#gate-form", "#byok-form", "#account-form", "#forgot-form", "#reset-form", "#account-settings"]) $(id).hidden = true;
   $("#landing").hidden = $("#workbench").hidden = true;
   $("#email-change-confirm").hidden = false;
@@ -3521,10 +3530,10 @@ async function showEmailChangeConfirmation() {
 
 /* The page a reset link opens (/reset?token=…). Only the token is read here;
  * the gate asks for the new password and posts both. The address leaves the
- * location at once, as the verification token does. */
+ * location at once, keeping /reset so a reload knows what the page was. */
 function takeResetToken() {
   const token = new URLSearchParams(location.search).get("token") || "";
-  try { history.replaceState({}, "", "/"); } catch { /* keep the URL; the token has been read */ }
+  try { history.replaceState({}, "", "/reset"); } catch { /* keep the URL; the token has been read */ }
   return token;
 }
 
@@ -4601,7 +4610,7 @@ async function ensureAccess() {
     identityKnown();
     leaveLanding();
     if (bootFailure) paintBootFailure(bootFailure);
-    else $("#workbench").hidden = false;
+    else if ($("#email-link-missing").hidden) $("#workbench").hidden = false;
   }
 }
 
@@ -4695,7 +4704,7 @@ function paintBootFailure(err) {
 
 function finishBoot() {
   if (bootFailure) return;
-  if (location.pathname === "/email-change") { markBoot("ready"); return; }
+  if (location.pathname === "/email-change" || !$("#email-link-missing").hidden) { markBoot("ready"); return; }
   if (api.storageDegraded()) showStorageNotice();
   routeFromLocation();
   refreshSidebar();
@@ -4716,6 +4725,10 @@ async function decideAccess() {
     // own request, since the boot's access check is skipped. A deployment
     // without accounts has no such page and falls through to its usual boot.
     const token = takeResetToken();
+    if (!token) {
+      showEmailLinkMissing();
+      return;
+    }
     const openReset = async () => {
       authConfig = await api.authConfig();
       if (authConfig?.enabled) {
@@ -4724,6 +4737,7 @@ async function decideAccess() {
         await showGate(null, { reset: token });
         return true;
       }
+      try { history.replaceState({}, "", "/"); } catch { /* keep the current URL */ }
       return false;
     };
     try {
@@ -5432,11 +5446,21 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
       if (accountSubmit.disabled || finished) return;
       showForgot();
     };
-    $("#forgot-back").onclick = $("#reset-back").onclick = () => {
-      if (finished || $("#forgot-submit").disabled || $("#reset-submit").disabled) return;
+    const leaveToSignIn = () => {
       creating = false;
       accountError.hidden = true;
       showAccount();
+    };
+    $("#forgot-back").onclick = () => {
+      if (finished || $("#forgot-submit").disabled) return;
+      leaveToSignIn();
+    };
+    $("#reset-back").onclick = () => {
+      if (finished || $("#reset-submit").disabled) return;
+      if (location.pathname === "/reset") {
+        try { history.replaceState({}, "", "/"); } catch { /* still leaves the form */ }
+      }
+      leaveToSignIn();
     };
 
     forgotForm.onsubmit = async (e) => {
@@ -5478,6 +5502,9 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
         // this browser included; the new password is the way in now.
         api.setSessionToken(null);
         reset = null;
+        if (location.pathname === "/reset") {
+          try { history.replaceState({}, "", "/"); } catch { /* still leaves the form */ }
+        }
         toast(t("reset_done"), "success");
         creating = false;
         showAccount();

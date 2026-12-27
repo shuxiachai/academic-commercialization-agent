@@ -76,6 +76,9 @@ COPY = {
         "export_failed": "The download failed, and no file was saved. Try again.",
         "export_already": "A download of your assessments is already running.",
         "delete_confirm": "Delete this account and everything in it? This cannot be undone.",
+        "link_missing_title": "Open the link in your email again",
+        "link_missing_text": "This page needs the link from the email. Opening it again is safe if you have not finished yet.",
+        "link_missing_home": "Go to the start page",
         "key_labels": {
             "byok-provider": "LLM provider", "byok-llm-key": "Model API key", "byok-model": "Model name",
             "byok-search": "Web search service", "byok-search-key": "Search API key",
@@ -104,6 +107,9 @@ COPY = {
         "export_failed": "下载失败，没有保存任何文件，请重试。",
         "export_already": "你的评估正在下载中",
         "delete_confirm": "确定注销此账号并删除全部数据吗？此操作无法恢复。",
+        "link_missing_title": "请从邮件里重新打开链接",
+        "link_missing_text": "这个页面需要邮件里的链接。如果还没有完成操作，可以放心再打开一次。",
+        "link_missing_home": "返回首页",
         "key_labels": {
             "byok-provider": "模型服务商", "byok-llm-key": "模型 API Key", "byok-model": "模型名称",
             "byok-search": "联网检索服务", "byok-search-key": "检索 API Key",
@@ -472,6 +478,41 @@ def _sign_in(page: Page, password: str) -> None:
 def _visible_text(locator, text: str) -> None:
     expect(locator).to_be_visible()
     expect(locator).to_contain_text(text)
+
+
+def _assert_token_not_kept(page: Page, token: str) -> None:
+    assert token not in page.url and "token=" not in page.url, page.url
+    kept = page.evaluate("""token => {
+        const has = store => {
+            for (let i = 0; i < store.length; i++) {
+                const key = store.key(i);
+                if (key.includes(token) || String(store.getItem(key)).includes(token)) return true;
+            }
+            return false;
+        };
+        return {
+            local: has(localStorage),
+            session: has(sessionStorage),
+            state: JSON.stringify(history.state).includes(token),
+        };
+    }""", token)
+    assert kept == {"local": False, "session": False, "state": False}, kept
+
+
+def _expect_link_missing(page: Page, copy: dict) -> None:
+    missing = page.locator("#email-link-missing")
+    expect(missing).to_be_visible()
+    expect(page.locator("#email-link-missing-title")).to_have_text(copy["link_missing_title"])
+    expect(page.locator("#email-link-missing-title")).to_be_focused()
+    expect(missing).to_contain_text(copy["link_missing_text"])
+    home = page.locator("#email-link-missing-home")
+    expect(home).to_have_text(copy["link_missing_home"])
+    expect(home).to_have_attribute("href", "/")
+    expect(missing.locator("form, button")).to_have_count(0)
+    expect(page.locator("#email-change-confirm")).to_be_hidden()
+    expect(page.locator("#reset-form")).to_be_hidden()
+    expect(page.locator("#account-form")).to_be_hidden()
+    expect(page.locator("#gate-form")).to_be_hidden()
 
 
 def _email_evidence(page: Page, name: str) -> None:
@@ -897,6 +938,7 @@ def _correction_journey(browser, base: str, locale: str) -> dict:
 
 def _email_change_journey(browser, base: str, locale: str) -> dict:
     """Verified change, resend/cancel, and explicit anonymous confirmation at 390px."""
+    copy = COPY[locale]
     audit = _audit()
     state = {"saved": True, "model": MODEL, "notify": False, "password": OLD_PASSWORD,
              "deleted": False, "session_active": False, "pending": None}
@@ -985,13 +1027,42 @@ def _email_change_journey(browser, base: str, locale: str) -> dict:
         try:
             confirm = anonymous.new_page()
             confirm.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+            api_seen: list[str] = []
+
+            def record_api(request) -> None:
+                path = urlsplit(request.url).path
+                if path.startswith("/api/") or path == "/health":
+                    api_seen.append(f"{request.method} {path}")
+
+            confirm.on("request", record_api)
             confirm.goto(f"{base}/email-change?token=fixture-proof", wait_until="domcontentloaded")
             expect(confirm.locator("#email-change-confirm-submit")).to_be_enabled()
             expect(confirm.locator("#email-change-confirm-address")).to_contain_text("new@example.test")
             expect(confirm.locator("#email-change-confirm")).to_contain_text("所有设备" if locale == "zh-CN" else "every device")
             assert confirmations == [], confirmations
-            assert "token=" not in confirm.url
+            _assert_token_not_kept(confirm, "fixture-proof")
             _email_evidence(confirm, f"email-change-confirm-{locale}-390")
+
+            # Reloading drops into the reopen-link page without sending any request.
+            api_seen.clear()
+            confirm.reload(wait_until="domcontentloaded")
+            confirm.wait_for_load_state("networkidle")
+            _expect_link_missing(confirm, copy)
+            expect(confirm).to_have_url(f"{base}/email-change")
+            assert api_seen == [], api_seen
+            assert confirmations == [], confirmations
+
+            confirm.goto(f"{base}/email-change", wait_until="domcontentloaded")
+            confirm.wait_for_load_state("networkidle")
+            _expect_link_missing(confirm, copy)
+            assert api_seen == [], api_seen
+
+            # Opening the email link again still previews and confirms normally.
+            confirm.goto(f"{base}/email-change?token=fixture-proof", wait_until="domcontentloaded")
+            expect(confirm.locator("#email-change-confirm-submit")).to_be_enabled()
+            expect(confirm.locator("#email-link-missing")).to_be_hidden()
+            expect(confirm.locator("#email-change-confirm-address")).to_contain_text("new@example.test")
+            _assert_token_not_kept(confirm, "fixture-proof")
             _tab_to(confirm, "#email-change-confirm-submit")
             confirm.keyboard.press("Enter")
             expect(confirm.locator("#email-change-confirm-status")).to_be_visible()
@@ -999,6 +1070,23 @@ def _email_change_journey(browser, base: str, locale: str) -> dict:
             assert confirmations == [{"token": "fixture-proof"}]
         finally:
             anonymous.close()
+        signed_api: list[str] = []
+
+        def record_signed_api(request) -> None:
+            path = urlsplit(request.url).path
+            if urlsplit(page.url).path == "/email-change" and (path.startswith("/api/") or path == "/health"):
+                signed_api.append(f"{request.method} {path}")
+
+        page.on("request", record_signed_api)
+        page.goto(f"{base}/email-change", wait_until="domcontentloaded")
+        page.wait_for_load_state("networkidle")
+        _expect_link_missing(page, copy)
+        assert signed_api == [], signed_api
+        page.locator("#email-link-missing-home").click()
+        expect(page).to_have_url(f"{base}/")
+        expect(page.locator("#account-badge")).to_be_visible()
+        expect(page.locator("#account-email")).to_have_text(EMAIL)
+        page.wait_for_load_state("networkidle")
         assert not audit["unexpected"], audit["unexpected"]
         assert not audit["page_errors"], audit["page_errors"]
     except Exception:  # noqa: BLE001 - retain visible evidence for a broken account journey
