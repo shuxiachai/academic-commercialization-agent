@@ -997,6 +997,15 @@ rejection reasons instead of silently inventing evidence. Pydantic and local
 guardrails validate structure and source identities; advisory checks cannot
 guarantee factual entailment.
 
+No domain lists one document twice. Two sources with one address (host, path
+and query string; `http` and `https`, a closing slash and a `#fragment` do not
+count) or one DOI are the same document, and the first is kept. The check on
+the analysts' answers refuses such a pair, and a retry cannot remove it,
+because the sources are given to the analyst. Each search path checks this
+itself (`duplicate source: ...` in the audit). A last check runs before the
+sources reach the analysts, and leaves a `[Duplicate-Check]` row only when it
+removed something.
+
 The market stage lists a story once and spreads its slots over sites:
 - **One copy of a story.** Two results are one story when they are the same article address on one site (a regional host, a tracking parameter), when one site republishes the other's document whole, or when they carry one headline and either their dates fall together or their excerpts share text. At least one of the two must then be a host that carries other parties' releases. A similar title alone merges nothing. Of two copies the one nearer the issuer is kept.
 - **Two slots a site.** A third result from one site, counting a publisher's regional hosts as one site, is held back. It is listed only if no other site's result fills the slot.

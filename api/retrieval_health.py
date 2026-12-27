@@ -40,13 +40,14 @@ _RENAMED_LABELS = {
     "SemanticScholar": "S2",
     "Serper-Fallback": "academic web search",
 }
-# Audit rows that record a step after retrieval (filtering, page dating, patent
-# applicants), not a search for sources.
+# Audit rows that record a step after retrieval (filtering, a repeated document
+# removed, page dating, patent applicants), not a search for sources.
 _NOT_RETRIEVAL = frozenset({
     "Relevance-Filter",
     "Relevance-Recovery-Filter",
     "Relaxed-Title-Gate",
     "Deferred-Promotion",
+    "Duplicate-Check",
     "Page-Dates",
     "Patent-Applicants",
 })
