@@ -16,7 +16,9 @@ from urllib.request import Request, urlopen
 
 from pydantic import BaseModel, Field, ValidationError
 
-from academic_agent.evidence import EvidenceSource, _WEIGHT_PROFILES, check_public_url
+from academic_agent.evidence import (
+    EvidenceSource, _WEIGHT_PROFILES, canonicalize_url, check_public_url,
+)
 from academic_agent.market_selection import (
     MARKET_SOURCES_PER_ISSUER,
     MARKET_SOURCES_PER_SITE,
@@ -3519,6 +3521,58 @@ def _market_summary_relevant(summary: str, topic: str) -> bool:
 _MARKET_INSTITUTIONAL_TYPES = frozenset(("research_institute", "government"))
 
 
+def _document_keys(source: EvidenceSource) -> set[str]:
+    """What makes this source one document with another: its address and its DOI.
+
+    The evidence guardrail refuses an analysis whose domain lists one address or
+    one DOI twice (evidence.validate_evidence_report). The analyst cannot change
+    the sources it is given, so every retry is refused too and the run ends. The
+    address is therefore the guardrail's own, canonicalize_url, with http and
+    https read as one: any pair it would refuse shares a key here.
+
+    Exact only. It says nothing about titles, and two articles of one site are
+    two documents however alike their addresses are. market_selection.same_story
+    is the looser rule for the market stage. It asks for a long final path
+    segment, so it does not know ".../progress/32922.html" from its own copy.
+    """
+    keys = set()
+    if source.url is not None:
+        address = canonicalize_url(str(source.url))
+        keys.add("url:" + address.removeprefix("https:").removeprefix("http:"))
+    if source.doi:
+        keys.add("doi:" + source.doi.lower())
+    return keys
+
+
+def _drop_repeated_documents(
+    sources: Sequence[EvidenceSource],
+    domain: Domain,
+    audits: list[SearchAudit],
+) -> list[EvidenceSource]:
+    """The sources without a second listing of one document, the first kept.
+
+    The last check before the analysts are given a domain's sources. Each path
+    that adds a source has its own check; this one holds whichever path, and
+    whichever later one, lets a repeat through.
+    """
+    kept: list[EvidenceSource] = []
+    seen: set[str] = set()
+    repeats: list[str] = []
+    for source in sources:
+        keys = _document_keys(source)
+        if repeated := keys & seen:
+            by_address = any(key.startswith("url:") for key in repeated)
+            repeats.append(f"duplicate source: {source.url if by_address else source.doi}")
+            continue
+        seen |= keys
+        kept.append(source)
+    if repeats:
+        audits.append(SearchAudit(
+            domain=domain, query="[Duplicate-Check]", result_count=len(repeats), rejected_reasons=repeats,
+        ))
+    return kept
+
+
 def _source_host(source: EvidenceSource) -> str:
     return (urlsplit(str(source.url)).hostname or "").lower() if source.url else ""
 
@@ -3618,8 +3672,8 @@ def _collect_domain(
 
     ``market_kept`` is what an earlier market pass of the same run already
     holds. The company-news and native-language passes collect for the same
-    slots, so a copy of a kept story is a duplicate here too and a kept
-    source counts toward its site's share.
+    slots, so a kept source's own page or a copy of its story is a duplicate
+    here too, and a kept source counts toward its site's share.
     """
     prefix = {"academic": "A", "patent": "P", "market": "M"}[domain]
     accepted: list[EvidenceSource] = []
@@ -3632,6 +3686,7 @@ def _collect_domain(
     )
     seen_academic_title_keys: set[str] = set()
     seen_locators: set[str] = set()
+    seen_documents: set[str] = set().union(*map(_document_keys, market_kept))
     # Market domain: sources _market_deferral holds back wait here, so that
     # other kinds and other sites have a chance to fill the slots first. Each
     # remembers the query that found it, which is charged if it is promoted.
@@ -3764,10 +3819,12 @@ def _collect_domain(
                         )
                         continue
             locator = source.doi or str(source.url)
-            if locator.lower() in seen_locators:
+            document = _document_keys(source)
+            if locator.lower() in seen_locators or document & seen_documents:
                 audit.rejected_reasons.append(f"duplicate source: {locator}")
                 continue
             seen_locators.add(locator.lower())
+            seen_documents |= document
             if domain == "academic":
                 title_key = " ".join(_WORD_PATTERN.findall(source.title.lower()))
                 if title_key in seen_academic_title_keys or title_key in excluded_title_keys:
@@ -3952,6 +4009,7 @@ def _collect_academic_primary(
     accepted_token_sets: list[frozenset[str]] = []  # parallel to accepted; used for O(1) pre-filter
     seen_dois: set[str] = set()
     seen_title_keys: set[str] = set()
+    seen_documents: set[str] = set()
     audits: list[SearchAudit] = []
 
     def _title_key(title: str) -> str:
@@ -3961,6 +4019,10 @@ def _collect_academic_primary(
         doi_key = (source.doi or "").lower()
         if doi_key and doi_key in seen_dois:
             audit.rejected_reasons.append(f"duplicate DOI: {doi_key}")
+            return False
+        document = _document_keys(source)
+        if document & seen_documents:
+            audit.rejected_reasons.append(f"duplicate source: {source.doi or source.url}")
             return False
         tkey = _title_key(source.title)
         if tkey and tkey in seen_title_keys:
@@ -3982,6 +4044,7 @@ def _collect_academic_primary(
                 return False
         if doi_key:
             seen_dois.add(doi_key)
+        seen_documents.update(document)
         seen_title_keys.add(tkey)
         accepted_token_sets.append(new_tokens)
         accepted.append(source)
@@ -4268,7 +4331,7 @@ def _relaxed_top_up_factory(
                     title_gate=_legacy_academic_title_gate, **extra,
                 )
                 if source is None or any(
-                    (source.doi and other.doi and source.doi.lower() == other.doi.lower())
+                    _document_keys(source) & _document_keys(other)
                     or _title_similarity(source.title, other.title) >= _TITLE_NEAR_DUP_THRESHOLD
                     for other in (*kept, *added)
                 ):
@@ -4929,11 +4992,25 @@ def collect_source_collection(
     all_audits.extend(patent_audits)
 
     # ── Market: English Serper + native-language Serper supplement ────────────
+    # The market queries end with the topic in the user's language, and the
+    # native supplement below asks for it again. The second reading is not a
+    # repeat: it has no per-query source limit, and Serper answers it for
+    # another country and language. Tavily has no such setting, so there the
+    # two requests are the same bytes: the first answer is kept and read twice
+    # rather than paid for twice.
+    market_searcher = resolved_searcher
+    native_answers: list[dict[str, Any]] = []
+    if getattr(native_serper, "ignores_locale", False):
+        def market_searcher(query: str) -> dict[str, Any]:
+            answer = resolved_searcher(query)
+            if query == native_topic:
+                native_answers.append(answer)
+            return answer
     try:
         market, market_audits = _collect_domain(
             "market",
             query_map["market"],
-            resolved_searcher, resolved_crossref, url_checker,
+            market_searcher, resolved_crossref, url_checker,
             resolved_date, normalized_topic,
             minimum_sources=max(2, minimum_sources - 1),
             maximum_sources=maximum_sources,
@@ -5012,7 +5089,8 @@ def collect_source_collection(
             native_market, native_market_audits = _collect_domain(
                 "market",
                 [native_topic],          # topic in user's language as the query
-                native_serper.search, resolved_crossref, url_checker,
+                (lambda _query: native_answers[0]) if native_answers else native_serper.search,
+                resolved_crossref, url_checker,
                 resolved_date, normalized_topic,
                 minimum_sources=0,
                 maximum_sources=maximum_sources - len(market),
@@ -5025,6 +5103,12 @@ def collect_source_collection(
             market.extend(native_market)
         except SourceCollectionError:
             pass
+
+    # Before the filters, which count what they keep against a minimum: a
+    # repeat counted there would stand in for a source they then drop.
+    academic = _drop_repeated_documents(academic, "academic", all_audits)
+    patents = _drop_repeated_documents(patents, "patent", all_audits)
+    market = _drop_repeated_documents(market, "market", all_audits)
 
     # When a paper_seed is present it will contribute one guaranteed academic source,
     # so lower min_keep by 1 to avoid discarding valid search results unnecessarily.
@@ -5107,6 +5191,9 @@ def collect_source_collection(
     _record_relevance_filter(_mkt_removed, "market", all_audits, min_score=2)
     if paper_seed is not None:
         academic = [paper_seed] + academic
+    # Again: the recovery pass and the seed joined after the first check. The
+    # minimum below then counts documents, and names a shortage as one.
+    academic = _drop_repeated_documents(academic, "academic", all_audits)
     if len(academic) < minimum_sources:
         raise SourceCollectionError(
             f"academic relevance filtering retained {len(academic)} validated sources; "
