@@ -15,11 +15,14 @@ import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import uvicorn
-from playwright.sync_api import Page, Route, expect, sync_playwright
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page, Route
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SCREENSHOT = PROJECT_ROOT / "output/playwright/saved-source-smoke.png"
@@ -125,7 +128,11 @@ def _serve(app):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
     sock.listen(128)
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
+    # On Windows, proactor's shutdown() raises WinError 10054 on a reset socket,
+    # skipping protocol cleanup and hanging Server.wait_closed(). The served
+    # app uses no asyncio subprocesses, so the selector loop is safe here.
+    loop = "asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto"
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on", loop=loop))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     deadline = time.monotonic() + 10
@@ -149,6 +156,8 @@ def _capture(page: Page) -> None:
 
 
 def _journey(browser, base: str, selector: ScriptedSelector | None, faults: list[str]) -> int:
+    from playwright.sync_api import expect
+
     context = browser.new_context(service_workers="block", viewport={"width": 1040, "height": 900})
     context.add_init_script("""
         for (const name of ['localStorage', 'sessionStorage', 'indexedDB']) {
@@ -295,6 +304,7 @@ def main() -> None:
         # Guard imports too: accidental future provider setup must not escape.
         from academic_agent.saved_source_loader import SavedSourceLoader
         from api.saved_source_app import create_saved_source_app
+        from playwright.sync_api import sync_playwright
 
         root = Path(temporary)
         _write_registry(root)
