@@ -2581,6 +2581,7 @@ const scenarios = {
     assert.deepEqual(shown(f), { landing: false, workbench: true, gate: true }, "A reset link opens the card, not the landing");
     assert.equal(f.get("#reset-form").hidden, false, "...on the new-password form");
     assert.equal(f.get("#account-form").hidden, true);
+    assert.deepEqual(f.replaced, ["/reset"], "The token leaves the address while keeping /reset for reloads");
     assert.ok(f.requests.some((r) => r.url === "/api/auth/config"), "The sign-in configuration comes from its own request");
     assert.ok(!f.requests.some((r) => r.url === "/api/access/check"), "...not from an access check nobody could pass");
     f.get("#reset-password").value = "a new password long enough";
@@ -2589,6 +2590,7 @@ const scenarios = {
     const posted = f.requests.find((r) => r.url === "/api/auth/password/reset");
     assert.deepEqual(JSON.parse(posted.options.body), { token: "link-token", new_password: "a new password long enough" },
       "The token from the link goes with the password");
+    assert.deepEqual(f.replaced, ["/reset", "/"], "Leaving after setting the password returns the address to /");
     assert.equal(f.get("#reset-form").hidden, true, "Then the sign-in form, with the address filled in");
     assert.equal(f.get("#account-form").hidden, false);
     assert.equal(f.get("#account-email-input").value, ACCOUNT.email);
@@ -2607,15 +2609,48 @@ const scenarios = {
           headers: { "Content-Type": "application/json", "X-Error-Code": "reset_expired" } }))
       : inner(url, options))(globalThis.fetch);
     await settle();
+    assert.deepEqual(f.replaced, ["/reset"]);
     f.get("#reset-password").value = "a new password long enough";
     f.get("#reset-form").onsubmit({ preventDefault() {} });
     await settle();
     assert.equal(f.get("#reset-error").hidden, false, "A spent or stale link is said so on the form");
     assert.equal(f.get("#reset-error").textContent, "reset_expired");
     assert.equal(f.get("#reset-form").hidden, false, "...which stays, so the person can read it");
+    assert.deepEqual(f.replaced, ["/reset"]);
     f.get("#reset-back").onclick();
+    assert.deepEqual(f.replaced, ["/reset", "/"], "Back to sign in returns the address to /");
     assert.equal(f.get("#account-form").hidden, false, "Back to sign in, where the forgot button asks for a new link");
     assert.equal(f.get("#account-forgot").hidden, false);
+  },
+  async email_link_missing() {
+    disk.set("session-token", "still-signed-in");
+    for (const pathname of ["/email-change", "/reset"]) {
+      for (const search of ["", "?token="]) {
+        const f = fixture({ pathname, search, access: refused(ACCOUNTS),
+          replies: { "/api/auth/config": ACCOUNTS } });
+        await settle();
+        assert.deepEqual(shown(f), { landing: false, workbench: false, gate: true }, `${pathname}${search}`);
+        assert.equal(f.get("#email-link-missing").hidden, false, `${pathname}${search}`);
+        for (const other of ["#email-change-confirm", "#reset-form", "#account-form", "#gate-form",
+          "#byok-form", "#forgot-form", "#account-settings"]) {
+          assert.equal(f.get(other).hidden, true, `${pathname}${search} ${other}`);
+        }
+        assert.deepEqual(f.requests, [], `${pathname}${search} sends no request`);
+        assert.deepEqual(f.replaced, [pathname], `${pathname}${search}`);
+        assert.equal(f.get("#email-link-missing-title").focused, 1, `${pathname}${search}`);
+        assert.equal(f.boot(), "ready", `${pathname}${search}`);
+        assert.equal(disk.get("session-token"), "still-signed-in", `${pathname}${search}`);
+      }
+    }
+  },
+  async reset_link_without_accounts() {
+    const f = fixture({ pathname: "/reset", search: "?token=link-token", access: refused(null),
+      replies: { "/api/auth/config": { ...ACCOUNTS, enabled: false } } });
+    await settle();
+    assert.deepEqual(shown(f), { landing: false, workbench: true, gate: true });
+    assert.equal(f.get("#gate-form").hidden, false);
+    assert.equal(f.get("#email-link-missing").hidden, true);
+    assert.deepEqual(f.replaced, ["/reset", "/"]);
   },
   async forgot_from_sign_in() {
     const f = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS), replies: { "/api/auth/password/forgot": {} } });

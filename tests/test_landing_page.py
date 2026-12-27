@@ -38,7 +38,8 @@ SCENARIOS = (
     "signed_in", "ungated", "logout_goes_home", "logout_without_accounts_reloads",
     # Password reset by email (tests/test_password_reset.py): the page a link
     # opens, a refused link, the forgot form, and its absence without mail.
-    "reset_link", "reset_link_refused", "forgot_from_sign_in", "forgot_absent_without_mail",
+    "reset_link", "reset_link_refused", "email_link_missing", "reset_link_without_accounts",
+    "forgot_from_sign_in", "forgot_absent_without_mail",
     # The Account panel's run-finished notice switch (tests/test_run_notices.py).
     "the_account_menu_names_the_account_and_opens_on_request",
     "the_slots_are_an_administrators_and_everyone_else_is_told_only_when_full",
@@ -385,6 +386,35 @@ def test_every_card_error_is_announced_when_it_appears():
 def test_the_card_can_be_put_down_again_from_the_landing():
     gate = _INDEX[_INDEX.index('id="gate"'):]
     assert re.search(r'<button type="button"[^>]*id="gate-back"[^>]*hidden>', gate)
+
+
+def test_email_link_missing_markup_and_strings():
+    """Opening /email-change or /reset without a token shows a standalone notice, not a form."""
+    start = _INDEX.index('<section id="email-link-missing"')
+    section = _INDEX[start:_INDEX.index("</section>", start)]
+    opening = section.split(">", 1)[0]
+    assert " hidden" in opening
+    assert 'aria-labelledby="email-link-missing-title"' in opening
+    assert re.search(r'<h2 class="gate__title" id="email-link-missing-title" tabindex="-1" '
+                     r'data-i18n="email_link_missing_title">([^<]+)</h2>', section)
+    assert re.search(r'<p class="gate__sub" data-i18n="email_link_missing_text">([^<]+)</p>', section)
+    assert re.search(r'<a class="btn btn--primary" id="email-link-missing-home" href="/" '
+                     r'data-i18n="email_link_missing_home">([^<]+)</a>', section)
+    assert "<form" not in section and "<button" not in section
+    expected = {
+        "email_link_missing_title": ("Open the link in your email again", "请从邮件里重新打开链接"),
+        "email_link_missing_text": (
+            "This page needs the link from the email. Opening it again is safe if you have not finished yet.",
+            "这个页面需要邮件里的链接。如果还没有完成操作，可以放心再打开一次。",
+        ),
+        "email_link_missing_home": ("Go to the start page", "返回首页"),
+    }
+    english, chinese = _strings_of("English"), _strings_of("Simplified Chinese")
+    for key, (en, zh) in expected.items():
+        assert _STRINGS.count(f"    {key}: ") == 2, key
+        assert english[key] == en, key
+        assert chinese[key] == zh, key
+        assert f'data-i18n="{key}">{en}<' in section, key
 
 
 def test_every_landing_string_is_in_both_interface_languages():
