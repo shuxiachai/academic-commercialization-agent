@@ -38,10 +38,10 @@ from api import access, account_keys, accounts, papers, plan_preview, runs
 from api.main import app
 from tests.test_api_accounts import PASSWORD, _AccountsHttp
 
-LLM_KEY = "sk-fixture-model-key-0123456789abcd"
+LLM_KEY = "sk-fixture-model-key-0123456789mnop"
 SEARCH_KEY = "tvly-fixture-search-key-9876wxyz"
-OTHER_LLM_KEY = "sk-fixture-second-model-key-55556666"
-OTHER_SEARCH_KEY = "fixture-serper-key-000011112222"
+OTHER_LLM_KEY = "sk-fixture-second-model-key-5555qrst"
+OTHER_SEARCH_KEY = "fixture-serper-key-00001111ghjk"
 KEYS = {"llm_provider": "deepseek", "llm_api_key": LLM_KEY, "llm_model": "deepseek-chat", "tavily_api_key": SEARCH_KEY}
 OTHER_KEYS = {"llm_provider": "qwen", "llm_api_key": OTHER_LLM_KEY, "llm_model": "qwen3.8-27b",
               "serper_api_key": OTHER_SEARCH_KEY}
@@ -181,7 +181,7 @@ class StorageTests(_Keys):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM users").fetchone()[0], 1, "The account is back")
 
     def test_a_hint_is_the_last_four_characters_and_never_most_of_a_short_key(self):
-        self.assertEqual(account_keys.hint(LLM_KEY), "…abcd")
+        self.assertEqual(account_keys.hint(LLM_KEY), "…mnop")
         self.assertEqual(account_keys.hint("k" * 12), "…kkkk")
         for short in ("", "k", "abcdefgh", "k" * 11):
             self.assertEqual(account_keys.hint(short), "…", short)
@@ -193,7 +193,7 @@ class EndpointTests(_Keys):
                          {"saved": False})
         saved = self._save()
         expected = {"saved": True, "llm_provider": "deepseek", "llm_model": "deepseek-chat",
-                    "llm_key_hint": "…abcd", "search": "tavily", "search_key_hint": "…wxyz"}
+                    "llm_key_hint": "…mnop", "search": "tavily", "search_key_hint": "…wxyz"}
         body = saved.json()
         self.assertRegex(body.pop("saved_at"), r"^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(Z|\+00:00)$")
         self.assertEqual(body, expected)
