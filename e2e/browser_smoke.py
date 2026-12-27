@@ -537,6 +537,7 @@ def _assert_more_menu(page: Page, *, chinese: bool) -> None:
             heights = []
             for said in ("Short title", topic):
                 title.evaluate("(node, text) => { node.textContent = text; }", said)
+                page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
                 before = page.evaluate(places)
                 heights.append(before[0][-1])
                 more.click()
@@ -797,6 +798,244 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
     finally:
         page.evaluate(set_metadata, original)
         page.set_viewport_size({"width": 1280, "height": 720})
+
+
+def _exercise_run_title_toggle(
+    browser, base_url: str, ids: dict[str, str], topics: dict[str, str],
+) -> dict[str, int]:
+    """Let a reader expand and fold a clipped run title without losing place."""
+    refused: list[str] = []
+    errors: list[str] = []
+    settle = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+            return
+        route.continue_()
+
+    def no_extra_gap(page: Page) -> None:
+        gap = page.evaluate("""() => {
+            const title = document.querySelector('#run-title').getBoundingClientRect();
+            const meta = document.querySelector('#run-head .pane__meta');
+            return meta.getBoundingClientRect().top - title.bottom - parseFloat(getComputedStyle(meta).marginTop);
+        }""")
+        assert abs(gap) <= 1, f"Hidden run title toggle left {gap} px of empty space."
+
+    page: Page | None = None
+    contexts = []
+    try:
+        owner = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1440, "height": 900})
+        contexts.append(owner)
+        owner.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+        owner.route("**/*", guard)
+        page = owner.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        title = page.locator("#run-title")
+        toggle = page.locator("#run-title-toggle")
+        body = page.locator("#run-body")
+
+        # Wide desktop (1440 x 900): mouse, keyboard, language switch, and scroll stability.
+        page.goto(f"{base_url}/run/{ids['english_long']}", wait_until="domcontentloaded")
+        expect(title).to_have_text(topics["english_long"])
+        page.evaluate(settle)
+        expect(toggle).to_be_visible()
+        expect(toggle).to_have_text("Show full title")
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(toggle).to_have_attribute("aria-controls", "run-title")
+        compact_height = title.evaluate("node => node.clientHeight")
+        assert title.evaluate("node => node.scrollHeight > node.clientHeight + 1")
+
+        page.locator('button.tab[data-view="report"]').click()
+        expect(page.locator("article.prose")).to_be_visible()
+        assert body.evaluate("el => { el.scrollTop = 600; return el.scrollTop; }") == 600
+
+        toggle.click()
+        expect(toggle).to_have_text("Show less")
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        expect(toggle).to_be_focused()
+        expect(title).to_have_class(re.compile(r"\bpane__title--expanded\b"))
+        assert title.evaluate("node => node.clientHeight >= node.scrollHeight - 1")
+        assert title.evaluate("node => node.clientHeight") > compact_height
+        assert body.bounding_box()["height"] >= 900 / 2
+        assert body.evaluate("el => el.scrollTop") == 600
+
+        toggle.click()
+        expect(toggle).to_have_text("Show full title")
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(toggle).to_be_focused()
+        assert title.evaluate("node => node.clientHeight") == compact_height
+        assert body.evaluate("el => el.scrollTop") == 600
+
+        toggle.press("Enter")
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        expect(toggle).to_be_focused()
+        toggle.press("Space")
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(toggle).to_be_focused()
+        assert title.evaluate("node => node.clientHeight") == compact_height
+
+        # Switching language redraws the run in Chinese using the existing Sources labels.
+        page.locator("#ui-lang").select_option("Simplified Chinese")
+        expect(toggle).to_be_visible()
+        expect(toggle).to_have_text("显示完整标题")
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        toggle.focus()
+        toggle.press("Enter")
+        expect(toggle).to_have_text("收起标题")
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        expect(toggle).to_be_focused()
+        toggle.press("Space")
+        expect(toggle).to_have_text("显示完整标题")
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(toggle).to_be_focused()
+        page.locator("#ui-lang").select_option("English")
+        expect(toggle).to_have_text("Show full title")
+
+        # Opening another run (short topic) resets the expanded state and leaves no gap.
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        page.locator(f'button.runitem[data-run-id="{ids["short"]}"]').click()
+        expect(page).to_have_url(f"{base_url}/run/{ids['short']}")
+        expect(title).to_have_text(topics["short"])
+        page.evaluate(settle)
+        expect(title).not_to_have_class(re.compile(r"\bpane__title--expanded\b"))
+        expect(toggle).to_be_hidden()
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        no_extra_gap(page)
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.evaluate(settle)
+        expect(toggle).to_be_hidden()
+        no_extra_gap(page)
+
+        # Widening a title that only overflows on a phone removes the button.
+        page.goto(f"{base_url}/run/{ids['mid']}", wait_until="domcontentloaded")
+        expect(title).to_have_text(topics["mid"])
+        page.evaluate(settle)
+        expect(toggle).to_be_visible()
+        _set_settled_width(page, 1440)
+        page.evaluate(settle)
+        expect(toggle).to_be_hidden()
+        no_extra_gap(page)
+
+        # Arabic stays right-to-left while collapsed and expanded.
+        for width, height in ((1440, 900), (390, 844)):
+            page.set_viewport_size({"width": width, "height": height})
+            page.goto(f"{base_url}/run/{ids['arabic']}", wait_until="domcontentloaded")
+            expect(title).to_have_text(topics["arabic"])
+            page.evaluate(settle)
+            expect(title).to_have_attribute("dir", "auto")
+            expect(title).to_have_attribute("lang", "ar")
+            assert title.evaluate("node => getComputedStyle(node).direction") == "rtl"
+            expect(toggle).to_be_visible()
+            toggle.click()
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+            assert title.evaluate("node => getComputedStyle(node).direction") == "rtl"
+            assert title.evaluate("node => node.clientHeight >= node.scrollHeight - 1")
+            toggle.click()
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            assert title.evaluate("node => getComputedStyle(node).direction") == "rtl"
+
+        # 300 unbroken letters must not make the page scroll sideways at 320 px.
+        page.set_viewport_size({"width": 320, "height": 720})
+        page.goto(f"{base_url}/run/{ids['unbroken']}", wait_until="domcontentloaded")
+        expect(title).to_have_text(topics["unbroken"])
+        page.evaluate(settle)
+        expect(toggle).to_be_visible()
+        for expanded in (False, True):
+            if expanded:
+                toggle.click()
+                expect(toggle).to_have_attribute("aria-expanded", "true")
+            no_sideways = page.evaluate("""() => {
+                const pane = document.querySelector('#pane-run');
+                return document.documentElement.scrollWidth <= window.innerWidth + 1
+                    && pane.scrollWidth <= pane.clientWidth + 1;
+            }""")
+            assert no_sideways, f"Unbroken 300-letter topic scrolled sideways (expanded={expanded})."
+
+        # Phone touch context (390 x 844): tapping expands downwards and keeps focus.
+        _refill_request_budget()
+        touch = browser.new_context(
+            locale=SMOKE_LOCALE, viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True,
+        )
+        contexts.append(touch)
+        touch.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+        touch.route("**/*", guard)
+        page = touch.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        t_title = page.locator("#run-title")
+        t_toggle = page.locator("#run-title-toggle")
+        page.goto(f"{base_url}/run/{ids['english_long']}", wait_until="domcontentloaded")
+        expect(t_title).to_have_text(topics["english_long"])
+        page.evaluate(settle)
+        expect(t_toggle).to_be_visible()
+        compact_h = t_title.evaluate("node => node.clientHeight")
+        title_top = t_title.bounding_box()["y"]
+        body_top = page.locator("#run-body").bounding_box()["y"]
+        t_toggle.tap()
+        expect(t_toggle).to_have_text("Show less")
+        expect(t_toggle).to_have_attribute("aria-expanded", "true")
+        expect(t_toggle).to_be_focused()
+        assert t_title.evaluate("node => node.clientHeight >= node.scrollHeight - 1")
+        assert t_title.evaluate("node => node.clientHeight") > compact_h
+        assert abs(t_title.bounding_box()["y"] - title_top) <= 1
+        assert page.locator("#run-body").bounding_box()["y"] > body_top
+        assert page.locator("#pane-run").evaluate("el => el.scrollTop") == 0
+        t_toggle.tap()
+        expect(t_toggle).to_have_text("Show full title")
+        expect(t_toggle).to_have_attribute("aria-expanded", "false")
+        expect(t_toggle).to_be_focused()
+        assert t_title.evaluate("node => node.clientHeight") == compact_h
+
+        # Shared-run visitor has the button too.
+        _refill_request_budget()
+        visitor = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1440, "height": 900})
+        contexts.append(visitor)
+        visitor.route("**/*", guard)
+        page = visitor.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(f"{base_url}/run/{ids['english_long']}", wait_until="domcontentloaded")
+        expect(page.locator("#viewer-bar")).to_be_visible()
+        v_title = page.locator("#run-title")
+        v_toggle = page.locator("#run-title-toggle")
+        page.evaluate(settle)
+        expect(v_toggle).to_be_visible()
+        v_compact = v_title.evaluate("node => node.clientHeight")
+        v_toggle.click()
+        expect(v_toggle).to_have_attribute("aria-expanded", "true")
+        assert v_title.evaluate("node => node.clientHeight >= node.scrollHeight - 1")
+        v_toggle.click()
+        expect(v_toggle).to_have_attribute("aria-expanded", "false")
+        assert v_title.evaluate("node => node.clientHeight") == v_compact
+
+        # Fallback without ResizeObserver uses the shared character-length threshold.
+        _refill_request_budget()
+        fallback = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1440, "height": 900})
+        contexts.append(fallback)
+        fallback.add_init_script("window.ResizeObserver = undefined;")
+        fallback.route("**/*", guard)
+        page = fallback.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(f"{base_url}/run/{ids['english_long']}", wait_until="domcontentloaded")
+        expect(page.locator("#run-title")).to_have_text(topics["english_long"])
+        expect(page.locator("#run-title-toggle")).to_be_visible()
+        page.goto(f"{base_url}/run/{ids['short']}", wait_until="domcontentloaded")
+        expect(page.locator("#run-title")).to_have_text(topics["short"])
+        expect(page.locator("#run-title-toggle")).to_be_hidden()
+
+        assert not refused, "The run-title journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the run-title journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        if page is not None:
+            capture_failure(page, {"refused": refused, "page_errors": errors})
+        raise
+    finally:
+        for context in contexts:
+            context.close()
+    return {"run_title_toggle_cases": 6}
 
 
 def _assert_heading_outline(page: Page, where: str) -> None:
@@ -5946,6 +6185,38 @@ def main() -> None:
                 )
             }
             long_word_id = _write_long_word_run(output_root, access.owner_id("another-visitors-code"))
+            title_topics = {
+                "english_long": ("Solid-state battery commercialization for electric vehicles " * 5)[:-1] + ".",
+                "mid": (
+                    "Solid-state battery commercialization for electric vehicles "
+                    "with sulfide electrolytes and dry-electrode manufacturing"
+                ),
+                "short": "Solid-state batteries for EVs.",
+                "arabic": (
+                    "تطوير خلايا شمسية من البيروفسكايت والسيليكون ذات كفاءة عالية واستقرار طويل الأمد "
+                    "للتطبيقات التجارية والصناعية في محطات الطاقة الكهربائية واسعة النطاق "
+                    "مع خفض تكاليف التصنيع والتشغيل في المناطق الصحراوية الحارة. "
+                ) * 2,
+                "unbroken": "a" * 300,
+            }
+            title_run_ids = {
+                "english_long": _write_completed_run(
+                    output_root, access.owner_id(ACCESS_CODE), topic=title_topics["english_long"],
+                    report_text=samples.read_sample("perovskite-silicon-tandem"),
+                ),
+                "short": _write_completed_run(
+                    output_root, access.owner_id(ACCESS_CODE), topic=title_topics["short"],
+                ),
+                "mid": _write_completed_run(
+                    output_root, access.owner_id("another-visitors-code"), topic=title_topics["mid"],
+                ),
+                "arabic": _write_completed_run(
+                    output_root, access.owner_id("another-visitors-code"), topic=title_topics["arabic"],
+                ),
+                "unbroken": _write_completed_run(
+                    output_root, access.owner_id("another-visitors-code"), topic=title_topics["unbroken"],
+                ),
+            }
             chinese_report_id = _write_completed_run(
                 output_root, access.owner_id("another-visitors-code"), output_language="Simplified Chinese",
                 topic="特高压直流输电", report_text=samples.read_sample("uhvdc-transmission-zh"),
@@ -5965,6 +6236,7 @@ def main() -> None:
                     late(_exercise_late_brief, late_brief_ids)
                     late(_exercise_way_to_report, run_id, late_brief_ids, failed_decision_ids[0])
                     late(_exercise_long_words, long_word_id, (sample_decision_id, chinese_report_id))
+                    late(_exercise_run_title_toggle, title_run_ids, title_topics)
                     late(_exercise_result_print, sample_decision_id, retry_run_id)
                     late(_exercise_run_history, history_saved)
                     late(_exercise_run_reading_position, contents_run_id, reading_run_id)

@@ -126,7 +126,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     api, runView: { ...actualRunView }, compareView, Event, modelKind,
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
     sidebar: { paintDeleting: () => {}, refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
-    result: {}, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
+    result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
     i18n: { t: language ? actualI18n.t : (key) => translations[key] || key, language: () => language ?? "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
     document: fixtureDocument,

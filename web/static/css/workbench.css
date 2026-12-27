@@ -638,6 +638,12 @@
   overflow-wrap: anywhere;
   line-height: var(--leading-tight);
 }
+#pane-run .pane__title--expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
 .pane__meta {
   display: flex;
   align-items: center;
@@ -2463,6 +2469,7 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   #pane-loading,
   #run-actions,
   #run-notify,
+  #run-title-toggle,
   #pane-run .run-usage,
   .run-shared,
   .run-expiry,

@@ -202,7 +202,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     // The real summary is built in tests/test_web_result_readability.py; here
     // it is a stand-in that keeps what it was given and, like the real one,
     // makes nothing of a scorecard without a readable score.
-    result: { sampleFacts, samplesInOrder, sampleTitle, renderScoreSummary: (scores) => {
+    result: { sampleFacts, samplesInOrder, sampleTitle, createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }), renderScoreSummary: (scores) => {
       summaries.push(scores);
       if (scores?.cannot_be_drawn) throw new TypeError("fixture: the scorecard could not be drawn");
       return typeof scores?.overall_score === "number" ? { className: "scorecard scorecard--summary", scores } : null;
