@@ -2020,6 +2020,287 @@ class RepositoryPaperPageTests(TestCase):
         self.assertIsNotNone(company)
         self.assertEqual(company[0], "company_disclosure")
 
+    def test_academia_edu_and_subdomains_are_left_out_while_universities_are_kept(self):
+        from academic_agent.source_pipeline import _market_source_profile
+
+        for url, host in (
+            ("https://academia.edu/12345/example-review", "academia.edu"),
+            ("https://www.academia.edu/12345/example-review", "www.academia.edu"),
+            ("https://harvard.academia.edu/ExampleAuthor", "harvard.academia.edu"),
+        ):
+            with self.subTest(host=host):
+                self.assertIsNone(_market_source_profile(url, host))
+
+        university = _market_source_profile(
+            "https://www.example.edu/news/battery-lab", "www.example.edu"
+        )
+        self.assertIsNotNone(university)
+        self.assertEqual(university[0], "research_institute")
+
+
+class AcademicTitleInMarketSearchTests(TestCase):
+    """Papers already in the academic registry are not listed again as market sources."""
+
+    _TOPIC = "solid-state batteries for electric vehicles"
+    _PAPER_TITLE = "Commercialization challenges of solid-state batteries for electric vehicles"
+    _CN_PAPER_TITLE = "2025年CO2直接空气捕集技术商业化综述"
+    _SNIPPET = _LONG_MARKET_SNIPPET + " It discusses solid-state batteries for electric vehicles."
+
+    def _collect_market(
+        self,
+        items: list[dict[str, str]],
+        *,
+        academic_titles: set[str],
+        blocked_titles: set[str] | None = None,
+    ):
+        from academic_agent.source_pipeline import _collect_domain
+
+        return _collect_domain(
+            "market",
+            ["q"],
+            lambda _query: {"organic": items},
+            MatchingCrossref(),
+            lambda _url: (True, ""),
+            date(2026, 12, 27),
+            self._TOPIC,
+            minimum_sources=0,
+            maximum_sources=8,
+            blocked_titles=academic_titles if blocked_titles is None else blocked_titles,
+            academic_titles=academic_titles,
+        )
+
+    def test_every_table_row_is_rejected_as_duplicates_academic_title(self):
+        cases = (
+            (f"(PDF) {self._PAPER_TITLE}", "https://academia.edu/12345/review"),
+            (self._PAPER_TITLE, "https://academia.edu/12345/review"),
+            (f"[PDF] {self._PAPER_TITLE}", "https://academia.edu/12345/review"),
+            (f"(PDF) {self._PAPER_TITLE}", "https://www.example.edu/papers/review"),
+            (self._PAPER_TITLE, "https://www.example.edu/papers/review"),
+            (f"[PDF] {self._PAPER_TITLE}", "https://www.example.edu/papers/review"),
+        )
+        for title, link in cases:
+            with self.subTest(title=title, link=link):
+                sources, audits = self._collect_market(
+                    [{"title": title, "link": link, "snippet": self._SNIPPET}],
+                    academic_titles={self._PAPER_TITLE},
+                )
+                self.assertEqual(sources, [])
+                reasons = [r for audit in audits for r in audit.rejected_reasons]
+                self.assertEqual(reasons, [f"duplicates academic title: {title}"])
+
+    def test_exact_match_normalizes_prefix_case_punctuation_and_spacing_once(self):
+        english_variant = "(pdf) Commercialization challenges: of solid-state batteries, for electric vehicles!"
+        sources, audits = self._collect_market(
+            [{"title": english_variant, "link": "https://www.example.edu/papers/variant", "snippet": self._SNIPPET}],
+            academic_titles={self._PAPER_TITLE},
+        )
+        self.assertEqual(sources, [])
+        self.assertEqual(
+            [r for audit in audits for r in audit.rejected_reasons],
+            [f"duplicates academic title: {english_variant}"],
+        )
+
+        chinese_variant = f"（PDF）{self._CN_PAPER_TITLE.replace('CO2', 'CO₂')}"
+        sources, audits = self._collect_market(
+            [{"title": chinese_variant, "link": "https://www.example.edu/papers/cn-review", "snippet": self._SNIPPET}],
+            academic_titles={self._CN_PAPER_TITLE},
+        )
+        self.assertEqual(sources, [])
+        self.assertEqual(
+            [r for audit in audits for r in audit.rejected_reasons],
+            [f"duplicates academic title: {chinese_variant}"],
+        )
+
+        double_prefix = f"(PDF) [PDF] {self._PAPER_TITLE}"
+        sources, _audits = self._collect_market(
+            [{"title": double_prefix, "link": "https://www.example.edu/papers/double", "snippet": self._SNIPPET}],
+            academic_titles={self._PAPER_TITLE},
+        )
+        self.assertEqual([source.title for source in sources], [double_prefix])
+
+    def test_unmatched_pdf_reports_different_chinese_titles_and_short_titles_are_kept(self):
+        academic_titles = {self._PAPER_TITLE, self._CN_PAPER_TITLE, "Solid-state batteries"}
+        shared_market_title = "Independent market forecast from rival firm"
+        candidates = [
+            {
+                "title": "(PDF) BatteryCo commercial deployment white paper for electric vehicles",
+                "link": "https://www.batteryco.com/reports/white-paper",
+                "snippet": self._SNIPPET,
+            },
+            {
+                "title": "[PDF] Annual energy agency outlook on grid manufacturing 2026",
+                "link": "https://www.iea.org/reports/energy-outlook-2026",
+                "snippet": self._SNIPPET,
+            },
+            {
+                "title": "2025年CO2直接空气捕集市场发展报告",
+                "link": "https://www.cn-research.com/reports/dac-2025",
+                "snippet": self._SNIPPET,
+            },
+            {
+                "title": "Solid-state batteries",
+                "link": "https://www.batteryco.com/company/solid-state-batteries",
+                "snippet": self._SNIPPET,
+            },
+            {
+                "title": shared_market_title,
+                "link": "https://www.other-firm.com/reports/forecast-2026",
+                "snippet": self._SNIPPET,
+            },
+            {
+                "title": "(PDF) Solid-state batteries market outlook 2030",
+                "link": "https://www.market-firm.com/reports/ssb-2030",
+                "snippet": self._SNIPPET,
+            },
+        ]
+        sources, _audits = self._collect_market(
+            candidates,
+            academic_titles=academic_titles,
+            blocked_titles=academic_titles | {shared_market_title},
+        )
+        self.assertEqual(
+            [source.title for source in sources],
+            [item["title"] for item in candidates],
+        )
+
+    def test_collect_source_collection_rejects_academic_titles_in_english_and_native_passes(self):
+        raw_topic = "电动汽车固态电池商业化评估"
+        abstract = _LONG_ACADEMIC_ABSTRACT + " It studies solid-state batteries for electric vehicles."
+        inverted: dict[str, list[int]] = {}
+        for position, word in enumerate(abstract.split()):
+            inverted.setdefault(word, []).append(position)
+        paper_titles = (
+            self._PAPER_TITLE,
+            "Electrolyte stability in solid-state batteries for electric vehicles",
+            "Manufacturing scale-up of solid-state batteries for electric vehicles",
+        )
+
+        class StubOpenAlex(_NullOpenAlex):
+            def search_recent(self, *args, **kwargs) -> list:  # type: ignore[override]
+                return [
+                    {
+                        "title": title,
+                        "doi": f"https://doi.org/10.1234/ssb-{index}",
+                        "abstract_inverted_index": inverted,
+                        "primary_location": {"source": {"display_name": "Battery Journal"}},
+                        "publication_date": "2025-01-15",
+                        "cited_by_count": 10 + index,
+                        "topics": [],
+                    }
+                    for index, title in enumerate(paper_titles, start=1)
+                ]
+
+            def fetch_referenced_works(self, *args, **kwargs) -> list:
+                return []
+
+        snippet = self._SNIPPET
+
+        class StubSearchClient:
+            def __init__(self, native: bool) -> None:
+                self.native = native
+
+            def search(self, query: str) -> dict:
+                if "site:patents" in query or "patent applicant" in query:
+                    return {
+                        "organic": [
+                            {
+                                "title": f"Solid-state batteries for electric vehicles patent {i}",
+                                "link": f"https://patents.google.com/patent/US1000000{i}/en",
+                                "snippet": _LONG_PATENT_SNIPPET,
+                            }
+                            for i in range(1, 4)
+                        ]
+                    }
+                if self.native and query == raw_topic:
+                    return {
+                        "organic": [
+                            {
+                                "title": f"(PDF) {AcademicTitleInMarketSearchTests._PAPER_TITLE}",
+                                "link": "https://www.example.edu/papers/review",
+                                "snippet": snippet,
+                            },
+                            {
+                                "title": "Global solid-state battery commercial pilot update",
+                                "link": "https://www.firm-c.com/reports/pilot-copy",
+                                "snippet": (
+                                    "Distinct third-party commercial assessment covering "
+                                    "solid-state batteries for electric vehicles, signed "
+                                    "supply agreements, and planned European factory capacity."
+                                ),
+                            },
+                            {
+                                "title": "(PDF) 2025年固态电池产业化发展研究报告",
+                                "link": "https://www.cn-firm.com/reports/ssb-2025",
+                                "snippet": snippet,
+                            },
+                        ]
+                    }
+                if not self.native and query.endswith("company commercial deployment industry news"):
+                    return {
+                        "organic": [
+                            {
+                                "title": f"(PDF) {AcademicTitleInMarketSearchTests._PAPER_TITLE}",
+                                "link": "https://academia.edu/12345/review",
+                                "snippet": snippet,
+                            },
+                            {
+                                "title": "Global solid-state battery commercial pilot update",
+                                "link": "https://www.firm-a.com/reports/pilot-update",
+                                "snippet": snippet,
+                            },
+                            {
+                                "title": "Battery plant construction enters pilot testing",
+                                "link": "https://www.firm-b.com/reports/pilot-testing",
+                                "snippet": snippet,
+                            },
+                        ]
+                    }
+                return {"organic": []}
+
+        with (
+            patch("academic_agent.language.plan_topic_search", return_value=TopicSearchPlan(search_topic=self._TOPIC)),
+            patch(
+                "academic_agent.source_pipeline.default_web_search_client",
+                side_effect=lambda **locale: StubSearchClient(bool(locale)),
+            ),
+        ):
+            collection = collect_source_collection(
+                raw_topic,
+                crossref=MatchingCrossref(),
+                openalex=StubOpenAlex(),
+                s2=_NullS2(),
+                pubmed=_NullPubMed(),
+                arxiv=_NullArXiv(),
+                lens=_NullLens(),
+                url_checker=lambda _url: (True, ""),
+                minimum_sources=3,
+                maximum_sources=8,
+                accessed_date=date(2026, 12, 27),
+            )
+
+        urls = [str(source.url) for source in collection.market_sources]
+        self.assertNotIn("https://academia.edu/12345/review", urls)
+        self.assertNotIn("https://www.example.edu/papers/review", urls)
+        self.assertIn("https://www.firm-a.com/reports/pilot-update", urls)
+        self.assertIn("https://www.firm-c.com/reports/pilot-copy", urls)
+        self.assertIn("https://www.cn-firm.com/reports/ssb-2025", urls)
+
+        expected_reason = f"duplicates academic title: (PDF) {self._PAPER_TITLE}"
+        english_reasons = [
+            reason
+            for audit in collection.audit
+            if audit.domain == "market" and audit.query.endswith("company commercial deployment industry news")
+            for reason in audit.rejected_reasons
+        ]
+        native_reasons = [
+            reason
+            for audit in collection.audit
+            if audit.domain == "market" and audit.query == raw_topic
+            for reason in audit.rejected_reasons
+        ]
+        self.assertIn(expected_reason, english_reasons)
+        self.assertIn(expected_reason, native_reasons)
+
 
 class AuthoritySourceClassificationTests(TestCase):
     """Authority labels require the real institution's DNS boundary."""
