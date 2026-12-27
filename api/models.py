@@ -1429,6 +1429,18 @@ class EmailCorrection(BaseModel):
     current_password: str = Field(max_length=200)
 
 
+class EmailChange(EmailCorrection):
+    invite: str | None = Field(default=None, max_length=200)
+
+
+class EmailChangePreview(BaseModel):
+    email: str
+
+
+class EmailChangeDone(EmailChangePreview):
+    notice_sent: bool
+
+
 class AuthSession(BaseModel):
     """Returned once, at sign-up or sign-in. The token is a bearer credential:
     send it as `Authorization: Bearer <token>`; it is never shown again."""
@@ -1451,12 +1463,18 @@ class AuthMe(BaseModel):
     notify_done: bool = Field(default=False, description="The account asked for an email when one of its runs ends.")
     trial_runs_left: int = Field(default=0, description="Assessments this account may still start without keys.")
     keys_saved: bool = Field(default=False, description="The account has API keys saved with it.")
+    pending_email: str | None = None
+    pending_email_expires_at: int | None = None
 
 
 class EmailCorrected(AuthMe):
     """The committed account state, including whether its new link was sent."""
 
     verification_sent: bool
+
+
+class EmailChangeSent(EmailCorrected):
+    notice_sent: bool | None = Field(default=None, description="Old-address notice delivery; null for a resend.")
 
 
 class SavedKeys(BaseModel):

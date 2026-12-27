@@ -454,6 +454,15 @@ export const correctEmail = (new_email, current_password) =>
   });
 export const resendVerification = () =>
   request("/api/auth/verify/resend", { method: "POST", signal: AbortSignal.timeout(20000) });
+export const requestEmailChange = (new_email, current_password, invite = null) =>
+  request("/api/auth/email-change", { ...json({ new_email, current_password, invite }), signal: AbortSignal.timeout(20000) });
+export const resendEmailChange = () =>
+  request("/api/auth/email-change/resend", { method: "POST", signal: AbortSignal.timeout(20000) });
+export const cancelEmailChange = () =>
+  request("/api/auth/email-change", { method: "DELETE", signal: AbortSignal.timeout(5000) });
+export const previewEmailChange = (token) => boundedRead(`/api/auth/email-change/confirm?token=${encodeURIComponent(token)}`);
+export const confirmEmailChange = (token) =>
+  request("/api/auth/email-change/confirm", { ...json({ token }), signal: AbortSignal.timeout(20000) });
 /* The two halves of a password reset by email: the address, answered the
  * same way whether or not an account has it; then the token from the link
  * with the new password. Neither needs a session. */

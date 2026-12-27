@@ -1964,6 +1964,81 @@ refused before any change with 503 `mail_unavailable`. A lost response is
 checked by reading the account, without automatically repeating the correction.
 If that read also fails, close and reopen Account before trying another change.
 
+#### Changing a verified email address
+
+With mail configured, Account settings shows a separate **Change email address**
+form for verified accounts. `POST /api/auth/email-change` takes `new_email`,
+`current_password`, and an optional `invite`. It confirms the password first,
+then checks cooldown and limits before inspecting the address. Invalid,
+unchanged, password-equal or taken addresses are refused without replacing an
+existing pending request. A pending address does not reserve it against sign-up.
+Only reserved administrator targets require sign-up's invite proof; closed or
+invite-only sign-up does not prevent an existing account from changing address.
+Only whether the invite was accepted is stored, never its code or hash. A target
+that becomes reserved before confirmation requires that prior approval.
+
+The response is 202 with private account state, `pending_email`, its Unix-second
+`pending_email_expires_at`, `verification_sent` and `notice_sent`. `/api/auth/me`
+and the boot account payload expose the same pending fields. The active email
+stays unchanged for sign-in, password recovery, administrator rights and run
+notices. A second accepted request replaces the pending address and token.
+`POST /api/auth/email-change/resend` replaces its one-time, 24-hour proof without
+repeating the old-address notice (`notice_sent: null`).
+`DELETE /api/auth/email-change` idempotently drops pending state and proof, with
+204. Neither action refunds a limit. An expired pending destination is removed
+on the next account read; a direct expired-proof attempt returns 410
+`email_change_expired`. Missing or retired proof returns 400 `email_change_invalid`.
+
+The mail opens `/email-change?token=…`. GET of this page changes nothing, including
+when a mail scanner executes its script. A read-only GET of
+`/api/auth/email-change/confirm?token=…` previews the destination for its token
+holder. Only the explicit button posts `{token}` to
+`POST /api/auth/email-change/confirm`. The page works without a session and when
+another account is signed in; it never signs that browser into the target account.
+It shows the new destination and the session policy before the button.
+
+Confirmation takes the shared email write lock, rechecks live account status,
+target uniqueness and current reserved-address rules, then replaces the address
+and keeps it verified. An intervening sign-up gets 409 `email_taken`, a newly
+reserved target without approval gets 403 `invite_required`, and a disabled
+account gets 403 `disabled`; the old address survives each refusal. Success
+retires every existing email link and **all** sessions, including the requesting
+device, and clears the old address's sign-in lockout rows. This is stricter than
+a password change, which keeps the requesting session. Sign in again using the
+new address. Permissions follow only the active address: an administrator moving
+off the list loses access, even if they were the only administrator. The form
+warns administrators before submitting. The account ID, run ownership, saved
+keys, settings and consumed trial allowance stay intact.
+
+Password change, operator password reset and reset-link redemption cancel pending
+changes inside the same email write transaction; requesting a reset link does
+not. Account deletion cascades pending records and both limit histories. Backup
+restoration removes pending changes and their tokens so cancelled proof cannot
+come back into use. Two confirmations have one winner; confirmation serializes
+with cancellation and password replacement.
+
+New-address requests share #1321's three-per-account rolling 24-hour correction
+budget (`email_change_limit`). Requests and resends share a persistent ten-link
+rolling window (`email_link_limit`) and a 60-second cooldown
+(`verification_cooldown`), all with `Retry-After`; cancellation, replacement and
+restart do not reset them. Password lockout, API and global mail caps also apply.
+No more registered-address information is disclosed than sign-up's `email_taken`.
+
+After an accepted request commits, the service attempts an old-address request
+notice and a confirmation link to the new address. Resend attempts only the link.
+Successful confirmation attempts one completion notice to the captured old
+address. Both notices omit the replacement address: the request notice says to
+sign in, drop the change and change the password if unauthorized; the completion
+notice directs the recipient to the operator. All messages contain English and
+Chinese, plain text and HTML. Notices contain no unauthenticated rollback link.
+Mail runs outside the write transaction. Partial delivery still returns the
+committed pending state with separate booleans; completion returns 200 with
+`notice_sent: false` if its notice fails. There is no automatic retry of notices,
+and no promise of exactly-once delivery by an external service. Unconfigured mail
+refuses a request before mutation with 503 `mail_unavailable`. A lost mutation
+reply is reconciled by reading state, never by automatically repeating the POST.
+All private state and token responses use `Cache-Control: no-store`.
+
 | Setting | Meaning |
 |---|---|
 | `MAIL_RESEND_API_KEY` | A [Resend](https://resend.com) sending key for the domain the sender is on. Production. |

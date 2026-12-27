@@ -40,6 +40,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "receipt_navigation_failure", "session_ended_on_start", "session_ended_on_plan_preview", "coded_401_not_session_ended",
     "verified_in_another_tab", "verified_before_a_start", "verified_answer_too_late",
     "email_correction_late_replies", "email_correction_reconciles_unknown_reply",
+    "email_change_late_replies", "email_change_unknown_reply",
     "topic_field_limit", "decision_context_field_limit", "topic_too_short",
 ])
 def test_composer_delivers_one_intended_operation(scenario):
