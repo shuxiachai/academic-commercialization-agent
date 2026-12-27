@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import sys
 import threading
 import time
 import uuid
@@ -400,7 +401,11 @@ def _serve(app):
     sock.listen(128)
     port = sock.getsockname()[1]
 
-    config = uvicorn.Config(app, log_level="warning", lifespan="on")
+    # On Windows, proactor's shutdown() raises WinError 10054 on a reset socket,
+    # skipping protocol cleanup and hanging Server.wait_closed(). The served
+    # app uses no asyncio subprocesses, so the selector loop is safe here.
+    loop = "asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto"
+    config = uvicorn.Config(app, log_level="warning", lifespan="on", loop=loop)
     server = uvicorn.Server(config)
     thread = threading.Thread(
         target=server.run,
