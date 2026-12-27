@@ -4,7 +4,8 @@ The account and key forms have offline DOM contracts, but this journey joins
 the shipped page to its fetch layer: it presses Start before verification,
 attaches a paper before verification, starts without keys and on a trial,
 saves keys in the Start-opened dialog, opens verification links and resends one,
-and starts from a tab whose address was verified in another one.
+and starts from a tab whose address was verified in another one. It also opens
+a run, a comparison and the start page with a session the server no longer accepts.
 
 All API replies are fulfilled in the browser. The loopback server exposes only
 the shipped static files, so no account or run is created, no mail is sent and
@@ -41,6 +42,10 @@ SEARCH_KEY = "tvly-fixture-search-start-7XyZ"
 MODEL = "qwen3.8-27b"
 PHONE = {"width": 390, "height": 844}
 WIDE = {"width": 1280, "height": 900}
+DESKTOP = {"width": 1440, "height": 900}
+OTHER_RUN_ID = "20261207T120000Z-89889889889889889889889889889889"
+REPORT_SENTENCE = "Sodium-ion cells are close to a first grid pilot."
+REPORT = f"# {TOPIC}\n\n## Summary\n\n{REPORT_SENTENCE}\n"
 
 COPY = {
     "en-US": {
@@ -65,6 +70,8 @@ COPY = {
         ),
         "retry": "Try again",
         "session_ended": "Your sign-in has ended. Sign in again to continue.",
+        "shared": "You are reading a shared assessment. Sign in to run your own.",
+        "delete": "Delete",
     },
     "zh-CN": {
         "unverified": "请先验证邮箱：打开我们发给你的链接，或在侧栏重新发送。",
@@ -82,6 +89,8 @@ COPY = {
         "verify_retry_text": "服务器暂时没有答复，你的链接可能尚未完成验证，也可能已经验证过了。请重试以确认。",
         "retry": "重试",
         "session_ended": "你的登录已失效，请重新登录后继续。",
+        "shared": "你正在阅读一份分享的评估报告。登录后可以发起自己的评估。",
+        "delete": "删除",
     },
 }
 
@@ -307,7 +316,7 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
             elif request.method == "GET" and answer_landing_read(route):
                 pass
             elif request.method in {"GET", "HEAD", "OPTIONS"} and (
-                path in {"/", "/verify"} or path.startswith("/static/")
+                path in {"/", "/verify"} or path.startswith(("/static/", "/run/", "/compare/"))
             ):
                 route.continue_()
             else:
@@ -642,6 +651,172 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
     return audit
 
 
+ENDED_CASES = (
+    "run", "run_notice_closed", "compare", "start",
+    "verify", "visitor_run", "visitor_start", "signed_out", "unavailable", "unreachable",
+)
+
+
+def _ended_routes(context, state: dict, asked: list[str]) -> None:
+    """Answers in front of the ones above: a server that may refuse the stored session."""
+
+    def intercept(route: Route) -> None:
+        request = route.request
+        path = urlsplit(request.url).path
+        signed_in = request.headers.get("authorization") == f"Bearer {SESSION_TOKEN}"
+        if signed_in and path.startswith("/api/"):
+            asked.append(path)
+        if path == "/api/access/check" and state["outage"] == "unavailable":
+            _json(route, {"detail": "Temporarily unavailable."}, status=503)
+        elif path == "/api/access/check" and state["outage"] == "unreachable":
+            route.abort()
+        elif path == "/api/auth/login":
+            state["refused"] = False
+            route.fallback()
+        elif path == "/api/auth/logout":
+            route.fulfill(status=204, body="")
+        elif request.method == "GET" and path.startswith("/api/runs/"):
+            # A run is read by whoever holds its link; the reply says whose it is.
+            run_id, _, part = path.removeprefix("/api/runs/").partition("/")
+            if part in {"", "progress"}:
+                _json(route, {
+                    "run_id": run_id, "topic": TOPIC, "state": "completed", "stage": "Done",
+                    "steps": [], "steps_next_cursor": 0, "elapsed_seconds": 60,
+                    "artifacts": ["report"],
+                    "viewer_can_modify": signed_in and not state["refused"],
+                })
+            elif part == "report":
+                route.fulfill(status=200, content_type="text/markdown", body=REPORT)
+            else:
+                _json(route, {"detail": "Not in this fixture."}, status=404)
+        elif signed_in and state["refused"] and path.startswith("/api/") and path != "/api/auth/verify":
+            body = {"detail": "Sign in, or provide a valid access code."}
+            if path == "/api/access/check":
+                body["accounts"] = _accounts(state)
+            _json(route, body, status=401)
+        elif signed_in and path == "/api/runs" and request.method == "GET":
+            _json(route, {
+                "runs": [{"run_id": RUN_ID, "topic": TOPIC, "state": "completed", "stage": "Done"}],
+                "total": 1, "active_runs": [], "at_capacity": False,
+            })
+        else:
+            route.fallback()
+
+    context.route("**/*", intercept)
+
+
+def _ended_case(browser, base: str, locale: str, viewport: dict, name: str) -> dict:
+    """The stored session is refused (or is not), and the page says which."""
+    copy = COPY[locale]
+    kind = {"run_notice_closed": "run", "visitor_run": "run", "visitor_start": "start",
+            "signed_out": "start"}.get(name, name)
+    path = {"run": f"/run/{RUN_ID}", "compare": f"/compare/{RUN_ID}/{OTHER_RUN_ID}",
+            "verify": f"/verify?token={GOOD_TOKEN}"}.get(kind, "/")
+    stored = not name.startswith("visitor_")
+    ended = name in {"run", "run_notice_closed", "compare", "start"}
+    state = {
+        "verified": True, "keys_saved": True, "trial_runs_left": 0, "expired_session": False,
+        "refused": ended or name == "verify",
+        "outage": name if name in {"unavailable", "unreachable"} else None,
+    }
+    audit = {"requests": [], "me": 0, "unexpected": [], "page_errors": []}
+    asked: list[str] = []
+    context = _context(browser, base, locale, signed_in=stored)
+    _routes(context, base, audit, state)
+    _ended_routes(context, state, asked)
+    page = context.new_page()
+    page.set_viewport_size(viewport)
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    bar, sentence = page.locator("#viewer-bar"), page.get_by_text(copy["session_ended"], exact=True)
+    gate, note = page.locator("#gate"), page.locator("#account-note")
+
+    def sign_in() -> None:
+        page.locator("#account-email-input").fill(EMAIL)
+        page.locator("#account-password").fill("secret-pass-123")
+        page.locator("#account-submit").click()
+        expect(gate).to_be_hidden()
+
+    try:
+        if name == "run_notice_closed":
+            page.add_init_script("sessionStorage.setItem('viewer-notice-hidden', '1')")
+        _open(page, base, path)
+        if kind in {"run", "compare"}:
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            expect(bar).to_be_visible()
+            expect(gate).to_be_hidden()
+            if kind == "run":
+                report = page.get_by_text(REPORT_SENTENCE)
+                expect(report).to_be_visible()
+                report.click(trial=True)  # Nothing lies over it.
+                expect(page.locator("#run-actions")).not_to_contain_text(copy["delete"])
+            else:
+                expect(page.locator("#compare-body")).to_contain_text(TOPIC)
+            expect(page.locator("#viewer-note")).to_have_text(copy["session_ended"] if ended else copy["shared"])
+            expect(page.locator("#viewer-create")).to_be_visible(visible=not ended)
+            expect(sentence).to_have_count(1 if ended else 0)
+            if ended:
+                expect(page.locator("#viewer-sign-in")).to_have_class("btn btn--primary")
+                page.locator("#viewer-sign-in").click()
+                expect(page.locator("#account-title")).to_be_visible()
+                sign_in()
+                expect(page).to_have_url(f"{base}{path}")
+                expect(bar).to_be_hidden()
+                expect(page.locator("#account-badge")).to_have_js_property("hidden", False)
+                _open_phone_sidebar(page)
+                expect(page.locator("#sidebar").get_by_text(TOPIC)).to_be_visible()
+                if viewport == PHONE:
+                    page.keyboard.press("Escape")
+                if kind == "run":
+                    expect(page.locator("#run-actions")).to_contain_text(copy["delete"])
+        elif name == "start":
+            expect(gate).to_be_visible()
+            expect(note).to_have_text(copy["session_ended"])
+            expect(note).to_be_in_viewport()
+            expect(page.locator("#account-email-input")).to_be_focused()
+            expect(page.locator("#account-email-input")).to_have_accessible_description(copy["session_ended"])
+            assert {"/api/access/check", "/api/runs"} <= set(asked), "Two requests were refused..."
+            expect(sentence).to_have_count(1)  # ...and it is said once.
+            page.wait_for_timeout(6000)
+            expect(note).to_be_visible()  # A toast would be gone by now.
+            page.locator("#gate-back").click()
+            expect(page.locator("#landing-sign-in")).to_be_visible()
+            page.locator("#landing-sign-in").click()
+            expect(gate).to_be_visible()
+            expect(note).to_be_hidden()
+            page.reload(wait_until="domcontentloaded")
+            expect(page.locator("#landing-create")).to_be_visible()
+            expect(gate).to_be_hidden()
+            page.locator("#landing-sign-in").click()
+            sign_in()
+            expect(page.locator("#topic")).to_be_visible()
+            expect(page).to_have_url(f"{base}/")
+        elif name == "verify":
+            _toast(page, copy["verified"])
+            expect(page.locator("#landing-create")).to_be_visible()
+            expect(gate).to_be_hidden()
+            expect(sentence).to_have_count(0)
+        elif name in {"visitor_start", "signed_out"}:
+            if name == "signed_out":
+                expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+                page.evaluate("document.querySelector('#account-exit').click()")
+            expect(page.locator("#landing-create")).to_be_visible()
+            expect(gate).to_be_hidden()
+            expect(sentence).to_have_count(0)
+        else:
+            expect(page.locator("#boot-failure")).to_be_visible()
+            expect(sentence).to_have_count(0)
+            assert page.evaluate("localStorage.getItem('session-token')") == SESSION_TOKEN
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "case": f"ended_{name}", "viewport": viewport,
+                               "asked": asked, "state": state, **audit})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
 def main() -> None:
     app = FastAPI()
     reached_server: list[str] = []
@@ -657,7 +832,9 @@ def main() -> None:
 
     @app.get("/")
     @app.get("/verify")
-    def index():
+    @app.get("/run/{run_id}")
+    @app.get("/compare/{run_a}/{run_b}")
+    def index(run_id: str = "", run_a: str = "", run_b: str = ""):
         return FileResponse(PROJECT_ROOT / "web/index.html")
 
     cases = (
@@ -673,6 +850,11 @@ def main() -> None:
                 _case(browser, base, locale, name)
                 for locale in ("en-US", "zh-CN")
                 for name in cases
+            ] + [
+                _ended_case(browser, base, locale, viewport, name)
+                for locale in ("en-US", "zh-CN")
+                for viewport in (PHONE, DESKTOP)
+                for name in ENDED_CASES
             ]
         finally:
             browser.close()
@@ -684,6 +866,7 @@ def main() -> None:
         "languages": ["en-US", "zh-CN"],
         "phone_width": PHONE["width"],
         "cases_per_language": len(cases),
+        "ended_session_cases_per_language_and_width": len(ENDED_CASES),
         "account_mutations": sum(len(audit["requests"]) for audit in audits),
         "api_requests_reaching_server": len(reached_server),
         "paid_provider_requests": 0,
