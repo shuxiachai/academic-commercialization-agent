@@ -593,6 +593,7 @@ def test_smooth_scrolling_only_when_the_reader_has_no_motion_preference():
 # i18n.js sets it only on fields that have data-i18n-placeholder in the page.
 SCRIPT_PLACEHOLDERS = {
     ("app.js", "topic"): (2, "textarea", "composer__input"),
+    ("app.js", "input"): (1, "textarea", "attachment__edit-input"),
     ("byok_fields.js", "model"): (1, "input", "gate__input"),
     ("i18n.js", "node"): (1, None, None),
     ("result.js", "search"): (1, "input", "sources__search"),

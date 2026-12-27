@@ -37,6 +37,8 @@ EXPIRED_TOKEN = "fixture-expired-verification-token"
 BAD_TOKEN = "fixture-bad-verification-token"
 RUN_ID = "20261206T120000Z-78778778778778778778778778778778"
 TOPIC = "Sodium-ion batteries for grid storage"
+PAPER_ID = "paper-" + "a" * 32
+PAPER_CORRECTIONS = {"application_domain": "Grid storage deployment"}
 LLM_KEY = "sk-fixture-model-start-9AbC"
 SEARCH_KEY = "tvly-fixture-search-start-7XyZ"
 MODEL = "qwen3.8-27b"
@@ -114,7 +116,7 @@ def _body(request, audit: dict) -> dict | None:
 
 def _account(state: dict) -> dict:
     return {
-        "email": EMAIL,
+        "email": state.get("email", EMAIL),
         "admin": False,
         "verified": state["verified"],
         "notify_done": False,
@@ -283,9 +285,23 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 body = _body(request, audit)
                 audit["requests"].append({"method": request.method, "path": path, "body": {"email": (body or {}).get("email")}})
                 state["expired_session"] = False
+                if state.get("paper_case"):
+                    state["email"] = body["email"]
+                    state["keep_paper"] = state["email"] == EMAIL
                 _json(route, {
                     "token": SESSION_TOKEN,
                     **_account(state),
+                })
+            elif request.method == "POST" and path == "/api/papers" and state.get("paper_case"):
+                if not require_session(route, paid=True):
+                    return
+                audit["requests"].append({"method": "POST", "path": path})
+                _json(route, {
+                    "paper_id": PAPER_ID, "title": "Reauthentication fixture paper",
+                    "commercialization_topic": TOPIC,
+                    "core_contribution": "The original model reading of this paper's contribution.",
+                    "application_domain": "Energy storage", "key_metrics": ["12 mS/cm"],
+                    "delta_from_prior": "The original model comparison with prior work.",
                 })
             elif request.method == "POST" and path == "/api/runs":
                 if state.get("expired_session"):
@@ -299,9 +315,11 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                     "topic": TOPIC,
                     "language": None,
                     "weight_profile": None,
-                    "paper_id": None,
+                    "paper_id": PAPER_ID if state.get("keep_paper") else None,
                     "decision_context": None,
                 }
+                if state.get("keep_paper"):
+                    expected["paper_overrides"] = PAPER_CORRECTIONS
                 if body != expected:
                     audit["unexpected"].append(f"Unexpected run body: {body!r}")
                     _json(route, {"detail": "Fixture run body did not match."}, status=422)
@@ -416,7 +434,10 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
         "verify_failures": 1 if name in {"verify_retry", "verify_retry_invalid"} else 0,
         "verify_invalid_after_retry": name == "verify_retry_invalid",
         "expired_session": name == "session_ended",
+        "paper_case": name.startswith("session_ended_paper_"),
     }
+    if state["paper_case"]:
+        state["keys_saved"] = True
     audit = {"requests": [], "me": 0, "unexpected": [], "page_errors": []}
     context = _context(browser, base, locale, signed_in=signed_in)
     _routes(context, base, audit, state)
@@ -518,6 +539,38 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
             page.locator("#boot-failure-retry").click()
             expect(page.locator("#boot-failure")).to_be_hidden()
             _toast(page, copy["invalid_after_retry"] if name == "verify_retry_invalid" else copy["verified_sign_in"])
+        elif state["paper_case"]:
+            _open(page, base)
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            page.locator("#pdf-input").set_input_files({
+                "name": "fixture.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 offline fixture",
+            })
+            expect(page.locator("#attachment")).to_contain_text("Reauthentication fixture paper")
+            page.locator("#attachment details summary").first.click()
+            page.locator("#paper-edit-toggle").click()
+            field = page.locator("#paper-edit-application_domain")
+            field.fill(PAPER_CORRECTIONS["application_domain"])
+            state["expired_session"] = True
+            _start(page)
+            _toast(page, copy["session_ended"])
+            expect(page.locator("#gate")).to_be_visible()
+            expect(page.locator("#topic")).to_have_value(TOPIC)
+            expect(field).to_have_value(PAPER_CORRECTIONS["application_domain"])
+            email = EMAIL if name.endswith("_same") else "another@example.test"
+            page.locator("#account-email-input").fill(email)
+            page.locator("#account-password").fill("secret-pass-123")
+            page.locator("#account-submit").click()
+            expect(page.locator("#gate")).to_be_hidden()
+            if name.endswith("_same"):
+                expect(page.locator("#topic")).to_have_value(TOPIC)
+                expect(page.locator("#attachment")).to_contain_text("Reauthentication fixture paper")
+                expect(field).to_have_value(PAPER_CORRECTIONS["application_domain"])
+            else:
+                expect(page.locator("#topic")).to_have_value("")
+                expect(page.locator("#attachment")).to_be_hidden()
+                expect(field).to_have_count(0)
+            _start(page)
+            _expect_run(page, base)
         elif name == "session_ended":
             _open(page, base)
             expect(page.locator("html")).to_have_attribute("data-boot", "ready")
@@ -639,7 +692,17 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
             "resend_verified": [{"method": "POST", "path": "/api/auth/verify/resend", "body": None}],
             "verify_stored": [{"method": "POST", "path": "/api/auth/verify",
                                "body": {"token": GOOD_TOKEN}}],
-        }[name]
+        }.get(name)
+        if state["paper_case"]:
+            body = {"topic": TOPIC, "language": None, "weight_profile": None,
+                    "paper_id": PAPER_ID if state["keep_paper"] else None, "decision_context": None}
+            if state["keep_paper"]:
+                body["paper_overrides"] = PAPER_CORRECTIONS
+            expected = [
+                {"method": "POST", "path": "/api/papers"},
+                {"method": "POST", "path": "/api/auth/login", "body": {"email": state["email"]}},
+                {"method": "POST", "path": "/api/runs", "body": body},
+            ]
         assert audit["requests"] == expected, (name, audit["requests"])
         assert not audit["unexpected"], audit["unexpected"]
         assert not audit["page_errors"], audit["page_errors"]
@@ -840,6 +903,7 @@ def main() -> None:
     cases = (
         "unverified", "unverified_upload", "verified_other_tab", "verified_elsewhere",
         "keys_close", "keys_save", "trial", "session_ended",
+        "session_ended_paper_same", "session_ended_paper_other",
         "verify_good", "verify_expired", "verify_bad", "verify_retry", "verify_retry_invalid",
         "verify_missing", "resend_sent", "resend_cooldown", "resend_verified", "verify_stored",
     )

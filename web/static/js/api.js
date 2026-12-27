@@ -570,6 +570,7 @@ export const startRun = ({
   language,
   weight_profile,
   paper_id,
+  paper_overrides,
   decision_context,
   search_plan,
 }, receiptKey) => {
@@ -581,6 +582,7 @@ export const startRun = ({
     language: language || null,
     weight_profile: weight_profile || null,
     paper_id: paper_id || null,
+    ...(paper_overrides && Object.keys(paper_overrides).length ? { paper_overrides } : {}),
     decision_context: decision_context || null,
     // Present only when the user confirmed a preview; omitted, the worker plans.
     ...(search_plan ? { search_plan } : {}),

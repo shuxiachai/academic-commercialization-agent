@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 
-@pytest.mark.parametrize("mode", ["run", "resume", "paper", "corrupt", "denied", "timeout"])
+@pytest.mark.parametrize("mode", ["run", "resume", "paper", "paper_corrections", "corrupt", "denied", "timeout"])
 def test_persisted_client_identity_at_actual_fetch(mode):
     node = shutil.which("node")
     assert node, "Node is required for the receipt browser contract"

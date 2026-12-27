@@ -39,6 +39,7 @@ from academic_agent.run_presence import worker_is_gone
 from academic_agent.run_spec import (
     RESUME_SNAPSHOT_DIRECTORY,
     DecisionContext,
+    PaperOverrides,
     RunSpec,
     SearchPlan,
 )
@@ -1503,6 +1504,7 @@ def _spec_from_submission(
     paper_json_path: str | None,
     decision_context: DecisionContext | None,
     search_plan: SearchPlan | None = None,
+    paper_overrides: PaperOverrides | None = None,
 ) -> RunSpec:
     """Freeze a submission before reserving money or starting its worker."""
 
@@ -1519,11 +1521,21 @@ def _spec_from_submission(
             raise OSError("Paper contribution must be a JSON object.")
         paper_contribution = candidate
 
+    # Work on a run-owned copy. Never write corrections into the pending paper
+    # store: another assessment may intentionally use its original reading.
+    changes = paper_overrides.model_dump() if paper_overrides is not None else {}
+    if changes and paper_contribution is None:
+        raise ValueError("Paper corrections require a stored reading")
+    changes = {key: value for key, value in changes.items() if paper_contribution.get(key) != value}
+    if changes:
+        paper_contribution = {**paper_contribution, **changes}
+
     return RunSpec(
         topic=topic,
         language=language,
         weight_profile=weight_profile,
         paper_contribution=paper_contribution,
+        paper_overrides=PaperOverrides(**changes) if changes else None,
         decision_context=decision_context,
         search_plan=search_plan,
     )
@@ -1539,6 +1551,7 @@ def start_run(
     owner: str | None = None,
     auxiliary_pdf_reference: dict | None = None,
     search_plan: SearchPlan | None = None,
+    paper_overrides: PaperOverrides | None = None,
 ) -> tuple[str, Path]:
     """Launch a new worker from a durable, non-secret input contract."""
 
@@ -1549,6 +1562,7 @@ def start_run(
         paper_json_path,
         decision_context,
         search_plan,
+        paper_overrides,
     )
     return _start_run_from_spec(spec, byok=byok, owner=owner,
                                 auxiliary_pdf_reference=auxiliary_pdf_reference)
