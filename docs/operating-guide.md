@@ -1022,6 +1022,15 @@ result also records what was measured and left without a rule: a report
 beside the release announcing it, a news item beside the release it reports,
 and dates for pages whose metadata gives none.
 
+`academia.edu` and its subdomains are treated as a paper-hosting site rather
+than a university, so market search rejects them as `market host is blocked or
+not approved`. On any site, a market result whose whole title matches one of
+the run's academic sources (after removing one leading `[PDF]` or `(PDF)`,
+ignoring case, punctuation and spacing, and keeping every script) is dropped
+as `duplicates academic title`. Titles shorter than five words (or ten Han/kana
+characters) are not compared, and this rule never compares market sources with
+each other.
+
 Web search returns market sources undated. After the relevance filter, each
 accepted market source is read once for the publication date its own page
 states in metadata. A home page is not read, and neither is a market report on

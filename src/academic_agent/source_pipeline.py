@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import warnings
 from datetime import date, datetime, UTC
 from difflib import SequenceMatcher
@@ -586,6 +587,9 @@ _MARKET_RESEARCH_DOMAINS = {
     "juniperresearch.com",
 }
 _ACADEMIC_PUBLISHER_DOMAINS = {
+    # Hosts user-uploaded papers despite ending in .edu, so it must be excluded
+    # before _market_source_profile() admits .edu hosts as universities.
+    "academia.edu",
     "doi.org",
     "mdpi.com",
     "nature.com",
@@ -963,6 +967,45 @@ _TITLE_PREFILTER_OVERLAP: float = 0.4
 # for a reason, so a higher confidence is required before treating a near-identical
 # title as the same work.
 _TITLE_BLOCKED_MATCH_THRESHOLD: float = 0.92
+_LEADING_PDF_MARK = re.compile(r"^(?:\[PDF\]|\(PDF\))\s*", re.IGNORECASE)
+# Short generic titles such as "Solid-state batteries" can legitimately name
+# both a paper and a company page.
+_EXACT_ACADEMIC_TITLE_MIN_WORDS = 5
+# Chinese and Japanese titles carry no spaces between words, so a word count
+# sees one token; ten Han/kana characters approximates five two-character words.
+_EXACT_ACADEMIC_TITLE_MIN_CJK_CHARS = 10
+
+
+def _exact_academic_title_key(title: str) -> str | None:
+    """Return a script-preserving key for whole-title comparison with papers."""
+    stripped = _LEADING_PDF_MARK.sub(
+        "", unicodedata.normalize("NFKC", title).strip(), count=1
+    )
+    # Keep combining marks so scripts such as Devanagari retain vowel signs.
+    key = "".join(
+        char
+        for char in stripped.casefold()
+        if char.isalnum() or unicodedata.category(char).startswith("M")
+    )
+    if not key:
+        return None
+    words = [
+        token for token in stripped.split()
+        if any(char.isalnum() for char in token)
+    ]
+    cjk_chars = sum(
+        1
+        for char in key
+        if "\u3400" <= char <= "\u4dbf"
+        or "\u4e00" <= char <= "\u9fff"
+        or "\u3040" <= char <= "\u30ff"
+    )
+    if (
+        len(words) < _EXACT_ACADEMIC_TITLE_MIN_WORDS
+        and cjk_chars < _EXACT_ACADEMIC_TITLE_MIN_CJK_CHARS
+    ):
+        return None
+    return key
 
 # ── Shared patent-search utilities ───────────────────────────────────────────
 
@@ -3662,6 +3705,7 @@ def _collect_domain(
     maximum_sources: int,
     blocked_dois: set[str] | None = None,
     blocked_titles: set[str] | None = None,
+    academic_titles: Collection[str] | None = None,
     research_aliases: Sequence[str] = (),
     query_limits: Mapping[str, int] | None = None,
     user_topic: str = "",
@@ -3674,6 +3718,9 @@ def _collect_domain(
     holds. The company-news and native-language passes collect for the same
     slots, so a kept source's own page or a copy of its story is a duplicate
     here too, and a kept source counts toward its site's share.
+    ``academic_titles`` holds only this run's academic titles, kept separate
+    from ``blocked_titles`` so whole-title matching never drops a market source
+    for matching another market source.
     """
     prefix = {"academic": "A", "patent": "P", "market": "M"}[domain]
     accepted: list[EvidenceSource] = []
@@ -3702,6 +3749,15 @@ def _collect_domain(
     excluded_title_keys: set[str] = {
         " ".join(_WORD_PATTERN.findall(t.lower())) for t in excluded_titles
     }
+    exact_academic_title_keys: set[str] = (
+        {
+            key
+            for title in (academic_titles or ())
+            if (key := _exact_academic_title_key(title)) is not None
+        }
+        if domain == "market"
+        else set()
+    )
     _pat_kws = _topic_keywords(research_topic) if domain == "patent" else frozenset()
 
     for query in queries:
@@ -3736,14 +3792,24 @@ def _collect_domain(
                         f"duplicates academic DOI: {candidate_doi}"
                     )
                     continue
-                # Apply title deduplication only when the result looks like an
-                # academic paper (has a DOI link, comes from an academic publisher
-                # domain, or its title starts with "[PDF]"). Company announcements
-                # and market articles share vocabulary with papers but are distinct
-                # sources and should not be rejected on title overlap alone.
+                # A whole-title match against this run's academic sources (never
+                # against market titles in blocked_titles) is rejected on any
+                # site, even without a DOI or "[PDF]" prefix. Similarity
+                # matching still runs only when the result looks academic:
+                # company announcements and market articles share vocabulary
+                # with papers but are distinct sources.
                 result_link = str(result.get("link", ""))
                 result_title = _clean_text(str(result.get("title", "")))
                 result_host = (urlsplit(result_link).hostname or "").lower()
+                result_title_key = _exact_academic_title_key(result_title)
+                if (
+                    result_title_key is not None
+                    and result_title_key in exact_academic_title_keys
+                ):
+                    audit.rejected_reasons.append(
+                        f"duplicates academic title: {result_title}"
+                    )
+                    continue
                 result_looks_academic = (
                     candidate_doi is not None
                     or _host_matches(result_host, _ACADEMIC_PUBLISHER_DOMAINS)
@@ -5006,6 +5072,7 @@ def collect_source_collection(
             if query == native_topic:
                 native_answers.append(answer)
             return answer
+    academic_titles = {src.title for src in academic}
     try:
         market, market_audits = _collect_domain(
             "market",
@@ -5015,7 +5082,8 @@ def collect_source_collection(
             minimum_sources=max(2, minimum_sources - 1),
             maximum_sources=maximum_sources,
             blocked_dois={src.doi for src in academic if src.doi is not None},
-            blocked_titles={src.title for src in academic},
+            blocked_titles=academic_titles,
+            academic_titles=academic_titles,
             query_limits=_market_query_limits(query_map["market"], plan.components),
             product_pages_first=ema_queries if ema_first else (),
         )
@@ -5060,8 +5128,8 @@ def collect_source_collection(
                 minimum_sources=0,
                 maximum_sources=max(2, maximum_sources - len(market)),
                 blocked_dois={src.doi for src in academic if src.doi is not None},
-                blocked_titles={src.title for src in academic}
-                              | {src.title for src in market},
+                blocked_titles=academic_titles | {src.title for src in market},
+                academic_titles=academic_titles,
                 market_kept=market,
             )
             all_audits.extend(_cn_audits)
@@ -5095,8 +5163,8 @@ def collect_source_collection(
                 minimum_sources=0,
                 maximum_sources=maximum_sources - len(market),
                 blocked_dois={src.doi for src in academic if src.doi is not None},
-                blocked_titles={src.title for src in academic}
-                              | {src.title for src in market},
+                blocked_titles=academic_titles | {src.title for src in market},
+                academic_titles=academic_titles,
                 market_kept=market,
             )
             all_audits.extend(native_market_audits)
