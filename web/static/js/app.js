@@ -1264,6 +1264,8 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
       $("#profile").value = "";
     }
     syncComposer();
+    draftHadPaper = false;
+    saveComposerDraft();
   };
   again.addEventListener("click", () => { refill(); topic.focus(); });
   if (shortfall) {
@@ -2241,10 +2243,141 @@ function fillSavedOption(select, saved) {
 // What the form does not have of the run it was filled from, as the keys of
 // the sentences under the composer that say so.
 let rerunLeftOut = [];
+const COMPOSER_DRAFT_KEY = "composer-draft";
+let draftReady = false;
+let draftHadPaper = false;
+let restoringDraft = false;
+
+function currentDraftOwner() {
+  if (accountMode) return accountEmail ? `account:${accountEmail.toLowerCase()}` : null;
+  if (authConfig?.enabled) return null;
+  return byokMode ? "byok" : "local";
+}
+
+function readComposerDraft() {
+  try {
+    const raw = sessionStorage.getItem(COMPOSER_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || typeof parsed.owner !== "string") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearComposerDraft() {
+  draftHadPaper = false;
+  try { sessionStorage.removeItem?.(COMPOSER_DRAFT_KEY); } catch { /* storage unavailable */ }
+  paintRerunNote();
+}
+
+function hasComposerInput() {
+  return Boolean(
+    topic.value.trim()
+    || $("#language").value
+    || $("#profile").value
+    || readDecisionContext() !== null
+    || attachedPaper
+    || draftHadPaper,
+  );
+}
+
+function saveComposerDraft() {
+  if (!draftReady || restoringDraft) return;
+  const owner = currentDraftOwner();
+  if (!owner) return;
+  if (!hasComposerInput()) {
+    try { sessionStorage.removeItem?.(COMPOSER_DRAFT_KEY); } catch { /* storage unavailable */ }
+    return;
+  }
+  const decisionContext = Object.fromEntries(
+    decisionContextInputs.map((input) => [input.dataset.contextField, input.value]),
+  );
+  const draft = {
+    owner,
+    topic: topic.value,
+    language: $("#language").value,
+    profile: $("#profile").value,
+    decision_context: decisionContext,
+    had_paper: Boolean(attachedPaper) || draftHadPaper,
+  };
+  try { sessionStorage.setItem(COMPOSER_DRAFT_KEY, JSON.stringify(draft)); } catch { /* storage unavailable */ }
+}
+
+function resetComposerForm() {
+  const prev = restoringDraft;
+  restoringDraft = true;
+  try {
+    topic.value = "";
+    $("#language").value = "";
+    $("#profile").value = "";
+    hidePlan();
+    setDecisionContext(null);
+    clearAttachment();
+    clearComposerDraft();
+    syncComposer();
+  } finally {
+    restoringDraft = prev;
+  }
+}
+
+function setSelectIfValid(select, value) {
+  if (typeof value !== "string" || !value) {
+    select.value = "";
+    return;
+  }
+  const valid = !select.options || Array.from(select.options).some((opt) => opt.value === value);
+  select.value = valid ? value : "";
+}
+
+function reconcileComposerDraft() {
+  draftReady = true;
+  const owner = currentDraftOwner();
+  const saved = readComposerDraft();
+  if (!owner) return;
+  if (saved && saved.owner !== owner) {
+    resetComposerForm();
+    return;
+  }
+  if (!saved) return;
+  if (hasComposerInput()) return;
+  restoringDraft = true;
+  try {
+    topic.value = typeof saved.topic === "string" ? saved.topic : "";
+    setSelectIfValid($("#language"), saved.language);
+    setSelectIfValid($("#profile"), saved.profile);
+    const context = saved.decision_context && typeof saved.decision_context === "object"
+      ? saved.decision_context : null;
+    setDecisionContext(context);
+    const filledKeys = context
+      ? Object.entries(context).filter(([, v]) => typeof v === "string" && v.trim() !== "").map(([k]) => k)
+      : [];
+    if (filledKeys.length) {
+      const details = $("#decision-context");
+      if (details) details.open = true;
+      const core = new Set(["asset_description", "target_application", "decision_owner", "decision_type"]);
+      if (filledKeys.some((k) => !core.has(k))) {
+        const more = $(".decision-context__more");
+        if (more) more.open = true;
+      }
+    }
+    draftHadPaper = saved.had_paper === true;
+    paintRerunNote();
+    syncComposer();
+  } finally {
+    restoringDraft = false;
+  }
+}
+
 function paintRerunNote() {
   const note = $("#rerun-note");
   // Once a paper is attached there is none to miss.
-  const text = rerunLeftOut.filter((key) => key !== "rerun_paper_left" || !attachedPaper).map((key) => t(key)).join(" ");
+  const keys = [
+    ...rerunLeftOut.filter((key) => key !== "rerun_paper_left" || !attachedPaper),
+    ...(draftHadPaper && !attachedPaper && !rerunLeftOut.includes("rerun_paper_left") ? ["draft_paper_reattach"] : []),
+  ];
+  const text = keys.map((key) => t(key)).join(" ");
   note.hidden = !text;
   // Written only when it changes, so a repaint is not announced again.
   if (note.textContent !== text) note.textContent = text;
@@ -2342,11 +2475,18 @@ function syncComposer() {
   attachment.querySelectorAll("button").forEach((button) => { button.disabled = submitting; });
   topicLimit.sync(topic, count, 300);
   autosize();
+  saveComposerDraft();
 }
 
 topic.addEventListener("beforeinput", (e) => topicLimit.noteBeforeInput(topic, e, 300));
 topic.addEventListener("paste", (e) => topicLimit.noteBeforeInput(topic, e, 300));
 topic.addEventListener("input", syncComposer);
+$("#language").addEventListener("change", saveComposerDraft);
+$("#profile").addEventListener("change", saveComposerDraft);
+for (const input of decisionContextInputs) {
+  input.addEventListener("input", saveComposerDraft);
+  input.addEventListener("change", saveComposerDraft);
+}
 topic.addEventListener("compositionstart", () => { composingTopic = true; });
 topic.addEventListener("compositionend", () => { composingTopic = false; syncComposer(); });
 function hidePlanForChangedTopic() {
@@ -2369,9 +2509,11 @@ topic.addEventListener("keydown", (e) => {
 $$(".starter").forEach((btn) =>
   btn.addEventListener("click", () => {
     topic.value = btn.dataset.topic;
+    draftHadPaper = false;
     hidePlanForChangedTopic();
     topic.focus();
     syncComposer();
+    saveComposerDraft();
   })
 );
 
@@ -2439,11 +2581,7 @@ async function submitAssessment(submittedTopic, searchPlan) {
       requirePaidIdentity(accepted, "run_id");
       rememberAcceptedRun(accepted);
       await openRun(accepted.run_id, { known: accepted });
-      topic.value = "";
-      hidePlan();
-      setDecisionContext(null);
-      clearAttachment();
-      syncComposer();
+      resetComposerForm();
     }, "run", opener);
   } catch (err) {
     if (err.code === "session_ended") handleSessionEnded();
@@ -2865,12 +3003,14 @@ function clearAttachment() {
   // extraction lock until that request settles, even if the view is cleared.
   uploadGeneration += 1;
   attachedPaper = null;
+  draftHadPaper = false;
   attachment.hidden = true;
   attachment.removeAttribute("data-loading");
   attachment.innerHTML = "";
   attachBtn.dataset.active = "false";
   pdfInput.value = "";      // so re-picking the same file still fires change
   syncComposer();
+  saveComposerDraft();
 }
 
 /* What the model read from the paper goes into the run, so it can be checked
@@ -2984,10 +3124,12 @@ function paintAttachment(paper, { suggestTopic = true } = {}) {
 
   // Suggest a topic only for an empty composer. The user's existing topic
   // remains authoritative; a model's reading is a proposal, not a verdict.
+  draftHadPaper = false;
   if (suggestTopic && paper.commercialization_topic && !topic.value.trim()) {
     topic.value = paper.commercialization_topic;
     syncComposer();
   }
+  saveComposerDraft();
 }
 
 /** The attached paper in the language just chosen, with its folds as the
@@ -3361,6 +3503,7 @@ function applyAccountMode(me) {
   paintCapacityLabel();
   hidePlan();
   refreshQuota();
+  reconcileComposerDraft();
 }
 
 function paintVerifyNotice() {
@@ -3389,6 +3532,7 @@ function syncAccountEmail(me) {
   $("#account-settings-email").textContent = t("account_badge").replace("{email}", () => accountEmail);
   $("#settings-notify-hint").textContent = t("account_notify_hint").replace("{email}", () => accountEmail);
   $("#settings-email-row").hidden = accountVerified || !authConfig?.notices;
+  saveComposerDraft();
 }
 
 /* The link in the email opens in another tab, or on another device, and this
@@ -3556,6 +3700,7 @@ function applyByokMode() {
   $("#byok-badge").hidden = false;
   hidePlan();
   refreshQuota();
+  reconcileComposerDraft();
 }
 
 function showStorageNotice(key = "storage_unavailable") {
@@ -3579,10 +3724,7 @@ async function exitCredentials() {
   $("#paid-receipt-results").innerHTML = "";
   const receiptsCleared = api.clearReceiptJournal();
   invalidateSidebar();
-  clearAttachment();
-  setDecisionContext(null);
-  topic.value = "";
-  syncComposer();
+  resetComposerForm();
   const byokCleared = api.setByok(null);
   // Keys saved with the account stay with the account. Nothing of them is
   // in this browser; a copy left by the earlier design is removed here too.
@@ -3643,6 +3785,7 @@ function applyCodeMode() {
   $("#byok-badge").hidden = true;
   $("#code-badge").hidden = false;
   hidePlan();
+  reconcileComposerDraft();
 }
 
 $("#code-exit").addEventListener("click", exitCredentials);
@@ -4716,6 +4859,7 @@ function finishBoot() {
   if (bootFailure) return;
   if (location.pathname === "/email-change" || !$("#email-link-missing").hidden) { markBoot("ready"); return; }
   if (api.storageDegraded()) showStorageNotice();
+  reconcileComposerDraft();
   routeFromLocation();
   refreshSidebar();
   refreshCapacity();

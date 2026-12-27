@@ -2514,7 +2514,11 @@ the collector the operator chose.
 The shipped browser sends a new `Idempotency-Key` on each explicit analysis,
 PDF extraction or recovery-child request. It stores only the random key and
 operation in tab-session storage before dispatch, never the submitted topic,
-PDF bytes or provider credentials. When a reply is lost or a document refreshes,
+PDF bytes or provider credentials. While the visitor is still editing an unsent
+new-assessment form, the browser keeps the unsent form fields (and a boolean
+flag when a paper was attached, never the PDF) in tab-session storage under
+`composer-draft`, scoped to the signed-in account and cleared on accepted
+start, sign-out, account switch or tab close. When a reply is lost or a document refreshes,
 use **Find saved receipts (read only)**, then explicitly open the recovered run
 or attach the recovered paper. This performs GETs only. Unknown/missing/unreadable
 results are not proof of zero cost; acknowledging the warning is not a retry.

@@ -1695,6 +1695,7 @@ def main() -> None:
             history_reads = _history_generation_journey(browser, base)
             loading_posts = _loading_journey(browser, base)
             phone_bar_posts = _phone_bar_journey(browser, base)
+            draft_posts = _composer_draft_journey(browser, base)
             recovered_posts = sum(receipt_journey(browser, base, operation, _json)
                                   for operation in ("run", "paper", "resume"))
             assert not unexpected, unexpected
@@ -1716,9 +1717,210 @@ def main() -> None:
                       "history_held_reads": history_reads,
                       "loading_journey_posts": loading_posts,
                       "phone_bar_stubbed_posts": phone_bar_posts,
+                      "composer_draft_stubbed_posts": draft_posts,
                       "receipt_recovered_stubbed_posts": recovered_posts,
                       "api_requests_reaching_server": len(reached_server), "unexpected_requests": len(unexpected),
                       "paid_provider_requests": 0, "page_errors": len(page_errors)}))
+
+
+def _composer_draft_journey(browser, base: str) -> int:
+    """Unsent composer fields survive a reload in sessionStorage, clear on
+    accepted start, sign-out or account switch, and work when storage throws (#1276)."""
+    def run_with_accounts(initial_email: str, *, throwing_storage: bool = False):
+        context = browser.new_context(locale=SMOKE_LOCALE)
+        posts, unexpected, errors = [], [], []
+        current_email = [initial_email]
+        signed_in = [True]
+        next_start_status = [422]
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        if throwing_storage:
+            page.add_init_script("""() => {
+                Object.defineProperty(window, 'sessionStorage', {
+                    configurable: true,
+                    get() {
+                        return {
+                            getItem() { throw new DOMException('blocked', 'SecurityError'); },
+                            setItem() { throw new DOMException('blocked', 'QuotaExceededError'); },
+                            removeItem() { throw new DOMException('blocked', 'SecurityError'); },
+                        };
+                    },
+                });
+            }""")
+
+        def intercept(route: Route) -> None:
+            request = route.request
+            url = urlsplit(request.url)
+            if url.netloc != urlsplit(base).netloc:
+                unexpected.append(request.url)
+                route.abort()
+                return
+            if url.path == "/api/access/check":
+                if signed_in[0]:
+                    _json(route, {
+                        "required": True, "ok": True, "plan_preview": False,
+                        "accounts": {"enabled": True, "signup": "open", "notices": False},
+                        "account": {"email": current_email[0], "verified": True, "keys_saved": True, "admin": False},
+                    })
+                else:
+                    _json(route, {
+                        "detail": "Sign in required.",
+                        "accounts": {"enabled": True, "signup": "open", "notices": False},
+                    }, status=401)
+                return
+            if url.path == "/api/auth/config":
+                _json(route, {"enabled": True, "signup": "open", "notices": False})
+                return
+            if url.path == "/api/auth/logout":
+                signed_in[0] = False
+                _json(route, {"ok": True})
+                return
+            if url.path == "/api/auth/login" and request.method == "POST":
+                body = request.post_data_json or {}
+                current_email[0] = body.get("email", "other@example.com")
+                signed_in[0] = True
+                _json(route, {
+                    "token": "tok-b",
+                    "email": current_email[0],
+                    "verified": True,
+                    "keys_saved": True,
+                    "admin": False,
+                })
+                return
+            if url.path == "/health":
+                _json(route, {"active_runs": 0, "active_paid_operations": 0, "max_concurrent": 2, "retention_days": 14})
+                return
+            if url.path == "/api/quota":
+                _json(route, {"enabled": False})
+                return
+            if url.path == "/api/auth/keys" and request.method == "GET":
+                _json(route, {"saved": True, "provider": "deepseek", "model": "deepseek-chat"})
+                return
+            if url.path == "/api/runs" and request.method == "GET":
+                _json(route, {"runs": []})
+                return
+            if url.path == "/api/runs" and request.method == "POST":
+                posts.append(request.post_data_json)
+                if next_start_status[0] != 202:
+                    _json(route, {"detail": "Temporary failure"}, status=next_start_status[0])
+                else:
+                    _json(route, {"run_id": "draft-run-1", "topic": request.post_data_json["topic"], "state": "queued"}, status=202)
+                return
+            if url.path == "/api/runs/draft-run-1":
+                _json(route, {"run_id": "draft-run-1", "topic": "Persisted topic", "state": "completed", "report": "# ok"})
+                return
+            if url.path == "/api/runs/draft-run-1/progress":
+                _json(route, {"run_id": "draft-run-1", "state": "completed", "events": []})
+                return
+            if answer_landing_read(route):
+                return
+            if url.path.startswith("/api/"):
+                unexpected.append(f"{request.method} {url.path}")
+                route.abort()
+                return
+            route.continue_()
+
+        context.route("**/*", intercept)
+        return context, page, posts, unexpected, errors, current_email, signed_in, next_start_status
+
+    # 1. Reload keeps topic, language, profile, and all 8 decision fields; refused start keeps; accepted clears.
+    ctx, page, posts, unexpected, errors, current_email, signed_in, next_status = run_with_accounts("alice@example.com")
+    try:
+        page.goto(base, wait_until="domcontentloaded")
+        expect(page.locator("#topic")).to_be_visible()
+        page.locator("#topic").fill("Persisted perovskite topic")
+        page.locator("#language").select_option("English")
+        page.locator("#profile").select_option("clean_tech")
+        page.locator("#decision-context > summary").click()
+        fields = {
+            "#decision-asset": "Perovskite tandem cell film",
+            "#decision-application": "Utility-scale solar modules",
+            "#decision-owner": "VP of R&D",
+            "#decision-type": "Seed investment",
+        }
+        for sel, val in fields.items():
+            page.locator(sel).fill(val)
+        page.locator(".decision-context__more > summary").click()
+        more_fields = {
+            "#decision-jurisdiction": "EU and US",
+            "#decision-horizon": "24 months",
+            "#decision-constraints": "No lead leaching",
+            "#decision-success-criteria": ">28% efficiency at <$0.20/W",
+        }
+        for sel, val in more_fields.items():
+            page.locator(sel).fill(val)
+        status_before = page.locator("#decision-context-status").inner_text()
+        assert status_before.strip(), "expected non-empty decision context status line"
+
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#topic")).to_have_value("Persisted perovskite topic")
+        expect(page.locator("#language")).to_have_value("English")
+        expect(page.locator("#profile")).to_have_value("clean_tech")
+        for sel, val in {**fields, **more_fields}.items():
+            expect(page.locator(sel)).to_have_value(val)
+        expect(page.locator("#decision-context-status")).to_have_text(status_before)
+        assert len(posts) == 0, "reload must not submit the form"
+
+        # Refused start keeps the form and draft intact.
+        next_status[0] = 422
+        page.locator("#run-btn").click()
+        expect(page.locator("#toasts")).to_be_visible()
+        expect(page.locator("#run-btn")).to_be_enabled()
+        expect(page.locator("#topic")).to_have_value("Persisted perovskite topic")
+        assert page.evaluate("() => sessionStorage.getItem('composer-draft') !== null")
+
+        # Accepted start clears the form and sessionStorage.
+        next_status[0] = 202
+        page.locator("#run-btn").click()
+        expect(page.locator("#pane-run")).to_be_visible()
+        assert page.evaluate("() => sessionStorage.getItem('composer-draft') === null")
+        page.locator("#new-run-btn").click()
+        expect(page.locator("#topic")).to_have_value("")
+        expect(page.locator("#decision-asset")).to_have_value("")
+
+        # Sign out clears the form and sessionStorage.
+        page.locator("#topic").fill("Draft before sign out")
+        assert page.evaluate("() => sessionStorage.getItem('composer-draft') !== null")
+        page.locator("#account-menu-button").click()
+        page.locator("#account-exit").click()
+        expect(page.locator("#landing-sign-in")).to_be_visible()
+        assert page.evaluate("() => sessionStorage.getItem('composer-draft') === null")
+
+        # Account switch clears A's draft so B starts with an empty form and empty storage.
+        page.evaluate("""() => sessionStorage.setItem('composer-draft', JSON.stringify({
+            owner: 'account:alice@example.com', topic: 'Alice secret topic',
+            language: 'English', profile: 'clean_tech', decision_context: { asset_description: 'Secret' }, had_paper: false,
+        }))""")
+        page.locator("#landing-sign-in").click()
+        expect(page.locator("#account-email-input")).to_be_visible()
+        page.locator("#account-email-input").fill("bob@example.com")
+        page.locator("#account-password").fill("password1234")
+        page.locator("#account-form").evaluate("form => form.requestSubmit()")
+        expect(page.locator("#gate")).to_be_hidden()
+        expect(page.locator("#topic")).to_have_value("")
+        expect(page.locator("#decision-asset")).to_have_value("")
+        assert page.evaluate("() => sessionStorage.getItem('composer-draft') === null")
+
+        assert not unexpected, unexpected
+        assert not errors, errors
+        total_posts = len(posts)
+    finally:
+        ctx.close()
+
+    # 2. Throwing sessionStorage leaves the form usable with no error shown.
+    ctx2, page2, _, unexpected2, errors2, _, _, _ = run_with_accounts("alice@example.com", throwing_storage=True)
+    try:
+        page2.goto(base, wait_until="domcontentloaded")
+        expect(page2.locator("#topic")).to_be_visible()
+        page2.locator("#topic").fill("Topic with blocked storage")
+        expect(page2.locator("#topic")).to_have_value("Topic with blocked storage")
+        expect(page2.locator("#run-btn")).to_be_enabled()
+        assert page2.locator("#toasts .toast").count() == 0
+        assert not unexpected2, unexpected2
+        assert not errors2, errors2
+    finally:
+        ctx2.close()
+    return total_posts
 
 
 def fixture_credentials_match(page: Page) -> bool:
