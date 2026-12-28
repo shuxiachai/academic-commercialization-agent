@@ -33,7 +33,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "composer_drag_highlight", "composer_text_drag", "window_file_drag", "attach_paper_reopen",
     "pending_submit", "rejected_submit", "existing_topic_pdf", "empty_topic_pdf", "paper_privacy",
     "topic_enter_shortcut", "plan_topic_enter_shortcut", "missing_suggestion_pdf", "serialized_pdf", "stale_pdf_response", "failed_pdf",
-    "replacement_pdf_too_large", "upload_stopped_before_send", "paper_reading", "paper_pages",
+    "replacement_pdf_too_large", "upload_stopped_before_send", "paper_reading", "paper_pages", "paper_corrections", "paper_correction_limits",
     "upload_during_submit", "classified_errors",
     "accepted_history_failure", "resume_rerender", "lost_acknowledgement", "malformed_history",
     "gate_pending", "gate_finished", "cross_tab_exit", "receipt_handoff", "receipt_storage_failure",
@@ -42,7 +42,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "email_correction_late_replies", "email_correction_reconciles_unknown_reply",
     "email_change_late_replies", "email_change_unknown_reply",
     "topic_field_limit", "decision_context_field_limit", "topic_too_short",
-    "composer_draft_persistence",
+    "composer_draft_persistence", "paper_replacement_usage", "paper_summary_limits",
 ])
 def test_composer_delivers_one_intended_operation(scenario):
     """Input events and delayed extraction cannot duplicate or change paid intent."""
@@ -55,6 +55,18 @@ def test_composer_delivers_one_intended_operation(scenario):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"PASS {scenario}" in result.stdout
+
+
+@pytest.mark.parametrize("identity", ["same", "other", "code", "byok"])
+def test_ended_session_keeps_paper_corrections_only_for_the_same_account(identity):
+    """A paid reading must survive #842 reauthentication without crossing identities."""
+    node = shutil.which("node")
+    assert node, "Node is required for the reauthentication boundary"
+    script = Path(__file__).with_name("js") / "composer_contract.mjs"
+    result = subprocess.run([node, str(script), "paper_session_relogin", identity],
+                            capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS paper_session_relogin" in result.stdout
 
 
 @pytest.mark.parametrize("language", ["English", "Simplified Chinese"])

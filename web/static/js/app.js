@@ -2472,7 +2472,7 @@ function syncComposer() {
     input.disabled = submitting;
   }
   $$(".starter").forEach((button) => { button.disabled = submitting; });
-  attachment.querySelectorAll("button").forEach((button) => { button.disabled = submitting; });
+  attachment.querySelectorAll("button, textarea").forEach((control) => { control.disabled = submitting; });
   topicLimit.sync(topic, count, 300);
   autosize();
   saveComposerDraft();
@@ -2534,6 +2534,8 @@ $("#compose-form").addEventListener("submit", async (e) => {
     // be what it says, and nothing else may have begun.
     if (submitting || extracting || previewing || topic.value.trim() !== submittedTopic) return;
   }
+  // An invalid correction must not spend even the planner's model call.
+  if (confirmedPaperChanges() === false) return;
   if (planState?.topic === submittedTopic && !planState.cancelled) {
     // The panel already shows this topic's reading; Enter must not re-read it.
     // A cancelled preview has no reading: asked again, the topic is read again.
@@ -2564,6 +2566,8 @@ function previewApplies() {
 
 async function submitAssessment(submittedTopic, searchPlan) {
   if (submitting || extracting) return;
+  const paperOverrides = confirmedPaperChanges();
+  if (paperOverrides === false) return;
   // Before the composer is locked, which takes focus from what was pressed.
   const opener = document.activeElement;
   submitting = true;
@@ -2575,6 +2579,7 @@ async function submitAssessment(submittedTopic, searchPlan) {
       language: $("#language").value,
       weight_profile: $("#profile").value,
       paper_id: attachedPaper?.paper_id,
+      ...(paperOverrides ? { paper_overrides: paperOverrides } : {}),
       decision_context: readDecisionContext(),
       search_plan: searchPlan,
     }, key), async (accepted) => {
@@ -2994,6 +2999,10 @@ async function startFromPlan() {
  * call, so the control reports progress rather than appearing to hang. */
 
 let attachedPaper = null;
+// Tab-local draft, never mixed into the upload answer or receipt-key storage.
+let paperDraft = {};
+let paperEditorOpen = false;
+let failedReplacementUsage = null;
 const attachment = $("#attachment");
 const attachBtn = $("#attach-btn");
 const pdfInput = $("#pdf-input");
@@ -3004,6 +3013,9 @@ function clearAttachment() {
   uploadGeneration += 1;
   attachedPaper = null;
   draftHadPaper = false;
+  paperDraft = {};
+  paperEditorOpen = false;
+  failedReplacementUsage = null;
   attachment.hidden = true;
   attachment.removeAttribute("data-loading");
   attachment.innerHTML = "";
@@ -3016,6 +3028,129 @@ function clearAttachment() {
 /* What the model read from the paper goes into the run, so it can be checked
  * before the run is paid for (#1274). paintAttachment puts it in a fold. */
 const PAPER_FIELDS = ["core_contribution", "application_domain", "key_metrics", "delta_from_prior"];
+const PAPER_TEXT_LIMITS = { core_contribution: [20, 4000], application_domain: [3, 200], delta_from_prior: [10, 4000] };
+
+function normalizedPaperField(field, text) {
+  return field === "key_metrics" ? text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : text.trim();
+}
+
+function originalPaperText(field) {
+  const value = attachedPaper?.[field];
+  return field === "key_metrics" ? (Array.isArray(value) ? value.join("\n") : "") : typeof value === "string" ? value : "";
+}
+
+function paperChanges() {
+  if (!attachedPaper) return null;
+  const changes = {};
+  for (const field of PAPER_FIELDS) {
+    if (!(field in paperDraft)) continue;
+    const value = normalizedPaperField(field, paperDraft[field]);
+    if (JSON.stringify(value) !== JSON.stringify(normalizedPaperField(field, originalPaperText(field)))) changes[field] = value;
+  }
+  return Object.keys(changes).length ? changes : null;
+}
+
+function paperFieldProblem(field, value) {
+  const length = (text) => Array.from(text).length;
+  if (field === "key_metrics") return value.length > 50 || value.some((text) => length(text) > 500);
+  const [min, max] = PAPER_TEXT_LIMITS[field];
+  return length(value) < min || length(value) > max;
+}
+
+function confirmedPaperChanges() {
+  const changes = paperChanges();
+  const invalid = Object.entries(changes ?? {}).find(([field, value]) => paperFieldProblem(field, value));
+  if (invalid) {
+    paperEditorOpen = true;
+    repaintAttachment();
+    attachmentFolds[0].open = true;
+    $(`#paper-edit-${invalid[0]}`)?.focus();
+    toast(t("paper_check_corrections"), "error");
+    return false;
+  }
+  return changes;
+}
+
+function paperEditor() {
+  const box = document.createElement("div");
+  box.className = "attachment__corrections";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "btn btn--secondary";
+  toggle.id = "paper-edit-toggle";
+  toggle.textContent = t(paperEditorOpen ? "paper_hide_editor" : "paper_edit");
+  toggle.setAttribute("aria-expanded", String(paperEditorOpen));
+  toggle.setAttribute("aria-controls", "paper-editor");
+  const status = document.createElement("p");
+  status.id = "paper-correction-status";
+  status.setAttribute("role", "status");
+  const editor = document.createElement("div");
+  editor.id = "paper-editor";
+  editor.hidden = !paperEditorOpen;
+  const note = document.createElement("p");
+  note.textContent = t("paper_correction_note");
+  editor.append(note);
+  toggle.addEventListener("click", () => {
+    if (submitting) return;
+    paperEditorOpen = !paperEditorOpen;
+    editor.hidden = !paperEditorOpen;
+    toggle.textContent = t(paperEditorOpen ? "paper_hide_editor" : "paper_edit");
+    toggle.setAttribute("aria-expanded", String(paperEditorOpen));
+  });
+  const updateStatus = () => {
+    status.textContent = paperChanges() ? t("paper_corrections_used") : "";
+  };
+  for (const field of PAPER_FIELDS) {
+    const row = document.createElement("div");
+    const label = document.createElement("label");
+    label.htmlFor = `paper-edit-${field}`;
+    label.textContent = t(`paper_${field}`);
+    const input = document.createElement("textarea");
+    input.className = "attachment__edit-input";
+    input.id = label.htmlFor;
+    input.rows = field === "application_domain" ? 2 : 3;
+    input.value = paperDraft[field] ?? originalPaperText(field);
+    input.placeholder = t("paper_nothing_found");
+    markTopicLanguage(input, input.value);
+    const hint = document.createElement("div");
+    hint.id = `${input.id}-hint`;
+    hint.className = "attachment__edit-hint";
+    const limits = PAPER_TEXT_LIMITS[field];
+    hint.textContent = field === "key_metrics" ? t("paper_metric_limits")
+      : t("paper_text_limits").replace("{min}", limits[0]).replace("{max}", limits[1]);
+    if (field !== "application_domain") hint.textContent += ` ${t(`paper_summary_${field}`)}`;
+    input.setAttribute("aria-describedby", hint.id);
+    const restore = document.createElement("button");
+    restore.type = "button";
+    restore.className = "btn btn--secondary";
+    restore.id = `paper-restore-${field}`;
+    restore.textContent = t("paper_restore");
+    restore.setAttribute("aria-label", `${t("paper_restore")}: ${t(`paper_${field}`)}`);
+    const changed = () => {
+      const value = paperChanges()?.[field];
+      input.setAttribute("aria-invalid", String(value !== undefined && paperFieldProblem(field, value)));
+      markTopicLanguage(input, input.value);
+      updateStatus();
+    };
+    input.addEventListener("input", () => {
+      if (submitting) return;
+      paperDraft[field] = input.value;
+      changed();
+    });
+    restore.addEventListener("click", () => {
+      if (submitting) return;
+      delete paperDraft[field];
+      input.value = originalPaperText(field);
+      changed();
+    });
+    changed();
+    row.append(label, input, hint, restore);
+    editor.append(row);
+  }
+  updateStatus();
+  box.append(toggle, status, editor);
+  return box;
+}
 
 function paperReading(paper) {
   const list = document.createElement("dl");
@@ -3116,9 +3251,18 @@ function paintAttachment(paper, { suggestTopic = true } = {}) {
   const pages = paperPages(paper.input_coverage);
   attachmentFolds = [
     attachmentFold(t("paper_reading"), t("paper_reading_note"),
-      ...(pages ? [planNode("p", null, pages)] : []), paperReading(paper)),
+      ...(pages ? [planNode("p", null, pages)] : []), paperReading(paper), paperEditor()),
     attachmentFold(t("paper_tech"), runView.auxiliarySummary(paper.auxiliary_usage)),
   ];
+  if (failedReplacementUsage !== null) {
+    // This belongs to the unsuccessful replacement, not the paper retained
+    // above. A failed extraction may already have consumed provider tokens.
+    const failed = planNode("div", "attachment__failed-usage");
+    failed.id = "paper-replacement-usage";
+    failed.append(planNode("strong", null, t("paper_replacement_usage")),
+      planNode("p", null, runView.auxiliarySummary(failedReplacementUsage)));
+    attachmentFolds[1].append(failed);
+  }
   attachment.append(title, remove, ...attachmentFolds);
   attachBtn.dataset.active = "true";
 
@@ -3176,6 +3320,9 @@ async function uploadPaper(file) {
       // the knowledge that extraction finished. No automatic re-extraction.
       if (generation !== uploadGeneration) return;
       attachedPaper = paper;
+      paperDraft = {};
+      paperEditorOpen = false;
+      failedReplacementUsage = null;
       paintAttachment(paper);
       toast(t("msg_paper_attached"), "success");
     }, "paper", attachBtn);
@@ -3201,9 +3348,10 @@ async function uploadPaper(file) {
       handleSessionEnded();
       return;
     }
-    if (err.status === 413 && attachedPaper) {
+    if (attachedPaper && err instanceof api.ApiError) {
       // A refused replacement keeps the paper that is still attached. Its
       // topic suggestion was offered once already, so don't repeat it.
+      failedReplacementUsage = err.auxiliary_usage ?? null;
       paintAttachment(attachedPaper, { suggestTopic: false });
       pdfInput.value = "";
     } else {
@@ -3444,6 +3592,15 @@ function paintCapacityLabel() {
 
 
 let sessionEndHandled = false;
+// Reauthentication may use the same account or another identity. Keep the
+// paid paper in memory until that is known, even when storage is unavailable.
+let endedAccountEmail = null;
+
+function reconcileEndedComposer(email = null) {
+  if (endedAccountEmail === null) return;
+  if (email?.toLowerCase() !== endedAccountEmail) resetComposerForm();
+  endedAccountEmail = null;
+}
 
 /* The stored session was refused before the page knew who is visiting: it
  * ended while no page was open. Any of the boot's early requests can be the
@@ -3459,6 +3616,7 @@ function handleSessionEnded() {
   if (!accountMode && !openedByEmail) endedBeforeBoot = true;
   if (!accountMode || sessionEndHandled) return;
   sessionEndHandled = true;
+  endedAccountEmail = accountEmail?.toLowerCase() ?? null;
   accountMode = false;
   accountEmail = null;
   accountTrialLeft = 0;
@@ -3474,6 +3632,7 @@ function handleSessionEnded() {
 api.onSessionEnded?.(handleSessionEnded);
 
 function applyAccountMode(me) {
+  reconcileEndedComposer(me.email);
   sessionEndHandled = false;
   accountGeneration++;
   receiptViewGeneration++;
@@ -3692,6 +3851,7 @@ function takeResetToken() {
 }
 
 function applyByokMode() {
+  reconcileEndedComposer();
   receiptViewGeneration++;
   $("#paid-receipt-results").innerHTML = "";
   invalidateSidebar();
@@ -3719,6 +3879,7 @@ async function exitCredentials() {
     toast(t("logout_wait_paid"), "error");
     return;
   }
+  endedAccountEmail = null;
   receiptViewGeneration++;
   accountGeneration++;
   $("#paid-receipt-results").innerHTML = "";
@@ -3777,6 +3938,7 @@ $("#byok-exit").addEventListener("click", exitCredentials);
 // what got the visitor past the gate, never when the gate is off entirely
 // (nothing to log out of then) and never alongside the BYOK badge.
 function applyCodeMode() {
+  reconcileEndedComposer();
   receiptViewGeneration++;
   $("#paid-receipt-results").innerHTML = "";
   invalidateSidebar();

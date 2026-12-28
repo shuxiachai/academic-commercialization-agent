@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from academic_agent.byok_model import BYOK_MODEL_PATTERN
-from academic_agent.run_spec import AssessmentMode, DecisionContext, SearchPlan
+from academic_agent.run_spec import AssessmentMode, DecisionContext, PaperOverrides, SearchPlan
 from academic_agent.pdf_extractor import PDFInputCoverage
 
 #: "unknown" means the status or terminal file could not be read, not that the run
@@ -72,6 +72,11 @@ class RunRequest(BaseModel):
         description="Id returned by POST /api/papers, to anchor the run on an "
                     "uploaded paper rather than on the topic alone",
     )
+    paper_overrides: PaperOverrides | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        description="Only changed contribution, application, figures and novelty fields. "
+                    "Requires paper_id; applies to this run without changing the upload.",
+    )
     decision_context: DecisionContext | None = Field(
         default=None,
         description="Optional actor, asset, and decision gate. Omission produces "
@@ -122,6 +127,16 @@ class RunRequest(BaseModel):
     def _byok_is_all_or_nothing(self) -> "RunRequest":
         _check_byok(self.llm_provider, self.llm_api_key, self.serper_api_key,
                     self.tavily_api_key, self.llm_model)
+        return self
+
+    @model_validator(mode="after")
+    def _corrections_need_a_paper(self) -> "RunRequest":
+        if self.paper_overrides is not None:
+            if not self.paper_id:
+                raise ValueError("paper_overrides requires paper_id")
+            # Empty edits have the old request/receipt shape, not a new intent.
+            if not self.paper_overrides.model_dump():
+                self.paper_overrides = None
         return self
 
     @property
