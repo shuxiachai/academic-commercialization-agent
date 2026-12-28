@@ -14,7 +14,7 @@ import {
   attachCitations, citationIndex, decisionBrief, decisionVerdict, passageIn, renderDecisionBrief, renderDecisionVerdict,
   renderMarkdown, renderScorecard, sampleFacts, samplesInOrder, sampleTitle,
 } from "./result.js";
-import { contentsFor, watchHeadings } from "./contents.js";
+import { contentsFor, findPassage, passageAt, watchHeadings } from "./contents.js";
 import * as i18n from "./i18n.js";
 import { applySamples, st as t } from "./samples_i18n.js";
 
@@ -28,6 +28,8 @@ let samples = [];
 let current = null;
 // The sample whose report is on screen, null while one loads or after a failure.
 let rendered = null;
+// Where the report being read from the server is to come back to.
+let opening = {};
 // A slow response for a sample the visitor has already left must not paint
 // over the one they chose next.
 let generation = 0;
@@ -497,10 +499,11 @@ function neighbours(sample) {
   return block;
 }
 
-async function open(slug, focusLinkedSection = false, scroll = null) {
+async function open(slug, focusLinkedSection = false, scroll = null, place = null) {
   const sample = samples.find((item) => item.slug === slug);
   current = sample ? slug : null;
   rendered = null;
+  opening = { scroll, place };
   contents = null;
   // The old report is going away, whether this one loads or not: its
   // observer must not keep marking links that are gone.
@@ -532,7 +535,7 @@ async function open(slug, focusLinkedSection = false, scroll = null) {
     // page's retry keeps it in its panel; the button is about to be removed.
     if (mine === generation) note("samples_read_failed", () => {
       reader.focus({ preventScroll: true });
-      open(slug, focusLinkedSection, scroll);
+      open(slug, focusLinkedSection, scroll, place);
     });
     return;
   }
@@ -570,13 +573,15 @@ async function open(slug, focusLinkedSection = false, scroll = null) {
   );
   rendered = slug;
   // The browser looked for a #section-N target before the report existed:
-  // a shared link to a section, Back to one from another sample, or a
-  // language switch while reading one.
+  // a shared link to a section, or Back to one from another sample.
   const anchor = location.hash ? location.hash.slice(1) : "";
   const target = toc?.headings.find((heading) => heading.id === anchor);
   // An entry the reader has been in says where they were, and that comes
-  // before its section: they may have read on from the heading.
-  if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
+  // before its section: they may have read on from the heading. After a change
+  // of language that is a passage, where it can be found again (#1456).
+  const passage = place && findPassage(reader, place);
+  if (passage) window.scrollBy({ top: passage.getBoundingClientRect().top - place.offset, behavior: "instant" });
+  else if (typeof scroll === "number") window.scrollTo({ top: scroll, behavior: "instant" });
   else target?.scrollIntoView();
   // The report arrives asynchronously. Do not steal focus from a control the
   // reader reached while waiting, and prevent focus from replacing the
@@ -608,10 +613,15 @@ function route() {
 const langSelect = $("#ui-lang");
 langSelect.value = i18n.language();
 langSelect.addEventListener("change", () => {
+  // Before any words change. While a report loads, where it was to come back to.
+  const { scroll, place } = !rendered ? opening : {
+    scroll: window.scrollY,
+    place: window.scrollY > 0 ? passageAt(reader, 0, window.innerHeight) : null,
+  };
   i18n.setLanguage(langSelect.value);
   applySamples();
   if (listFailed) note("samples_list_failed", () => location.reload());
-  else if (current) open(current);
+  else if (current) open(current, false, scroll, place);
   else showTitle(null);
 });
 window.addEventListener("popstate", () => {

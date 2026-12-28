@@ -11,6 +11,7 @@ import { createPaidReceipts } from "./paid_receipts.js";
 import { modelKind } from "./model_kind.js";
 import { showToast } from "./toast.js";
 import { createLimitTracker } from "./field_limit.js";
+import { findPassage, passageAt } from "./contents.js";
 const t = i18n.t;
 
 // For whoever is looking at a page that does not respond: "scripts" once
@@ -1701,7 +1702,9 @@ let returning = null;
 function rememberScroll() {
   clearTimeout(scrollNote);
   scrollNote = 0;
-  if (!activeRunId || returning) return;
+  // While a passage is being put back the entry has the position it had in the
+  // other language: from where the passage stands again, the new one counts.
+  if (!activeRunId || (returning && !(returning.place && returning.there))) return;
   try { history.replaceState({ ...history.state, scroll: runScroller().scrollTop }, ""); }
   catch { /* the entry keeps the position it last had */ }
 }
@@ -1717,23 +1720,47 @@ function rememberTab(tab) {
 
 function stopReturning() {
   returning?.watch.disconnect();
+  returning?.head.disconnect();
   returning = null;
 }
 
-/** Put the pane back at `top` as the run is drawn. A new entry has no position and starts at the top. */
-function returnTo(top) {
+/** Put the pane back at `top` as the run is drawn, or, once it is there, with
+ * the passage `place` where it stood. A new entry has no position and starts
+ * at the top. */
+function returnTo(top, place = null) {
   stopReturning();
   if (!(top > 0)) return;
   const put = () => {
     const pane = runScroller();
-    pane.scrollTop = top;
+    const passage = place && findPassage(pane, place);
+    const off = () => passage.getBoundingClientRect().top - pane.getBoundingClientRect().top - place.offset;
+    pane.scrollTop = passage ? pane.scrollTop + off() : top;
     // As far as the pane goes yet: a run half drawn is shorter than `top`.
     returning.at = pane.scrollTop;
+    returning.there = passage ? Math.abs(off()) <= 1 : !place && Math.abs(pane.scrollTop - top) <= 1;
     lastRunScroll = pane.scrollTop;
+    if (passage) scrollNote ||= setTimeout(rememberScroll, 200);
   };
-  returning = { watch: new MutationObserver(put), at: runScroller().scrollTop };
+  // On a phone the run's header scrolls with the pane, and its lines wrap anew
+  // while it is filled. The browser moves the pane by that much, which would
+  // pass for the reader's own scroll, so it is put back in the same frame. Not
+  // when the window changes its width: the numbers are another layout's then.
+  const width = $("#pane-run").offsetWidth;
+  const head = new ResizeObserver(() => { if ($("#pane-run").offsetWidth === width) put(); });
+  returning = { watch: new MutationObserver(put), head, at: runScroller().scrollTop, top, place, there: false };
   // The whole pane: on a phone the run's header scrolls with it.
   returning.watch.observe($("#pane-run"), { childList: true, subtree: true });
+  head.observe($("#run-head"));
+}
+
+/** Where the reader of the open run is, for openRun() to bring back when the
+ * same run is drawn again in another language. Taken before any words change. */
+function readingPlace() {
+  // Still on the way to a place: that one, not where the half-drawn run stands.
+  if (returning && !returning.there) return { scroll: returning.top, place: returning.place };
+  const pane = runScroller();
+  const { top, bottom } = pane.getBoundingClientRect();
+  return { scroll: pane.scrollTop, place: passageAt(pane, top, bottom) };
 }
 
 for (const pane of ["#pane-run", "#run-body"]) {
@@ -1779,7 +1806,7 @@ window.addEventListener("pagehide", rememberScroll);
 // openRun() for the same run drawn again in another language.
 let stageSeen = { runId: null, order: -1 };
 
-async function openRun(runId, { known, push = true, scroll, tab, focusTitle = false } = {}) {
+async function openRun(runId, { known, push = true, scroll, place, tab, focusTitle = false } = {}) {
   stopFollowing();
   // Another run, or this one drawn again in another language.
   dropLiveDraft();
@@ -1804,7 +1831,7 @@ async function openRun(runId, { known, push = true, scroll, tab, focusTitle = fa
   body.hidden = false;
   lastRunScroll = 0;
   if (!known) body.append(runLoadingView());
-  returnTo(scroll);
+  returnTo(scroll, place);
   // The tab this entry was left on, when Back, Forward, a reload or a change
   // of language brings it back (#766, #589). The run's first draw selects
   // it, and then the position it was measured at applies to it. A run that
@@ -1823,7 +1850,7 @@ async function openRun(runId, { known, push = true, scroll, tab, focusTitle = fa
     } else if (scroll > 0) {
       // The tab is on screen: the position measured in it goes back now, in
       // that order.
-      returnTo(scroll);
+      returnTo(scroll, place);
     }
     pendingTab = null;
   };
@@ -6313,6 +6340,7 @@ window.addEventListener("popstate", () => {
 const langSelect = $("#ui-lang");
 langSelect.value = i18n.language();
 langSelect.addEventListener("change", () => {
+  const reading = activeRunId ? readingPlace() : null;
   i18n.setLanguage(langSelect.value);
   document.title = currentTitle();
   paintAccountIdentity();
@@ -6342,8 +6370,9 @@ langSelect.addEventListener("change", () => {
   // The same run in the new language, on the tab it was on: the one its entry
   // keeps (rememberTab), as Back and Forward reopen it. Without it every
   // switch moved a reader off Sources to the first tab (#589). A tab the run
-  // no longer has gives the first, as render() decides.
-  if (activeRunId) openRun(activeRunId, { push: false, tab: history.state?.tab });
+  // no longer has gives the first, as render() decides. And at the passage the
+  // reader was at (#1456).
+  if (activeRunId) openRun(activeRunId, { push: false, tab: history.state?.tab, ...reading });
 });
 
 /* ── Boot ──────────────────────────────────────────────────────────── */
