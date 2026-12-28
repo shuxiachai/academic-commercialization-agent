@@ -19,6 +19,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 from api import papers, runs
+from tests.test_pdf_extraction import pdf_bytes
 
 
 class _PapersTestBase(unittest.TestCase):
@@ -157,12 +158,12 @@ class DiscardTests(_PapersTestBase):
 
         from api.main import app
 
-        with patch("api.main.extract_paper_contribution",
+        with patch("api.main.extract_paper_contribution_from_text",
                    side_effect=ValueError(r"not a paper C:\private\top-secret")):
             with TestClient(app) as client:
                 response = client.post(
                     "/api/papers",
-                    files={"file": ("p.pdf", b"%PDF-1.4 body", "application/pdf")},
+                    files={"file": ("p.pdf", pdf_bytes(), "application/pdf")},
                 )
 
         self.assertEqual(response.status_code, 422)
@@ -253,11 +254,11 @@ class DiscardTests(_PapersTestBase):
             delta_from_prior="y" * 15, commercialization_topic="z" * 15,
             search_keywords=["a", "b", "c"],
         )
-        with patch("api.main.extract_paper_contribution", return_value=contribution):
+        with patch("api.main.extract_paper_contribution_from_text", return_value=contribution):
             with TestClient(app) as client:
                 response = client.post(
                     "/api/papers",
-                    files={"file": ("p.pdf", b"%PDF-1.4 body", "application/pdf")},
+                    files={"file": ("p.pdf", pdf_bytes(), "application/pdf")},
                 )
 
         self.assertEqual(response.status_code, 200)

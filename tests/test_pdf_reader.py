@@ -59,14 +59,14 @@ def test_a_page_without_text_is_not_an_error():
     assert pdf_reader.read_in_process(str(_pdf([""])))["text"] == ""
 
 
-def test_a_protected_file_can_not_be_read(tmp_path):
+def test_a_protected_file_is_told_apart(tmp_path):
     from reportlab.pdfgen import canvas
 
     path = tmp_path / "locked.pdf"
     pdf = canvas.Canvas(str(path), encrypt="secret")
     pdf.drawString(60, 700, "Protected words")
     pdf.save()
-    assert pdf_reader.read_in_process(str(path)) == {"error": "unreadable"}
+    assert pdf_reader.read_in_process(str(path)) == {"error": "password"}
 
 
 def test_a_damaged_file_can_not_be_read(tmp_path):

@@ -67,14 +67,17 @@ from academic_agent.auxiliary_usage import (  # noqa: E402
     helper_calls_failing,
 )
 from academic_agent.pdf_extractor import (  # noqa: E402
+    PDFNoText,
+    PDFPasswordRequired,
     PaperContribution,
-    extract_paper_contribution,
+    extract_paper_contribution_from_text,
+    read_paper_text,
 )
 from api import access, accounts, identity, papers, receipts, runs  # noqa: E402  — must follow load_dotenv
 from api import account_backup, account_export, account_keys, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, samples
 from api.cleanup import CleanupAudit  # noqa: E402
 from api.maintenance import MaintenanceDeferred  # noqa: E402
-from api.upload_boundary import PaperUploadBoundary, release_upload_slot  # noqa: E402
+from api.upload_boundary import MAX_UPLOAD_PARSERS, PaperUploadBoundary, release_upload_slot  # noqa: E402
 from api.models import (  # noqa: E402
     AlertStatus,
     AuthConfig,
@@ -148,6 +151,17 @@ _maintenance_lock = threading.Lock()
 # Keep shielded extraction waiters alive after request cancellation. Their
 # threads own persistence/raw cleanup; cancellation is not a thread kill.
 _paper_jobs: set[asyncio.Task] = set()
+_paper_preflight_slots = threading.BoundedSemaphore(MAX_UPLOAD_PARSERS)
+_PAPER_PREFLIGHT_REFUSALS = {
+    "pdf_no_text": (
+        "This PDF has no text to read; it may be a scan. Use a version with selectable text. "
+        "This did not use one of today's runs."
+    ),
+    "pdf_encrypted": (
+        "This PDF is protected by a password. Remove the password and attach it again. "
+        "This did not use one of today's runs."
+    ),
+}
 
 
 def _refusal_response(description: str, *codes: str) -> dict:
@@ -2816,14 +2830,25 @@ async def receipt_error(_request: Request, exc: receipts.ReceiptError):
 class _PaperHTTPError(HTTPException):
     """Existing HTTP failure plus an independent, already-projected observation."""
 
-    def __init__(self, original: HTTPException, summary: dict):
+    def __init__(
+        self,
+        original: HTTPException,
+        summary: dict,
+        *,
+        preflight: bool = False,
+        receipt_recorded: bool | None = None,
+    ):
         super().__init__(original.status_code, original.detail, headers=original.headers)
-        self.auxiliary_usage = summary
+        self.body = {"detail": original.detail, "auxiliary_usage": summary}
+        self.preflight = preflight
+        self.receipt_recorded = preflight if receipt_recorded is None else receipt_recorded
+        if preflight:
+            self.body["error_code"] = self.headers["X-Error-Code"]
 
 
 @app.exception_handler(_PaperHTTPError)
 async def paper_http_error(_request: Request, exc: _PaperHTTPError):
-    return JSONResponse({"detail": exc.detail, "auxiliary_usage": exc.auxiliary_usage},
+    return JSONResponse(exc.body,
                         status_code=exc.status_code, headers={"Cache-Control": "no-store", **(exc.headers or {})})
 
 
@@ -2892,7 +2917,12 @@ def _receipt_body(record: dict) -> dict:
         if record["state"] == "failed":
             if not 400 <= record["status"] <= 599 or not isinstance(body.get("detail"), str):
                 raise ValueError("Invalid failed receipt")
-            if body.get("error_code") not in {None, "concurrency_limit", "daily_quota_exceeded", "account_busy",
+            code = body.get("error_code")
+            if code in _PAPER_PREFLIGHT_REFUSALS:
+                if record["kind"] != "paper" or record["status"] != 422 or not isinstance(body.get("auxiliary_usage"), dict):
+                    raise ValueError("Invalid paper preflight receipt")
+                return {"detail": body["detail"], "error_code": code, "auxiliary_usage": body["auxiliary_usage"]}
+            if code not in {None, "concurrency_limit", "daily_quota_exceeded", "account_busy",
                                               "account_daily_quota_exceeded", "upload_capacity", "rate_limited",
                                               "trial_daily_exhausted", "byok_required", "not_a_pdf",
                                               "paper_extraction_failed", "paper_storage_failed",
@@ -2900,13 +2930,18 @@ def _receipt_body(record: dict) -> dict:
                                               "run_not_found", "run_still_running",
                                               "run_already_completed", "run_progress_unusable"}:
                 raise ValueError("Invalid failure category")
-            body = {"detail": body["detail"], "error_code": body.get("error_code")}
-            if record["kind"] == "paper" and record.get("resource_id"):
-                # A parsing failure can follow a billed extraction. Project the
-                # same authorized observation as GET without rewriting receipts
-                # or depending on the discarded paper's extraction metadata.
-                body["auxiliary_usage"] = auxiliary_usage.paper_summary(record["resource_id"])
-            return body
+            result = {"detail": body["detail"], "error_code": code}
+            if record["kind"] == "paper":
+                if record.get("resource_id"):
+                    # A parsing failure can follow a billed extraction. Project the
+                    # same authorized observation as GET without rewriting receipts
+                    # or depending on the discarded paper's extraction metadata.
+                    result["auxiliary_usage"] = auxiliary_usage.paper_summary(record["resource_id"])
+                elif code == "upload_capacity" and "auxiliary_usage" in body:
+                    if record["status"] != 429 or not isinstance(body["auxiliary_usage"], dict):
+                        raise ValueError("Invalid paper capacity receipt")
+                    result["auxiliary_usage"] = body["auxiliary_usage"]
+            return result
         if record["kind"] == "paper":
             if record["status"] != 200 or body["paper_id"] != record["resource_id"]:
                 raise ValueError("Invalid paper receipt")
@@ -3693,26 +3728,47 @@ async def _read_capped(file: UploadFile, limit: int) -> bytes:
 def _extract_paper_with_paid_reservation(
     pdf_path: str,
     *,
+    resources: contextlib.ExitStack,
+    abandoned: threading.Event,
+    release_preflight,
     owner: str | None,
     byok: bool,
     llm_provider: str | None,
     llm_api_key: str | None,
     llm_model: str | None = None,
 ) -> PaperContribution:
-    """Extract while the actual worker thread owns the paid-operation slot.
+    """Keep the worker's shared slot through parsing, model work and finalization."""
+    charge = resources.enter_context(runs.reserve_inline_preflight(owner=owner, byok=byok))
+    if abandoned.is_set():
+        raise _PaperAbandoned
+    try:
+        text, coverage = read_paper_text(pdf_path)
+    except (PDFNoText, PDFPasswordRequired) as exc:
+        code = "pdf_no_text" if isinstance(exc, PDFNoText) else "pdf_encrypted"
+        raise _PaperReadRefusal(
+            HTTPException(422, _PAPER_PREFLIGHT_REFUSALS[code], headers={"X-Error-Code": code})
+        ) from exc
+    if not charge(abandoned.is_set):
+        raise _PaperAbandoned
+    release_preflight()
+    return extract_paper_contribution_from_text(
+        text, coverage,
+        llm_provider=llm_provider if byok else None,
+        llm_api_key=llm_api_key if byok else None,
+        llm_model=llm_model if byok else None,
+    )
 
-    asyncio cancellation stops awaiting ``to_thread`` but cannot stop its
-    underlying thread. Keeping the reservation in the request coroutine would
-    therefore publish a free slot while the provider call was still running.
-    The worker thread instead releases it only when extraction really exits.
-    """
-    with runs.reserve_inline_paid_operation(owner=owner, byok=byok):
-        return extract_paper_contribution(
-            pdf_path,
-            llm_provider=llm_provider if byok else None,
-            llm_api_key=llm_api_key if byok else None,
-            llm_model=llm_model if byok else None,
-        )
+
+class _PaperReadRefusal(Exception):
+    """An actionable rejection established before model admission."""
+
+    def __init__(self, error: HTTPException):
+        super().__init__(error.detail)
+        self.error = error
+
+
+class _PaperQueueFull(RuntimeError):
+    """All paper preflight slots already have work."""
 
 
 class _PaperStorageError(OSError):
@@ -3720,7 +3776,7 @@ class _PaperStorageError(OSError):
 
 
 class _PaperAbandoned(RuntimeError):
-    """Queued work lost its waiter before provider admission; cleanup only."""
+    """The waiter left before provider admission; cleanup only."""
 
 
 async def _process_uploaded_paper(paper_id: str, pdf_path: str, **credentials) -> PaperContribution:
@@ -3734,19 +3790,45 @@ async def _process_uploaded_paper(paper_id: str, pdf_path: str, **credentials) -
     """
     abandoned = threading.Event()
     ticket = receipts.current()
+    if not _paper_preflight_slots.acquire(blocking=False):
+        papers.discard(paper_id)
+        raise _PaperQueueFull
+    ownership = threading.Lock()
+    claimed = False
+    preflight_pending = True
+    stored = False
 
-    def execute_owned() -> PaperContribution:
-        stored = False
+    def release_preflight() -> None:
+        nonlocal preflight_pending
+        with ownership:
+            if preflight_pending:
+                preflight_pending = False
+                _paper_preflight_slots.release()
+
+    def cleanup_unstarted() -> bool:
+        nonlocal claimed
+        with ownership:
+            if claimed:
+                return False
+            claimed = True
+        try:
+            papers.discard(paper_id)
+        finally:
+            release_preflight()
+        return True
+
+    def execute_owned(resources: contextlib.ExitStack) -> PaperContribution:
+        nonlocal stored
         try:
             # Shielding assigns cleanup ownership, not permission to spend
             # money for a request already abandoned while waiting for a thread.
             if abandoned.is_set():
-                if ticket is not None:
-                    ticket.finish({"detail": "The request was abandoned before provider admission; no extraction started."},
-                                  409, failed=True)
                 raise _PaperAbandoned
             receipts.bind_resource(paper_id)
-            contribution = _extract_paper_with_paid_reservation(pdf_path, **credentials)
+            contribution = _extract_paper_with_paid_reservation(
+                pdf_path, resources=resources, abandoned=abandoned,
+                release_preflight=release_preflight, **credentials,
+            )
             try:
                 papers.save_extraction(paper_id, contribution.model_dump())
             except OSError as exc:
@@ -3758,9 +3840,14 @@ async def _process_uploaded_paper(paper_id: str, pdf_path: str, **credentials) -
                 # the normal paper TTL; raw input was removed by save_extraction.
                 ticket.finish({"paper_id": paper_id}, 200)
             return contribution
-        except (receipts.ReceiptError, _PaperAbandoned):
-            # A failed commit is unavailable acknowledgement, not extraction
-            # failure. Queued abandonment already has its own final receipt.
+        except _PaperAbandoned:
+            if ticket is not None:
+                ticket.finish({"detail": "The request was abandoned before provider admission; no model call started."},
+                              409, failed=True)
+            raise
+        except (receipts.ReceiptError, _PaperReadRefusal):
+            # Read refusals need the finalized usage observation. Receipt
+            # storage failures remain unavailable acknowledgements.
             raise
         except Exception as exc:  # noqa: BLE001 - SDK/parser failures vary; actual thread owns finality
             if ticket is not None:
@@ -3780,25 +3867,57 @@ async def _process_uploaded_paper(paper_id: str, pdf_path: str, **credentials) -
                 ticket.finish({"detail": "The original request failed and was not retried. This does not establish zero cost.",
                                "error_code": code}, status, failed=True)
             raise
-        finally:
-            if not stored or (abandoned.is_set() and ticket is None):
-                papers.discard(paper_id)
 
     def execute() -> PaperContribution:
-        # Bind inside the actual thread, not the cancellable HTTP waiter.
-        with auxiliary_usage.paper_operation(paper_id) as collector:
-            contribution = execute_owned()
-        contribution._auxiliary_usage = collector.summary()
-        return contribution
+        nonlocal claimed
+        with ownership:
+            if claimed:
+                raise _PaperAbandoned
+            claimed = True
+        try:
+            with contextlib.ExitStack() as resources:
+                try:
+                    with auxiliary_usage.paper_operation(paper_id) as collector:
+                        try:
+                            result = execute_owned(resources)
+                        except _PaperReadRefusal as exc:
+                            result = exc
+                    if isinstance(result, _PaperReadRefusal):
+                        response = _PaperHTTPError(result.error, collector.summary(), preflight=True)
+                        if ticket is not None:
+                            ticket.finish(response.body, response.status_code, failed=True)
+                        raise response from result
+                    result._auxiliary_usage = collector.summary()
+                    return result
+                finally:
+                    if not stored or (abandoned.is_set() and ticket is None):
+                        papers.discard(paper_id)
+        finally:
+            release_preflight()
 
-    task = asyncio.create_task(asyncio.to_thread(execute))
+    async def dispatch() -> PaperContribution:
+        try:
+            return await asyncio.to_thread(execute)
+        except (OSError, RuntimeError) as exc:
+            if cleanup_unstarted():
+                raise _PaperStorageError("Could not start PDF preparation.") from exc
+            raise
+
+    pending = dispatch()
+    try:
+        task = asyncio.create_task(pending)
+    except RuntimeError as exc:
+        pending.close()
+        cleanup_unstarted()
+        raise _PaperStorageError("Could not schedule PDF preparation.") from exc
     _paper_jobs.add(task)
 
     def finished(done: asyncio.Task) -> None:
         _paper_jobs.discard(done)
         if done.cancelled():
             abandoned.set()
-        else:
+        cleanup_unstarted()
+        if not done.cancelled():
             # A disconnected waiter cannot retrieve an exception. Observe it
             # without logging provider messages that may contain credentials.
             error = done.exception()
@@ -3834,8 +3953,8 @@ async def _process_uploaded_paper(paper_id: str, pdf_path: str, **credentials) -
             "byok_required", "sign_in_required"),
         403: _refusal_response("Verify the signed-in account's email address, then retry", "email_unverified"),
         422: _account_error_response(
-            "Correct the upload form fields, or retry with a PDF whose contribution can be extracted",
-            "paper_extraction_failed", validation=True),
+            "Correct the upload form fields, provide a PDF with selectable text, or remove its password",
+            "paper_extraction_failed", "pdf_no_text", "pdf_encrypted", validation=True),
         429: _refusal_response(
             "Wait for preprocessing, the active operation, or the quota window to clear",
             "account_busy", "account_daily_quota_exceeded", "concurrency_limit",
@@ -3931,7 +4050,11 @@ async def upload_paper(
                                              llm_model=llm_model)
         except HTTPException as exc:
             if ticket is not None:
-                await asyncio.to_thread(_record_rejection, ticket, exc)
+                if isinstance(exc, _PaperHTTPError) and exc.preflight:
+                    if not exc.receipt_recorded:
+                        await asyncio.to_thread(ticket.finish, exc.body, exc.status_code, failed=True)
+                else:
+                    await asyncio.to_thread(_record_rejection, ticket, exc)
             raise
 
 
@@ -3958,6 +4081,8 @@ async def _upload_paper_bytes(buffer: list[bytes], http_request: Request, *, own
         return await _uploaded_paper_result(paper_id, pdf_path, owner=owner, byok=byok,
                                             llm_provider=llm_provider, llm_api_key=llm_api_key,
                                             llm_model=llm_model)
+    except _PaperHTTPError:
+        raise
     except HTTPException as exc:
         summary = await asyncio.to_thread(auxiliary_usage.paper_summary, paper_id)
         raise _PaperHTTPError(exc, summary) from exc
@@ -3980,6 +4105,17 @@ async def _uploaded_paper_result(paper_id, pdf_path, *, owner, byok, llm_provide
         )
     except (runs.ConcurrencyLimitReached, runs.DailyCapReached) as exc:
         raise _admission_refusal(exc) from exc
+    except _PaperQueueFull as exc:
+        summary = await asyncio.to_thread(auxiliary_usage.paper_summary, paper_id)
+        raise _PaperHTTPError(
+            HTTPException(
+                429, "PDF preparation capacity is full. Wait for another upload to finish.",
+                headers={"X-Error-Code": "upload_capacity", "Retry-After": "10"},
+            ),
+            summary,
+            preflight=True,
+            receipt_recorded=False,
+        ) from exc
     except runs.PaidLedgerUnavailable as exc:
         _LOGGER.error("Paid-operation accounting blocked paper (%s)", type(exc).__name__)
         raise HTTPException(
@@ -3997,7 +4133,7 @@ async def _uploaded_paper_result(paper_id, pdf_path, *, owner, byok, llm_provide
             detail="Could not safely store the paper extraction.",
             headers={"X-Error-Code": "paper_storage_failed"},
         ) from exc
-    except receipts.ReceiptError:
+    except (receipts.ReceiptError, _PaperHTTPError):
         # A failed receipt write is an unknown acknowledgement, not malformed
         # provider output and never permission to send a second extraction.
         raise

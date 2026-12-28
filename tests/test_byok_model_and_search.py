@@ -24,6 +24,7 @@ from academic_agent.llm_config import MODEL_ENV_NAMES, resolve_provider_config
 from api import papers
 from api.models import ResumeRunRequest, RunRequest
 from api.runs import BYOKCredentials
+from tests.test_pdf_extraction import pdf_bytes
 
 _OPERATOR_ENV = {
     "PATH": "/usr/bin",
@@ -194,15 +195,15 @@ class PaperUploadModelTests(unittest.TestCase):
 
         seen: dict = {}
 
-        def capture(_path, **kwargs):
+        def capture(_text, _coverage, **kwargs):
             seen.update(kwargs)
             raise ValueError("stop after capture")
 
-        with mock.patch("api.main.extract_paper_contribution", side_effect=capture):
+        with mock.patch("api.main.extract_paper_contribution_from_text", side_effect=capture):
             with TestClient(app) as client:
                 response = client.post(
                     "/api/papers", data=form,
-                    files={"file": ("p.pdf", b"%PDF-1.4 body", "application/pdf")})
+                    files={"file": ("p.pdf", pdf_bytes(), "application/pdf")})
         return response, seen
 
     def test_the_visitors_model_reaches_the_extractor(self):

@@ -27,13 +27,17 @@ _ENVIRONMENT = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR")
 
 def read(pdf_path: str) -> dict:
     """The text with its coverage, or an error."""
+    from pypdfium2 import PdfiumError
+    from pypdfium2.raw import FPDF_ERR_PASSWORD
+
     from academic_agent.pdf_extractor import extract_pdf_text
 
     coverage: dict = {}
     try:
         return {"text": extract_pdf_text(pdf_path, coverage=coverage), "coverage": coverage}
-    except Exception:  # noqa: BLE001 - any parser error means the same to the caller
-        return {"error": "unreadable"}
+    except Exception as exc:  # noqa: BLE001 - any other parser error means the same to the caller
+        locked = isinstance(exc, PdfiumError) and exc.err_code == FPDF_ERR_PASSWORD
+        return {"error": "password" if locked else "unreadable"}
 
 
 def read_in_process(pdf_path: str) -> dict:

@@ -750,14 +750,43 @@ def extract_paper_contribution(
     it runs on the deployment's own credentials as before. title_lookup
     replaces the arXiv title lookup, for tests and offline callers.
     """
+    text, coverage = read_paper_text(pdf_path)
+    return extract_paper_contribution_from_text(
+        text, coverage, llm_provider=llm_provider, llm_api_key=llm_api_key,
+        llm_model=llm_model, title_lookup=title_lookup,
+    )
+
+
+class PDFNoText(ValueError):
+    """A PDF was read successfully but contained no usable text."""
+
+
+class PDFPasswordRequired(ValueError):
+    """PDFium could not open a document without its password."""
+
+
+def read_paper_text(pdf_path: str | Path) -> tuple[str, dict]:
     from academic_agent import pdf_reader
 
     result = pdf_reader.read_in_process(str(pdf_path))
+    if result.get("error") == "password":
+        raise PDFPasswordRequired("PDF requires a password")
     if "error" in result:
         raise ValueError(f"PDF could not be read: {result['error']}")
     text, coverage = result["text"], result["coverage"]
     if not text.strip():
-        raise ValueError("PDF contains no extractable text")
+        raise PDFNoText("PDF contains no extractable text")
+    return text, coverage
+
+
+def extract_paper_contribution_from_text(
+    text: str, coverage: dict, *,
+    llm_provider: str | None = None,
+    llm_api_key: str | None = None,
+    llm_model: str | None = None,
+    title_lookup: Callable[[str, str], TitleLookup] | None = None,
+) -> PaperContribution:
+    """Build the contribution from the bounded text and its actual coverage."""
     doi_found   = _find_doi(text)
     arxiv_url   = _find_arxiv_url(text)
 

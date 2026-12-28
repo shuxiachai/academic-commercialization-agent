@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -30,13 +31,24 @@ from academic_agent.pdf_extractor import (
 )
 
 
-def _pdf(pages: list[str]) -> Path:
+def _pdf(pages: list[str], *, path: Path | None = None, encrypt=None) -> Path:
     """Write a real PDF whose n-th page contains the n-th string."""
+    path = path or Path(tempfile.mkdtemp()) / "paper.pdf"
+    _write_pdf(str(path), pages, encrypt=encrypt)
+    return path
+
+
+def pdf_bytes(text: str = "Offline paper text") -> bytes:
+    out = BytesIO()
+    _write_pdf(out, [text])
+    return out.getvalue()
+
+
+def _write_pdf(target, pages, *, encrypt=None):
     from reportlab.lib.pagesizes import letter
     from reportlab.pdfgen import canvas
 
-    path = Path(tempfile.mkdtemp()) / "paper.pdf"
-    pdf = canvas.Canvas(str(path), pagesize=letter)
+    pdf = canvas.Canvas(target, pagesize=letter, encrypt=encrypt)
     for body in pages:
         y = 750
         # One drawString per line: reportlab does not wrap, and a single long
@@ -46,7 +58,6 @@ def _pdf(pages: list[str]) -> Path:
             y -= 14
         pdf.showPage()
     pdf.save()
-    return path
 
 
 class PageSelectionTests(unittest.TestCase):
@@ -288,7 +299,7 @@ _GROWN_AT = [
 ]
 
 
-def _typeset(*lines: list[tuple], named: str | None = "as they are", matrix=None) -> Path:
+def _typeset(*lines: list[tuple], named: str | None = "as they are", matrix=None, path: Path | None = None) -> Path:
     """Write lines of (font, size, rise, text) parts.
 
     named is the entry that the minus and the times sign get in the font's
@@ -298,7 +309,7 @@ def _typeset(*lines: list[tuple], named: str | None = "as they are", matrix=None
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.pdfgen import canvas
 
-    path = Path(tempfile.mkdtemp()) / "paper.pdf"
+    path = path or Path(tempfile.mkdtemp()) / "paper.pdf"
     # ReportLab brings this font with it, and it has both signs.
     pdfmetrics.registerFont(TTFont("Vera", "Vera.ttf"))
     page = canvas.Canvas(str(path), pageCompression=0)

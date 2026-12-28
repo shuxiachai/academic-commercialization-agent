@@ -35,6 +35,7 @@ from api.runs import (
     _OPERATOR_BILLED_ENV,
     BYOKCredentials,
 )
+from tests.test_pdf_extraction import pdf_bytes
 
 _OPERATOR_ENV = {
     "PATH": "/usr/bin",
@@ -362,7 +363,9 @@ class UploadIsBilledToWhoeverBroughtTheKeyTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    _PDF = {"file": ("p.pdf", b"%PDF-1.4 body", "application/pdf")}
+    @property
+    def _PDF(self):
+        return {"file": ("p.pdf", pdf_bytes(), "application/pdf")}
     _CREDS = {"llm_provider": "openai", "llm_api_key": "guest-openai-key", "llm_model": "gpt-4o"}
 
     def _post(self, data=None, headers=None):
@@ -379,12 +382,12 @@ class UploadIsBilledToWhoeverBroughtTheKeyTests(unittest.TestCase):
 
         captured: dict = {}
 
-        def _extract(path, **kwargs):
+        def _extract(_text, _coverage, **kwargs):
             captured.update(kwargs)
             raise ValueError("stop here; the model call is not under test")
 
         with mock.patch.object(access, "ACCESS_CODE", "secret"), \
-                mock.patch("api.main.extract_paper_contribution", _extract):
+                mock.patch("api.main.extract_paper_contribution_from_text", _extract):
             response = self._post(self._CREDS)
 
         self.assertEqual(response.status_code, 422, response.text)
@@ -404,7 +407,7 @@ class UploadIsBilledToWhoeverBroughtTheKeyTests(unittest.TestCase):
 
         captured: dict = {}
 
-        def _extract(path, **kwargs):
+        def _extract(_text, _coverage, **kwargs):
             captured.update(kwargs)
             raise ValueError("stop here; the model call is not under test")
 
@@ -412,7 +415,7 @@ class UploadIsBilledToWhoeverBroughtTheKeyTests(unittest.TestCase):
         credentials["llm_provider"] = "qwen"
         credentials["llm_api_key"] = "guest-qwen-key"
         with mock.patch.object(access, "ACCESS_CODE", "secret"), \
-                mock.patch("api.main.extract_paper_contribution", _extract):
+                mock.patch("api.main.extract_paper_contribution_from_text", _extract):
             response = self._post(credentials)
 
         self.assertEqual(response.status_code, 422, response.text)
@@ -433,12 +436,12 @@ class UploadIsBilledToWhoeverBroughtTheKeyTests(unittest.TestCase):
 
         captured: dict = {}
 
-        def _extract(path, **kwargs):
+        def _extract(_text, _coverage, **kwargs):
             captured.update(kwargs)
             raise ValueError("stop")
 
         with mock.patch.object(access, "ACCESS_CODE", "secret"), \
-                mock.patch("api.main.extract_paper_contribution", _extract):
+                mock.patch("api.main.extract_paper_contribution_from_text", _extract):
             response = self._post(headers={"X-Access-Code": "secret"})
 
         self.assertEqual(response.status_code, 422)
