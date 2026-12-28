@@ -46,8 +46,9 @@ def test_every_request_audit_in_the_two_smokes_answers_them():
     # composer_smoke's eighth is the loading journey (_loading_journey), which
     # also serves the page for /run/<id> addresses; its ninth the preview's
     # wait and Cancel (_plan_wait_journey); its tenth the composer's row on a
-    # phone (_phone_bar_journey).
-    for name, audits in (("keyboard_smoke.py", 1), ("composer_smoke.py", 10)):
+    # phone (_phone_bar_journey); its eleventh the start with no network
+    # (_offline_paid_case).
+    for name, audits in (("keyboard_smoke.py", 1), ("composer_smoke.py", 11)):
         text = (_E2E / name).read_text(encoding="utf-8")
         assert "from e2e.landing_reads import answer_landing_read" in text, name
         assert text.count("elif answer_landing_read(route):") == audits, name

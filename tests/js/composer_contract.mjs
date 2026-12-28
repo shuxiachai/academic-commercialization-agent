@@ -614,6 +614,70 @@ const scenarios = {
     const reloaded = fixture(store); reloaded.topic('New document');
     assert.equal(reloaded.get('#run-btn').disabled, !rejected);
   },
+  async offline_start() {
+    // With no network nothing was sent, so no request may count as unconfirmed.
+    const [kind] = process.argv.slice(3);
+    const mark = 'paid-request-unconfirmed-v1';
+    const tab = new Map();
+    globalThis.sessionStorage = {
+      getItem: (key) => tab.get(key) ?? null, setItem: (key, value) => tab.set(key, value), removeItem: (key) => tab.delete(key),
+    };
+    const network = (f, onLine) => f.run(`globalThis.navigator = { onLine: ${onLine} }`);
+    const press = (f) => kind === 'run' ? f.submit() : kind === 'pdf' ? f.upload() : paintResume(f).listeners.click();
+    for (const [language, message] of [
+      ['English', 'Cannot reach the server. Check your connection and try again.'],
+      ['Simplified Chinese', '连接不上服务器，请检查网络后重试。'],
+    ]) {
+      const refused = async (f) => {
+        network(f, false);
+        await press(f);
+        assert.equal(f.requests.length, 0, 'Offline, nothing is sent');
+        assert.equal(tab.size, 0, 'Offline, no receipt key is made');
+        assert.equal(f.get('#toasts').children.at(-1).textContent, message);
+      };
+      // What was typed, chosen and attached stays, and the next press online sends one request.
+      const store = new Map(); const f = fixture(store, { language });
+      f.topic('Kept topic'); f.get('#language').value = 'French'; f.get('#profile').value = 'clean_tech';
+      f.run('attachedPaper = { paper_id: "kept-paper", title: "Kept paper" }');
+      await refused(f);
+      assert.equal(store.size, 0, 'Offline, no mark is written');
+      assert.deepEqual([f.get('#topic').value, f.get('#language').value, f.get('#profile').value, f.run('attachedPaper.paper_id')],
+        ['Kept topic', 'French', 'clean_tech', 'kept-paper']);
+      assert.equal(f.get('#run-btn').disabled, false);
+      network(f, true);
+      const online = press(f);
+      assert.equal(f.requests.length, 1);
+      f.respond(0, kind === 'pdf' ? paper : { run_id: 'online-run', topic: 'Kept topic' }, kind === 'pdf' ? 200 : 202);
+      await online;
+      assert.equal(store.size, 0);
+
+      // Said before the page asks for the email address or for keys.
+      for (const verified of [false, true]) {
+        const account = fixture(new Map(), { language }); account.topic('Account topic');
+        account.run(`accountMode = true; accountVerified = ${verified}; accountKeysSaved = false;
+          showGate = () => { throw Error('asked for keys'); };`);
+        await refused(account);
+      }
+
+      // The mark of an earlier request stays.
+      const marked = new Map([[mark, 'unconfirmed']]); const held = fixture(marked, { language });
+      held.topic('Held topic');
+      await refused(held);
+      assert.equal(marked.get(mark), 'unconfirmed');
+      assert.equal(held.get('#run-btn').disabled, true);
+    }
+    // A request that fails while the browser calls itself online, or says nothing, still locks.
+    for (const onLine of [true, undefined]) {
+      const store = new Map(); const f = fixture(store); f.topic('Lost reply');
+      network(f, onLine);
+      const pending = press(f);
+      f.requests[0].reject(new TypeError('fixture connection lost'));
+      await pending;
+      assert.equal(store.get(mark), 'unconfirmed');
+      assert.equal(f.get('#run-btn').disabled, true);
+      tab.clear();
+    }
+  },
   async receipt_handoff() {
     const store = new Map(); const f = fixture(store); f.topic('Delayed UI delivery');
     f.run('openRun = () => new Promise(resolve => {globalThis.finishDelivery = resolve;})');

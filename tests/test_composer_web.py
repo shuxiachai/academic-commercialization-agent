@@ -156,6 +156,17 @@ def test_refresh_preserves_unconfirmed_paid_intent(operation, outcome):
     assert f"PASS {scenario}" in result.stdout
 
 
+@pytest.mark.parametrize("operation", ["run", "pdf", "resume"])
+def test_offline_a_paid_request_is_not_called_unconfirmed(operation):
+    """With no network nothing was sent, but the page said it may have started, and locked."""
+    node = shutil.which("node")
+    assert node, "Node is required for the offline seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "offline_start", operation], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS offline_start" in result.stdout
+
+
 @pytest.mark.parametrize("outcome", ["accepted", "rejected", "model", "unreachable", "unverified", "left", "off"])
 def test_an_account_saving_keys_is_told_what_the_providers_said(outcome):
     """A wrong key was only discovered when the run it started failed."""
