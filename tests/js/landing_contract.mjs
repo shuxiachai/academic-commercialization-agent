@@ -697,6 +697,45 @@ const scenarios = {
     assert.deepEqual(card(f), { title: "account_title", note: false }, "Said once per visit");
     assert.equal(f.get("#account-email-input").attributes["aria-describedby"], undefined);
   },
+  async a_session_that_ended_is_said_before_the_refusal_has_been_read() {
+    // Two early requests are refused. The first has its status but not its
+    // body when the second is answered, and the page is drawn on the second.
+    const said = "msg_session_ended";
+    const DETAIL = "Sign in, or provide a valid access code.";
+    for (const pathname of [DEEP_LINK, "/compare/20260926T121212Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/20260927T121212Z-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "/"]) {
+      api.setSessionToken("fixture-token");
+      const f = fixture({ pathname, access: refused(ACCOUNTS), hold: true });
+      let told = 0;
+      const stopListening = api.onSessionEnded(() => { told++; });
+      const answered = globalThis.fetch;
+      let body;
+      globalThis.fetch = () => Promise.resolve(new Response(new ReadableStream({ start: (stream) => { body = stream; } }),
+        { status: 401, headers: { "Content-Type": "application/json" } }));
+      let refusal = null;
+      const early = api.listRuns().catch((err) => { refusal = err; });
+      globalThis.fetch = answered;
+      await settle();
+      assert.equal(told, 1, "Told while the body is still on its way");
+      assert.equal(refusal, null, "The caller waits for the body");
+
+      f.answer();
+      await settle();
+      const where = pathname === "/" ? "#account-note" : "#viewer-note";
+      assert.equal(f.get(where).textContent, said, pathname);
+      assert.deepEqual(shown(f), pathname === "/" ? { landing: true, workbench: false, gate: true }
+        : { landing: false, workbench: true, gate: false }, pathname);
+
+      body.enqueue(new TextEncoder().encode(JSON.stringify({ detail: DETAIL })));
+      body.close();
+      await early;
+      await settle();
+      assert.deepEqual([refusal.status, refusal.code, refusal.message, refusal.body],
+        [401, "session_ended", DETAIL, { detail: DETAIL }], "The caller gets the server's words as before");
+      assert.equal(told, 1, "One ended session is told once");
+      assert.equal(f.get(where).textContent, said, pathname);
+      stopListening();
+    }
+  },
   async a_session_that_ended_is_not_said_after_another_answer() {
     const nothing = (f, why) => {
       assert.notEqual(f.get("#viewer-note").textContent, "msg_session_ended", why);

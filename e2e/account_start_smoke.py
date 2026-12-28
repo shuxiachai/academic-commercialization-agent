@@ -714,8 +714,35 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
     return audit
 
 
+# The early read of the list of runs is refused first, and its body arrives
+# only when the test lets it, after the page was drawn on the access check.
+HOLD_FIRST_REFUSAL = """
+(() => {
+  let reading, release;
+  const beingRead = new Promise((resolve) => { reading = resolve; });
+  const released = new Promise((resolve) => { release = resolve; });
+  window.releaseFirstRefusal = release;
+  const at = (url, path) => new URL(url, location.href).pathname === path;
+  const json = Response.prototype.json;
+  Response.prototype.json = async function () {
+    if (this.status === 401 && at(this.url, "/api/runs")) {
+      reading();
+      await released;
+      window.firstRefusalRead = true;
+    }
+    return json.call(this);
+  };
+  const send = window.fetch;
+  window.fetch = async (url, options) => {
+    const response = await send(url, options);
+    if (response.status === 401 && at(response.url, "/api/access/check")) await beingRead;
+    return response;
+  };
+})();
+"""
+
 ENDED_CASES = (
-    "run", "run_notice_closed", "compare", "start",
+    "run", "run_notice_closed", "run_body_late", "compare", "start",
     "verify", "visitor_run", "visitor_start", "signed_out", "unavailable", "unreachable",
 )
 
@@ -771,12 +798,12 @@ def _ended_routes(context, state: dict, asked: list[str]) -> None:
 def _ended_case(browser, base: str, locale: str, viewport: dict, name: str) -> dict:
     """The stored session is refused (or is not), and the page says which."""
     copy = COPY[locale]
-    kind = {"run_notice_closed": "run", "visitor_run": "run", "visitor_start": "start",
+    kind = {"run_notice_closed": "run", "run_body_late": "run", "visitor_run": "run", "visitor_start": "start",
             "signed_out": "start"}.get(name, name)
     path = {"run": f"/run/{RUN_ID}", "compare": f"/compare/{RUN_ID}/{OTHER_RUN_ID}",
             "verify": f"/verify?token={GOOD_TOKEN}"}.get(kind, "/")
     stored = not name.startswith("visitor_")
-    ended = name in {"run", "run_notice_closed", "compare", "start"}
+    ended = name in {"run", "run_notice_closed", "run_body_late", "compare", "start"}
     state = {
         "verified": True, "keys_saved": True, "trial_runs_left": 0, "expired_session": False,
         "refused": ended or name == "verify",
@@ -802,6 +829,8 @@ def _ended_case(browser, base: str, locale: str, viewport: dict, name: str) -> d
     try:
         if name == "run_notice_closed":
             page.add_init_script("sessionStorage.setItem('viewer-notice-hidden', '1')")
+        elif name == "run_body_late":
+            page.add_init_script(HOLD_FIRST_REFUSAL)
         _open(page, base, path)
         if kind in {"run", "compare"}:
             expect(page.locator("html")).to_have_attribute("data-boot", "ready")
@@ -817,6 +846,11 @@ def _ended_case(browser, base: str, locale: str, viewport: dict, name: str) -> d
             expect(page.locator("#viewer-note")).to_have_text(copy["session_ended"] if ended else copy["shared"])
             expect(page.locator("#viewer-create")).to_be_visible(visible=not ended)
             expect(sentence).to_have_count(1 if ended else 0)
+            if name == "run_body_late":
+                assert not page.evaluate("window.firstRefusalRead"), "The page was drawn before the body came"
+                page.evaluate("window.releaseFirstRefusal()")
+                page.wait_for_function("window.firstRefusalRead")
+                expect(sentence).to_have_count(1)
             if ended:
                 expect(page.locator("#viewer-sign-in")).to_have_class("btn btn--primary")
                 page.locator("#viewer-sign-in").click()
