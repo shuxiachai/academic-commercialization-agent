@@ -3561,12 +3561,15 @@ const GROUNDING_REASONS = new Map([
   ["unrecognised numeric or unit notation prevents numeric comparison", "grounding_reason_notation"],
 ]);
 const GROUNDING_NOTATION_NAMED = /^unrecognised numeric or unit notation prevents numeric comparison: (.+)$/s;
+const GROUNDING_BOUND_NAMED = /^the cited source gives this figure only as a limit or an estimate \(“up to”, “over”, “about”\): (.+)$/s;
 
 /** Why a numeric claim could not be checked, in the reader's language. */
 function groundingReason(reason) {
   if (GROUNDING_REASONS.has(reason)) return t(GROUNDING_REASONS.get(reason));
   const named = GROUNDING_NOTATION_NAMED.exec(reason);
-  return named ? t("grounding_reason_notation_named").replace("{figures}", () => named[1]) : reason;
+  if (named) return t("grounding_reason_notation_named").replace("{figures}", () => named[1]);
+  const bound = GROUNDING_BOUND_NAMED.exec(reason);
+  return bound ? t("grounding_reason_bound_named").replace("{figures}", () => bound[1]) : reason;
 }
 
 // The search layer's rejection notes. Each pattern captures the parts that
