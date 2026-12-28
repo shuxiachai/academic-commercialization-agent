@@ -41,7 +41,13 @@ from playwright.sync_api import Page, Route, expect, sync_playwright
 
 from academic_agent.run_output import save_scores
 from e2e.browser_language import SMOKE_LOCALE
-from e2e.isolated_app import ACCESS_CODE, _configure_isolated_app, _serve, _write_completed_run
+from e2e.isolated_app import (
+    ACCESS_CODE,
+    _configure_isolated_app,
+    _serve,
+    _write_completed_run,
+    _write_decision_run,
+)
 from e2e.smoke_report import capture_failure
 
 # Three topics, so the picker has two runs to offer and one to leave out.
@@ -484,6 +490,35 @@ def _exercise_narrow(browser, base_url: str, a: tuple[str, str, float], b: tuple
     return checked
 
 
+def _exercise_asset_note(browser, base_url: str, a_id: str, asset_id: str) -> list[int]:
+    """The note about a run's asset starts where the table above it starts, at every width."""
+    refused: list[str] = []
+    errors: list[str] = []
+    lefts = {}
+    context = _context(browser, refused)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto(f"{base_url}/compare/{a_id}/{asset_id}", wait_until="domcontentloaded")
+        table = page.locator("#compare-body .compare__table")
+        note = page.locator("#compare-body .compare__asset-note")
+        for width in (390, 1024, 1440, 2560):
+            page.set_viewport_size({"width": width, "height": 900})
+            expect(table).to_be_visible()
+            expect(note).to_be_visible()
+            lefts[width] = tuple(part.evaluate("node => node.getBoundingClientRect().left") for part in (table, note))
+        off = {width: pair for width, pair in lefts.items() if abs(pair[0] - pair[1]) > 2}
+        assert not off, f"The asset note does not start where the table starts (width: table, note): {off}"
+        assert not refused, "The asset note journey attempted a refused request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the asset note journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"lefts": lefts, "refused": refused, "page_errors": errors})
+        raise
+    finally:
+        context.close()
+    return list(lefts)
+
+
 def main() -> None:
     with TemporaryDirectory(prefix="compare-smoke-") as temp_dir:
         output_root = Path(temp_dir) / "outputs"
@@ -512,11 +547,14 @@ def main() -> None:
                     json.dumps({"weight_profile": "future_profile"}), encoding="utf-8")
                 _exercise_profiles(browser, base_url, runs, level_id)
                 narrow = _exercise_narrow(browser, base_url, runs[0], runs[1], (level_id, LEVEL_TOPIC, OVERALL[0]))
+                asset_id = _write_decision_run(output_root, owner)
+                save_scores(_scores(OVERALL[1]), asset_id, output_root)
+                asset_note = _exercise_asset_note(browser, base_url, runs[0][0], asset_id)
             finally:
                 browser.close()
     print(json.dumps({
         "status": "passed", "browser": "chromium", "paid_provider_requests": 0,
-        "finished_runs": len(runs) + 1, "narrow_views": narrow, **audit,
+        "finished_runs": len(runs) + 2, "narrow_views": narrow, "asset_note_widths": asset_note, **audit,
     }, sort_keys=True))
 
 

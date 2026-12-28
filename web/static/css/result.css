@@ -1126,7 +1126,7 @@
 .brief__asset-note, .scorecard__asset-note, .compare__asset-note {
   margin: var(--space-2) 0 0; font-size: var(--text-xs); color: var(--text-tertiary); overflow-wrap: break-word;
 }
-.compare__asset-note { margin-bottom: var(--space-4); }
+.compare__asset-note { margin-inline: auto; margin-bottom: var(--space-4); }
 /* Close under the score it is about, and a dimension's gap before the first
    one. The negative margin takes back most of the head's bottom margin. */
 .scorecard__asset-note { margin: calc(var(--space-3) - var(--space-8)) 0 var(--space-4); }
