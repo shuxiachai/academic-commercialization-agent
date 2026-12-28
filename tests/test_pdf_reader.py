@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 
 from academic_agent import pdf_extractor, pdf_reader
-from api import runs
+from api import main, runs
 from tests import test_pdf_extraction
 from tests.scripted_waits import STEP
 from tests.test_server_receipts import _READ_ONLY_POPEN, headers, paid_api  # noqa: F401 - fixture
@@ -46,7 +46,9 @@ def test_the_text_and_its_coverage_are_those_of_the_parser():
     coverage: dict = {}
     text = pdf_extractor.extract_pdf_text(path, coverage=coverage)
     assert "Second page" in text
-    assert pdf_reader.read_in_process(str(path)) == {"text": text, "coverage": coverage}
+    result = pdf_reader.read_in_process(str(path))
+    assert 0 <= result.pop("seconds") < main._FREE_READ_SECONDS
+    assert result == {"text": text, "coverage": coverage}
 
 
 def test_a_relative_path_is_read(monkeypatch):
@@ -59,26 +61,32 @@ def test_a_page_without_text_is_not_an_error():
     assert pdf_reader.read_in_process(str(_pdf([""])))["text"] == ""
 
 
-def test_a_protected_file_can_not_be_read(tmp_path):
+def test_a_protected_file_is_told_apart(tmp_path):
     from reportlab.pdfgen import canvas
 
     path = tmp_path / "locked.pdf"
     pdf = canvas.Canvas(str(path), encrypt="secret")
     pdf.drawString(60, 700, "Protected words")
     pdf.save()
-    assert pdf_reader.read_in_process(str(path)) == {"error": "unreadable"}
+    with pytest.raises(pdf_extractor.PDFPasswordRequired) as refused:
+        pdf_extractor.read_paper_text(path)
+    assert refused.value.seconds < main._FREE_READ_SECONDS
 
 
 def test_a_damaged_file_can_not_be_read(tmp_path):
     path = tmp_path / "damaged.pdf"
     path.write_bytes(b"%PDF-1.4 and nothing else")
-    assert pdf_reader.read_in_process(str(path)) == {"error": "unreadable"}
+    with pytest.raises(pdf_extractor.PDFReadError, match="unreadable") as refused:
+        pdf_extractor.read_paper_text(path)
+    assert refused.value.seconds < main._FREE_READ_SECONDS
 
 
 @pytest.mark.parametrize("script", ["import os; os._exit(1)", "print('{\"text\": \"cut of')"])
 def test_a_process_that_ends_without_an_answer_is_an_unreadable_file(monkeypatch, tmp_path, script):
     _run_instead(monkeypatch, script)
-    assert pdf_reader.read_in_process(str(tmp_path / "any.pdf")) == {"error": "unreadable"}
+    # How long it had worked isn't known, so it is not taken for a quick one.
+    assert pdf_reader.read_in_process(str(tmp_path / "any.pdf")) == {
+        "error": "unreadable", "seconds": pdf_reader.READ_SECONDS}
 
 
 def test_the_process_is_ended_when_the_time_is_up(monkeypatch, tmp_path):
@@ -86,7 +94,7 @@ def test_the_process_is_ended_when_the_time_is_up(monkeypatch, tmp_path):
     _run_instead(monkeypatch, _NEVER_DONE)
     monkeypatch.setattr(pdf_reader, "READ_SECONDS", 3.0)
     started = time.monotonic()
-    assert pdf_reader.read_in_process(str(seen)) == {"error": "timeout"}
+    assert pdf_reader.read_in_process(str(seen)) == {"error": "timeout", "seconds": 3.0}
     assert time.monotonic() - started < STEP
     assert seen.stat().st_size
     assert not _still_grows(seen)
@@ -151,6 +159,7 @@ def test_an_upload_whose_reading_takes_too_long_is_refused_and_counted_once(clie
     api, model = client
     _run_instead(monkeypatch, "import time; time.sleep(600)")
     monkeypatch.setattr(pdf_reader, "READ_SECONDS", 0.5)
+    monkeypatch.setattr(main, "_FREE_READ_SECONDS", 0.4)
     response = _upload(api, _pdf(["A readable page"]))
     assert (response.status_code, response.headers["X-Error-Code"]) == (422, "paper_extraction_failed")
     assert not re.search("timeout|process", response.text)

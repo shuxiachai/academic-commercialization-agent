@@ -1,10 +1,10 @@
 """Exercise real paid admission with instrumented native handles, not unsafe PDFium races."""
 
-import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from threading import Barrier, Event, Lock, get_ident
-from types import SimpleNamespace
 
+import pypdfium2
 import pytest
 
 from academic_agent import pdf_extractor as extractor
@@ -86,7 +86,7 @@ def install_native_probe(monkeypatch, lock, *, concurrent=False, fail=False):
             return Page()
 
     monkeypatch.setattr(extractor, "_PDFIUM_LOCK", lock)
-    monkeypatch.setitem(sys.modules, "pypdfium2", SimpleNamespace(PdfDocument=Document))
+    monkeypatch.setattr(pypdfium2, "PdfDocument", Document)
     return closed
 
 
@@ -100,18 +100,22 @@ def test_two_admitted_uploads_serialize_native_handles_not_model_work(monkeypatc
     monkeypatch.setattr(runs, "MAX_CONCURRENT", 5)
     monkeypatch.setattr(runs, "BYOK_MAX_CONCURRENT", 2)
 
-    def contribution(path, **_):
-        text = extractor.extract_pdf_text(path)
+    def contribution(text, _coverage, **_):
         # No actual LLM is called. Both threads must reach this seam together;
         # serializing the whole extraction would hold the first here forever.
         model_boundary.wait(timeout=STEP)
         return text
 
-    monkeypatch.setattr(main, "extract_paper_contribution", contribution)
+    def read_upload():
+        with ExitStack() as resources:
+            return main._extract_paper_with_paid_reservation(
+                "fixture.pdf", resources=resources, abandoned=Event(), release_preflight=lambda: None,
+                owner=None, byok=True, llm_provider="qwen", llm_api_key="fixture",
+            )
+
+    monkeypatch.setattr(main, "extract_paper_contribution_from_text", contribution)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(main._extract_paper_with_paid_reservation, "fixture.pdf",
-                               owner=None, byok=True, llm_provider="qwen", llm_api_key="fixture")
-                   for _ in range(2)]
+        futures = [pool.submit(read_upload) for _ in range(2)]
         assert all("Public fixture" in f.result(timeout=STEP) for f in futures)
     assert closed == ["text", "page", "document"] * 2
     assert runs.capacity_counts() == (0, 0)

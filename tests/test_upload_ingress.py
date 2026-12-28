@@ -29,7 +29,7 @@ def ingress(monkeypatch):
     monkeypatch.setattr(upload_boundary, "MAX_MULTIPART_OVERHEAD_BYTES", 512)
     monkeypatch.setattr(access, "ACCESS_CODE", "offline-fixture")
     provider = MagicMock(side_effect=AssertionError("No provider may be reached"))
-    monkeypatch.setattr(main, "extract_paper_contribution", provider)
+    monkeypatch.setattr(main, "extract_paper_contribution_from_text", provider)
     files = []
     original = formparsers.SpooledTemporaryFile
 
@@ -207,7 +207,7 @@ def test_parser_slot_is_released_before_paid_work(monkeypatch, tmp_path):
     clock = [0.0]
     monkeypatch.setattr(upload_boundary, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     provider = MagicMock(side_effect=AssertionError("No provider may be reached"))
-    monkeypatch.setattr(main, "extract_paper_contribution", provider)
+    monkeypatch.setattr(main, "extract_paper_contribution_from_text", provider)
     # A finite observation produced 408 before paid entry with an expired
     # ingress clock; it did NOT establish the historical failed POST's status.
     # Keep real receive waits at production limits, not the former 200ms.

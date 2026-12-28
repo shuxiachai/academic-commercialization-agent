@@ -16,7 +16,7 @@ worker can no longer write it itself.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import json
 import math
@@ -873,15 +873,7 @@ def daily_quota(owner: str | None) -> dict | None:
     }
 
 
-def _admit_paid_operation_locked(*, owner: str | None, byok: bool) -> date | None:
-    """Check every limit and charge one operation atomically.
-
-    The returned date identifies an operator-funded charge that can be
-    refunded only if a worker process fails to launch. Once an inline
-    extraction begins, an exception cannot prove that the provider was never
-    reached, so that attempt remains charged even though its concurrency slot
-    is always released.
-    """
+def _check_daily_allowance_locked(*, owner: str | None, byok: bool) -> date | None:
     charged_on: date | None = None
     if not byok and DAILY_CAP:
         charged_on = _daily_window_locked()
@@ -895,13 +887,19 @@ def _admit_paid_operation_locked(*, owner: str | None, byok: bool) -> date | Non
     if account and ACCOUNT_DAILY_CAP:
         # The same ledger, under the account's own key: it pays for its
         # tokens, and this counts what it asks the host to do for it.
-        charged_on = _daily_window_locked()
+        charged_on = charged_on or _daily_window_locked()
         if _daily_counts.get(owner, 0) >= ACCOUNT_DAILY_CAP:
             raise AccountDailyCapReached(
                 f"Daily limit reached: {ACCOUNT_DAILY_CAP} paid operations already "
                 "admitted for this account today"
             )
 
+    return charged_on
+
+
+def _check_paid_admission_locked(*, owner: str | None, byok: bool) -> date | None:
+    charged_on = _check_daily_allowance_locked(owner=owner, byok=byok)
+    account = accounts.is_user_owner(owner)
     active = _active_paid_operation_count_locked()
     # The account's own cap before the host's: when one account's run is
     # what fills the shared capacity, the refusal should say so, not send
@@ -927,6 +925,12 @@ def _admit_paid_operation_locked(*, owner: str | None, byok: bool) -> date | Non
                 "for access-code holders"
             )
 
+    return charged_on
+
+
+def _admit_paid_operation_locked(*, owner: str | None, byok: bool) -> date | None:
+    """Check every limit and charge atomically. The date identifies the ledger entry."""
+    charged_on = _check_paid_admission_locked(owner=owner, byok=byok)
     if charged_on is not None:
         _charge_daily_ledger_locked(owner, charged_on)
     return charged_on
@@ -1160,9 +1164,15 @@ def reserve_inline_paid_operation(
     Daily accounting deliberately is not: after the extractor starts, this
     layer cannot know whether a failed provider request was billed.
     """
+    with _reserve_inline_operation(owner=owner, byok=byok, admit=_admit_paid_operation_locked):
+        yield
+
+
+@contextmanager
+def _reserve_inline_operation(*, owner: str | None, byok: bool, admit) -> Iterator[None]:
     token = object()
     with _registry_lock:
-        _admit_paid_operation_locked(owner=owner, byok=byok)
+        admit(owner=owner, byok=byok)
         _inline_paid_operations[token] = byok
         _inline_owners[token] = owner
     try:
@@ -1173,6 +1183,33 @@ def reserve_inline_paid_operation(
             _inline_owners.pop(token, None)
 
 
+@contextmanager
+def reserve_inline_preflight(
+    *, owner: str | None, byok: bool,
+) -> Iterator[Callable[[Callable[[], bool]], bool]]:
+    """Hold shared capacity while reading. Charge at most once, just before dispatch."""
+    with _reserve_inline_operation(owner=owner, byok=byok, admit=_check_paid_admission_locked):
+        charged = False
+
+        def charge(is_abandoned: Callable[[], bool]) -> bool:
+            nonlocal charged
+            with _registry_lock:
+                if charged:
+                    raise RuntimeError("The preflight operation has already been charged")
+                if is_abandoned():
+                    return False
+                # Re-read today's allowance without counting the slot we own twice.
+                charged_on = _check_daily_allowance_locked(owner=owner, byok=byok)
+                if is_abandoned():
+                    return False
+                if charged_on is not None:
+                    _charge_daily_ledger_locked(owner, charged_on)
+                charged = True
+                return True
+
+        yield charge
+
+
 def reserve_thread_paid_operation(*, owner: str | None, byok: bool) -> None:
     """Charge at selector entry; reserve until the calling thread physically exits.
 
@@ -1180,7 +1217,7 @@ def reserve_thread_paid_operation(*, owner: str | None, byok: bool) -> None:
     executor worker. There is intentionally no release/context-manager API:
     serialization, durable finalization and post-target exit still own capacity.
     Failure after admission cannot establish a free provider attempt and does
-    not refund the daily ledger. Existing inline/PDF behavior is unchanged.
+    not refund the daily ledger.
     """
     thread = threading.current_thread()
     if thread is threading.main_thread() or not thread.is_alive():

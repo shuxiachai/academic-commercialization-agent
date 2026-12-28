@@ -440,7 +440,7 @@ def test_two_pdf_threads_do_not_mix_accounts_or_prune_active_records(paid_api, m
     """Each actual thread owns a ContextVar and its SDK, not a shared listener."""
     sdk(monkeypatch)
     barrier = threading.Barrier(2)
-    original = main.extract_paper_contribution
+    original = main.extract_paper_contribution_from_text
 
     def extract(*args, **kwargs):
         barrier.wait(STEP)
@@ -449,7 +449,7 @@ def test_two_pdf_threads_do_not_mix_accounts_or_prune_active_records(paid_api, m
         assert pdf_usage.prune() == 0
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(main, "extract_paper_contribution", extract)
+    monkeypatch.setattr(main, "extract_paper_contribution_from_text", extract)
     ids = [papers.save_upload(b"%PDF-offline") for _ in range(2)]
 
     async def exercise():

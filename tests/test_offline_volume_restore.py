@@ -324,7 +324,7 @@ def application_readers(monkeypatch, offline_guard):
         spec.loader.exec_module(module)
     ignored_dotenv.assert_called_once_with(path.parents[1] / ".env")
     assert module._source_locator is None and module._maintenance_task is None
-    for name in ("extract_paper_contribution", "_process_uploaded_paper", "_extract_paper_with_paid_reservation",
+    for name in ("read_paper_text", "extract_paper_contribution_from_text", "_process_uploaded_paper", "_extract_paper_with_paid_reservation",
                  "submit_run", "resume_run", "upload_paper", "get_report_pdf", "_lifespan", "_reaper"):
         offline_guard.block(module, name)
     yield module

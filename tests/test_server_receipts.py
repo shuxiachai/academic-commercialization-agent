@@ -19,6 +19,7 @@ from api import access, main, papers, receipts, runs
 from academic_agent.checkpoint_runtime import retrieval_identity
 from academic_agent.checkpoints import CheckpointStore
 from academic_agent.run_spec import RunSpec
+from tests.test_pdf_extraction import pdf_bytes
 from tests.scripted_waits import SCENARIO, STEP
 
 _READ_ONLY_POPEN = subprocess.Popen
@@ -244,9 +245,9 @@ def contribution():
 def test_paper_replay_and_lookup_preserve_result_without_second_extraction(paid_api, monkeypatch):
     client, launch, root = paid_api
     extractor = MagicMock(return_value=contribution())
-    monkeypatch.setattr(main, "extract_paper_contribution", extractor)
+    monkeypatch.setattr(main, "extract_paper_contribution_from_text", extractor)
     auth = headers()
-    files = {"file": ("private.pdf", b"%PDF-offline", "application/pdf")}
+    files = {"file": ("private.pdf", pdf_bytes(), "application/pdf")}
     first = client.post("/api/papers", headers=auth, files=files)
     duplicate = client.post("/api/papers", headers=auth, files=files)
     assert first.status_code == duplicate.status_code == 200
@@ -399,7 +400,7 @@ def test_receipt_survives_original_quota_rejection_without_later_dispatch(paid_a
 def test_cross_operation_key_conflicts_before_pdf_work(paid_api, monkeypatch):
     client, launch, _ = paid_api
     extractor = MagicMock(side_effect=AssertionError("Provider call leaked"))
-    monkeypatch.setattr(main, "extract_paper_contribution", extractor)
+    monkeypatch.setattr(main, "extract_paper_contribution_from_text", extractor)
     auth = headers()
     client.post("/api/runs", headers=auth, json={"topic": "Bound operation"})
     paper = client.post("/api/papers", headers=auth, files={"file": ("x.pdf", b"%PDF-offline", "application/pdf")})
@@ -416,7 +417,7 @@ def test_binding_failure_cannot_start_worker_or_model(paid_api, monkeypatch):
     client, launch, _ = paid_api
     monkeypatch.setattr(receipts.Ticket, "bind", MagicMock(side_effect=receipts._unavailable()))
     extractor = MagicMock(side_effect=AssertionError("Provider call leaked"))
-    monkeypatch.setattr(main, "extract_paper_contribution", extractor)
+    monkeypatch.setattr(main, "extract_paper_contribution_from_text", extractor)
     assert client.post("/api/runs", headers=headers(), json={"topic": "Binding fault"}).status_code == 503
     assert client.post("/api/papers", headers=headers(), files={"file": ("x.pdf", b"%PDF-offline", "application/pdf")}).status_code == 503
     assert not launch.called and not extractor.called and sum(runs._daily_counts.values()) == 0
