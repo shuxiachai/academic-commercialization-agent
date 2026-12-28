@@ -162,6 +162,109 @@ def test_a_go_limited_to_part_of_the_decision_reads_as_conditional(verdict, sent
     assert (found["status"], found["verdict"]) == ("stated", verdict), found
 
 
+@pytest.mark.parametrize("verdict, sentence", [
+    *((verdict, f"{lead}{tail}") for lead in ("决策结论：", "结论为 ") for verdict, tail in [
+        # "If" forms after the verdict make the sentence a criterion, not a conclusion.
+        (None, "GO，若阶段 2 通过。"),
+        (None, "GO，如阶段 2 通过。"),
+        (None, "GO，如果阶段 2 通过。"),
+        (None, "GO，假如阶段 2 通过。"),
+        (None, "GO，倘若阶段 2 通过。"),
+        (None, "GO，只要阶段 2 通过。"),
+        (None, "GO，一旦阶段 2 通过。"),
+        (None, "GO（如阶段 2 通过）。"),
+        (None, "GO——若阶段 2 通过。"),
+        (None, "GO（推进），若阶段 2 通过。"),
+        (None, "GO（若阶段 2 通过）。"),
+        (None, "GO 若阶段 2 通过。"),
+        (None, "GO, 若阶段 2 通过。"),
+        (None, "GO，若阶段 2 通过则推进。"),
+        (None, "GO，若阶段 2 通过，则推进。"),
+        (None, "GO，若阶段 2 通过则推进，否则停止。"),
+        (None, "GO; 若阶段 2 通过。"),
+        (None, "GO;如果阶段 2 通过。"),
+        (None, "GO，如有新的安全性数据。"),
+        (None, "GO，如同意追加预算。"),
+        (None, "GO，如前期试验通过。"),
+        (None, "GO，如实验通过。"),
+        (None, "GO，如第 5 节所列条件均满足。"),
+        (None, "NO_GO，若成本超标。"),
+        (None, "NO_GO（如成本超标）。"),
+        (None, "NO_GO——若成本超标。"),
+        (None, "NO_GO（否决），若成本超标。"),
+        (None, "DEFER，若阶段 2 未通过。"),
+        (None, "DEFER——若阶段 2 未通过。"),
+        (None, "DEFER（暂缓），一旦成本超标。"),
+        # "Provided that" / "subject to" forms make GO conditional.
+        ("conditional_go", "GO，前提是阶段 2 通过。"),
+        ("conditional_go", "GO，前提：阶段 2 通过。"),
+        ("conditional_go", "GO，条件是阶段 2 通过。"),
+        ("conditional_go", "GO，待阶段 2 通过后执行。"),
+        ("conditional_go", "GO，以阶段 2 通过为条件。"),
+        ("conditional_go", "GO，以阶段 2 通过为前提。"),
+        ("conditional_go", "GO，取决于阶段 2 结果。"),
+        ("conditional_go", "GO（前提是阶段 2 通过）。"),
+        ("conditional_go", "GO（待阶段 2 通过后）。"),
+        ("conditional_go", "GO（以阶段 2 通过为条件）。"),
+        ("conditional_go", "GO（推进），前提是阶段 2 通过。"),
+        ("conditional_go", "GO——前提是阶段 2 通过。"),
+        ("conditional_go", "GO，附条件。"),
+        # What must stay as it is.
+        ("defer", "DEFER，待阶段 2 数据。"),
+        ("no_go", "NO_GO，除非阶段 2 通过。"),
+        ("go", "GO。若阶段 2 失败则停止。"),
+        ("go", "GO。若阶段 2 通过。"),
+        ("go", "GO。前提是阶段 2 通过。"),
+        ("go", "GO（推进）。"),
+        ("go", "GO，若阶段 2 失败则停止。"),
+        ("go", "GO，若阶段 2 失败，停止投入。"),
+        ("go", "GO，若阶段 2 失败，则项目应终止。"),
+        ("go", "GO，若阶段 2 失败就停止。"),
+        ("go", "GO，若阶段 2 失败立即停止。"),
+        ("go", "GO，若不达标则不再推进。"),
+        ("go", "GO，若不达标则不应继续投入。"),
+        ("go", "GO，若成本超标则改判 NO_GO。"),
+        ("defer", "DEFER，若阶段 2 通过则改为 GO。"),
+        ("defer", "DEFER，若阶段 2 通过，改为 GO。"),
+        ("go", "GO，若干细节待补充。"),
+        ("go", "GO，如期推进。"),
+        ("go", "GO，如下表所示。"),
+        ("go", "GO，如前所述。"),
+        ("go", "GO，如图 2 所示。"),
+        ("go", "GO，如第 5 节所列。"),
+        ("go", "GO，如文献 A1 报道。"),
+        ("go", "GO，如附件。"),
+        ("go", "GO，如同预期。"),
+        ("go", "GO，待办事项见附录。"),
+        ("go", "GO，待定事项见附录。"),
+        ("go", "GO，条件已满足。"),
+    ]),
+    (None, "决策结论：若阶段 2 通过则 GO。"),
+    (None, "若阶段 2 通过，决策结论：GO。"),
+    (None, "结论为若阶段 2 通过则 GO。"),
+    (None, "若阶段 2 通过，结论为 GO。"),
+    (None, "本报告给出 GO 结论，若阶段 2 通过。"),
+    # The English rules don't change: a gloss is skipped before a Chinese form only.
+    ("go", "Decision: GO (phase 1), subject to approval."),
+])
+def test_chinese_condition_after_the_verdict(verdict, sentence):
+    found = _one(sentence)
+    if verdict is None:
+        assert found["status"] == "not_stated", found
+    else:
+        assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
+@pytest.mark.parametrize("criterion, plain, verdict", [
+    ("决策结论：GO，若阶段 2 通过。", "决策结论：DEFER。", "defer"),
+    ("决策结论：NO_GO，若成本超标。", "决策结论：GO。", "go"),
+])
+def test_a_plain_conclusion_beside_a_chinese_criterion_is_shown(criterion, plain, verdict):
+    found = find_verdict(_report(criterion) + f"\n## 5. Recommendations\n\n{plain}\n")
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+    assert found["statement"] == plain
+
+
 def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     found = find_verdict("## 5. Recommendations\n\n### Decision: DEFER\n\nModule data are missing [A1].\n")
     assert (found["status"], found["verdict"], found["section"]) == ("stated", "defer", "5. Recommendations")

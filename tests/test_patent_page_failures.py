@@ -100,7 +100,8 @@ def site(monkeypatch):
         (True, "") if url.startswith(base + "/") else evidence._validate_public_url(url)))
     monkeypatch.setattr(patent_applicants, "google_patents_url",
                         lambda url, title=None: f"{base}/{url.split('/patent/')[1].split('/')[0]}")
-    monkeypatch.setattr(patent_applicants, "TIMEOUT_SECONDS", 0.5)
+    # Long enough for a slow CI machine to answer, and shorter than the "slow" case.
+    monkeypatch.setattr(patent_applicants, "TIMEOUT_SECONDS", 2)
     yield server
     server.release.set()
     server.shutdown()
