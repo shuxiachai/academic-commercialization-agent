@@ -33,6 +33,8 @@ ADMIN_PASSWORD = "the operator's own password"
 TEMPORARY_PASSWORD = "temporary-password-from-server"
 WIDE = {"width": 1280, "height": 900}
 DIALOG_WIDTHS = (320, 1440)
+PHONE = {"width": 390, "height": 844}
+TABLES = ("funnel", "accounts", "backups", "link")
 
 COPY = {
     "en-US": {
@@ -167,7 +169,7 @@ def _account_rows(state: dict) -> dict:
             "email": ADMIN_EMAIL,
             "created_at": 1_795_000_000,
             "disabled": False,
-            "verified": True,
+            "verified": not state.get("own_unverified", False),
             "admin": True,
             "sessions": 1,
             "last_seen_at": 1_796_457_000,
@@ -311,6 +313,82 @@ def _expect_status(page: Page, text: str) -> None:
     status = _row(page, TARGET_EMAIL).locator("td").nth(5)
     expect(status).to_be_visible()
     expect(status).to_contain_text(text)
+
+
+def _expect_headings_aligned(page: Page) -> None:
+    for name in TABLES:
+        table = page.locator("table").filter(has=page.locator(f"#{name}-rows"))
+        expect(table.locator("tbody tr").first).to_be_visible()
+        wrong = table.evaluate("""table => {
+            const align = cell => getComputedStyle(cell).textAlign;
+            const headings = [...table.tHead.rows[0].cells];
+            return [...table.tBodies[0].rows].flatMap(row => [...row.cells]
+                .map((cell, i) => ({heading: headings[i].textContent, th: align(headings[i]), td: align(cell)}))
+                .filter(column => column.th !== column.td));
+        }""")
+        assert not wrong, (f"The {name} table has headings not aligned like their cells.", wrong)
+
+
+def _contrast(element) -> float:
+    """WCAG contrast of an element's text against every background painted behind it."""
+    return element.evaluate("""el => {
+        const parse = color => {
+            const [r, g, b, a = 1] = color.match(/[\\d.]+/g).map(Number);
+            return {rgb: [r, g, b], a};
+        };
+        const layers = [];
+        for (let node = el; node; node = node.parentElement) {
+            const style = getComputedStyle(node);
+            const tint = style.backgroundImage.match(/rgba?\\([^)]*\\)/);
+            if (tint) layers.push(parse(tint[0]));
+            const under = parse(style.backgroundColor);
+            layers.push(under);
+            if (under.a === 1) break;
+        }
+        const behind = layers.reduceRight(
+            (below, {rgb, a}) => below.map((value, i) => rgb[i] * a + value * (1 - a)), [255, 255, 255]);
+        const luminance = rgb => rgb
+            .map(v => v / 255)
+            .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+            .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const [dark, light] = [luminance(parse(getComputedStyle(el).color).rgb), luminance(behind)]
+            .sort((a, b) => a - b);
+        return (light + 0.05) / (dark + 0.05);
+    }""")
+
+
+def _table_journey(browser, base: str, locale: str, scheme: str) -> dict[str, float]:
+    """Headings over their numbers, and the own row readable yet still set apart (#1446)."""
+    audit = _audit()
+    context = browser.new_context(locale=locale, viewport=WIDE, color_scheme=scheme)
+    _routes(context, base, audit, {"sessions": 2, "disabled": False, "own_unverified": True})
+    page = context.new_page()
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    try:
+        response = page.goto(f"{base}/admin", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The admin fixture page did not load."
+        page.locator("#link-probe").click()
+        _expect_headings_aligned(page)
+
+        pills = _row(page, ADMIN_EMAIL).locator(".pill")
+        expect(pills).to_have_count(4)
+        ratios = {pills.nth(i).text_content(): round(_contrast(pills.nth(i)), 2) for i in range(4)}
+        assert min(ratios.values()) >= 4.5, (scheme, ratios)
+
+        own, other = (_row(page, email).locator("td").first.evaluate(
+            "el => getComputedStyle(el).backgroundColor") for email in (ADMIN_EMAIL, TARGET_EMAIL))
+        assert own != other, ("The own row looks like the others.", own)
+
+        page.set_viewport_size(PHONE)
+        assert page.locator("html").evaluate("el => el.scrollWidth <= el.clientWidth"), "The page scrolls sideways."
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "scheme": scheme, **audit})
+        raise
+    finally:
+        context.close()
+    return ratios
 
 
 def _release_action(state: dict) -> None:
@@ -670,6 +748,10 @@ def main() -> None:
         browser = playwright.chromium.launch(headless=True)
         try:
             audits = [_admin_journey(browser, base, locale) for locale in ("en-US", "zh-CN")]
+            own_row_contrast = {
+                f"{locale} {scheme}": _table_journey(browser, base, locale, scheme)
+                for locale in ("en-US", "zh-CN") for scheme in ("light", "dark")
+            }
             for locale in ("en-US", "zh-CN"):
                 _denial_journey(browser, base, locale, "non_admin")
                 _denial_journey(browser, base, locale, "signed_out")
@@ -684,6 +766,7 @@ def main() -> None:
         "browser": "chromium",
         "languages": ["en-US", "zh-CN"],
         "dialog_widths": DIALOG_WIDTHS,
+        "own_row_contrast": own_row_contrast,
         "account_list_reads": sum(len(audit["accounts"]) for audit in audits),
         "reset_attempts": sum(len(audit["reset"]) for audit in audits),
         "disable_changes": sum(len(audit["disabled"]) for audit in audits),

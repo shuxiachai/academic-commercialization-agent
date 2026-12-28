@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import sqlite3
 import time
 import unittest
@@ -343,6 +344,21 @@ class LandmarkTests(unittest.TestCase):
         inside = page[start:end]
         for marker in ('class="samples__intro"', 'id="console-denied"', 'id="console-body"'):
             self.assertIn(marker, inside)
+
+
+class NumberHeadingTests(unittest.TestCase):
+    """#1446: a column of numbers is right-aligned, so its heading is too."""
+
+    def test_exactly_the_headings_over_numbers_are_marked(self):
+        page = (_ROOT / "web" / "admin.html").read_text(encoding="utf-8")
+        marked = [re.findall(r'<th class="is-number" data-text="col_(\w+)"', table)
+                  for table in re.findall(r"<thead>.*?</thead>", page, re.S)]
+        self.assertEqual(marked, [
+            ["count", "share"],
+            ["sessions", "runs"],
+            ["size", "accounts"],
+            ["body", "connect", "tls", "upload", "first", "total"],
+        ])
 
 
 if __name__ == "__main__":
