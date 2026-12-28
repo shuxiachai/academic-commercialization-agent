@@ -18,10 +18,16 @@ The adapter adds three things without changing the six-agent pipeline:
 
 - one `commercialization_assessment` root Trace per worker run;
 - project-owned spans for source collection, crew execution, claim grounding,
-  and report/score consistency;
-- OpenInference auto-instrumentation for CrewAI tasks and the provider SDKs
-  actually used by CrewAI 1.14.7 (OpenAI-compatible, including Qwen, and
-  optional Anthropic).
+  the report delivery audit, and report/score consistency;
+- OpenInference auto-instrumentation for CrewAI tasks and for the OpenAI SDK,
+  which CrewAI 1.14.7 uses for every OpenAI-compatible provider, including
+  DeepSeek and Qwen.
+
+Anthropic calls have no spans of their own. The Anthropic plugin (0.1.20)
+replaces the SDK's message stream with one that has no `get_final_message()`,
+and CrewAI calls that method after the answer has arrived, so every streamed
+Anthropic call failed while the plugin was active. Runs on Anthropic still have
+all pipeline and agent spans, and the token totals on the root span.
 
 The implementation lives in `src/academic_agent/observability/`. Phoenix is a
 backend selected through configuration; the application code is coupled to
@@ -74,20 +80,37 @@ No extra LLM or search request is made by tracing.
 
 ## What reaches the collector
 
-The adapter records low-cardinality operational metadata:
+Every span is rebuilt before it is queued for export, from an explicit list in
+`src/academic_agent/observability/export_filter.py`. What the list does not
+name is left out, and each listed value must have the form expected of it (a
+non-negative integer, a known state, a plain model name). The collector gets:
 
-- a one-way 16-character fingerprint of the run id;
-- input character count, never the topic itself;
-- source counts and failed-domain count;
-- pipeline and OpenInference span kinds;
-- model/usage metadata exposed by the instrumentors;
-- exception class, never the exception message, on project-owned spans.
+- a fixed step name: the pipeline stage, the agent's role without the topic, or
+  a generic name such as `crew_kickoff`, `ChatCompletion` or `other_step`;
+- start and end time, the ids that link spans together, the span kind, and the
+  outcome (OK, error or unset);
+- the task name, and for OpenAI-compatible calls the model name, the token
+  counts and the time of the first token;
+- the class of an exception, never its message or stack trace;
+- a one-way 16-character fingerprint of the run id, the topic's length in
+  characters, source and failed-domain counts, checkpoint reuse, evidence-gap
+  state, the ungrounded-claim count, and total requests and tokens;
+- the Phoenix project name, the service name and the SDK version.
 
-`TraceConfig` is set in code with inputs, outputs, invocation parameters, tool
-definitions, embedding text, and vectors hidden. Code-level enforcement is
-intentional: an environment-variable typo must not upload an unpublished
-paper, a system prompt, or a model answer. The full run id is also excluded
-because a run URL is a capability in this application.
+It never gets the topic, the decision context, paper text, prompts, model
+answers, keys or the full run id, which is a capability in this application.
+
+The list exists because the plugins do not only write content where their
+redaction settings apply. CrewAI's plugin names spans after the agent's role,
+and the role text contains the topic; it also writes roles, goals, backstories
+and task descriptions as attributes, and records exceptions with their message
+and stack trace. `TraceConfig` is still set in code with inputs, outputs,
+invocation parameters, tool definitions, embedding text and vectors hidden, so
+most of this is never collected; the list is what decides what may leave.
+
+A span that cannot be rebuilt is dropped, with only the class of the error in
+the worker log. A new span or attribute must be added to the list, or it will
+be missing from the trace.
 
 ## Status contract
 
@@ -116,11 +139,15 @@ generation, or error handling. Setup errors, span errors, and flush timeouts
 become `degraded` state with only the exception class retained. The original
 pipeline exception always wins.
 
-The tests use an in-memory span exporter and mock the Phoenix provider setup;
-the test suite remains zero-network. They assert that:
+The tests use an in-memory span exporter, or a collector and a model server on
+loopback; the test suite reaches no outside network. They assert that:
 
 - root and domain spans share one Trace;
-- raw run ids and topics do not appear in project-owned attributes;
+- the six-agent crew, run with the real plugins on the Anthropic and the OpenAI
+  format, exports none of the marked topic, decision context, paper text,
+  prompt, answer, key or error text, whether it finishes or fails;
+- a streamed Anthropic answer and its token usage survive tracing;
+- every attribute and span the pipeline writes is on the export list;
 - both instrumentors receive the same enforced redaction config;
 - Collector/setup/span failures do not fail the operation;
 - the Trace state and id reach both API endpoints, not merely `status.json`.
@@ -128,5 +155,5 @@ the test suite remains zero-network. They assert that:
 Run the focused suite with:
 
 ```bash
-uv run pytest -q tests/test_observability.py tests/test_pipeline_worker.py tests/test_api_contract.py
+uv run pytest -q tests/test_observability.py tests/test_trace_export.py tests/test_pipeline_worker.py tests/test_api_contract.py
 ```

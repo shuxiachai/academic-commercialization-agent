@@ -17,6 +17,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from academic_agent.observability import RunTelemetry, start_run_telemetry
+from academic_agent.observability.export_filter import ExportFilter
 from academic_agent.observability.tracing import _instrument_provider
 
 
@@ -92,8 +93,6 @@ class ObservabilityConfigurationTests(unittest.TestCase):
         ) as crewai_instrumentor, patch(
             "openinference.instrumentation.openai.OpenAIInstrumentor"
         ) as openai_instrumentor, patch(
-            "academic_agent.observability.tracing.find_spec", return_value=object()
-        ), patch(
             "openinference.instrumentation.anthropic.AnthropicInstrumentor"
         ) as anthropic_instrumentor:
             provider = object()
@@ -101,13 +100,12 @@ class ObservabilityConfigurationTests(unittest.TestCase):
 
         crew_call = crewai_instrumentor.return_value.instrument.call_args
         openai_call = openai_instrumentor.return_value.instrument.call_args
-        anthropic_call = anthropic_instrumentor.return_value.instrument.call_args
         self.assertIs(crew_call.kwargs["tracer_provider"], provider)
         self.assertIs(openai_call.kwargs["tracer_provider"], provider)
-        self.assertIs(anthropic_call.kwargs["tracer_provider"], provider)
+        # Installed, but its stream wrapper breaks CrewAI's Anthropic calls.
+        anthropic_instrumentor.assert_not_called()
         config = crew_call.kwargs["config"]
         self.assertIs(config, openai_call.kwargs["config"])
-        self.assertIs(config, anthropic_call.kwargs["config"])
         self.assertTrue(config.hide_inputs)
         self.assertTrue(config.hide_outputs)
         self.assertTrue(config.hide_llm_tools)
@@ -126,7 +124,7 @@ class ObservabilityConfigurationTests(unittest.TestCase):
         ), patch(
             "openinference.instrumentation.openai.OpenAIInstrumentor",
             return_value=openai_instrumentor,
-        ), patch("academic_agent.observability.tracing.find_spec", return_value=None):
+        ):
             with self.assertRaisesRegex(RuntimeError, "did not become active"):
                 _instrument_provider(object())
 
@@ -141,10 +139,7 @@ class ObservabilityConfigurationTests(unittest.TestCase):
         from openinference.instrumentation.openai import OpenAIInstrumentor
 
         provider = TracerProvider()
-        with patch(
-            "academic_agent.observability.tracing.find_spec", return_value=None
-        ):
-            _instrument_provider(provider)
+        _instrument_provider(provider)
         crewai_instrumentor = CrewAIInstrumentor()
         openai_instrumentor = OpenAIInstrumentor()
         try:
@@ -161,7 +156,9 @@ class InMemoryTraceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.exporter = InMemorySpanExporter()
         self.provider = TracerProvider()
-        self.provider.add_span_processor(SimpleSpanProcessor(self.exporter))
+        self.provider.add_span_processor(
+            ExportFilter(SimpleSpanProcessor(self.exporter))
+        )
         self.addCleanup(self.provider.shutdown)
 
     def _start(self, run_id: str = "secret-capability-run-id") -> RunTelemetry:

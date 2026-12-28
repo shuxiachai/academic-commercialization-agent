@@ -118,6 +118,7 @@ _ANALYSIS_MODULES: Final[tuple[str, ...]] = (
     "market_cap_audit.py",
     "market_selection.py",
     "observability/__init__.py",
+    "observability/export_filter.py",
     "observability/tracing.py",
     "page_dates.py",
     "patent_applicants.py",
