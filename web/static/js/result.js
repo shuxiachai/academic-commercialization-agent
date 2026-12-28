@@ -3286,7 +3286,7 @@ export async function render(container, runId, progress, { tab = null, onTab = n
       } else {
         const sources = await sourcesOnce();
         panel.innerHTML = "";
-        panel.append(renderSources(sources));
+        panel.append(renderSources(sources, progress.paper_corrected_fields));
       }
     } catch (err) {
       panel.innerHTML = "";
@@ -3991,7 +3991,26 @@ const savedSourcePublisher = (source) => (
   source.group === "academic_sources" && DATABASE_PUBLISHERS.includes(source.publisher.text)
     ? null : shownPublisher(source.publisher.text));
 
-function renderSavedSource(source, titleToggles = null) {
+// Order and keys match report_display.PAPER_OVERRIDE_FIELDS; only field
+// names are admitted and mapped through the correction form's i18n labels.
+const PAPER_OVERRIDE_FIELDS = [
+  "core_contribution",
+  "application_domain",
+  "key_metrics",
+  "delta_from_prior",
+];
+
+function correctedFieldsNote(fields) {
+  if (!Array.isArray(fields) || !fields.length) return "";
+  const present = new Set(fields.filter(field => typeof field === "string"));
+  const labels = PAPER_OVERRIDE_FIELDS
+    .filter(field => present.has(field))
+    .map(field => t(`paper_${field}`));
+  if (!labels.length) return "";
+  return t("sources_a1_corrected").replace("{fields}", () => labels.join(t("list_sep")));
+}
+
+function renderSavedSource(source, titleToggles = null, correctedFields = []) {
   const li = el("li", "source");
   const id = el("span", "source__id", source.source_id.text ?? t("sources_id_unavailable"));
   const body = el("div", "source__body");
@@ -4024,6 +4043,10 @@ function renderSavedSource(source, titleToggles = null) {
   body.append(title, button);
   body.append(meta);
   if (source.invalid) body.append(el("p", "source__fault", t("sources_record_partial")));
+  if (source.group === "academic_sources" && source.source_id.text === "A1") {
+    const corrected = correctedFieldsNote(correctedFields);
+    if (corrected) body.append(el("p", "source__summary-source source__corrected", corrected));
+  }
 
   const excerpt = el("details", "source__excerpt");
   const label = source.summary_source.text;
@@ -4096,7 +4119,7 @@ function unreadPatentPagesNote({ ids, total }) {
     .replace("{ids}", () => ids.join(", "));
 }
 
-function renderSources(collection) {
+export function renderSources(collection, correctedFields = []) {
   const wrap = el("div", "sources sources--browser");
   const admitted = admitSavedSources(collection);
   const titleToggles = createTitleToggleTracker({ expandedClass: "source__link--expanded" });
@@ -4151,7 +4174,7 @@ function renderSources(collection) {
       results.append(el("h2", "sources__title", `${t(heading)} · ${count}`));
       const list = el("ul", "sources__list");
       for (const row of rows) {
-        list.append(renderSavedSource(row, titleToggles));
+        list.append(renderSavedSource(row, titleToggles, correctedFields));
       }
       results.append(list);
     }
