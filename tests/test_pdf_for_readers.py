@@ -25,8 +25,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, hash_text
+from academic_agent.report_applicability import add_applicability_block
 from academic_agent.report_brief import brief_lines
-from academic_agent.report_display import report_for_display
+from academic_agent.report_display import HEADING_TRANSLATIONS, report_for_display
 from academic_agent.run_spec import DecisionContext, RunSpec
 from academic_agent.run_terminal import TerminalRecord, UsageAccounting, commit_terminal_record
 from api import crawlers, runs, samples
@@ -38,6 +39,7 @@ _ORIGIN = crawlers.origin_of((_ROOT / "web" / "index.html").read_text(encoding="
 _SOURCES = {"academic_sources": [{}] * 8, "patent_sources": [{}] * 8, "market_sources": [{}] * 8}
 _EN_RUN = "20261120T021505Z-34d116728d999590c648a94439f101a2"
 _ZH_RUN = "20261108T090000Z-a1b2c3d4e5f60718293a4b5c6d7e8f90"
+_TW_RUN = "20261226T090000Z-b1b2c3d4e5f60718293a4b5c6d7e8f90"
 _DRAFT_RUN = "20261118T083403Z-e434f298d40b911342d46653c7c88b74"
 
 
@@ -313,6 +315,37 @@ def test_the_chinese_pdf_is_in_chinese(root):
     disposition = reply.headers["content-disposition"]
     assert disposition.startswith('attachment; filename="ACA-report-2026-11-08.pdf"; filename*=UTF-8\'\'')
     assert unquote(disposition.split("UTF-8''", 1)[1]) == "ACA-特高压直流输电-2026-11-08.pdf"
+
+
+def test_the_first_page_of_a_traditional_chinese_pdf_is_in_traditional_chinese(root):
+    """A made-up report (#1315). Its scope, conclusion and summary had English labels."""
+    context = DecisionContext(asset_description="薄膜樣品", target_application="離島供水",
+                              decision_owner="技轉中心", decision_type="是否授權")
+    run_dir = _sample_run(root, _TW_RUN, "uhvdc-transmission-zh", topic="海水淡化薄膜",
+                          output_language="Traditional Chinese", decision_gate=context.gate_snapshot(),
+                          llm_model="made-up", **{**_CHECKED, "report_audit": {"status": "failed"}})
+    RunSpec(topic="海水淡化薄膜", language="Traditional Chinese", decision_context=context).save(run_dir)
+    scores = samples.read_sample_scores("uhvdc-transmission-zh") | {"key_risks": ["耐久性尚未證實。"]}
+    (run_dir / "commercialization_scores.json").write_text(json.dumps(scores), encoding="utf-8")
+    title, summary, *others = HEADING_TRANSLATIONS["Traditional Chinese"]
+    body = [f"{title}海水淡化薄膜", summary, "這份虛構的報告說明離島供水的薄膜 [A1]。"]
+    for heading in others:
+        body += [heading, "**結論：DEFER。** 試驗廠數據尚未取得 [A1]。" if heading == others[4] else "內容。"]
+    (run_dir / "commercialization_report.md").write_text(add_applicability_block(
+        "\n\n".join(body) + "\n", decision_gate=context.gate_snapshot(), output_language="Traditional Chinese",
+    ), encoding="utf-8")
+
+    pages, info = _read(_get(_TW_RUN).content)
+    first = _flat(pages[0]).replace(" ", "")
+    for said in ("評估範圍：決策支援：", "決策結論", "暫緩", "報告原文：", "評估摘要", "較強·商業化就緒度",
+                 "技術就緒度·TRL", "來源：共24筆·學術8·專利8·市場8",
+                 "自動檢查：5項檢查中有1項提出提醒，使用本報告前建議先閱讀（引用查核）",
+                 "決策情境：已提供：決策支援", "報告本身的摘要：", "最大風險：耐久性尚未證實。", "建議的第一步："):
+        assert said in first, said
+    for page in pages:
+        flat = _flat(page).replace("GO / NO-GO", "").replace("made-up", "").replace("DEFER", "")
+        assert set(re.findall(r"[A-Za-z]{3,}", flat.replace(f"{_ORIGIN}/run/{_TW_RUN}", ""))) <= {"ACA", "TRL", "UTC"}, flat
+    assert info["Title"] == "ACA 評估：海水淡化薄膜" and info["Author"] == "學術成果商業化評估"
 
 
 def test_a_failed_run_with_a_saved_report_keeps_its_report_and_score_with_the_status_first(root):

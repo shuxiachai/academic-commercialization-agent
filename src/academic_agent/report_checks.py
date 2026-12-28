@@ -22,7 +22,7 @@ from typing import Any
 #: "risk" a conflict, "warn" something flagged, "muted" no result, "ok" no problem.
 Row = tuple[str, str]
 
-# Keyed as in i18n.js; the test holds every one of them equal to the page's.
+# Keyed as in i18n.js; the test holds the page's two languages equal to it.
 COPY: dict[str, dict[str, str]] = {
     "English": {
         "rel_title": "Automated checks",
@@ -58,6 +58,25 @@ COPY: dict[str, dict[str, str]] = {
         "rel_verdict_clear_one": "唯一一项检查未发现问题",
         "rel_verdict_unknown": "{total} 项检查中 {ok} 项未发现问题，{muted} 项无法给出结论",
         "rel_verdict_none": "本次运行没有执行自动检查",
+        "list_sep": "、",
+    },
+    # For the PDF only: the page has no Traditional Chinese interface.
+    "Traditional Chinese": {
+        "rel_title": "自動檢查",
+        "rel_consistency": "報告與評分",
+        "rel_review": "獨立品質審查",
+        "rel_grounding": "引用查核",
+        "rel_report_audit": "報告稽核",
+        "rel_sources": "來源涵蓋範圍",
+        "rel_authority": "臨床權威來源涵蓋範圍",
+        "rel_components": "複合系統證據涵蓋範圍",
+        "rel_trail": "稽核紀錄",
+        "rel_verdict_risk": "{total} 項檢查中有 {count} 項發現報告內容互相矛盾",
+        "rel_verdict_review": "{total} 項檢查中有 {count} 項提出提醒，使用本報告前建議先閱讀",
+        "rel_verdict_clear": "{total} 項檢查都未發現問題",
+        "rel_verdict_clear_one": "唯一一項檢查未發現問題",
+        "rel_verdict_unknown": "{total} 項檢查中有 {ok} 項未發現問題，{muted} 項無法得出結果",
+        "rel_verdict_none": "這次執行沒有進行自動檢查",
         "list_sep": "、",
     },
 }
@@ -160,8 +179,8 @@ def checks_line(record: Mapping[str, Any], language: str | None) -> tuple[str, s
     other checks flagged something, so those get their own sentence here:
     in one bracket they would read as conflicts too.
     """
-    chinese = language == "Simplified Chinese"
-    copy = COPY["Simplified Chinese" if chinese else "English"]
+    chinese = language in ("Simplified Chinese", "Traditional Chinese")
+    copy = COPY.get(language or "", COPY["English"])
     found = rows(record)
 
     def named(sentence: str, tone: str) -> str:

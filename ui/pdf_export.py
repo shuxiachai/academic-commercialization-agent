@@ -1443,7 +1443,7 @@ def _generate_pdf(report_md: str, run_dir: Path, output_language: str = "English
     if notice:
         inserted += notice_story(notice, styles)
     if summary is not None:
-        inserted += summary_story(summary, styles, chinese=output_language == "Simplified Chinese")
+        inserted += summary_story(summary, styles, chinese=output_language in ("Simplified Chinese", "Traditional Chinese"))
     if inserted:
         before, after = report_md[:card_at], report_md[card_at:]
         # Render each piece once, then let the story parser discover exactly

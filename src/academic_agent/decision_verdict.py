@@ -638,6 +638,30 @@ _CARD_COPY: dict[str, dict[str, str]] = {
         "nested": "（报告在这 {n} 项下还写了更多内容，在报告中查看）",
         "continues": "（报告在这里接着写了下去，在报告中查看）",
     },
+    # Only here: the page has no Traditional Chinese interface.
+    "Traditional Chinese": {
+        "title": "決策結論",
+        "owner": "決策者",
+        "decision": "待決事項",
+        "go": "GO",
+        "conditional_go": "有條件 GO",
+        "defer": "暫緩",
+        "no_go": "NO-GO",
+        "says": "報告原文：",
+        "where": "出自報告「{section}」一節。",
+        "not_stated": "報告沒有提出明確結論",
+        "not_stated_detail": (
+            "報告中沒有任何一句話把 GO、NO-GO 或暫緩寫成這項決策的結論。"
+            "這張卡片只引用報告原文，不作推論；請閱讀報告的建議部分。"
+        ),
+        "conflicting": "報告在不同位置提出了不一致的結論",
+        "conflicting_detail": "以下逐條引用原文，這張卡片不代替報告取捨。",
+        "in_section": "{verdict}，出自「{section}」：",
+        "note": "摘自報告原文，不會改變評分。",
+        "listed": "（報告在這裡列出 {n} 項，請在報告中查看）",
+        "nested": "（報告在這 {n} 項下還有更多內容，請在報告中查看）",
+        "continues": "（報告在這裡還有後續內容，請在報告中查看）",
+    },
 }
 
 
@@ -734,12 +758,12 @@ def card_text(question: dict[str, Any] | None, conclusion: dict[str, Any], langu
     copy = _CARD_COPY.get(language, _CARD_COPY["English"])
     # A quick pick's label in the report's language (#1029).
     question = question_in(question, language)
+    colon, gap = ("：", "") if language in ("Simplified Chinese", "Traditional Chinese") else (":", " ")
     asked = []
     for key in ("owner", "decision"):
         value = (question or {}).get("decision_owner" if key == "owner" else "decision_type")
         if isinstance(value, str) and value.strip():
-            asked.append(f"{copy[key]}: {value.strip()}" if language != "Simplified Chinese"
-                         else f"{copy[key]}：{value.strip()}")
+            asked.append(f"{copy[key]}{colon}{gap}{value.strip()}")
     status = conclusion.get("status")
     card: dict[str, Any] = {"title": copy["title"], "asked": asked, "note": copy["note"], "quotes": [], "where": None,
                             "items": [], "listed_note": None}
@@ -760,7 +784,6 @@ def card_text(question: dict[str, Any] | None, conclusion: dict[str, Any], langu
             card["where"] = copy["where"].format(section=conclusion["section"])
     elif status == CONFLICTING:
         card.update(tone=CONFLICTING, headline=copy["conflicting"], detail=copy["conflicting_detail"])
-        colon = "：" if language == "Simplified Chinese" else ":"
         card["quotes"] = [
             # A conclusion above the report's first heading stands in no section.
             (copy["in_section"].format(verdict=copy[item["verdict"]], section=item["section"]) if item["section"]

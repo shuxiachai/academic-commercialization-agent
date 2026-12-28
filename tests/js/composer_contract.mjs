@@ -2892,12 +2892,13 @@ const scenarios = {
     const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
     const topic = kind === 'chinese' ? '固态电池在电动汽车中的应用' : 'Festkörperbatterien für Elektrofahrzeuge';
     const menu = f.get('#language');
-    menu.value = kind === 'chosen' ? 'French' : '';
+    menu.value = { chosen: 'French', chosen_traditional: 'Traditional Chinese' }[kind] ?? '';
     f.topic(topic);
     const submitted = f.submit();
     assert.equal(f.requests[0].url, '/api/plan');
     const reading = { planned: true, resolved: kind !== 'unresolved', search_topic: 'solid-state batteries',
-      aliases: [], components: [], report_language: { chinese: 'Simplified Chinese', unnamed: 'Klingon' }[kind] ?? 'English' };
+      aliases: [], components: [], report_language: { chinese: 'Simplified Chinese',
+        traditional: 'Traditional Chinese', unnamed: 'Klingon' }[kind] ?? 'English' };
     if (kind === 'old') delete reading.report_language;
     if (kind === 'failed') f.respond(0, { detail: 'Used up.' }, 429, 'plan_preview_limit');
     else f.respond(0, reading);
@@ -2906,7 +2907,8 @@ const scenarios = {
     const panel = f.get('#plan-panel');
     const line = () => { const node = byId(panel, 'plan-language'); return node && !node.hidden ? node.children[0].textContent : null; };
     const expected = { german: 'The report will be written in English.', chinese: 'The report will be written in Chinese.',
-      chosen: 'The report will be written in French.' }[kind] ?? null;
+      traditional: 'The report will be written in Traditional Chinese.', chosen: 'The report will be written in French.',
+      chosen_traditional: 'The report will be written in Traditional Chinese.' }[kind] ?? null;
     assert.equal(line(), expected);
     if (kind !== 'german') return;
 
@@ -4059,7 +4061,7 @@ const scenarios = {
     }`);
     const language = f.get("#language"), profile = f.get("#profile"), note = f.get("#rerun-note");
     // A select that is given a value it has no option for reads back as "".
-    for (const [select, offered] of [[language, ["Chinese", "Japanese"]], [profile, ["biomedical"]]]) {
+    for (const [select, offered] of [[language, ["Chinese", "Traditional Chinese", "Japanese"]], [profile, ["biomedical"]]]) {
       let value = "";
       Object.defineProperty(select, "value", { get: () => value, set: (next) => { value = offered.includes(next) ? next : ""; } });
     }
@@ -4088,6 +4090,9 @@ const scenarios = {
     // The API takes the language by either name, and the form has one of them.
     again({ ...full, saved_language: chosen("Simplified Chinese") });
     assert.equal(language.value, "Chinese");
+    assert.equal(note.hidden, true);
+    again({ ...full, saved_language: chosen("Traditional Chinese") });
+    assert.equal(language.value, "Traditional Chinese");
     assert.equal(note.hidden, true);
 
     // Started without a context, on automatic: a brief again, and said as one.

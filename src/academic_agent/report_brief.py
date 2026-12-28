@@ -522,6 +522,7 @@ def _strings(value: Any) -> bool:
 PROCEED: dict[str, str] = {
     "English": "If the decision is to proceed, the preferred route is:",
     "Simplified Chinese": "如果决定推进，首选路线是：",
+    "Traditional Chinese": "如果決定推進，首選路線是：",
 }
 
 

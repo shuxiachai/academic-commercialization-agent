@@ -271,11 +271,13 @@ def test_the_start_button_says_how_long_a_run_takes_and_what_it_uses(kind):
     assert "PASS preview_start_note" in result.stdout
 
 
-@pytest.mark.parametrize("kind", ["german", "chinese", "chosen", "old", "failed", "unresolved", "unnamed"])
+@pytest.mark.parametrize("kind", ["german", "chinese", "traditional", "chosen", "chosen_traditional", "old", "failed",
+                                  "unresolved", "unnamed"])
 def test_the_preview_names_the_report_language_before_the_start(kind):
     """`german`: left on Auto a topic in Latin letters gives an English report, said
     before the start, and one change sends German with no second preview. `chinese`: a
-    Chinese topic is named Chinese. `chosen`: a language already chosen is the one named.
+    Chinese topic is named Chinese, and `traditional` by its own name (#1315). `chosen`: a
+    language already chosen is the one named, `chosen_traditional` too.
     No line without the server's answer (`old`, `failed`), with nothing to start
     (`unresolved`) or for a language the page has no name for (`unnamed`).
     """
@@ -292,10 +294,10 @@ def test_every_language_of_the_menu_has_a_name_in_both_interface_languages():
     index = (root / "index.html").read_text(encoding="utf-8")
     strings = (root / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
     menu = index[index.index('id="language"'):]
-    offered = re.findall(r'<option value="(\w+)">', menu[:menu.index("</select>")])
-    assert "German" in offered
+    offered = re.findall(r'<option value="([^"]+)">', menu[:menu.index("</select>")])
+    assert {"German", "Traditional Chinese"} <= set(offered)
     for value in offered:
-        assert len(re.findall(rf"^    report_language_{value}: ", strings, re.M)) == 2, value
+        assert len(re.findall(rf"^    (\"?)report_language_{value}\1: ", strings, re.M)) == 2, value
 
 
 @pytest.mark.parametrize("kind", ["different", "same", "run_again"])
