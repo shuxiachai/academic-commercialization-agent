@@ -227,6 +227,16 @@ _POWER_OF_TEN_RE = re.compile(
 # end of a range. Kana, Han (with extension A and compatibility forms), Hangul.
 _CJK_LETTERS = r"\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af"
 
+_UNIT_HYPHEN = r"[-\u2010\u2011]"
+_FIGURE_UNIT = r"(?:" + _SPECIFIC_UNIT_PATTERN + r"|" + _COMPOUND_PATTERN + r"|" + _UNIT_PATTERN + r")"
+
+# A hyphen requires a complete multi-character unit. A second hyphen
+# may start another word ("300-mm-wide"), but "10-K" is a filing.
+_UNIT_SEPARATOR = (
+    r"(?:" + _UNIT_HYPHEN + r"(?=[a-zµ°][a-zµ²2^])"
+    r"(?=" + _FIGURE_UNIT + r"(?![\w°℃%/^²³·*⁻]))|\s*)"
+)
+
 _FIGURE_RE = re.compile(
     # Consume the entire exponent and a spaced unary sign. Otherwise 1e-3%
     # restarts at the exponent suffix and a detached minus becomes unsigned.
@@ -235,7 +245,11 @@ _FIGURE_RE = re.compile(
     # bind `unit` to `a` without emitting `b` as a separate figure.
     # Do not start right after '@' in metric thresholds like "mAP@0.5" or "AP@50".
     # Nor after a word character, as in "A5", unless it is a CJK one.
-    r"(?<![.@])(?<![^\W" + _CJK_LETTERS + r"])(?P<num>(?:[+\-−]\s*)?(?:"
+    r"(?<![.@])(?<![^\W" + _CJK_LETTERS + r"])(?P<num>"
+    # Keep the ordinary grammar inside names and URL slugs such as
+    # "GPT-4-year" and "Surpass-1-20-Billion-in-2026".
+    r"(?P<name_tail>(?<=[a-z]" + _UNIT_HYPHEN + r"))?"
+    r"(?:[+\-−]\s*)?(?:"
     # A range with a power of ten at either end is one notation.
     + _PLAIN_NUMBER + _RANGE_SEP + _POW10_ITEM +
     r"|" + _POW10_ITEM + r"(?:" + _RANGE_SEP + r"(?:" + _POW10_ITEM + r"|" + _PLAIN_NUMBER + r"))?"
@@ -243,7 +257,7 @@ _FIGURE_RE = re.compile(
     r"(?:e[\d+\-−. \t]*|[ \t]*[×*][ \t]*10[ \t]*\^[+\-−\d. \t]*"
     r"|[ \t]*[–—-][ \t]*\d+(?:\.\d+)?)?))"
     r"(?:\s*±\s*(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:\s*\))?)?"
-    r"\s*(?P<unit>" + _SPECIFIC_UNIT_PATTERN + r"|" + _COMPOUND_PATTERN + r"|" + _UNIT_PATTERN + r")?",
+    r"(?(name_tail)\s*|" + _UNIT_SEPARATOR + r")(?P<unit>" + _FIGURE_UNIT + r")?",
     re.IGNORECASE,
 )
 
