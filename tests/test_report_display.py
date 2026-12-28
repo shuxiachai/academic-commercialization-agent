@@ -618,6 +618,74 @@ def test_a_journal_and_non_academic_entries_keep_their_publisher(legend):
         assert f"[{source_id}] A title. OpenAlex. " in line, line
 
 
+_PATENT_NOTE = (
+    "Secondary patent aggregator record; verify bibliographic and legal status against the issuing office; "
+    "publication year: 2017; legal scope still requires claim review."
+)
+_PATENT_APPLICANT = (
+    " Applicant: as listed by Google Patents, which notes its list may be inaccurate; not a legal title search."
+)
+_PATENT_NOTE_NO_YEAR = (
+    "Secondary patent aggregator record; verify bibliographic and legal status against the issuing office; "
+    "legal scope still requires claim review."
+)
+
+
+def _dated_entry(source_id: str, published: str, note: str, kind: str = "patent") -> str:
+    return (
+        f"[{source_id}] A title. Acme AG. Published: {published}. Accessed: 2026-10-21. "
+        f"Type: {kind}. Credibility: medium. Rationale: {note}. https://e.test/{source_id.lower()}\n"
+    )
+
+
+@pytest.mark.parametrize(("legend", "shown_date"), [
+    (EN_LEGEND, "Published: 2017. Accessed: 2026-10-21."),
+    (ZH_LEGEND, "发布：2017 · 访问：2026-10-21"),
+    (report_display._LEGENDS["Traditional Chinese"], "Published: 2017. Accessed: 2026-10-21."),
+])
+def test_a_patent_known_only_by_year_shows_only_the_year(legend, shown_date):
+    saved = "# Report\n\nText [P2].\n\n## References\n\n" + legend + "\n\n" + _dated_entry("P2", "2017-01-01", _PATENT_NOTE)
+    shown = report_for_display(saved)
+    line = next(line for line in shown.splitlines() if line.startswith("[P2]"))
+    assert shown_date in line, line
+    assert "2017-01-01" not in shown
+
+
+@pytest.mark.parametrize(("source_id", "published", "note", "expected"), [
+    ("P2", "2017-01-02", _PATENT_NOTE, "Published: 2017-01-02."),
+    ("P2", "2017-01-01", _PATENT_NOTE + _PATENT_APPLICANT, "Published: 2017-01-01."),
+    ("P2", "2017-01-01", _PATENT_NOTE_NO_YEAR, "Published: 2017-01-01."),
+    ("P2", "2017-01-01", _PATENT_NOTE.replace("2017", "2016"), "Published: 2017-01-01."),
+    ("A1", "2017-01-01", _PATENT_NOTE, "Published: 2017-01-01."),
+    ("M1", "2017-01-01", _PATENT_NOTE, "Published: 2017-01-01."),
+])
+def test_a_patent_date_stays_whole_unless_the_year_is_the_only_date(source_id, published, note, expected):
+    kind = {"A": "academic_paper", "P": "patent", "M": "market_report"}[source_id[0]]
+    line = _shown_reference_line(_dated_entry(source_id, published, note, kind), EN_LEGEND)
+    assert expected in line, line
+    assert published in line
+
+
+@pytest.mark.parametrize(("legend", "expected"), [
+    (EN_LEGEND, "Published: n.d. Accessed:"),
+    (ZH_LEGEND, "发布：未注明"),
+])
+def test_a_patent_without_a_date_keeps_n_d(legend, expected):
+    entry = _dated_entry("P2", "n.d.", _PATENT_NOTE_NO_YEAR)
+    line = _shown_reference_line(entry, legend)
+    assert expected in line, line
+
+
+def test_the_patent_note_copies_are_the_ones_source_pipeline_writes():
+    from academic_agent import source_pipeline
+
+    assert report_display._APPLICANT_NOTE == source_pipeline._APPLICANT_NOTE
+    sample = "; publication year: 2017; legal scope still requires claim review."
+    assert source_pipeline._NOTE_YEAR.search(sample)
+    found = report_display._PUBLICATION_YEAR.search(sample)
+    assert found is not None and found.group("year") == "2017"
+
+
 def test_individual_inventor_is_chinese_in_a_chinese_report_and_as_saved_in_an_english_one():
     named = _reference_entry("P5", "WO2018104965A1 - Something", "Individual inventor: A; B")
     zh = _shown_reference_line(named, ZH_LEGEND)
