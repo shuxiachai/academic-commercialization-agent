@@ -16,7 +16,10 @@ badly as delivered:
   Shown, the doubled stops go (a cut title's "..." stays as one ellipsis
   character), a report in another language of HEADING_TRANSLATIONS shows the
   list under that language's heading, and a Chinese report also gets Chinese
-  labels, including "个人发明人" for a patent with no company applicant. For
+  labels, including "个人发明人" for a patent with no company applicant. A
+  patent dated 1 January whose note gives only that same publication year,
+  without the applicant sentence that marks a page read, shows the year alone
+  ("Published: 2017." / 「发布：2017」); the saved date is not changed. For
   German, French, Spanish, Italian, Portuguese, Russian, Arabic and Hindi the
   English legend line under it is shown in that language (_DISPLAY_LEGENDS). A
   Chinese report also shows each credibility note source_pipeline.py writes in
@@ -269,6 +272,17 @@ _ENTRY = re.compile(
     r"^\[(?P<id>[APM]\d+)\] (?P<head>.*?) Published: (?P<published>.*?)\. "
     r"Accessed: (?P<accessed>.*?)\. Type: (?P<type>[a-z_]+)\. "
     r"Credibility: (?P<credibility>high|medium|low)\. Rationale: (?P<why>.*?)\.+ (?P<url>\S+)\s*$"
+)
+# source_pipeline.py writes a patent's publication year taken from its number
+# as 1 January until the patent's page can be read, and puts that year in the
+# note ("publication year: ..."). _APPLICANT_NOTE is the sentence added only
+# after the page was read. Both are copies, for the same reason _LEGENDS is
+# one; tests/test_report_display.py holds them to source_pipeline.py.
+_PUBLICATION_YEAR = re.compile(r"\bpublication year:\s*(?P<year>\d{4})(?!\d)")
+_JANUARY_FIRST = re.compile(r"^(?P<year>\d{4})-01-01$")
+_APPLICANT_NOTE = (
+    " Applicant: as listed by Google Patents, which notes its list may be "
+    "inaccurate; not a legal title search."
 )
 # evidence.SourceType, as a reader is told it. The page's Sources tab names no
 # type (it groups sources as academic, patent and market), so this is the one
@@ -914,6 +928,31 @@ def _individual_inventor_zh(head: str) -> str:
     return _INDIVIDUAL_INVENTOR.sub(shown, head)
 
 
+def _published_for_display(source_id: str, published: str, note: str) -> str:
+    """A patent's date as shown, or only its year when the day is unknown.
+
+    source_pipeline.py gives a patent the year from its number as 1 January
+    until the patent's own page supplies the day, and names that same year in
+    the note ("publication year: ..."). A patent line dated 1 January whose
+    note names the same year shows only the year, unless the note ends with
+    the applicant sentence. That sentence is added only after the page was
+    read, so a 1 January beside it can be a real date.
+
+    A page can also state a real 1 January and name no applicant; the note
+    then has the year without the applicant sentence, and the line shows only
+    the year too. That is less exact than the saved date, but not wrong. The
+    saved date and everything that counts years or sorts by date is unchanged.
+    """
+    if not source_id.startswith("P"):
+        return published
+    day = _JANUARY_FIRST.match(published)
+    if day is None or note.endswith(_APPLICANT_NOTE.strip().rstrip(".")):
+        return published
+    if not any(match.group("year") == day.group("year") for match in _PUBLICATION_YEAR.finditer(note)):
+        return published
+    return day.group("year")
+
+
 def _references(report: str, language: str, heading_language: str = "English") -> str:
     marker = _REFERENCES
     at = report.find(marker)
@@ -939,7 +978,7 @@ def _references(report: str, language: str, heading_language: str = "English") -
         if language == "Simplified Chinese":
             head = _individual_inventor_zh(head)
         why = entry["why"].rstrip(". ")
-        published = entry["published"]
+        published = _published_for_display(entry["id"], entry["published"], why)
         url = entry["url"]
         if url.startswith(_UPLOAD_PLACEHOLDER_URL_PREFIX):
             why = _UPLOAD_PLACEHOLDER_NOTE_TAIL.sub("", why).rstrip(". ")
