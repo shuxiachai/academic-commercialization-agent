@@ -75,18 +75,27 @@ _AFTER_SEP = r"(?:[,，(（]|—{1,2}|–|-)"
 # "GO, limited to a small-scale pilot", "GO for a small pilot only",
 # "GO（限小范围试点）", "GO，但仅限...". A pilot with no limiting word stays
 # GO, since starting a pilot may be the whole question, and 限制, 限期 and
-# 限额 name a limit without limiting the GO. The last line holds the Chinese
-# for "provided that" and "subject to", which may follow a gloss. 待办 and
-# 待定 begin like 待…后 but name things still to do.
+# 限额 name a limit without limiting the GO. "pending" skips a new clause
+# ("GO, pending items are listed below."). The last lines hold the Chinese
+# conditions, which may follow a gloss: 待办 and 待定 begin like 待…后 but
+# name things still to do, and 在…后 / 完成…后 need an action verb to rule
+# out narrative sentences.
 _CONDITIONAL_AFTER = (
     r"\s*[,，(（—–-]?\s*(?:with conditions?|conditional(?:ly)?\b|subject to\b|contingent (?:up)?on\b"
-    r"|provided that\b|附条件|有条件"
+    r"|provided that\b"
+    r"|pending\b(?!\s+(?:items|issues|questions|tasks|matters|points|work)"
+    r"\s+(?:are|is|were|was|will|remain|remains|follow|follows|appear|appears)\b)"
+    r"|assuming\b|(?:but\s+)?only\s+after\b"
+    r"|for\s+a\s+(?:limited|small)\s+pilot\b"
+    r"|附条件|有条件"
     r"|(?:but\s+)?(?:limited|restricted)\s+to\b"
     r"|(?:for\s+a\s+)?(?:[\w-]+\s+){0,2}pilot\s+only\b"
     r"|但?仅限|限于|限(?![制期额]))"
     rf"|\s*(?:{_SHORT_GLOSS}\s*)?{_AFTER_SEP}?\s*"
-    r"(?:附条件|前提[是：:]|条件是|以[^。！？；;，,）)]{1,40}为(?:条件|前提)"
-    r"|待(?!办|定)[^。！？；;，,）)]{1,40}后(?![文续面附台端表])|取决于)"
+    r"(?:附条件|前提[是：:]|条件是|但?必?须先|以[^。！？；;，,）)]{1,40}为(?:条件|前提)"
+    r"|待(?!办|定)[^。！？；;，,）)]{1,40}后(?![文续面附台端表])"
+    r"|(?:在[^。！？；;，,）)]{1,40}|完成[^。！？；;，,）)]{0,40})后(?:再|才|方可)?(?:推进|启动|实施)"
+    r"|取决于)"
 )
 _TOKEN = re.compile(
     rf"(?P<conditional>{_CONDITIONAL_BEFORE}GO\b|\bGO\b(?={_CONDITIONAL_AFTER}))"
@@ -120,7 +129,7 @@ _AFTER_A_LABELLED_WORD = re.compile(
 # followed by its reason or its bound, never by the thing it names.
 _AFTER_GO = re.compile(
     r"\s*(?:$|[.。;；,，:：—–)(（\[]|-\s"
-    r"|(?:because|since|given|as|for|on|with|but|and|only|provided|subject|bounded|conditional|contingent)\b)",
+    r"|(?:because|since|given|as|for|on|with|but|and|only|provided|subject|bounded|conditional|contingent|pending|assuming)\b)",
     re.IGNORECASE,
 )
 
@@ -264,7 +273,7 @@ _IF_ZH = (
     rf"(?!{_OTHER_OUTCOME})"
 )
 _CRITERION_AFTER = re.compile(
-    r"\s*[,;(（]?\s*(?:(?:only\s+)?(?:if|when|whenever|where|should|in case|in the event|otherwise)\b|当)"
+    r"\s*[,;(（]?\s*(?:(?:only\s+)?(?:if|when|whenever|once(?!\s+again)|where|should|in case|in the event|otherwise)\b|当)"
     rf"|\s*(?:{_SHORT_GLOSS}\s*)?(?:{_AFTER_SEP}|;)?\s*{_IF_ZH}"
     rf"|\s*{_SHORT_GLOSS}?\s*的[一-鿿]{{0,2}}(?:条件|情形|情况|门槛|判据|标准|前提)",
     re.IGNORECASE,

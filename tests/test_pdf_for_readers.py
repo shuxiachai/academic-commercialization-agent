@@ -1282,3 +1282,107 @@ def test_no_unread_patent_note_when_all_read_or_audit_missing_and_v28_cache_refr
     everything = _flat(" ".join(_read(reply.content)[0]))
     assert "1 of 2 patent pages could not be read this time. Applicants and dates may be missing for: P1." in everything
     assert _get(v28_id).content == reply.content
+
+
+_ALL_PAPER_CHANGES = {
+    "core_contribution": "Uploader corrected contribution text for this paper.",
+    "application_domain": "Corrected backup power",
+    "key_metrics": ["9 mS/cm"],
+    "delta_from_prior": "Corrected comparison against earlier published work.",
+}
+_BASE_PAPER_READING = {
+    "title": "Solid Electrolyte Study",
+    "authors": "Kim et al.",
+    "doi": "10.1234/base",
+    "url": "https://example.test/paper",
+    "core_contribution": "Original model reading of the contribution text.",
+    "application_domain": "Energy storage",
+    "key_metrics": ["12 mS/cm"],
+    "delta_from_prior": "Original model comparison against earlier work.",
+}
+
+
+def _save_corrected_run(
+    root: Path, run_id: str, language: str, legend: str, changes: dict | None = None,
+) -> tuple[Path, bytes]:
+    report_path, saved_bytes = _upload_report_run(root, run_id, language, legend)
+    if changes is not None:
+        RunSpec(
+            topic="solid electrolyte",
+            language=language,
+            paper_contribution={**_BASE_PAPER_READING, **changes},
+            paper_overrides=changes,
+        ).save(root / run_id)
+    return report_path, saved_bytes
+
+
+@pytest.mark.parametrize(("run_id", "language", "legend", "changes", "expected"), [
+    ("20261228T090000Z-11111111111111111111111111111111", "English",
+     "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*",
+     {"key_metrics": ["9 mS/cm"]},
+     "Of the text saved for A1, the uploader corrected: Key figures."),
+    ("20261228T090000Z-22222222222222222222222222222222", "English",
+     "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*",
+     _ALL_PAPER_CHANGES,
+     "Of the text saved for A1, the uploader corrected: Core contribution, Field of application, "
+     "Key figures, What is new compared with earlier work."),
+    ("20261228T090000Z-33333333333333333333333333333333", "English",
+     "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*",
+     None,
+     None),
+    ("20261228T090000Z-44444444444444444444444444444444", "Simplified Chinese",
+     "*文献编码说明：**A** = 学术论文 · **P** = 专利 · **M** = 市场/行业来源*",
+     _ALL_PAPER_CHANGES,
+     "A1保存的内容里，以下各项由上传者修改过：核心贡献、应用领域、关键数据、与已有工作相比的新意。"),
+    ("20261228T090000Z-55555555555555555555555555555555", "Traditional Chinese",
+     "*文獻編碼說明：**A** = 學術論文 · **P** = 專利 · **M** = 市場/產業來源*",
+     _ALL_PAPER_CHANGES,
+     "A1保存的內容裡，以下各項由上傳者修改過：核心貢獻、應用領域、關鍵數據、與既有研究相比的新意。"),
+    ("20261228T090000Z-66666666666666666666666666666666", "Japanese",
+     "*引用コード：**A** = 学術論文 · **P** = 特許 · **M** = 市場/業界情報*",
+     {"key_metrics": ["9 mS/cm"]},
+     "Of the text saved for A1, the uploader corrected: Key figures."),
+])
+def test_pdf_shows_corrected_a1_fields_and_keeps_saved_report_unchanged(
+    root, run_id, language, legend, changes, expected,
+):
+    report_path, saved_bytes = _save_corrected_run(root, run_id, language, legend, changes)
+    client = TestClient(app)
+    pdf_reply = _get(run_id)
+    assert DISPLAY_MARK.encode() in pdf_reply.content
+    everything = _flat(" ".join(_read(pdf_reply.content)[0]))
+    comparable = everything.replace(" ", "") if language in {"Simplified Chinese", "Traditional Chinese"} else everything
+    if expected is not None:
+        assert expected in comparable
+    else:
+        assert "uploader corrected" not in everything
+        display = client.get(f"/api/runs/{run_id}/report?view=display")
+        assert display.status_code == 200
+        assert display.text == report_for_display(report_path.read_text(encoding="utf-8"), language)
+    for secret in ("Uploader corrected contribution", "Corrected backup power", "9 mS/cm",
+                   "Corrected comparison against earlier"):
+        assert secret not in everything
+        for suffix in ("", "/progress"):
+            reply = client.get(f"/api/runs/{run_id}{suffix}")
+            assert reply.status_code == 200
+            assert secret not in reply.text
+    saved = client.get(f"/api/runs/{run_id}/report")
+    assert saved.status_code == 200
+    assert saved.content == saved_bytes
+    assert report_path.read_bytes() == saved_bytes
+
+
+def test_a_cached_v30_export_is_regenerated_with_corrected_a1_fields(root):
+    run_id = "20261228T090000Z-77777777777777777777777777777777"
+    _save_corrected_run(
+        root, run_id, "English",
+        "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*",
+        {"key_metrics": ["9 mS/cm"]},
+    )
+    stale = b"%PDF-1.4 /Keywords (report-display:v30 decision-card:v1) old pages\n%%EOF"
+    (root / run_id / "commercialization_report.pdf").write_bytes(stale)
+    reply = _get(run_id)
+    assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
+    everything = _flat(" ".join(_read(reply.content)[0]))
+    assert "Of the text saved for A1, the uploader corrected: Key figures." in everything
+    assert _get(run_id).content == reply.content

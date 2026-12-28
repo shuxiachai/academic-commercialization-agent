@@ -318,6 +318,27 @@ class StateReachesTheClientTests(unittest.TestCase):
                     body["pipeline_revision"], _STATUS["pipeline_revision"]
                 )
 
+    def test_paper_corrected_fields_reaches_both_endpoints_without_values(self):
+        self.assertIn("paper_corrected_fields", RunStatus.model_fields)
+        self.assertIn("paper_corrected_fields", RunProgress.model_fields)
+        (self.run.root / self.run.run_id / ".run-spec.json").write_text(json.dumps({
+            "paper_overrides": {
+                "title": "secret-unknown-value",
+                "key_metrics": ["secret-metric"],
+                "application_domain": "secret-corrected-value",
+            },
+        }), encoding="utf-8")
+        for suffix in ("", "/progress"):
+            with self.subTest(suffix=suffix):
+                response = self.client.get(f"/api/runs/{self.run.run_id}{suffix}")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    response.json()["paper_corrected_fields"],
+                    ["application_domain", "key_metrics"],
+                )
+                for secret in ("secret-unknown-value", "secret-metric", "secret-corrected-value"):
+                    self.assertNotIn(secret, response.text)
+
 
 class AbsentDataTests(unittest.TestCase):
     """Runs that predate a feature must not break the endpoint that now
@@ -381,6 +402,13 @@ class AbsentDataTests(unittest.TestCase):
         body = self.client.get(f"/api/runs/{self.run_id}").json()
         self.assertIsNone(body["usage"])
         self.assertNotEqual(body["usage"], {})
+
+    def test_a_run_without_run_spec_reports_empty_paper_corrected_fields(self):
+        for suffix in ("", "/progress"):
+            with self.subTest(suffix=suffix):
+                response = self.client.get(f"/api/runs/{self.run_id}{suffix}")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["paper_corrected_fields"], [])
 
 
 class UnreadableStatusTests(unittest.TestCase):

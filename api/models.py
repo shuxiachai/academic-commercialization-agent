@@ -584,6 +584,12 @@ _DRAFT_STAGE_DESCRIPTION = (
     "the review that checks its citations and claims, with no score; `writer`, the "
     "report before that review. null when the run lists no draft."
 )
+_PAPER_CORRECTED_FIELDS_DESCRIPTION = (
+    "Names of the uploaded paper fields recorded as corrected in .run-spec.json's "
+    "paper_overrides, in form order. Contains field names only — never the text of "
+    "a correction or of the paper. Empty when none were corrected or the record "
+    "cannot be read."
+)
 
 
 class SavedDecisionContext(BaseModel):
@@ -845,6 +851,10 @@ class RunProgress(BaseModel):
                     "assessment was produced without them. Distinct from a "
                     "domain that searched successfully and found nothing.",
     )
+    paper_corrected_fields: list[str] = Field(
+        default_factory=list,
+        description=_PAPER_CORRECTED_FIELDS_DESCRIPTION,
+    )
     usage: dict | None = Field(
         default=None,
         description="Observed Crew-node tokens and estimated cost, not the entire bill. "
@@ -1088,6 +1098,10 @@ class RunStatus(BaseModel):
         description="Evidence domains whose retrieval backend failed, so the "
                     "assessment was produced without them. Distinct from a "
                     "domain that searched successfully and found nothing.",
+    )
+    paper_corrected_fields: list[str] = Field(
+        default_factory=list,
+        description=_PAPER_CORRECTED_FIELDS_DESCRIPTION,
     )
     usage: dict | None = Field(
         default=None,

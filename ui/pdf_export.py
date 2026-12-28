@@ -122,7 +122,14 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: failed and names their source ids.
 #: v30: a Traditional Chinese report shows Chinese reference labels,
 #: "個人發明人", and Traditional Chinese credibility notes.
-DISPLAY_MARK = "report-display:v30"
+#: v31: reports show which A1 paper fields the uploader corrected, below the
+#: references.
+#: v31, too: the decision card reads GO with pending, assuming, only after, a
+#: limited or small pilot, 须先, 在…后 or 完成…后 as conditional, and GO
+#: followed by once as no conclusion.
+#: v31, too: the brief names the route from a line such as "Preferred route: license
+#: it. Reasons:", not the first reason below it.
+DISPLAY_MARK = "report-display:v31"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

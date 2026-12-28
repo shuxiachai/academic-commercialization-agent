@@ -20,8 +20,11 @@ from __future__ import annotations
 from pathlib import Path
 from unittest import TestCase
 
+import pytest
+
 from academic_agent.claim_grounding import (
     GroundingReport,
+    _source_figures,
     check_report,
     checkable_figures,
 )
@@ -154,6 +157,36 @@ class DetectionTests(TestCase):
                      _Source("A2", _abstract("we report 500 Wh/kg in a pouch cell"))],
         )
         self.assertEqual(check_report(report).ungrounded_count, 1)
+
+    def test_hyphenated_units_support_spaced_claims(self):
+        for source, claim, figure in (
+            ("an 18-month trial", "a trial of 18 months", ("18", "months")),
+            ("a 60-GWh plant", "a plant of 60 GWh", ("60", "gwh")),
+            ("a 300-mm wafer", "a wafer of 300 mm", ("300", "mm")),
+            ("a 1.5-mm film", "a film of 1.5 mm", ("1.5", "mm")),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(checkable_figures(source), [figure])
+                result = check_report(self._report(claim, source))
+                self.assertEqual(result.checks[0].status, "grounded")
+
+    def test_hyphenated_duration_must_match_the_claim(self):
+        result = check_report(self._report("A trial of 24 months", "an 18-month trial"))
+        self.assertEqual(result.checks[0].status, "ungrounded")
+
+    def test_hyphenated_units_can_start_compound_adjectives(self):
+        for hyphen in ("-", "\u2010", "\u2011"):
+            with self.subTest(hyphen=hyphen):
+                self.assertEqual(checkable_figures(f"a 2{hyphen}year-old child"), [("2", "years")])
+                self.assertEqual(checkable_figures(f"a 300{hyphen}mm-wide strip"), [("300", "mm")])
+
+    def test_hyphenated_units_leave_names_and_ranges_alone(self):
+        for text in ("Form 10-K", "8-K", "3-T", "10-V", "GPT-4", "COVID-19", "2024-2030",
+                     "10-fold", "18-monthly", "3--kg", "3–kg", "60-GWh2", "GPT-4-year",
+                     "Surpass-1-20-Billion-in-2026"):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [])
+        self.assertEqual(checkable_figures("3-5 years"), [("3–5", "years")])
 
     def test_a_word_multiplier_is_grounded_by_the_hyphenated_form(self):
         result = check_report(self._report(
@@ -1624,3 +1657,126 @@ class BoundedSourceFigureTests(TestCase):
         ).checks[0]
         self.assertEqual(with_source_range.status, "unverifiable")
         self.assertEqual(with_source_range.unverifiable_reason, self._REASON_PREFIX + "400 wh/kg")
+
+
+@pytest.mark.parametrize(("source", "finding", "expected"), [
+    ("97 and 95%", "97%", ("97", "%")),
+    ("97 and 95%", "95%", ("95", "%")),
+    ("20, 22 and 24%", "20%", ("20", "%")),
+    ("20, 22 and 24%", "22%", ("22", "%")),
+    ("20, 22 and 24%", "24%", ("24", "%")),
+    ("5 and 10 µm", "5 µm", ("5", "µm")),
+    ("5 and 10 µm", "10 µm", ("10", "µm")),
+    ("5 or 10 µm", "5 µm", ("5", "µm")),
+    ("5 or 10 µm", "10 µm", ("10", "µm")),
+    ("5, 10 and 15 wt%", "5 wt%", ("5", "wt%")),
+    ("5, 10 and 15 wt%", "10 wt%", ("10", "wt%")),
+    ("5, 10 and 15 wt%", "15 wt%", ("15", "wt%")),
+    ("5, 10, and 15 wt%", "5 wt%", ("5", "wt%")),
+    ("5, 10, and 15 wt%", "10 wt%", ("10", "wt%")),
+    ("5, 10, and 15 wt%", "15 wt%", ("15", "wt%")),
+    ("97.2 and 95.1%", "97.2%", ("97.2", "%")),
+    ("97.2 and 95.1%", "95.1%", ("95.1", "%")),
+    ("1,500 and 2,000 mg", "1500 mg", ("1500", "mg")),
+    # Read too, though 3 may be something else: less harmful than a false accusation.
+    ("with 3 and 14%", "3%", ("3", "%")),
+])
+def test_shared_unit_list_figures_are_found_with_unit(source, finding, expected):
+    assert expected in _source_figures(source)
+    check = check_report(_Report(
+        findings=[_Finding("F1", f"Measured {finding}.", ["A1"])],
+        sources=[_Source("A1", _abstract(source))],
+    )).checks[0]
+    assert check.status == "grounded"
+
+
+@pytest.mark.parametrize(("claim", "expected_status"), [
+    ("an accuracy of 97%", "grounded"),
+    ("an accuracy of 95%", "grounded"),
+    ("an accuracy of 96%", "ungrounded"),
+])
+def test_shared_unit_list_verdicts_against_source(claim, expected_status):
+    check = check_report(_Report(
+        findings=[_Finding("F1", claim, ["A1"])],
+        sources=[_Source("A1", _abstract("reached 97 and 95% on two sets"))],
+    )).checks[0]
+    assert check.status == expected_status
+
+
+@pytest.mark.parametrize(("claim", "expected_status", "expected_grounded"), [
+    ("an accuracy of 97%", "grounded", ("97%",)),
+    ("an accuracy of 95%", "grounded", ("95%",)),
+    ("an accuracy of 96%", "unverifiable", ()),
+])
+def test_shared_unit_list_in_excerpt_is_read(claim, expected_status, expected_grounded):
+    check = check_report(_Report(
+        findings=[_Finding("F1", claim, ["M1"])],
+        sources=[_Source("M1", "reached 97 and 95% on two sets", summary_source="search_snippet")],
+    )).checks[0]
+    assert (check.status, check.grounded) == (expected_status, expected_grounded)
+
+
+@pytest.mark.parametrize("text", [
+    "In 2024 and 14%",
+    "Table 2 and 14%",
+    "phase 3 and 14%",
+    "phase-3 and 14%",
+    "refs 3, 4 and 14%",
+    "[3] and 14%",
+    "5 and 10 ppm",
+    "5 and 10",
+    "10^5 and 10^6 cycles",
+    "5–10 and 15%",
+    "5 and 10–15%",
+    "5, 10^2 and 15%",
+    "5–10, 20 and 25%",
+    "1e3 and 2e3 cycles",
+    "reached 97 | and 95%",
+    "reached 97. and 95%",
+    "reached 97. And 95%",
+    "reached 97.0. And 95%",
+    "5, and 14%",
+    "5 and 10, 20 and 24%",
+    "between 5 and 10 µm",
+    "$5 and 10%",
+    "5,10 and 15 wt%",
+    "5 and 10 ± 2%",
+])
+def test_shared_unit_list_exclusions_add_no_figure(text):
+    assert _source_figures(text) == checkable_figures(text)
+
+
+@pytest.mark.parametrize(("claim", "source"), [
+    ("2024%", "In 2024 and 14%"),
+    ("2%", "Table 2 and 14%"),
+    ("3%", "phase 3 and 14%"),
+    ("3%", "refs 3, 4 and 14%"),
+    ("4%", "refs 3, 4 and 14%"),
+    ("3%", "[3] and 14%"),
+    ("97%", "reached 97. and 95%"),
+    ("97%", "reached 97 | and 95%"),
+])
+def test_shared_unit_list_excluded_numbers_are_not_matched(claim, source):
+    check = check_report(_Report(
+        findings=[_Finding("F1", f"Reached {claim}.", ["A1"])],
+        sources=[_Source("A1", _abstract(source))],
+    )).checks[0]
+    assert check.status == "ungrounded"
+
+
+def test_shared_unit_list_does_not_cross_source_field_break():
+    check = check_report(_Report(
+        findings=[_Finding("F1", "an accuracy of 97%", ["A1"])],
+        sources=[_Source("A1", _abstract("and 95%"), title="reached 97")],
+    )).checks[0]
+    assert check.status == "ungrounded"
+
+
+@pytest.mark.parametrize(("finding", "expected"), [
+    ("in phase 3 and 14% of patients", [("14", "%")]),
+    ("reached 97 and 95% on two sets", [("95", "%")]),
+    ("5, 10, and 15 wt%", [("15", "wt%")]),
+    ("97.2 and 95.1%", [("97.2", ""), ("95.1", "%")]),
+])
+def test_checkable_figures_for_findings_is_unchanged(finding, expected):
+    assert checkable_figures(finding) == expected

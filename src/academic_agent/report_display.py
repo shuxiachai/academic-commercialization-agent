@@ -76,9 +76,11 @@ codes in the saved paragraph, and an unknown code keeps the saved wording.
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 from typing import Any
 
 from academic_agent.credibility_notes_zh import note_in_chinese
@@ -356,6 +358,72 @@ _UPLOAD_PLACEHOLDER_TEXT: dict[str, str] = {
     "Simplified Chinese": "上传的论文，没有公开链接",
     "Traditional Chinese": "上傳的論文，沒有公開連結",
 }
+
+PAPER_OVERRIDE_FIELDS: tuple[str, ...] = (
+    "core_contribution",
+    "application_domain",
+    "key_metrics",
+    "delta_from_prior",
+)
+# Field names match web/static/js/i18n.js (paper_* keys) for English and
+# Simplified Chinese; tests/test_report_display.py holds the two together.
+PAPER_OVERRIDE_LABELS: dict[str, dict[str, str]] = {
+    "English": {
+        "core_contribution": "Core contribution",
+        "application_domain": "Field of application",
+        "key_metrics": "Key figures",
+        "delta_from_prior": "What is new compared with earlier work",
+    },
+    "Simplified Chinese": {
+        "core_contribution": "核心贡献",
+        "application_domain": "应用领域",
+        "key_metrics": "关键数据",
+        "delta_from_prior": "与已有工作相比的新意",
+    },
+    "Traditional Chinese": {
+        "core_contribution": "核心貢獻",
+        "application_domain": "應用領域",
+        "key_metrics": "關鍵數據",
+        "delta_from_prior": "與既有研究相比的新意",
+    },
+}
+_PAPER_CORRECTED_COPY: dict[str, tuple[str, str]] = {
+    "English": ("Of the text saved for A1, the uploader corrected: {fields}.", ", "),
+    "Simplified Chinese": ("A1 保存的内容里，以下各项由上传者修改过：{fields}。", "、"),
+    "Traditional Chinese": ("A1 保存的內容裡，以下各項由上傳者修改過：{fields}。", "、"),
+}
+
+
+def paper_corrected_fields(run_dir: Path | str) -> list[str]:
+    """Paper field names listed in .run-spec.json's paper_overrides.
+
+    Parses JSON directly so unknown names are dropped instead of failing the
+    whole list via PaperOverrides' extra='forbid'. No override value leaves.
+    """
+    try:
+        raw = json.loads((Path(run_dir) / ".run-spec.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return []
+    if not isinstance(raw, dict):
+        return []
+    overrides = raw.get("paper_overrides")
+    if not isinstance(overrides, dict):
+        return []
+    return [field for field in PAPER_OVERRIDE_FIELDS if field in overrides and overrides[field] is not None]
+
+
+def paper_corrected_sentence(fields: Sequence[str], language: str | None = None) -> str:
+    """The disclosure sentence for corrected A1 fields, or '' when none are known."""
+    if not fields or isinstance(fields, (str, bytes)):
+        return ""
+    present = {field for field in fields if isinstance(field, str)}
+    ordered = [field for field in PAPER_OVERRIDE_FIELDS if field in present]
+    if not ordered:
+        return ""
+    chosen = language if language in _PAPER_CORRECTED_COPY else "English"
+    template, sep = _PAPER_CORRECTED_COPY[chosen]
+    labels = PAPER_OVERRIDE_LABELS[chosen]
+    return template.format(fields=sep.join(labels[field] for field in ordered))
 
 # Google Patents ends the page title it serves with " - Google Patents", and
 # evidence.py writes the title as served, then the publisher after a full
@@ -1119,6 +1187,7 @@ def _after_the_scope(
     language: str,
     heading_language: str,
     unread_patent_pages: tuple[Sequence[str], int] | None = None,
+    corrected_fields: Sequence[str] = (),
 ) -> str:
     """Everything after the scope paragraph (or the title), as shown.
 
@@ -1135,6 +1204,13 @@ def _after_the_scope(
     body, tail = (rest, "") if at == -1 else (rest[:at], rest[at:])
     notes_at = tail.rfind(_NOTES)
     refs, notes = (tail, "") if notes_at == -1 else (tail[:notes_at], tail[notes_at:])
+    sentence = paper_corrected_sentence(corrected_fields, heading_language) if at != -1 else ""
+    if sentence:
+        if notes:
+            refs = refs.rstrip("\r\n") + f"\n\n{sentence}\n"
+        else:
+            ending = "\r\n" if refs.endswith("\r\n") else ("\n" if refs.endswith("\n") else "")
+            refs = refs.rstrip("\r\n") + f"\n\n{sentence}{ending}"
     shown = (text_for_display(_sections(body, heading_language), heading_language) + refs
              + text_for_display(notes, heading_language))
     return _notes_heading(
@@ -1148,6 +1224,7 @@ def display_parts(
     language: str | None = None,
     *,
     unread_patent_pages: tuple[Sequence[str], int] | None = None,
+    corrected_fields: Sequence[str] = (),
 ) -> tuple[str, str]:
     """The displayed report in two parts: through its scope paragraph, and the rest.
 
@@ -1161,6 +1238,8 @@ def display_parts(
     displayed text whatever a rewrite does to the length of a line before it.
 
     `language` is the run's recorded output language (see _heading_language).
+    `corrected_fields` lists paper field names the uploader corrected; when
+    non-empty, the disclosure sentence is placed below the references.
     """
     own = _report_language(report)
     heading_language = _heading_language(report, language)
@@ -1188,7 +1267,9 @@ def display_parts(
         bare = line.rstrip("\r\n")
         head = head[:opening.start()] + text_for_display(_title(bare, heading_language), heading_language) + line[len(bare):] \
             + head[opening.end():]
-    return head + paragraph, _after_the_scope(rest, own, heading_language, unread_patent_pages)
+    return head + paragraph, _after_the_scope(
+        rest, own, heading_language, unread_patent_pages, corrected_fields,
+    )
 
 
 def report_for_display(
@@ -1196,9 +1277,12 @@ def report_for_display(
     language: str | None = None,
     *,
     unread_patent_pages: tuple[Sequence[str], int] | None = None,
+    corrected_fields: Sequence[str] = (),
 ) -> str:
     """The report as the page and the PDF show it. The saved bytes stay as they are."""
-    head, rest = display_parts(report, language, unread_patent_pages=unread_patent_pages)
+    head, rest = display_parts(
+        report, language, unread_patent_pages=unread_patent_pages, corrected_fields=corrected_fields,
+    )
     return head + rest
 
 
