@@ -516,7 +516,11 @@ if (input.checks) {
   const texts = (node, cls) => flat(node).filter(n => n.className === cls).map(n => n.textContent);
   out.checks = {};
   if (c.consistency) out.checks.consistency = texts(mod.renderConsistency(c.consistency), "consistency__detail");
-  if (c.grounding) out.checks.grounding = texts(mod.renderGrounding(c.grounding), "grounding__why");
+  if (c.grounding) {
+    const node = mod.renderGrounding(c.grounding);
+    out.checks.grounding = texts(node, "grounding__why");
+    out.checks.grounding_lede = texts(node, "grounding__lede");
+  }
   if (c.retrieval) {
     const nodes = flat(mod.renderRetrievalDiagnostics(c.retrieval));
     out.checks.retrieval = {
@@ -3705,6 +3709,19 @@ class CheckWordingTests(unittest.TestCase):
 
     def test_grounding_reasons_are_unchanged_in_english(self):
         self.assertEqual(self._checks(grounding=self._grounding())["grounding"], self._REASONS)
+
+    def test_grounding_lede_explains_search_excerpts_in_both_languages(self):
+        en = self._checks(grounding=self._grounding())["grounding_lede"][0]
+        zh = self._checks("Simplified Chinese", grounding=self._grounding())["grounding_lede"][0]
+        self.assertIn(
+            "For a source saved only as a search excerpt, a figure found in it counts; "
+            "one not found there is left open.",
+            en,
+        )
+        self.assertIn(
+            "如果来源只保存了搜索摘录，在摘录里找到的数字算作核对过；没有找到的不下结论。",
+            zh,
+        )
 
     _NOTES = [
         "score=2 (min=4) — removed 'Solid electrolytes: a review'",

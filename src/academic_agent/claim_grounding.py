@@ -19,10 +19,10 @@ plausible score on the broad one.
 **Silence is not disagreement.** Two thirds of the sources in a typical run
 carry a search snippet rather than a full abstract, and a snippet is a
 fragment by construction: a number missing from it says nothing about whether
-the paper contains that number. Reporting those as unsupported would be the
-same category error the rest of this codebase keeps running into — an absent
-signal read as a negative finding. They are reported as UNVERIFIABLE, counted
-separately, and never folded into the unsupported total.
+the paper contains that number. A number present in a snippet still counts as
+found; only when a figure is missing and no cited source is substantive is
+the finding reported as UNVERIFIABLE, counted separately, and never folded
+into the unsupported total.
 """
 
 from __future__ import annotations
@@ -387,8 +387,8 @@ class ClaimCheck:
     source_ids: tuple[str, ...] = ()
     #: Figures stated in the claim and found in at least one cited source.
     grounded: tuple[str, ...] = ()
-    #: Figures stated in the claim and absent from every cited source whose
-    #: text is substantive enough for absence to mean anything.
+    #: Figures stated in the claim and absent from every cited source,
+    #: recorded only when at least one cited source can prove absence.
     ungrounded: tuple[str, ...] = ()
     #: Why no verdict was possible, when there is none.
     unverifiable_reason: str | None = None
@@ -420,11 +420,13 @@ class ClaimCheck:
 @dataclass(frozen=True)
 class GroundingReport:
     checks: tuple[ClaimCheck, ...] = ()
-    #: Findings with a figure absent from every checkable cited source.
+    #: Findings with a figure absent from every cited source, when at least
+    #: one cited source is checkable.
     ungrounded_count: int = 0
     #: Findings carrying a checkable figure that a verdict could be reached on.
     checked_count: int = 0
-    #: Findings skipped: no figure to check, or no substantive source text.
+    #: Findings left undecided: missing source, uncomparable notation, or a
+    #: figure absent only from fragments.
     unverifiable_count: int = 0
     #: Exact repeated claim/source occurrences excluded from the counts above.
     duplicates_collapsed: int = 0
@@ -618,6 +620,12 @@ def _source_is_checkable(source: Any) -> bool:
     return len(text) >= _SUBSTANTIVE_SUMMARY_CHARS
 
 
+#: Between texts that don't belong together. A search excerpt often stops in the
+#: middle of a sentence, and with only a space "lasted 500" and the next title
+#: "Cycles of growth" would read as 500 cycles.
+_TEXT_BREAK = " | "
+
+
 def _source_text(source: Any) -> str:
     """Everything the source states, prose and structured fields alike.
 
@@ -634,7 +642,7 @@ def _source_text(source: Any) -> str:
         value = getattr(source, attr, None)
         if value is not None:
             parts.append(str(value))
-    return " ".join(parts)
+    return _TEXT_BREAK.join(parts)
 
 
 def _render(number: str, unit: str) -> str:
@@ -856,21 +864,13 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
             unverifiable += 1
             continue
 
-        if not checkable:
-            checks.append(ClaimCheck(
-                finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
-                source_ids=cited_ids,
-                unverifiable_reason=(
-                    "every cited source carries only a search snippet, which is "
-                    "a fragment — a figure missing from it is not evidence the "
-                    "source lacks it"
-                ),
-            ))
-            unverifiable += 1
-            continue
-
-        haystack = " ".join(_source_text(s) for s in checkable)
+        haystack = _TEXT_BREAK.join(_source_text(s) for s in cited)
         present = checkable_figures(haystack)
+        # Something unreadable in a text leaves open whether a figure is missing
+        # from it. An excerpt can't show that a figure is missing anyway, so its
+        # "25 pages" or "5–10 USD" must not excuse one the other sources lack.
+        full_text = _TEXT_BREAK.join(_source_text(s) for s in checkable)
+        full_figures = checkable_figures(full_text)
         readable = [(number, unit) for number, unit in figures if not unit.startswith(_UNKNOWN_UNIT)]
         unreadable = [(number, unit) for number, unit in figures if unit.startswith(_UNKNOWN_UNIT)]
 
@@ -883,12 +883,25 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
                 bounded_in_source.append(_render(number, unit))
             elif "–" in number or any(
                 "–" in source_number or source_unit == _UNKNOWN_UNIT + "numeric notation"
-                for source_number, source_unit in present
-            ) or _stated_with_unknown_unit(number, haystack) or _stated_as_bounded_power(
-                number, haystack) or _c_unit_collision(number, unit, present, haystack):
+                for source_number, source_unit in full_figures
+            ) or _stated_with_unknown_unit(number, full_text) or _stated_as_bounded_power(
+                number, haystack) or _c_unit_collision(number, unit, full_figures, full_text):
                 source_unknown_collision = True
             else:
                 miss.append(_render(number, unit))
+
+        if not checkable and (miss or unreadable or source_unknown_collision):
+            checks.append(ClaimCheck(
+                finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
+                source_ids=cited_ids, grounded=tuple(hit),
+                unverifiable_reason=(
+                    "every cited source carries only a search snippet, which is "
+                    "a fragment — a figure missing from it is not evidence the "
+                    "source lacks it"
+                ),
+            ))
+            unverifiable += 1
+            continue
 
         if miss:
             checks.append(ClaimCheck(
