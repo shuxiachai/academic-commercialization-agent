@@ -1827,7 +1827,13 @@ function recommendationIn(lines, routeOnly) {
     if (routeOnly && !labelled && !namesRoute) continue;
     if (RECOMMENDATION_PREAMBLE.test(whole) || SECTION_NOTE.test(whole)) { labelled = false; continue; }
     const plain = whole.replace(LEADING_LABEL, "");
-    if (!plain || (plain.length <= LABEL_LIMIT && BARE_LABEL.test(plain))) { labelled = true; continue; }
+    if (!plain || (plain.length <= LABEL_LIMIT && BARE_LABEL.test(plain))) {
+      // "Preferred route: license it to a cell maker. Reasons:" states the route before its colon.
+      const sentences = namesRoute ? sentencesOf(plain) : [];
+      if (sentences.length > 1 && !/[:：]$/.test(sentences[0])) return sentences[0];
+      labelled = true;
+      continue;
+    }
     // A route's name over its own reasons is the step, as an opportunity's title is.
     if (BOLD_ONLY.test(text) && !namesRoute && !NUMBERED_OPPORTUNITY.test(plain) && headsAList(lines, index)) {
       labelled = true;

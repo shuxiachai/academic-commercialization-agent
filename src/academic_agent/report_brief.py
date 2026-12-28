@@ -355,6 +355,10 @@ def _recommendation_in(lines: list[str], route_only: bool) -> str | None:
             continue
         plain = _LEADING_LABEL.sub("", whole, count=1)
         if not plain or (_length(plain) <= _LABEL_LIMIT and _BARE_LABEL.search(plain)):
+            # "Preferred route: license it to a cell maker. Reasons:" states the route before its colon.
+            sentences = sentences_of(plain) if names_route else []
+            if len(sentences) > 1 and not re.search(r"[:：]\Z", sentences[0]):
+                return sentences[0]
             labelled = True
             continue
         if (_BOLD_ONLY.search(text) and not names_route and not _NUMBERED_OPPORTUNITY.search(plain)
