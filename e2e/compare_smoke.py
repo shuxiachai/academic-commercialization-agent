@@ -32,11 +32,13 @@ server, as in browser_smoke: nothing here can start a run or reach a provider.
 from __future__ import annotations
 
 import json
+import re
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
+import pypdfium2 as pdfium
 from playwright.sync_api import Page, Route, expect, sync_playwright
 
 from academic_agent.run_output import save_scores
@@ -519,6 +521,182 @@ def _exercise_asset_note(browser, base_url: str, a_id: str, asset_id: str) -> li
     return list(lefts)
 
 
+def _assert_compare_paper(document) -> None:
+    """Verify physical page margins and page numbers, not screen padding."""
+    for index, sheet in enumerate(document, start=1):
+        width, height = sheet.get_size()
+        text = sheet.get_textpage()
+        # The page rule reserves 15/14/16 mm; allow a small rendering tolerance.
+        assert not text.get_text_bounded(0, height - 40, width, height).strip()
+        assert not text.get_text_bounded(0, 43, 35, height - 40).strip()
+        assert not text.get_text_bounded(width - 35, 43, width, height - 40).strip()
+        footer = " ".join(text.get_text_bounded(0, 0, width, 43).split())
+        assert footer == f"{index} / {len(document)}", footer
+        assert text.get_text_bounded(35, 43, width - 35, height - 40).strip(), "Blank paper sheet"
+
+
+def _exercise_long_score_table(browser, base_url: str, a, b) -> None:
+    """A deliberately oversized fixture tests real header repetition when a table must split."""
+    for language in ("English", "Simplified Chinese"):
+        refused: list[str] = []
+        context = _context(browser, refused, viewport={"width": 1440, "height": 900}, language=language)
+        page = context.new_page()
+        try:
+            page.goto(f"{base_url}/compare/{a[0]}/{b[0]}", wait_until="domcontentloaded")
+            _expect_comparison(page, base_url, a, b, chinese=language != "English")
+            headers = page.locator(".compare__table thead th").all_inner_texts()
+            # Isolated synthetic rows: exercise a table taller than the paper,
+            # without changing the app, saved records, or its real score schema.
+            markers = page.evaluate("""() => {
+                const body = document.querySelector('.compare__table tbody');
+                const original = body.querySelector('tr');
+                return Array.from({length: 45}, (_, i) => {
+                    const row = original.cloneNode(true);
+                    const marker = 'PRINTROW' + String(i + 1).padStart(2, '0');
+                    row.firstElementChild.textContent = marker;
+                    body.append(row);
+                    return marker;
+                });
+            }""")
+            page.emulate_media(media="print")
+            document = pdfium.PdfDocument(page.pdf(format="A4", print_background=False))
+            try:
+                _assert_compare_paper(document)
+                texts = [" ".join(sheet.get_textpage().get_text_range().split()) for sheet in document]
+                table_sheets = [sheet for sheet in texts if any(marker in sheet for marker in markers)]
+                assert len(table_sheets) >= 2, "The oversized table must actually split"
+                heading = "".join("".join(headers).split())
+                assert all(heading in "".join(sheet.split()) for sheet in table_sheets), texts
+                assert heading in "".join(texts[0].split()), "A long table should use available first-page space"
+                assert all(sum(sheet.count(marker) for sheet in texts) == 1 for marker in markers), texts
+                assert page.locator("#compare-body .table-wrap").evaluate(
+                    "node => getComputedStyle(node).borderLeftWidth === '0px' && "
+                    "getComputedStyle(node).borderRightWidth === '0px'"), "No clipped outer side borders on paper"
+            finally:
+                document.close()
+            assert not refused, refused
+        finally:
+            context.close()
+
+
+def _exercise_print(browser, base_url: str, a: tuple[str, str, float],
+                    b: tuple[str, str, float]) -> int:
+    """A4 paper keeps each side identified without changing the screen."""
+    printed = 0
+    for language in ("English", "Simplified Chinese"):
+        for viewport in (PHONE, {"width": 1440, "height": 900}):
+            refused: list[str] = []
+            context = _context(browser, refused, viewport=viewport, language=language)
+            page = context.new_page()
+            try:
+                page.goto(f"{base_url}/compare/{a[0]}/{b[0]}", wait_until="domcontentloaded")
+                _expect_comparison(page, base_url, a, b, chinese=language != "English")
+                actions = page.locator("#pane-compare .pane__actions .btn")
+                cells = page.locator(".compare__brief-cell")
+                assert cells.count() >= 4
+                for action in actions.all():
+                    expect(action).to_be_visible()
+                screen = cells.evaluate_all(
+                    "(nodes) => nodes.map(node => getComputedStyle(node, '::before').content)")
+                assert all(value in ("none", "normal") for value in screen), screen
+
+                labels = actions.all_inner_texts()
+                page.emulate_media(media="print")
+                for action in actions.all():
+                    expect(action).to_be_hidden()
+                sides = cells.evaluate_all(
+                    "(nodes) => nodes.map(node => getComputedStyle(node, '::before').content)")
+                assert sides == ['"A: "', '"B: "'] * (len(sides) // 2), sides
+                geometry = page.evaluate("""() => {
+                    const root = document.querySelector('#compare-body');
+                    const heading = root.querySelector('.compare__table thead tr').children;
+                    return { bounds: root.getBoundingClientRect().toJSON(),
+                        columns: [heading[1].getBoundingClientRect().left, heading[2].getBoundingClientRect().left],
+                        cells: [...root.querySelectorAll('.compare__brief-cell')].map(n => n.getBoundingClientRect().toJSON()),
+                        scroll: root.scrollWidth, client: root.clientWidth };
+                }""")
+                assert geometry["scroll"] <= geometry["client"] + 1, geometry
+                for i, cell in enumerate(geometry["cells"]):
+                    assert abs(cell["left"] - geometry["columns"][i % 2]) < 2, geometry
+                    assert cell["right"] <= geometry["bounds"]["right"] + 1, geometry
+                score_rows = [" ".join(label.split()) for label in
+                              page.locator(".compare__table tbody th").all_inner_texts()]
+                assert score_rows
+                pdf = page.pdf(format="A4", print_background=False)
+                document = pdfium.PdfDocument(pdf)
+                try:
+                    _assert_compare_paper(document)
+                    texts = [" ".join(sheet.get_textpage().get_text_range().split()) for sheet in document]
+                    text = " ".join(texts)
+                    assert len(texts) >= 2, "The fixture must actually paginate."
+                    assert any(all(label in sheet for label in score_rows) for sheet in texts), (
+                        "A short score table should remain on one sheet", score_rows, texts)
+                    for label in labels:
+                        assert label not in text, (language, label, texts)
+                    for side in ("A", "B"):
+                        assert len(re.findall(rf"\b{side}\s*:", text)) >= len(sides) // 2, (side, texts)
+                    assert any(re.search(r"\b[AB]\s*:", sheet) for sheet in texts[1:]), texts
+                    assert any(all(len(re.findall(rf"\b{side}\s*:", sheet)) >= len(sides) // 2
+                                   for side in ("A", "B")) for sheet in texts), (
+                        "A short comparison brief should stay together", texts)
+                finally:
+                    document.close()
+                assert not refused, refused
+                page.emulate_media(media="screen")
+                for action in actions.all():
+                    expect(action).to_be_visible()
+                assert cells.evaluate_all(
+                    "(nodes) => nodes.map(node => getComputedStyle(node, '::before').content)") == screen
+                printed += 1
+            finally:
+                context.close()
+    return printed
+
+
+
+def _exercise_folded_print(browser, base_url: str, decision_id: str, other_id: str) -> None:
+    """A phone's closed conclusion is still complete on paper."""
+    refused: list[str] = []
+    context = _context(browser, refused, viewport=PHONE, language="English")
+    page = context.new_page()
+    # The decision read is a synthetic local response, as in the profile
+    # checks above. No service or model is asked to produce this conclusion.
+    conditions = [
+        "Module-scale data must include a repeatable measurement.",
+        "Freedom to operate must be checked for the relevant market.",
+        "A buyer must confirm the intended application.",
+        "FINAL PRINT CONDITION: confirm the validation budget.",
+    ]
+    page.route(f"**/api/runs/{decision_id}/decision", lambda route: route.fulfill(
+        status=200, json={"asked": True, "question": {}, "conclusion": {
+            "status": "stated", "verdict": "defer",
+            "statement": "The conclusion is DEFER, on these conditions:",
+            "follows": [], "items": conditions, "listed": len(conditions),
+        }}))
+    try:
+        page.goto(f"{base_url}/compare/{decision_id}/{other_id}", wait_until="domcontentloaded")
+        rest = page.locator(".compare__brief-rest")
+        more = page.locator(".compare__brief-more")
+        expect(more).to_be_visible()
+        expect(rest).to_be_hidden()
+        page.emulate_media(media="print")
+        expect(rest).to_be_visible()
+        expect(more).to_be_hidden()
+        document = pdfium.PdfDocument(page.pdf(format="A4", print_background=False))
+        try:
+            text = " ".join(" ".join(sheet.get_textpage().get_text_range().split()) for sheet in document)
+            for condition in conditions:
+                assert condition in text, (condition, text)
+        finally:
+            document.close()
+        page.emulate_media(media="screen")
+        expect(more).to_be_visible()
+        expect(rest).to_be_hidden()
+        assert not refused, refused
+    finally:
+        context.close()
+
+
 def main() -> None:
     with TemporaryDirectory(prefix="compare-smoke-") as temp_dir:
         output_root = Path(temp_dir) / "outputs"
@@ -550,11 +728,23 @@ def main() -> None:
                 asset_id = _write_decision_run(output_root, owner)
                 save_scores(_scores(OVERALL[1]), asset_id, output_root)
                 asset_note = _exercise_asset_note(browser, base_url, runs[0][0], asset_id)
+                # Long topic titles exercise wrapping and push the lower rows
+                # onto a second sheet even in a wide desktop view.
+                print_runs = []
+                for side, overall in zip(("A", "B"), OVERALL[:2], strict=True):
+                    topic = (f"Long topic for run {side}. " + "Printed comparison evidence. " * 12)[:300]
+                    run_id = _write_completed_run(output_root, owner, topic=topic)
+                    save_scores(_scores(overall), run_id, output_root)
+                    print_runs.append((run_id, topic, overall))
+                printed = _exercise_print(browser, base_url, *print_runs)
+                _exercise_long_score_table(browser, base_url, *print_runs)
+                _exercise_folded_print(browser, base_url, asset_id, print_runs[1][0])
             finally:
                 browser.close()
     print(json.dumps({
         "status": "passed", "browser": "chromium", "paid_provider_requests": 0,
-        "finished_runs": len(runs) + 2, "narrow_views": narrow, "asset_note_widths": asset_note, **audit,
+        "finished_runs": len(runs) + 2 + len(print_runs), "narrow_views": narrow,
+        "asset_note_widths": asset_note, "printed_comparisons": printed, "oversized_score_table_languages": 2, **audit,
     }, sort_keys=True))
 
 

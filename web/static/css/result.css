@@ -1773,3 +1773,107 @@
     page-break-inside: avoid;
   }
 }
+
+/* On paper each brief row repeats the table's two side letters. Keep the
+   same column shares even when printing from a narrow browser window. */
+@media print {
+  /* Named pages keep these margins and page numbers local to comparison
+     printing, including continuation pages, without changing run reports. */
+  @page comparison {
+    margin: 15mm 14mm 16mm;
+    @bottom-center {
+      content: counter(page) " / " counter(pages);
+      color: black;
+      font: 9pt sans-serif;
+    }
+  }
+  html:has(#pane-compare:not([hidden])) { page: comparison; }
+  #pane-compare:not([hidden]) {
+    display: block;
+    flex: none;
+    height: auto;
+    overflow: visible;
+  }
+  #pane-compare .pane__head .pane__actions,
+  #compare-body .brief__expand { display: none; }
+
+  #pane-compare .pane__head { padding: 0 0 8pt; }
+  #compare-body {
+    padding: 8pt 0 0;
+    --compare-label: 23%;
+    --compare-run: 32%;
+    --compare-delta: 13%;
+    --compare-inset: 6pt;
+  }
+  #compare-body,
+  #compare-body * {
+    color: black;
+    background: white;
+  }
+  /* Let a long scorecard use the rest of the current sheet. Row rules
+     close each fragment cleanly, without a wrapper border running into
+     the paper margin. */
+  #compare-body .table-wrap {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+  #compare-body .compare__heads,
+  #compare-body .compare__brief-row {
+    grid-template-columns: var(--compare-label) var(--compare-run) var(--compare-run) var(--compare-delta);
+    gap: 0;
+  }
+  #compare-body .compare__corner { display: block; }
+  #compare-body .compare__run {
+    margin-inline-end: var(--space-3);
+    padding-block: 8pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  #compare-body .compare__topic { font-size: 11.5pt; line-height: 1.3; }
+  #compare-body .compare__table { table-layout: fixed; font-size: 10.5pt; }
+  #compare-body .compare__table thead {
+    display: table-header-group;
+    break-after: avoid-page;
+  }
+  #compare-body .compare__table thead th { border-top: 1px solid var(--border-subtle); }
+  #compare-body .compare__table tbody tr:nth-last-child(2) { break-after: avoid-page; }
+  #compare-body .compare__col--label { width: var(--compare-label); }
+  #compare-body .compare__col--run { width: var(--compare-run); }
+  #compare-body .compare__col--delta { width: var(--compare-delta); }
+  #compare-body .compare__table th,
+  #compare-body .compare__table td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: 5pt var(--compare-inset);
+    text-align: left;
+  }
+  #compare-body .compare__table td.tabular,
+  #compare-body .compare__table thead th:not(:first-child) {
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+  #compare-body .compare__table .compare__delta,
+  #compare-body .compare__table thead th:last-child { text-align: right; }
+  #compare-body .compare__table tr,
+  #compare-body .compare__brief-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  #compare-body .compare__briefs {
+    display: block;
+    break-inside: avoid-page;
+    page-break-inside: avoid;
+  }
+  #compare-body .compare__brief-row + .compare__brief-row { margin-top: var(--space-4); }
+  #compare-body .compare__brief-label {
+    grid-column: auto;
+    padding: 2px var(--compare-inset) 0;
+  }
+  #compare-body .compare__brief-cell { padding: 0 var(--compare-inset); }
+  #compare-body .compare__brief-cell:nth-child(2)::before { content: "A: "; font-weight: 700; }
+  #compare-body .compare__brief-cell:nth-child(3)::before { content: "B: "; font-weight: 700; }
+}
