@@ -3646,6 +3646,7 @@ class CheckWordingTests(unittest.TestCase):
         "a figure missing from it is not evidence the source lacks it",
         "unrecognised numeric or unit notation prevents numeric comparison",
         "unrecognised numeric or unit notation prevents numeric comparison: 3.05 μA·cm",
+        "the cited source gives this figure only as a limit or an estimate (“up to”, “over”, “about”): 400 wh/kg",
         "every cited source carries only a search snippet",  # a truncated historical note
     ]
 
@@ -3661,6 +3662,7 @@ class CheckWordingTests(unittest.TestCase):
             "所引来源都只有搜索摘要片段；片段里没有某个数字，不能说明来源本身没有",
             "数字或单位写法无法识别，无法做数值比对",
             "数字或单位写法无法识别，无法做数值比对：3.05 μA·cm",
+            "引用的来源只把这个数字作为上限、下限或约数给出：400 wh/kg",
             "every cited source carries only a search snippet",
         ])
 
