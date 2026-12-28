@@ -299,11 +299,14 @@ _GROWN_AT = [
 ]
 
 
-def _typeset(*lines: list[tuple], named: str | None = "as they are", matrix=None, path: Path | None = None) -> Path:
+def _typeset(
+    *lines: list[tuple], named: str | None = "as they are", matrix=None, path: Path | None = None, indent: float = 0,
+) -> Path:
     """Write lines of (font, size, rise, text) parts.
 
     named is the entry that the minus and the times sign get in the font's
-    table of characters; None removes the table.
+    table of characters; None removes the table. indent moves every line but
+    the first to the right.
     """
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
@@ -316,7 +319,7 @@ def _typeset(*lines: list[tuple], named: str | None = "as they are", matrix=None
     if matrix:
         page.transform(*matrix)
     for number, parts in enumerate(lines):
-        text = page.beginText(60, 700 - 20 * number)
+        text = page.beginText(60 + (indent if number else 0), 700 - 20 * number)
         for font, size, rise, part in parts:
             text.setFont(font, size)
             text.setRise(rise)
@@ -393,6 +396,65 @@ class ExponentTests(unittest.TestCase):
             self.assertIn(mark, _PAPER_EXTRACTION_SYSTEM_PROMPT)
 
 
+class RaisedNumberTests(unittest.TestCase):
+    """150 patients with reference 7 was read as "1507 patients"."""
+
+    def test_the_number_before_is_kept_apart(self):
+        for before, raised, after in (
+            ("150", "7", " patients"), ("in 2024", "3", ", the trial"), ("2", "10", " cells"),
+            ("reached 26.1", "4,5", " percent"), ("in 1,500", "3\N{EN DASH}6", " cases"), ("5 x 25", "3", ") m"),
+            # On main these had no mark on purpose, when only powers of ten got one.
+            ("in 2010", "12", " we"), ("all 110", "3", " were"), ("p of 0.10", "3", " was"), ("all 10", "3,4", " were"),
+        ):
+            with self.subTest(before + raised):
+                sign = _RAISED if raised.isascii() else _SIGN
+                self.assertEqual(_read([(*_LINE, before), (*sign, raised), (*_LINE, after)]), f"{before}^{raised}{after}")
+
+    def test_a_space_after_the_comma(self):
+        parts = [(*_LINE, "reached 26.1"), (*_RAISED, "4, 5"), (*_LINE, " percent")]
+        self.assertEqual(_read(parts), "reached 26.1^4, 5 percent")
+
+    def test_a_digit_right_after_the_raised_number(self):
+        for raised in (_RAISED, ("Times-Roman", 7, 5)):
+            parts = [(*_LINE, "at 3"), (*raised, "3"), (*_LINE, "5 and 2"), (*raised, "6"), (*_LINE, "3")]
+            self.assertEqual(_read(parts), "at 3^3 5 and 2^6 3")
+
+    def test_a_line_break_that_pdfium_adds(self):
+        """With these sizes the text has a line break after the raised number."""
+        import pypdfium2 as pdfium
+
+        raised = ("Times-Roman", 7, 5)
+        parts = [(*_LINE, "150"), (*raised, "7"), (*_LINE, " patients")]
+        with pdfium.PdfDocument(str(_typeset(parts))) as document:
+            self.assertIn("\n", document[0].get_textpage().get_text_range())
+        self.assertEqual(_read(parts), "150^7 patients")
+        self.assertEqual(_read([(*_LINE, "2"), (*raised, "10"), (*_LINE, " cells")]), "2^10 cells")
+
+    def test_at_the_end_of_a_line_and_of_the_page(self):
+        text = _read([(*_LINE, "we saw 150"), (*_RAISED, "7")], [(*_LINE, "and then 25"), (*_RAISED, "8")])
+        self.assertEqual(text.splitlines(), ["we saw 150^7", "and then 25^8"])
+
+    def test_scaled_and_turned_text(self):
+        parts = [(*_LINE, "all 150"), (*_RAISED, "7"), (*_LINE, " patients")]
+        tenth = [(font, size / 10, rise / 10, text) for font, size, rise, text in parts]
+        self.assertEqual(_read(tenth, matrix=(10, 0, 0, 10, -540, -6300)), "all 150^7 patients")
+        self.assertEqual(_read(parts, matrix=(0, 1, -1, 0, 900, 100)), "all 150^7 patients")
+
+    def test_the_end_of_a_line_above_smaller_text(self):
+        """The next line is no lower half of a fraction."""
+        for size, below, gap, parts, expected in (
+            (12, 9, 12, [(0, "at 10"), (1, "-8")], "at 10^-8"),
+            (10, 8, 11, [(0, "at 10"), (1, "8")], "at 10^8"),
+            (12, 9, 13, [(0, "we saw 150"), (1, "7")], "we saw 150^7"),
+        ):
+            with self.subTest(expected):
+                line = [
+                    ("Times-Roman", 0.7 * size if up else size, 0.36 * size if up else 0, text) for up, text in parts
+                ]
+                text = _read(line, [("Times-Roman", below, 20 - gap, "and the next line is smaller")])
+                self.assertEqual(text.splitlines(), [expected, "and the next line is smaller"])
+
+
 class UnchangedTextTests(unittest.TestCase):
     """A mark in the wrong place is as bad as a missing one."""
 
@@ -416,12 +478,12 @@ class UnchangedTextTests(unittest.TestCase):
             "tenth": [(*_LINE, "the 10"), (*_RAISED, "th"), (*_LINE, " of May")],
             "formula": [(*_LINE, "10 H"), (*lowered, "2"), (*_LINE, "O")],
             "index": [(*_LINE, "x10"), (*lowered, "2"), (*_LINE, " is")],
-            "year": [(*_LINE, "in 2010"), (*_RAISED, "12"), (*_LINE, " we")],
-            "longer number": [(*_LINE, "all 110"), (*_RAISED, "3"), (*_LINE, " were")],
-            "decimal": [(*_LINE, "p of 0.10"), (*_RAISED, "3"), (*_LINE, " was")],
+            "unit": [(*_LINE, "5 cm"), (*_RAISED, "2"), (*_LINE, " of 3 m"), (*_RAISED, "2"), (*_LINE, " film")],
             "name": [(*_LINE, "the PM10"), (*_RAISED, "3"), (*_LINE, " value")],
-            "several references": [(*_LINE, "all 10"), (*_RAISED, "3,4"), (*_LINE, " were")],
+            "name with a decimal": [(*_LINE, "the PM2.5"), (*_RAISED, "3"), (*_LINE, " value")],
+            "lowered number": [(*_LINE, "SO"), (*lowered, "4"), (*_RAISED, "2"), (*_LINE, " ions")],
             "next word's own number": [(*_LINE, "10 "), (*_RAISED, "40"), (*_LINE, "Ca ions")],
+            "next word's own number after 25": [(*_LINE, "25 "), (*_RAISED, "40"), (*_LINE, "Ca ions")],
         }.items():
             with self.subTest(name):
                 self._assert_unchanged(parts)
@@ -442,7 +504,18 @@ class UnchangedTextTests(unittest.TestCase):
         self.assertEqual(extract_pdf_text(path), f"[Page 1]\n{before}")
 
     def test_a_fraction_after_the_number(self):
-        self._assert_unchanged([(*_LINE, "10"), (*_RAISED, "3"), ("Times-Roman", 7, 0, "/4"), (*_LINE, " in")])
+        for number in ("10", "25"):
+            with self.subTest(number):
+                self._assert_unchanged(
+                    [(*_LINE, number), (*_RAISED, "3"), ("Times-Roman", 7, 0, "/4"), (*_LINE, " in")])
+
+    def test_a_fraction_with_a_drawn_line(self):
+        for number in ("10", "25"):
+            with self.subTest(number):
+                # The number is 10 wide, so the "4" is under the "3", 2.5 below the line.
+                self._assert_unchanged(
+                    [(*_LINE, number), (*_RAISED, "3")],
+                    [("Times-Roman", 7, 17.5, "4"), ("Times-Roman", 10, 20, " in")], indent=10)
 
     def test_a_lost_character_that_is_raised(self):
         """Units need rules of their own, and are not marked yet."""
@@ -472,6 +545,8 @@ class UnchangedTextTests(unittest.TestCase):
         for parts in (
             [(*_LINE, "doi:10.1000/ab"), lost, (*_LINE, "10 and on")],
             [(*_LINE, "doi:10.1000/ab-10"), (*_RAISED, "3"), (*_LINE, " and on")],
+            [(*_LINE, "doi:10.1000/182"), (*_RAISED, "3"), (*_LINE, " and on")],
+            [(*_LINE, "arXiv:2501.01234"), (*_RAISED, "3"), (*_LINE, " and on")],
             [(*_LINE, "arXiv:2501.01234"), lost, (*_LINE, " and on")],
         ):
             with self.subTest(parts[0][-1]):
