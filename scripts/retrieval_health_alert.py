@@ -27,6 +27,7 @@ _HINTS = (
     ("PubMed", "PubMed: NCBI_API_KEY and its rate limit"),
     ("arXiv", "arXiv: its request rate limit"),
     ("Lens", "Lens.org: LENS_API_KEY"),
+    ("Patent-Pages", "patents.google.com: the reasons its pages were not read, listed below the table"),
     ("academic web search", "web search: the Tavily or Serper key and its quota"),
     ("patent web search", "web search: the Tavily or Serper key and its quota"),
     ("market web search", "web search: the Tavily or Serper key and its quota"),
@@ -48,6 +49,11 @@ def decide(health: dict) -> tuple[str, str]:
         lines += [f"| {lane} | {row['observed_runs']} | {row['failed_runs']} | {row['empty_runs']} |"
                   for lane, row in lanes.items()]
         lines.append("")
+    for lane, row in lanes.items():
+        pages = row.get("pages") or {}
+        if pages.get("unread"):
+            reasons = ", ".join(f"{reason} ({count})" for reason, count in pages["unread"].items())
+            lines += [f"{lane}: {pages['read']} of {pages['asked']} pages read. Not read: {reasons}.", ""]
     if failing:
         lines.append("**Failing lanes** (a refusal or failed request in at least half of three or more runs):")
         lines += [f"- **{lane}**: check {hint(lane)}." for lane in failing]

@@ -255,7 +255,7 @@ already read for the applicant: the header's publication date replaces the
 row's date whatever it was, because the row had at best the year out of the
 publication number as 1 January, and on 60 pages sampled on 2026-10-29 none of
 30 such dates matched the page and 10 had the wrong year. The `[Patent-Dates]`
-audit row lists the rows dated and every replacement.
+audit row counts the pages read and lists the rows dated and every replacement.
 
 
 The scorecard explicitly labels market-estimate comparability as not assessed.
@@ -703,6 +703,12 @@ lists other lanes that returned nothing in at least 80% of them. S2, PubMed
 and arXiv rows exist only when OpenAlex left slots open or the lane failed,
 so their counts cover the runs that needed them.
 
+`Patent-Pages` is the reading of patents' Google Patents pages. A run fails
+there only when it asked for pages and read none. Its `pages` field counts the
+pages asked for and read over the window, and why the others were not read, for
+example `{"HTTP 429": 16, "timeout": 2}`. `not recorded` is a page of a run
+saved before the reason was kept.
+
 The Retrieval health workflow reads this endpoint once a day at 09:00 Sydney
 time, using the repository secret `PRODUCTION_ADMIN_CODE`. That secret must hold
 the admin access code, which sees every code's runs; without it the job
@@ -1120,8 +1126,15 @@ web-search patent's Google Patents page is read once, first 256 KB only:
 - **Inventor-owned patent.** The inventors are named instead, and never listed as a company.
 
 Up to eight pages are read at a time, with a 20-second deadline. A
-`[Patent-Applicants]` audit row lists the rows named and why the others were
-not; retrieval health does not count it as a lane. See the
+`[Patent-Applicants]` audit row counts the pages asked for, lists the rows
+named and says why the others were not. A page that was not read is noted as
+`P1: no applicant found (unreadable); HTTP 429, retry after 120 s`: the status
+code, `timeout`, `connection failed`, `DNS lookup failed`, `not HTML`, `too
+many redirects`, `redirect without an address`, `address not allowed`,
+`unusable reply`, or `no patent content` for HTML that names nobody and states
+no date, such as a page that checks for a human visitor. The site's text,
+headers and redirect address are never saved. Retrieval health counts these
+pages as `Patent-Pages`. See the
 [check](results-2026-10-22-patent-applicants-check.md).
 
 The PDF-domain market prelude shares the ordinary query path's previous/current
