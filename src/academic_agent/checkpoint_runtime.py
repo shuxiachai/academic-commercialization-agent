@@ -129,6 +129,7 @@ _ANALYSIS_MODULES: Final[tuple[str, ...]] = (
     "report_audit.py",
     "report_display.py",
     "reviewer_plan_bounds.py",
+    "run_options.py",
     "run_output.py",
     "run_presence.py",
     "run_spec.py",

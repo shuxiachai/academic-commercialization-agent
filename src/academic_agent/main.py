@@ -31,7 +31,10 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from academic_agent.report_display import HEADING_TRANSLATIONS
+from academic_agent.run_options import (
+    LANGUAGE_NAMES as _LANGUAGE_NAMES,
+    WEIGHT_PROFILE_NAMES as _WEIGHT_PROFILE_NAMES,
+)
 from academic_agent.run_output import DEFAULT_OUTPUT_ROOT, create_run_id
 
 warnings.filterwarnings("ignore", category=SyntaxWarning, module="pysbd")
@@ -41,20 +44,10 @@ _DEFAULT_TOPIC = "CRISPR gene editing applications in agriculture"
 _TOPIC_MAX_CHARS = 300
 _NEGATIVE_NUMBER = re.compile(r"^-\d+$|^-\d*\.\d+$")
 
-# The five rubric names `--weight-profile` accepts. Spelled out here rather than
-# imported from `evidence`: that module imports CrewAI, which loads `.env` and
-# starts telemetry as it is imported, and this entry point imports neither.
-_WEIGHT_PROFILE_NAMES = (
-    "biomedical",
-    "clean_tech",
-    "industrial",
-    "material_science",
-    "software_ai",
-)
-
 # The variables each model provider reads its key from, in the order in which a
 # provider is chosen when LLM_PROVIDER is not set. A copy of `llm_config`'s
-# table, for the same reason as the names above.
+# table, for the same reason as the rubric names in `run_options`: neither
+# this entry point nor `run_options` may import CrewAI.
 _MODEL_KEY_NAMES = {
     "deepseek": ("DEEPSEEK_API_KEY", "OPENAI_API_KEY"),
     "qwen": ("DASHSCOPE_API_KEY", "OPENAI_API_KEY"),
@@ -64,9 +57,6 @@ _MODEL_KEY_NAMES = {
 _SEARCH_KEY_NAMES = ("TAVILY_API_KEY", "SERPER_API_KEY")
 # The same file api/main.py loads.
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
-
-
-_LANGUAGE_NAMES = ("English", "Chinese", *HEADING_TRANSLATIONS.keys())
 
 
 def _language_name(value: str) -> str:

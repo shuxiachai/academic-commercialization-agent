@@ -614,6 +614,70 @@ const scenarios = {
     const reloaded = fixture(store); reloaded.topic('New document');
     assert.equal(reloaded.get('#run-btn').disabled, !rejected);
   },
+  async offline_start() {
+    // With no network nothing was sent, so no request may count as unconfirmed.
+    const [kind] = process.argv.slice(3);
+    const mark = 'paid-request-unconfirmed-v1';
+    const tab = new Map();
+    globalThis.sessionStorage = {
+      getItem: (key) => tab.get(key) ?? null, setItem: (key, value) => tab.set(key, value), removeItem: (key) => tab.delete(key),
+    };
+    const network = (f, onLine) => f.run(`globalThis.navigator = { onLine: ${onLine} }`);
+    const press = (f) => kind === 'run' ? f.submit() : kind === 'pdf' ? f.upload() : paintResume(f).listeners.click();
+    for (const [language, message] of [
+      ['English', 'Cannot reach the server. Check your connection and try again.'],
+      ['Simplified Chinese', '连接不上服务器，请检查网络后重试。'],
+    ]) {
+      const refused = async (f) => {
+        network(f, false);
+        await press(f);
+        assert.equal(f.requests.length, 0, 'Offline, nothing is sent');
+        assert.equal(tab.size, 0, 'Offline, no receipt key is made');
+        assert.equal(f.get('#toasts').children.at(-1).textContent, message);
+      };
+      // What was typed, chosen and attached stays, and the next press online sends one request.
+      const store = new Map(); const f = fixture(store, { language });
+      f.topic('Kept topic'); f.get('#language').value = 'French'; f.get('#profile').value = 'clean_tech';
+      f.run('attachedPaper = { paper_id: "kept-paper", title: "Kept paper" }');
+      await refused(f);
+      assert.equal(store.size, 0, 'Offline, no mark is written');
+      assert.deepEqual([f.get('#topic').value, f.get('#language').value, f.get('#profile').value, f.run('attachedPaper.paper_id')],
+        ['Kept topic', 'French', 'clean_tech', 'kept-paper']);
+      assert.equal(f.get('#run-btn').disabled, false);
+      network(f, true);
+      const online = press(f);
+      assert.equal(f.requests.length, 1);
+      f.respond(0, kind === 'pdf' ? paper : { run_id: 'online-run', topic: 'Kept topic' }, kind === 'pdf' ? 200 : 202);
+      await online;
+      assert.equal(store.size, 0);
+
+      // Said before the page asks for the email address or for keys.
+      for (const verified of [false, true]) {
+        const account = fixture(new Map(), { language }); account.topic('Account topic');
+        account.run(`accountMode = true; accountVerified = ${verified}; accountKeysSaved = false;
+          showGate = () => { throw Error('asked for keys'); };`);
+        await refused(account);
+      }
+
+      // The mark of an earlier request stays.
+      const marked = new Map([[mark, 'unconfirmed']]); const held = fixture(marked, { language });
+      held.topic('Held topic');
+      await refused(held);
+      assert.equal(marked.get(mark), 'unconfirmed');
+      assert.equal(held.get('#run-btn').disabled, true);
+    }
+    // A request that fails while the browser calls itself online, or says nothing, still locks.
+    for (const onLine of [true, undefined]) {
+      const store = new Map(); const f = fixture(store); f.topic('Lost reply');
+      network(f, onLine);
+      const pending = press(f);
+      f.requests[0].reject(new TypeError('fixture connection lost'));
+      await pending;
+      assert.equal(store.get(mark), 'unconfirmed');
+      assert.equal(f.get('#run-btn').disabled, true);
+      tab.clear();
+    }
+  },
   async receipt_handoff() {
     const store = new Map(); const f = fixture(store); f.topic('Delayed UI delivery');
     f.run('openRun = () => new Promise(resolve => {globalThis.finishDelivery = resolve;})');
@@ -1652,6 +1716,27 @@ const scenarios = {
       }
     }
     actualI18n.setLanguage("English");
+  },
+  async run_option_validation() {
+    const message = (field) => `Value error, ${field} must be one of: `
+      + "English, Chinese, Simplified Chinese, Traditional Chinese, Japanese, Korean, German, French, "
+      + "Spanish, Italian, Portuguese, Russian, Arabic, Hindi; leave it empty, null or "
+      + "'Auto (detect from topic)' to detect it automatically.";
+    for (const field of ["language", "weight_profile"]) {
+      const f = fixture(); f.topic("Rejected option");
+      const pending = f.submit();
+      assert.equal(f.requests.length, 1);
+      f.respond(0, { detail: [{ type: "value_error", loc: ["body", field], msg: message(field) }] }, 422);
+      await pending;
+      const toast = f.get("#toasts").children.at(-1).textContent;
+      assert.equal(toast, `${field}: ${field} must be one of: `
+        + "English, Chinese, Simplified Chinese, Traditional Chinese, Japanese, Korean, German, French, "
+        + "Spanish, Italian, Portuguese, Russian, Arabic, Hindi; leave it empty, null or "
+        + "'Auto (detect from topic)' to detect it automatically.", field);
+      assert.equal(toast.includes("[object Object]"), false);
+      assert.equal(toast.includes("Value error"), false);
+      assert.equal(f.get("#run-btn").disabled, false, "A refused option keeps the composer usable");
+    }
   },
   async account_keys() {
     // A signed-in account saving keys: the providers are asked first, their
@@ -4280,6 +4365,63 @@ const scenarios = {
     assert.equal(f.get("#gate").hidden, false, "sign-in card should open");
     assert.equal(f.get("#topic").value, "Keep this topic on expired sign-in", "typed topic should remain");
     assert.equal(f.get("#toasts").children.at(-1).textContent, "Your sign-in has ended. Sign in again to continue.");
+  },
+  // The body of a refusal can arrive after the person has signed in again.
+  async session_ended_then_signed_in_before_the_body() {
+    const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve)); };
+    const account = { email: "a@example.com", verified: true, keys_saved: true };
+    const refuse = (request) => {
+      let body;
+      request.resolve(new Response(new ReadableStream({ start: (stream) => { body = stream; } }),
+        { status: 401, headers: { "Content-Type": "application/json" } }));
+      return () => {
+        body.enqueue(new TextEncoder().encode(JSON.stringify({ detail: "Sign in, or provide a valid access code." })));
+        body.close();
+      };
+    };
+    for (const operation of ["run", "upload"]) {
+      const f = fixture();
+      const signIn = (token) => {
+        f.run(`authConfig = { enabled: true };
+          api.setSessionToken(${JSON.stringify(token)});
+          applyAccountMode(${JSON.stringify(account)});`);
+        f.get("#gate").hidden = true;
+      };
+      signIn("sess-old");
+      f.get("#landing").hidden = true;
+      f.topic("Keep this topic");
+      if (operation === "upload") {
+        const first = f.upload();
+        f.requests.at(-1).resolve(new Response(JSON.stringify({ paper_id: "paper-1", title: "First paper" }),
+          { headers: { "Content-Type": "application/json" } }));
+        await first;
+        assert.equal(f.run("attachedPaper?.paper_id"), "paper-1");
+      }
+      const toasts = f.get("#toasts").children;
+      const before = toasts.length;
+      const pending = operation === "run" ? f.submit() : f.upload();
+      const request = f.requests.findLast(({ url }) => url === (operation === "run" ? "/api/runs" : "/api/papers"));
+      const deliverBody = refuse(request);
+      await settle();
+      assert.equal(f.get("#gate").hidden, false, `${operation}: the card opens before the body arrives`);
+      assert.deepEqual(toasts.slice(before).map((node) => node.textContent), [translations.msg_session_ended], operation);
+
+      signIn("sess-new");
+      deliverBody();
+      await pending;
+      await settle();
+      assert.equal(api.getSessionToken(), "sess-new", `${operation}: the new session is kept`);
+      assert.equal(f.run("accountMode"), true, `${operation}: the page still knows the account`);
+      assert.equal(f.get("#account-badge").hidden, false, operation);
+      assert.equal(f.get("#gate").hidden, true, `${operation}: the card stays closed`);
+      assert.equal(toasts.length, before + 1, `${operation}: nothing is said a second time`);
+      assert.equal(f.get("#topic").value, "Keep this topic", operation);
+      if (operation === "upload") {
+        assert.equal(f.run("attachedPaper?.paper_id"), "paper-1", "The attached paper is kept");
+        assert.equal(f.get("#attachment").hidden, false);
+        assert.equal(f.get("#attachment").children[0].textContent, "First paper");
+      }
+    }
   },
   async session_ended_on_plan_preview() {
     const f = fixture();

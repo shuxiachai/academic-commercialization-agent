@@ -34,10 +34,11 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "pending_submit", "rejected_submit", "existing_topic_pdf", "empty_topic_pdf", "paper_privacy",
     "topic_enter_shortcut", "plan_topic_enter_shortcut", "missing_suggestion_pdf", "serialized_pdf", "stale_pdf_response", "failed_pdf",
     "replacement_pdf_too_large", "upload_stopped_before_send", "paper_reading", "paper_pages", "paper_corrections", "paper_correction_limits",
-    "upload_during_submit", "classified_errors",
+    "upload_during_submit", "classified_errors", "run_option_validation",
     "accepted_history_failure", "resume_rerender", "lost_acknowledgement", "malformed_history",
     "gate_pending", "gate_finished", "cross_tab_exit", "receipt_handoff", "receipt_storage_failure",
-    "receipt_navigation_failure", "session_ended_on_start", "session_ended_on_plan_preview", "coded_401_not_session_ended",
+    "receipt_navigation_failure", "session_ended_on_start", "session_ended_on_plan_preview",
+    "session_ended_then_signed_in_before_the_body", "coded_401_not_session_ended",
     "verified_in_another_tab", "verified_before_a_start", "verified_answer_too_late",
     "email_correction_late_replies", "email_correction_reconciles_unknown_reply",
     "email_change_late_replies", "email_change_unknown_reply",
@@ -154,6 +155,17 @@ def test_refresh_preserves_unconfirmed_paid_intent(operation, outcome):
         scenario, operation, outcome], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"PASS {scenario}" in result.stdout
+
+
+@pytest.mark.parametrize("operation", ["run", "pdf", "resume"])
+def test_offline_a_paid_request_is_not_called_unconfirmed(operation):
+    """With no network nothing was sent, but the page said it may have started, and locked."""
+    node = shutil.which("node")
+    assert node, "Node is required for the offline seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "offline_start", operation], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS offline_start" in result.stdout
 
 
 @pytest.mark.parametrize("outcome", ["accepted", "rejected", "model", "unreachable", "unverified", "left", "off"])

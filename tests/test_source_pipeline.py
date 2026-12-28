@@ -2038,6 +2038,59 @@ class RepositoryPaperPageTests(TestCase):
         self.assertEqual(university[0], "research_institute")
 
 
+class GovernmentPaperPageTests(TestCase):
+    """Paper pages on government hosts are not government market sources."""
+
+    def test_government_paper_pages_are_left_out(self):
+        from academic_agent.source_pipeline import _market_source_profile
+
+        cases = (
+            ("https://pmc.ncbi.nlm.nih.gov/articles/PMC9794995", "pmc.ncbi.nlm.nih.gov"),
+            ("https://www.pmc.ncbi.nlm.nih.gov/articles/PMC9794995?report=classic", "www.pmc.ncbi.nlm.nih.gov"),
+            ("https://ncbi.nlm.nih.gov/pmc/articles/PMC9794995", "ncbi.nlm.nih.gov"),
+            ("https://www.ncbi.nlm.nih.gov/pmc/articles/PMC9794995", "www.ncbi.nlm.nih.gov"),
+            ("https://www.ncbi.nlm.nih.gov/pmc/articles/PMC9794995?report=classic", "www.ncbi.nlm.nih.gov"),
+            ("https://ouci.dntb.gov.ua/en/works/40abc123/", "ouci.dntb.gov.ua"),
+            ("https://www.ouci.dntb.gov.ua/en/works/40abc123/?lang=en", "www.ouci.dntb.gov.ua"),
+            ("https://ouci.dntb.gov.ua/works/40abc123/", "ouci.dntb.gov.ua"),
+            ("https://www.ouci.dntb.gov.ua/works/40abc123/?lang=en", "www.ouci.dntb.gov.ua"),
+            ("https://osti.gov/pages/biblio/1234567", "osti.gov"),
+            ("https://www.osti.gov/pages/biblio/1234567", "www.osti.gov"),
+            ("https://www.osti.gov/pages/biblio/1234567?q=1", "www.osti.gov"),
+        )
+        for url, host in cases:
+            with self.subTest(url=url):
+                self.assertIsNone(_market_source_profile(url, host))
+
+    def test_non_paper_government_pages_are_kept(self):
+        from academic_agent.source_pipeline import _market_source_profile
+
+        cases = (
+            ("https://www.energy.gov/eere/example", "www.energy.gov"),
+            ("https://www.osti.gov/biblio/1234567", "www.osti.gov"),
+            ("https://www.osti.gov/servlets/purl/1234567", "www.osti.gov"),
+            ("https://www.gov.uk/government/publications/example", "www.gov.uk"),
+            ("https://www.ema.europa.eu/en/medicines/human/EPAR/example", "www.ema.europa.eu"),
+            ("https://www.ncbi.nlm.nih.gov/books/NBK123456/", "www.ncbi.nlm.nih.gov"),
+        )
+        for url, host in cases:
+            with self.subTest(url=url):
+                profile = _market_source_profile(url, host)
+                self.assertIsNotNone(profile)
+                self.assertEqual(profile[:2], ("government", "high"))
+
+    def test_ncbi_lookalike_host_is_not_treated_as_ncbi(self):
+        from academic_agent.source_pipeline import _market_source_profile
+
+        # Includes /news/ so a substring host match fails instead of falling through to None.
+        profile = _market_source_profile(
+            "https://ncbi.nlm.nih.gov.example.com/pmc/articles/PMC9794995/news/",
+            "ncbi.nlm.nih.gov.example.com",
+        )
+        self.assertIsNotNone(profile)
+        self.assertEqual(profile[0], "reputable_news")
+
+
 class AcademicTitleInMarketSearchTests(TestCase):
     """Papers already in the academic registry are not listed again as market sources."""
 

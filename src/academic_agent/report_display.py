@@ -16,7 +16,10 @@ badly as delivered:
   Shown, the doubled stops go (a cut title's "..." stays as one ellipsis
   character), a report in another language of HEADING_TRANSLATIONS shows the
   list under that language's heading, and a Chinese report also gets Chinese
-  labels, including "个人发明人" for a patent with no company applicant. For
+  labels, including "个人发明人" for a patent with no company applicant. A
+  patent dated 1 January whose note gives only that same publication year,
+  without the applicant sentence that marks a page read, shows the year alone
+  ("Published: 2017." / 「发布：2017」); the saved date is not changed. For
   German, French, Spanish, Italian, Portuguese, Russian, Arabic and Hindi the
   English legend line under it is shown in that language (_DISPLAY_LEGENDS). A
   Chinese report also shows each credibility note source_pipeline.py writes in
@@ -270,6 +273,17 @@ _ENTRY = re.compile(
     r"Accessed: (?P<accessed>.*?)\. Type: (?P<type>[a-z_]+)\. "
     r"Credibility: (?P<credibility>high|medium|low)\. Rationale: (?P<why>.*?)\.+ (?P<url>\S+)\s*$"
 )
+# source_pipeline.py writes a patent's publication year taken from its number
+# as 1 January until the patent's page can be read, and puts that year in the
+# note ("publication year: ..."). _APPLICANT_NOTE is the sentence added only
+# after the page was read. Both are copies, for the same reason _LEGENDS is
+# one; tests/test_report_display.py holds them to source_pipeline.py.
+_PUBLICATION_YEAR = re.compile(r"\bpublication year:\s*(?P<year>\d{4})(?!\d)")
+_JANUARY_FIRST = re.compile(r"^(?P<year>\d{4})-01-01$")
+_APPLICANT_NOTE = (
+    " Applicant: as listed by Google Patents, which notes its list may be "
+    "inaccurate; not a legal title search."
+)
 # evidence.SourceType, as a reader is told it. The page's Sources tab names no
 # type (it groups sources as academic, patent and market), so this is the one
 # table; tests/test_report_display.py holds its keys to the Literal.
@@ -289,6 +303,42 @@ SOURCE_TYPES: dict[str, dict[str, str]] = {
         "academic_paper": "學術論文", "patent": "專利", "company_disclosure": "公司揭露資訊",
         "government": "政府來源", "standards_body": "標準機構", "research_institute": "研究機構",
         "market_report": "市場報告", "reputable_news": "新聞報導", "other": "其他",
+    },
+}
+# source_pipeline.py's notes for rows typed by URL shape alone. Kept as a copy
+# for the same reason _LEGENDS is one; tests/test_report_display.py holds them
+# to the originals.
+_URL_SHAPE_NOTES: dict[str, str] = {
+    "reputable_news": (
+        "News-style page inferred from URL shape; the site is on none of the "
+        "approved news lists, and its publisher and ownership are unverified. "
+        "Corroborate claims at the original source."
+    ),
+    "company_disclosure": (
+        "Company-style content candidate inferred from URL shape; ownership "
+        "and first-party attribution are unverified. Corroborate claims at "
+        "the original source."
+    ),
+    "other": (
+        "Organisation site (.org) admitted by its URL shape: not a company, and "
+        "on none of the approved lists. Corroborate claims at the original source."
+    ),
+}
+_URL_SHAPE_SOURCE_TYPES: dict[str, dict[str, str]] = {
+    "English": {
+        "reputable_news": "News-style page (unverified)",
+        "company_disclosure": "Company-style page (unverified)",
+        "other": "Organisation site (unverified)",
+    },
+    "Simplified Chinese": {
+        "reputable_news": "新闻类网页（未核实）",
+        "company_disclosure": "公司类网页（未核实）",
+        "other": "机构网站（未核实）",
+    },
+    "Traditional Chinese": {
+        "reputable_news": "新聞類網頁（未核實）",
+        "company_disclosure": "公司類網頁（未核實）",
+        "other": "機構網站（未核實）",
     },
 }
 _TIERS_ZH = {"high": "高", "medium": "中", "low": "低"}
@@ -914,6 +964,31 @@ def _individual_inventor_zh(head: str) -> str:
     return _INDIVIDUAL_INVENTOR.sub(shown, head)
 
 
+def _published_for_display(source_id: str, published: str, note: str) -> str:
+    """A patent's date as shown, or only its year when the day is unknown.
+
+    source_pipeline.py gives a patent the year from its number as 1 January
+    until the patent's own page supplies the day, and names that same year in
+    the note ("publication year: ..."). A patent line dated 1 January whose
+    note names the same year shows only the year, unless the note ends with
+    the applicant sentence. That sentence is added only after the page was
+    read, so a 1 January beside it can be a real date.
+
+    A page can also state a real 1 January and name no applicant; the note
+    then has the year without the applicant sentence, and the line shows only
+    the year too. That is less exact than the saved date, but not wrong. The
+    saved date and everything that counts years or sorts by date is unchanged.
+    """
+    if not source_id.startswith("P"):
+        return published
+    day = _JANUARY_FIRST.match(published)
+    if day is None or note.endswith(_APPLICANT_NOTE.strip().rstrip(".")):
+        return published
+    if not any(match.group("year") == day.group("year") for match in _PUBLICATION_YEAR.finditer(note)):
+        return published
+    return day.group("year")
+
+
 def _references(report: str, language: str, heading_language: str = "English") -> str:
     marker = _REFERENCES
     at = report.find(marker)
@@ -939,19 +1014,24 @@ def _references(report: str, language: str, heading_language: str = "English") -
         if language == "Simplified Chinese":
             head = _individual_inventor_zh(head)
         why = entry["why"].rstrip(". ")
-        published = entry["published"]
+        published = _published_for_display(entry["id"], entry["published"], why)
         url = entry["url"]
         if url.startswith(_UPLOAD_PLACEHOLDER_URL_PREFIX):
             why = _UPLOAD_PLACEHOLDER_NOTE_TAIL.sub("", why).rstrip(". ")
             url = _UPLOAD_PLACEHOLDER_TEXT.get(language, _UPLOAD_PLACEHOLDER_TEXT["English"])
         # An unknown code (a type evidence.py did not have when this was
         # written) is shown as saved rather than guessed at.
-        kind = SOURCE_TYPES.get(language, SOURCE_TYPES["English"]).get(entry["type"], entry["type"])
+        rationale = why + "."
+        guess_note = _URL_SHAPE_NOTES.get(entry["type"])
+        if guess_note and (rationale == guess_note or rationale.startswith(guess_note + " ")):
+            kind = _URL_SHAPE_SOURCE_TYPES.get(language, _URL_SHAPE_SOURCE_TYPES["English"])[entry["type"]]
+        else:
+            kind = SOURCE_TYPES.get(language, SOURCE_TYPES["English"]).get(entry["type"], entry["type"])
         if language == "Simplified Chinese":
             lines.append(
                 f"[{entry['id']}] {head}. 发布：{'未注明' if published == 'n.d.' else published} · "
                 f"访问：{entry['accessed']} · 类型：{kind} · "
-                f"可信度：{_TIERS_ZH[entry['credibility']]} · 依据：{note_in_chinese(why + '.') or why + '.'} "
+                f"可信度：{_TIERS_ZH[entry['credibility']]} · 依据：{note_in_chinese(rationale) or rationale} "
                 f"{url}"
             )
         else:

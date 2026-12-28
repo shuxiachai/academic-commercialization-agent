@@ -226,8 +226,18 @@ function paintKeyFormDismiss() {
   button.textContent = t(key);
 }
 
+// Whether the browser has no network, and says so. Nothing was sent then, so
+// nothing has to be marked as unconfirmed. Only `false` counts: a browser that
+// is wrongly "online" locks after a failure, which is better than paying twice.
+function toldOffline() {
+  if (globalThis.navigator?.onLine !== false) return false;
+  toast(t("msg_network"), "error");
+  return true;
+}
+
 // `opener` is what was pressed: it gets focus back if the key form is closed.
 async function performPaidRequest(request, deliver, operation = "run", opener = null) {
+  if (toldOffline()) return false;
   if (accountMode && !accountVerified && !(await confirmVerified())) return false;
   // An account pays with its own keys. Ask for them here, once, rather than
   // letting the server refuse with byok_required after the intent is recorded.
@@ -2524,6 +2534,7 @@ $("#compose-form").addEventListener("submit", async (e) => {
   // run yet should not spend a model call learning that.
   const submittedTopic = topic.value.trim();
   if (accountMode && !accountVerified) {
+    if (toldOffline()) return;
     confirmingVerified = true;
     try {
       if (!(await confirmVerified())) return;
@@ -2589,8 +2600,8 @@ async function submitAssessment(submittedTopic, searchPlan) {
       resetComposerForm();
     }, "run", opener);
   } catch (err) {
-    if (err.code === "session_ended") handleSessionEnded();
-    else toast(operationErrorMessage(err), "error");
+    // The listener has said that the session ended (handleSessionEnded).
+    if (err.code !== "session_ended") toast(operationErrorMessage(err), "error");
   } finally {
     submitting = false;
     syncComposer();
@@ -2703,8 +2714,7 @@ async function previewPlan(submittedTopic) {
       next = { topic: submittedTopic, plan: null, cancelled: true, failure: own ? "cancelled_own" : "cancelled" };
     } else if (err.status === 401) {
       hidePlan();
-      if (err.code === "session_ended") handleSessionEnded();
-      else toast(operationErrorMessage(err), "error");
+      if (err.code !== "session_ended") toast(operationErrorMessage(err), "error");
       return;
     } else {
       next = { topic: submittedTopic, plan: null, reason: operationErrorMessage(err).replace(/[.。]$/, ""),
@@ -3345,7 +3355,6 @@ async function uploadPaper(file) {
       } else {
         clearAttachment();
       }
-      handleSessionEnded();
       return;
     }
     if (attachedPaper && err instanceof api.ApiError) {
@@ -3612,6 +3621,9 @@ let endedBeforeBoot = false;
 const signInEnded = () => endedBeforeBoot && Boolean(authConfig?.enabled);
 const openedByEmail = location.pathname === "/verify" || location.pathname === "/reset";
 
+/* Only api.js calls this, once for each session that ended. An error with the
+ * code session_ended reaches its caller later, with the reply's body, and by
+ * then the person may have signed in again: no caller may end that session. */
 function handleSessionEnded() {
   if (!accountMode && !openedByEmail) endedBeforeBoot = true;
   if (!accountMode || sessionEndHandled) return;

@@ -618,6 +618,74 @@ def test_a_journal_and_non_academic_entries_keep_their_publisher(legend):
         assert f"[{source_id}] A title. OpenAlex. " in line, line
 
 
+_PATENT_NOTE = (
+    "Secondary patent aggregator record; verify bibliographic and legal status against the issuing office; "
+    "publication year: 2017; legal scope still requires claim review."
+)
+_PATENT_APPLICANT = (
+    " Applicant: as listed by Google Patents, which notes its list may be inaccurate; not a legal title search."
+)
+_PATENT_NOTE_NO_YEAR = (
+    "Secondary patent aggregator record; verify bibliographic and legal status against the issuing office; "
+    "legal scope still requires claim review."
+)
+
+
+def _dated_entry(source_id: str, published: str, note: str, kind: str = "patent") -> str:
+    return (
+        f"[{source_id}] A title. Acme AG. Published: {published}. Accessed: 2026-10-21. "
+        f"Type: {kind}. Credibility: medium. Rationale: {note}. https://e.test/{source_id.lower()}\n"
+    )
+
+
+@pytest.mark.parametrize(("legend", "shown_date"), [
+    (EN_LEGEND, "Published: 2017. Accessed: 2026-10-21."),
+    (ZH_LEGEND, "发布：2017 · 访问：2026-10-21"),
+    (report_display._LEGENDS["Traditional Chinese"], "Published: 2017. Accessed: 2026-10-21."),
+])
+def test_a_patent_known_only_by_year_shows_only_the_year(legend, shown_date):
+    saved = "# Report\n\nText [P2].\n\n## References\n\n" + legend + "\n\n" + _dated_entry("P2", "2017-01-01", _PATENT_NOTE)
+    shown = report_for_display(saved)
+    line = next(line for line in shown.splitlines() if line.startswith("[P2]"))
+    assert shown_date in line, line
+    assert "2017-01-01" not in shown
+
+
+@pytest.mark.parametrize(("source_id", "published", "note", "expected"), [
+    ("P2", "2017-01-02", _PATENT_NOTE, "Published: 2017-01-02."),
+    ("P2", "2017-01-01", _PATENT_NOTE + _PATENT_APPLICANT, "Published: 2017-01-01."),
+    ("P2", "2017-01-01", _PATENT_NOTE_NO_YEAR, "Published: 2017-01-01."),
+    ("P2", "2017-01-01", _PATENT_NOTE.replace("2017", "2016"), "Published: 2017-01-01."),
+    ("A1", "2017-01-01", _PATENT_NOTE, "Published: 2017-01-01."),
+    ("M1", "2017-01-01", _PATENT_NOTE, "Published: 2017-01-01."),
+])
+def test_a_patent_date_stays_whole_unless_the_year_is_the_only_date(source_id, published, note, expected):
+    kind = {"A": "academic_paper", "P": "patent", "M": "market_report"}[source_id[0]]
+    line = _shown_reference_line(_dated_entry(source_id, published, note, kind), EN_LEGEND)
+    assert expected in line, line
+    assert published in line
+
+
+@pytest.mark.parametrize(("legend", "expected"), [
+    (EN_LEGEND, "Published: n.d. Accessed:"),
+    (ZH_LEGEND, "发布：未注明"),
+])
+def test_a_patent_without_a_date_keeps_n_d(legend, expected):
+    entry = _dated_entry("P2", "n.d.", _PATENT_NOTE_NO_YEAR)
+    line = _shown_reference_line(entry, legend)
+    assert expected in line, line
+
+
+def test_the_patent_note_copies_are_the_ones_source_pipeline_writes():
+    from academic_agent import source_pipeline
+
+    assert report_display._APPLICANT_NOTE == source_pipeline._APPLICANT_NOTE
+    sample = "; publication year: 2017; legal scope still requires claim review."
+    assert source_pipeline._NOTE_YEAR.search(sample)
+    found = report_display._PUBLICATION_YEAR.search(sample)
+    assert found is not None and found.group("year") == "2017"
+
+
 def test_individual_inventor_is_chinese_in_a_chinese_report_and_as_saved_in_an_english_one():
     named = _reference_entry("P5", "WO2018104965A1 - Something", "Individual inventor: A; B")
     zh = _shown_reference_line(named, ZH_LEGEND)
@@ -879,3 +947,182 @@ def test_portuguese_scope_mode_and_not_established():
     assert expected in shown
     assert "**Scope of this assessment:**" not in shown
     assert "**Scope of this assessment:**" in report_for_display(saved)
+
+
+def _market_entry(source_id: str, source_type: str, note: str) -> str:
+    return (f"[{source_id}] Some page. Example. Published: 2026-04-22. Accessed: 2026-11-08. "
+            f"Type: {source_type}. Credibility: medium. Rationale: {note}. "
+            f"https://example.test/{source_id.lower()}")
+
+
+def test_url_shape_source_types_match_source_pipeline_constants():
+    from academic_agent import source_pipeline
+
+    assert report_display._URL_SHAPE_NOTES == {
+        "reputable_news": source_pipeline._NEWS_URL_SHAPE_NOTE,
+        "company_disclosure": source_pipeline._URL_SHAPE_CANDIDATE_NOTE,
+        "other": source_pipeline._ORG_URL_SHAPE_NOTE,
+    }
+
+
+@pytest.mark.parametrize(("legend", "guessed", "kept"), [
+    (
+        EN_LEGEND,
+        {
+            "reputable_news": "Type: News-style page (unverified). Credibility: medium.",
+            "company_disclosure": "Type: Company-style page (unverified). Credibility: medium.",
+            "other": "Type: Organisation site (unverified). Credibility: medium.",
+        },
+        {
+            "reputable_news": "Type: News report. Credibility: medium.",
+            "company_disclosure": "Type: Company disclosure. Credibility: medium.",
+            "market_report": "Type: Market report. Credibility: medium.",
+            "other": "Type: Other. Credibility: medium.",
+        },
+    ),
+    (
+        ZH_LEGEND,
+        {
+            "reputable_news": "类型：新闻类网页（未核实） · 可信度：中",
+            "company_disclosure": "类型：公司类网页（未核实） · 可信度：中",
+            "other": "类型：机构网站（未核实） · 可信度：中",
+        },
+        {
+            "reputable_news": "类型：新闻报道 · 可信度：中",
+            "company_disclosure": "类型：公司披露 · 可信度：中",
+            "market_report": "类型：市场报告 · 可信度：中",
+            "other": "类型：其他 · 可信度：中",
+        },
+    ),
+    (
+        report_display._LEGENDS["Traditional Chinese"],
+        {
+            "reputable_news": "Type: 新聞類網頁（未核實）. Credibility: medium.",
+            "company_disclosure": "Type: 公司類網頁（未核實）. Credibility: medium.",
+            "other": "Type: 機構網站（未核實）. Credibility: medium.",
+        },
+        {
+            "reputable_news": "Type: 新聞報導. Credibility: medium.",
+            "company_disclosure": "Type: 公司揭露資訊. Credibility: medium.",
+            "market_report": "Type: 市場報告. Credibility: medium.",
+            "other": "Type: 其他. Credibility: medium.",
+        },
+    ),
+    (
+        report_display._LEGENDS["Japanese"],
+        {
+            "reputable_news": "Type: News-style page (unverified). Credibility: medium.",
+            "company_disclosure": "Type: Company-style page (unverified). Credibility: medium.",
+            "other": "Type: Organisation site (unverified). Credibility: medium.",
+        },
+        {
+            "reputable_news": "Type: News report. Credibility: medium.",
+            "company_disclosure": "Type: Company disclosure. Credibility: medium.",
+            "market_report": "Type: Market report. Credibility: medium.",
+            "other": "Type: Other. Credibility: medium.",
+        },
+    ),
+])
+def test_url_shape_source_types_change_only_when_type_and_note_match(legend, guessed, kept):
+    from academic_agent import source_pipeline
+
+    notes = {
+        "reputable_news": source_pipeline._NEWS_URL_SHAPE_NOTE,
+        "company_disclosure": source_pipeline._URL_SHAPE_CANDIDATE_NOTE,
+        "other": source_pipeline._ORG_URL_SHAPE_NOTE,
+    }
+    for source_type, note in notes.items():
+        entry = _market_entry("M1", source_type, note)
+        line = _shown_reference_line(entry, legend)
+        assert guessed[source_type] in line, line
+        assert kept[source_type] not in line, line
+        limited = _market_entry(
+            "M1",
+            source_type,
+            f"{note} The site limited the rate of requests (HTTP 429) when the address was checked, "
+            "so the address was not confirmed.",
+        )
+        assert guessed[source_type] in _shown_reference_line(limited, legend)
+
+    for source_type, note in (
+        ("reputable_news", "Editorial source on the approved general-news list; verify primary claims."),
+        ("company_disclosure", "Press release wire service; primary for attributed company announcements."),
+        ("company_disclosure", "Company page checked directly."),
+        ("other", "Encyclopedia entry (tertiary source): useful for named operators and deployment history; "
+                  "verify each claim against the primary sources it cites."),
+    ):
+        line = _shown_reference_line(_market_entry("M1", source_type, note), legend)
+        assert kept[source_type] in line, line
+
+    for source_type, note in (
+        ("market_report", notes["company_disclosure"]),
+        ("market_report", notes["reputable_news"]),
+        ("company_disclosure", notes["other"]),
+        ("company_disclosure", notes["reputable_news"]),
+        ("reputable_news", notes["company_disclosure"]),
+        ("other", notes["reputable_news"]),
+    ):
+        line = _shown_reference_line(_market_entry("M1", source_type, note), legend)
+        assert kept[source_type] in line, line
+        assert guessed["reputable_news"] not in line and guessed["company_disclosure"] not in line
+        assert guessed["other"] not in line
+
+
+def test_url_shape_source_types_keep_citation_index_fields():
+    import json
+    import shutil
+    import subprocess
+    from academic_agent import source_pipeline
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    entries = "\n\n".join([
+        _market_entry("M1", "reputable_news", source_pipeline._NEWS_URL_SHAPE_NOTE),
+        _market_entry("M2", "company_disclosure", source_pipeline._URL_SHAPE_CANDIDATE_NOTE),
+        _market_entry("M3", "other", source_pipeline._ORG_URL_SHAPE_NOTE),
+    ])
+    expected_labels = {
+        "en": ("News-style page (unverified)", "Company-style page (unverified)", "Organisation site (unverified)"),
+        "zh": ("新闻类网页（未核实）", "公司类网页（未核实）", "机构网站（未核实）"),
+        "tw": ("新聞類網頁（未核實）", "公司類網頁（未核實）", "機構網站（未核實）"),
+        "ja": ("News-style page (unverified)", "Company-style page (unverified)", "Organisation site (unverified)"),
+    }
+    legends = {
+        "en": EN_LEGEND,
+        "zh": ZH_LEGEND,
+        "tw": report_display._LEGENDS["Traditional Chinese"],
+        "ja": report_display._LEGENDS["Japanese"],
+    }
+    docs = {"saved": "# Report\n\nText [M1][M2][M3].\n\n## References\n\n" + EN_LEGEND + "\n\n" + entries + "\n"}
+    for key, legend in legends.items():
+        shown = report_for_display(
+            "# Report\n\nText [M1][M2][M3].\n\n## References\n\n" + legend + "\n\n" + entries + "\n"
+        )
+        for source_id, label in zip(("M1", "M2", "M3"), expected_labels[key], strict=True):
+            line = next(line for line in shown.splitlines() if line.startswith(f"[{source_id}]"))
+            expected = f"类型：{label} ·" if key == "zh" else f"Type: {label}."
+            assert expected in line, (key, source_id, line)
+        docs[key] = shown
+    result_js = ROOT / "web" / "static" / "js" / "result.js"
+    script = (
+        f"import {{ citationIndex }} from {json.dumps(result_js.as_uri())};\n"
+        "const input = JSON.parse(await new Response(process.stdin).text());\n"
+        "const out = Object.fromEntries(Object.entries(input).map(([k, v]) => [k, Object.fromEntries(citationIndex(v))]));\n"
+        "process.stdout.write(JSON.stringify(out));\n"
+    )
+    proc = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        input=json.dumps(docs),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    parsed = json.loads(proc.stdout)
+    for key in legends:
+        assert parsed[key] == parsed["saved"], key
+        for source_id in ("M1", "M2", "M3"):
+            entry = parsed[key][source_id]
+            assert entry["label"] == "Some page. Example"
+            assert entry["published"] == "2026-04-22"
+            assert entry["credibility"] == "medium"

@@ -894,6 +894,43 @@ class ResultReadabilityTests(unittest.TestCase):
                 self.assertFalse(unchanged["opened"])
                 self.assertFalse(any(unchanged["disclosures"]))
 
+    def test_a_patent_known_only_by_year_shows_the_year_in_its_citation_card(self):
+        from academic_agent import report_display
+        from academic_agent.report_display import report_for_display
+
+        note = (
+            "Secondary patent aggregator record; verify bibliographic and legal status against the issuing office; "
+            "publication year: 2017; legal scope still requires claim review."
+        )
+        undated = (
+            "Secondary patent aggregator record; verify bibliographic and legal status against the issuing office; "
+            "legal scope still requires claim review."
+        )
+        entries = (
+            "[P2] A year-only patent - Google Patents. Acme AG. Published: 2017-01-01. Accessed: 2026-10-21. "
+            f"Type: patent. Credibility: medium. Rationale: {note}. https://e.test/p2\n\n"
+            "[P1] An undated patent - Google Patents. Acme AG. Published: n.d.. Accessed: 2026-10-21. "
+            f"Type: patent. Credibility: medium. Rationale: {undated}. https://e.test/p1\n"
+        )
+        cases = (
+            ("English", "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*"),
+            ("Simplified Chinese", report_display._LEGENDS["Simplified Chinese"]),
+            ("Traditional Chinese", report_display._LEGENDS["Traditional Chinese"]),
+        )
+        for language, legend in cases:
+            with self.subTest(language=language):
+                saved = "# Report\n\nText [P1] [P2].\n\n## References\n\n" + legend + "\n\n" + entries
+                shown = report_for_display(saved)
+                self.assertIn("2017", shown)
+                self.assertNotIn("2017-01-01", shown)
+                result = self._run(language=language, markdown=shown,
+                                   card={"ids": ["P2", "P1"], "markdown": shown})
+                self.assertEqual(result["index"]["P2"]["published"], "2017")
+                self.assertIsNone(result["index"]["P1"]["published"])
+                self.assertIn("2017", result["card_meta"][0])
+                self.assertNotIn("2017-01-01", result["card_meta"][0])
+                self.assertNotIn("n.d.", result["card_meta"][1])
+
     def test_the_chinese_display_of_a_reference_list_is_read_too(self):
         from academic_agent.report_display import report_for_display
         shown = report_for_display((_REPO / "examples" / "solid-state-batteries-ev-zh.md").read_text(encoding="utf-8"))
@@ -3646,6 +3683,7 @@ class CheckWordingTests(unittest.TestCase):
         "a figure missing from it is not evidence the source lacks it",
         "unrecognised numeric or unit notation prevents numeric comparison",
         "unrecognised numeric or unit notation prevents numeric comparison: 3.05 μA·cm",
+        "the cited source gives this figure only as a limit or an estimate (“up to”, “over”, “about”): 400 wh/kg",
         "every cited source carries only a search snippet",  # a truncated historical note
     ]
 
@@ -3661,6 +3699,7 @@ class CheckWordingTests(unittest.TestCase):
             "所引来源都只有搜索摘要片段；片段里没有某个数字，不能说明来源本身没有",
             "数字或单位写法无法识别，无法做数值比对",
             "数字或单位写法无法识别，无法做数值比对：3.05 μA·cm",
+            "引用的来源只把这个数字作为上限、下限或约数给出：400 wh/kg",
             "every cited source carries only a search snippet",
         ])
 

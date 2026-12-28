@@ -1381,3 +1381,94 @@ class NumberAfterCjkTextTests(TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(checkable_figures(text), expected)
+
+
+class BoundedSourceFigureTests(TestCase):
+    """A round number after a bound word in a source is neither support nor proof of absence."""
+
+    _REASON_PREFIX = (
+        "the cited source gives this figure only as a limit or an estimate "
+        "(“up to”, “over”, “about”): "
+    )
+
+    @staticmethod
+    def _result(claim, source):
+        return check_report(_Report(
+            [_Finding("F1", claim, ["A1"])], [_Source("A1", _abstract(source))],
+        ))
+
+    def test_issue_table_verdicts_and_reason(self):
+        unverifiable_cases = (
+            ("Energy density reached 400 Wh/kg.", "The cell achieves up to 400 Wh/kg.", "400 wh/kg"),
+            ("Capacity retention was 80%.", "The cathode retained over 80% capacity.", "80%"),
+            ("Cycle life reached 500 cycles.", "Cells ran stably for at least 500 cycles.", "500 cycles"),
+        )
+        for claim, source, rendered in unverifiable_cases:
+            with self.subTest(claim=claim, source=source):
+                result = self._result(claim, source)
+                check = result.checks[0]
+                self.assertEqual((check.status, check.grounded, check.ungrounded),
+                                 ("unverifiable", (), ()))
+                self.assertEqual(check.unverifiable_reason, self._REASON_PREFIX + rendered)
+                self.assertEqual((result.checked_count, result.ungrounded_count, result.unverifiable_count),
+                                 (0, 0, 1))
+
+        decimal_check = self._result("Efficiency reached 26.1%.", "Efficiency was about 26.1%.").checks[0]
+        self.assertEqual((decimal_check.status, decimal_check.grounded, decimal_check.unverifiable_reason),
+                         ("grounded", ("26.1%",), None))
+
+        for source in ("The cell achieves up to 300 Wh/kg.", "The cell achieves up to 400 Wh/L."):
+            with self.subTest(source=source):
+                check = self._result("Energy density reached 400 Wh/kg.", source).checks[0]
+                self.assertEqual((check.status, check.ungrounded), ("ungrounded", ("400 wh/kg",)))
+
+    def test_unqualified_occurrence_alongside_bound_still_grounds(self):
+        check = self._result(
+            "Capacity retention was 80%.",
+            "The cathode retained over 80% initially and measured 80% after aging.",
+        ).checks[0]
+        self.assertEqual((check.status, check.grounded, check.ungrounded, check.unverifiable_reason),
+                         ("grounded", ("80%",), (), None))
+
+    def test_bound_in_source_does_not_cover_different_value_or_missing_unit(self):
+        for claim, source, missing in (
+            ("Capacity retention was 85%.", "The cathode retained over 80% capacity.", ("85%",)),
+            ("Capacity retention was 80.5%.", "The cathode retained over 80% capacity.", ("80.5%",)),
+            ("Capacity retention was 80%.", "Over 80 of the cells degraded.", ("80%",)),
+        ):
+            with self.subTest(claim=claim, source=source):
+                check = self._result(claim, source).checks[0]
+                self.assertEqual((check.status, check.ungrounded), ("ungrounded", missing))
+
+    def test_bound_in_finding_itself_remains_unchecked(self):
+        self.assertEqual(checkable_figures("Modulus stays above 100 GPa."), [])
+        result = self._result("Modulus stays above 100 GPa.", "Unrelated abstract text without numbers.")
+        self.assertEqual(result.checks, ())
+
+    def test_multiple_figures_with_bounds_and_mixed_verdicts(self):
+        both_bounded = self._result(
+            "The cell reached 400 Wh/kg and 80% retention.",
+            "The cell achieves up to 400 Wh/kg and retained over 80% capacity.",
+        ).checks[0]
+        self.assertEqual(both_bounded.status, "unverifiable")
+        self.assertEqual(both_bounded.unverifiable_reason, self._REASON_PREFIX + "400 wh/kg, 80%")
+
+        hit_and_bounded = self._result(
+            "Efficiency reached 26.1% at 400 Wh/kg.",
+            "Efficiency was 26.1% with up to 400 Wh/kg energy density.",
+        ).checks[0]
+        self.assertEqual((hit_and_bounded.status, hit_and_bounded.grounded), ("unverifiable", ("26.1%",)))
+        self.assertEqual(hit_and_bounded.unverifiable_reason, self._REASON_PREFIX + "400 wh/kg")
+
+        miss_and_bounded = self._result(
+            "The cell reached 400 Wh/kg and 99% retention.",
+            "The cell achieves up to 400 Wh/kg energy density.",
+        ).checks[0]
+        self.assertEqual((miss_and_bounded.status, miss_and_bounded.ungrounded), ("ungrounded", ("99%",)))
+
+        with_source_range = self._result(
+            "The cell reached 400 Wh/kg.",
+            "Baseline cells gave 200–300 Wh/kg while optimized cells achieved up to 400 Wh/kg.",
+        ).checks[0]
+        self.assertEqual(with_source_range.status, "unverifiable")
+        self.assertEqual(with_source_range.unverifiable_reason, self._REASON_PREFIX + "400 wh/kg")

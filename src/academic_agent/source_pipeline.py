@@ -2260,6 +2260,14 @@ _MARKET_WORD = re.compile(r"\bmarket\b", re.IGNORECASE)
 # "/publications/", then the paper's title, as in orbit.dtu.dk/en/publications/...
 # A paper is not market evidence (see _ACADEMIC_PUBLISHER_DOMAINS).
 _REPOSITORY_PAPER_PATH = re.compile(r"/[a-z]{2}(?:-[a-z]{2})?/publications/", re.IGNORECASE)
+# Paper paths on government hosts that also serve non-paper pages (e.g. NCBI
+# /books/ and OSTI reports under /biblio/ and /servlets/purl/). Checked before
+# the .gov rules so those other pages stay government sources.
+_GOV_PAPER_PATHS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("ncbi.nlm.nih.gov", re.compile(r"/pmc/articles/", re.IGNORECASE)),
+    ("ouci.dntb.gov.ua", re.compile(r"/(?:[a-z]{2}(?:-[a-z]{2})?/)?works/", re.IGNORECASE)),
+    ("osti.gov", re.compile(r"/pages/", re.IGNORECASE)),
+)
 
 
 def _market_source_profile(
@@ -2307,6 +2315,11 @@ def _market_source_profile(
             "high",
             "Official or WHO-recognised clinical-trial registry record.",
         )
+    if any(
+        _host_matches(host, {domain}) and pattern.match(urlsplit(canonical_url).path)
+        for domain, pattern in _GOV_PAPER_PATHS
+    ):
+        return None
     if (
         host.endswith(".gov")
         or re.search(r"\.gov\.[a-z]{2}$", host)

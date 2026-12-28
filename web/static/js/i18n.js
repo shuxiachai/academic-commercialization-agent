@@ -556,6 +556,7 @@ const STRINGS = {
     grounding_reason_snippets: "every cited source carries only a search snippet, which is a fragment — a figure missing from it is not evidence the source lacks it",
     grounding_reason_notation: "unrecognised numeric or unit notation prevents numeric comparison",
     grounding_reason_notation_named: "unrecognised numeric or unit notation prevents numeric comparison: {figures}",
+    grounding_reason_bound_named: "the cited source gives this figure only as a limit or an estimate (“up to”, “over”, “about”): {figures}",
     // The search layer's rejection notes, word-for-word, with the varying
     // parts as placeholders; {subject} is the title or locator as written.
     reject_relevance_score: "score={score} (min={min}) — removed '{subject}'",
@@ -1682,6 +1683,7 @@ const STRINGS = {
     grounding_reason_snippets: "所引来源都只有搜索摘要片段；片段里没有某个数字，不能说明来源本身没有",
     grounding_reason_notation: "数字或单位写法无法识别，无法做数值比对",
     grounding_reason_notation_named: "数字或单位写法无法识别，无法做数值比对：{figures}",
+    grounding_reason_bound_named: "引用的来源只把这个数字作为上限、下限或约数给出：{figures}",
     reject_relevance_score: "相关度 {score}（最低要求 {min}）——已移除“{subject}”",
     reject_query_limit: "单条查询的来源数已达上限（{n}），后续结果未读取",
     reject_duplicate_doi: "与已有学术来源的 DOI 重复：{subject}",

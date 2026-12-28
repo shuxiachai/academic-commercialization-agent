@@ -756,6 +756,29 @@ def _stated_as_bounded_power(number: str, haystack: str) -> bool:
     )
 
 
+def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
+    """Whether a cited source states this round value in the same unit after a bound word.
+
+    `checkable_figures()` leaves out round numbers after words such as "up to",
+    "over" or "at least" so an analyst's threshold is not demanded of a source.
+    When the source itself states the figure that way, it is neither support
+    for an unqualified figure nor proof that the figure is absent.
+    """
+    for match in _FIGURE_RE.finditer(haystack):
+        source_unit = _figure_unit(match, haystack)
+        if source_unit.startswith(_UNKNOWN_UNIT) or source_unit != unit:
+            continue
+        try:
+            observed = _normalize_number(match.group("num"))
+        except (ValueError, InvalidOperation):
+            continue
+        if "." in observed or not _BOUND_QUALIFIERS.search(haystack[: match.start()]):
+            continue
+        if _same_numeric_value(number, observed):
+            return True
+    return False
+
+
 def _c_unit_collision(number: str, unit: str, present: list[tuple[str, str]],
                       haystack: str) -> bool:
     """Whether a C-rate or a temperature claim meets a source it can't be judged by.
@@ -851,11 +874,13 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
         readable = [(number, unit) for number, unit in figures if not unit.startswith(_UNKNOWN_UNIT)]
         unreadable = [(number, unit) for number, unit in figures if unit.startswith(_UNKNOWN_UNIT)]
 
-        hit, miss = [], []
+        hit, miss, bounded_in_source = [], [], []
         source_unknown_collision = False
         for number, unit in readable:
             if _supported(number, unit, present, haystack):
                 hit.append(_render(number, unit))
+            elif "–" not in number and _stated_as_bounded_figure(number, unit, haystack):
+                bounded_in_source.append(_render(number, unit))
             elif "–" in number or any(
                 "–" in source_number or source_unit == _UNKNOWN_UNIT + "numeric notation"
                 for source_number, source_unit in present
@@ -874,7 +899,7 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
             ungrounded += 1
             continue
 
-        if unreadable or source_unknown_collision:
+        if unreadable or source_unknown_collision or bounded_in_source:
             # Unknown units cannot earn a pass or a false accusation. Keep
             # this outside the checked denominator, visible in the audit.
             if unreadable:
@@ -886,8 +911,13 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
                     "unrecognised numeric or unit notation prevents numeric comparison: "
                     + ", ".join(bad_figures)
                 )
-            else:
+            elif source_unknown_collision:
                 reason = "unrecognised numeric or unit notation prevents numeric comparison"
+            else:
+                reason = (
+                    "the cited source gives this figure only as a limit or an estimate "
+                    "(“up to”, “over”, “about”): " + ", ".join(bounded_in_source)
+                )
             checks.append(ClaimCheck(
                 finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
                 source_ids=cited_ids, grounded=tuple(hit), unverifiable_reason=reason,
