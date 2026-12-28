@@ -2037,6 +2037,31 @@ class RepositoryPaperPageTests(TestCase):
         self.assertIsNotNone(university)
         self.assertEqual(university[0], "research_institute")
 
+    def test_digital_commons_theses_are_left_out(self):
+        from academic_agent.source_pipeline import _market_source_profile
+
+        for url, host in (
+            ("https://digitalcommons.example.edu/etd/1234", "digitalcommons.example.edu"),
+            ("https://www.digitalcommons.example.edu/etd/1234", "www.digitalcommons.example.edu"),
+            ("https://digitalcommons.example.edu/business/etd/1234?page=2", "digitalcommons.example.edu"),
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(_market_source_profile(url, host))
+
+    def test_other_repository_pages_are_kept(self):
+        from academic_agent.source_pipeline import _market_source_profile
+
+        for url, host in (
+            ("https://digitalcommons.example.edu/reports/1234", "digitalcommons.example.edu"),
+            ("https://dspace.example.edu/bitstream/handle/1721.1/1234/report.pdf", "dspace.example.edu"),
+            ("https://www.example.edu/etd/1234", "www.example.edu"),
+            ("https://notdigitalcommons.example.edu/etd/1234", "notdigitalcommons.example.edu"),
+        ):
+            with self.subTest(url=url):
+                profile = _market_source_profile(url, host)
+                self.assertIsNotNone(profile)
+                self.assertEqual(profile[:2], ("research_institute", "medium"))
+
 
 class GovernmentPaperPageTests(TestCase):
     """Paper pages on government hosts are not government market sources."""
@@ -2057,6 +2082,18 @@ class GovernmentPaperPageTests(TestCase):
             ("https://osti.gov/pages/biblio/1234567", "osti.gov"),
             ("https://www.osti.gov/pages/biblio/1234567", "www.osti.gov"),
             ("https://www.osti.gov/pages/biblio/1234567?q=1", "www.osti.gov"),
+            ("https://ncbi.nlm.nih.gov/labs/pmc/articles/PMC9794995", "ncbi.nlm.nih.gov"),
+            ("https://www.ncbi.nlm.nih.gov/labs/pmc/articles/PMC9794995?report=classic", "www.ncbi.nlm.nih.gov"),
+            ("https://ncbi.nlm.nih.gov/pubmed/12345678", "ncbi.nlm.nih.gov"),
+            ("https://www.ncbi.nlm.nih.gov/pubmed/12345678?dopt=Abstract", "www.ncbi.nlm.nih.gov"),
+            ("https://par.nsf.gov/biblio/10123456", "par.nsf.gov"),
+            ("https://par.nsf.gov/biblio/10123456-example-title?q=1", "par.nsf.gov"),
+            ("https://par.nsf.gov/servlets/purl/10123456", "par.nsf.gov"),
+            ("https://eric.ed.gov/?id=EJ1234567", "eric.ed.gov"),
+            ("https://www.eric.ed.gov/?q=batteries&id=EJ1234567", "www.eric.ed.gov"),
+            ("https://eric.ed.gov/?id=EJ1234567&q=batteries", "eric.ed.gov"),
+            ("https://files.eric.ed.gov/fulltext/EJ1234567.pdf", "files.eric.ed.gov"),
+            ("https://files.eric.ed.gov/fulltext/EJ1234567.pdf?download=1", "files.eric.ed.gov"),
         )
         for url, host in cases:
             with self.subTest(url=url):
@@ -2072,6 +2109,13 @@ class GovernmentPaperPageTests(TestCase):
             ("https://www.gov.uk/government/publications/example", "www.gov.uk"),
             ("https://www.ema.europa.eu/en/medicines/human/EPAR/example", "www.ema.europa.eu"),
             ("https://www.ncbi.nlm.nih.gov/books/NBK123456/", "www.ncbi.nlm.nih.gov"),
+            ("https://www.ncbi.nlm.nih.gov/pubmed/?term=batteries", "www.ncbi.nlm.nih.gov"),
+            ("https://www.ncbi.nlm.nih.gov/pubmed?term=12345678", "www.ncbi.nlm.nih.gov"),
+            ("https://par.nsf.gov/search/term:batteries", "par.nsf.gov"),
+            ("https://eric.ed.gov/?id=ED123456", "eric.ed.gov"),
+            ("https://eric.ed.gov/?q=EJ1234567", "eric.ed.gov"),
+            ("https://eric.ed.gov/?q=batteries&relatedid=EJ1234567", "eric.ed.gov"),
+            ("https://files.eric.ed.gov/fulltext/ED123456.pdf", "files.eric.ed.gov"),
         )
         for url, host in cases:
             with self.subTest(url=url):
@@ -2079,16 +2123,21 @@ class GovernmentPaperPageTests(TestCase):
                 self.assertIsNotNone(profile)
                 self.assertEqual(profile[:2], ("government", "high"))
 
-    def test_ncbi_lookalike_host_is_not_treated_as_ncbi(self):
+    def test_lookalike_hosts_are_not_treated_as_the_government_sites(self):
         from academic_agent.source_pipeline import _market_source_profile
 
         # Includes /news/ so a substring host match fails instead of falling through to None.
-        profile = _market_source_profile(
-            "https://ncbi.nlm.nih.gov.example.com/pmc/articles/PMC9794995/news/",
-            "ncbi.nlm.nih.gov.example.com",
+        cases = (
+            ("https://ncbi.nlm.nih.gov.example.com/pmc/articles/PMC9794995/news/", "ncbi.nlm.nih.gov.example.com"),
+            ("https://ncbi.nlm.nih.gov.example.com/pubmed/12345678/news/", "ncbi.nlm.nih.gov.example.com"),
+            ("https://par.nsf.gov.example.com/biblio/10123456/news/", "par.nsf.gov.example.com"),
+            ("https://eric.ed.gov.example.com/fulltext/EJ1234567/news/", "eric.ed.gov.example.com"),
         )
-        self.assertIsNotNone(profile)
-        self.assertEqual(profile[0], "reputable_news")
+        for url, host in cases:
+            with self.subTest(url=url):
+                profile = _market_source_profile(url, host)
+                self.assertIsNotNone(profile)
+                self.assertEqual(profile[0], "reputable_news")
 
 
 class AcademicTitleInMarketSearchTests(TestCase):
