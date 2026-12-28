@@ -218,6 +218,54 @@ class UnitTests(TestCase):
             sources=[_Source("A1", _abstract(summary))],
         )
 
+    def test_common_standalone_units_are_checked_as_stated_quantities(self):
+        """Read newly supported scientific units without treating them as bare figures."""
+        for spelling, unit in (
+            ("W", "w"), ("h", "h"), ("eV", "ev"),
+            ("cm²", "cm²"), ("mm²", "mm²"), ("mol%", "mol%"),
+        ):
+            with self.subTest(spelling=spelling):
+                claim = f"Measured 12.5 {spelling}."
+                self.assertEqual(checkable_figures(claim), [("12.5", unit)])
+                hit = check_report(self._report(claim, f"The result was 12.5 {spelling}."))
+                self.assertEqual(hit.checks[0].status, "grounded")
+                self.assertEqual((hit.checked_count, hit.ungrounded_count, hit.unverifiable_count), (1, 0, 0))
+                miss = check_report(self._report(claim, f"The result was 19.8 {spelling}."))
+                self.assertEqual(miss.checks[0].status, "ungrounded")
+                self.assertEqual((miss.checked_count, miss.ungrounded_count, miss.unverifiable_count), (1, 1, 0))
+
+    def test_new_unit_spellings_match_only_the_same_quantity(self):
+        """Equivalent spellings match; different or unreadable units do not."""
+        for claim, source, expected in (
+            ("1.5 cm²", "1.5 cm2", "grounded"),
+            ("1.5 cm2", "1.5 cm²", "grounded"),
+            ("1.5 mol%", "1.5 mol.%", "grounded"),
+            ("1.5 mol.%", "1.5 mol%", "grounded"),
+            ("1.5 cm²", "1.5 mm²", "ungrounded"),
+            ("1.5 mol%", "1.5 mol", "ungrounded"),
+            ("2.5 mW", "2.5 MW", "ungrounded"),
+            ("2.5 h", "2.5 km/h", "ungrounded"),
+            ("2.5 h", "2.5 h-1", "unverifiable"),
+        ):
+            with self.subTest(claim=claim, source=source):
+                result = check_report(self._report(f"Measured {claim}.", f"The source states {source}."))
+                self.assertEqual(result.checks[0].status, expected)
+
+    def test_new_symbols_are_case_sensitive_and_do_not_drop_compound_suffixes(self):
+        """Leave unsupported spellings and other quantities unreadable, not falsely matched."""
+        for text in ("1.5 w", "2.5 H", "5.5 h-1", "1.2 W m-2", "1.2 W h", "0.3 eV/atom", "5.5eV"):
+            with self.subTest(text=text):
+                figures = checkable_figures(text)
+                self.assertEqual(len(figures), 1, figures)
+                self.assertTrue(figures[0][1].startswith("?unknown:"), figures)
+        for text, expected in (
+            ("1.5 m²", ("1.5", "m²")), ("2.5 mW", ("2.5", "milliwatt")),
+            ("2.5 MW", ("2.5", "mw")), ("5.5 km/h", ("5.5", "km/h")),
+            ("1.2 W/cm²", ("1.2", "w/cm^2")),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [expected])
+
     def test_a_percentage_is_not_satisfied_by_a_money_figure(self):
         result = check_report(self._report(
             "efficiency reached 26.1%", "Revenue of 26.1 million was reported."))

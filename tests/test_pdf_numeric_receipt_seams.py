@@ -80,7 +80,9 @@ def test_pdf_candidate_cannot_become_registry_identity_via_http_and_storage(paid
     ('Resistance 26.1 kΩ', 'Temperature 26.1 K', 'unverifiable'),
     ('Concentration 26.1 mM', 'Length 26.1 mm', 'ungrounded'),
     ('Power 100 Mw', 'Power 100 MW', 'unverifiable'),
-    ('Efficiency 19.7% on 1 cm²', 'Efficiency 19.7% on 1 cm', 'unverifiable'),
+    # Recognized square-centimetre area and linear centimetres are different quantities.
+    ('Efficiency 19.7% on 1 cm²', 'Efficiency 19.7% on 1 cm', 'ungrounded'),
+    ('Efficiency 19.7% on 1 cm³', 'Efficiency 19.7% on 1 cm', 'unverifiable'),
 ])
 def test_signed_or_unknown_unit_reaches_audit_verdict(claim, source, status):
     """A known opposite sign/scale fails; unsupported unit grammar abstains."""
