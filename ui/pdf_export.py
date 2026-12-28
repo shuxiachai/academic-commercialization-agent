@@ -114,7 +114,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: where its headings and text were black boxes.
 #: v26: an uploaded paper's placeholder DOI link is shown as a phrase with no
 #: link, without the sentence explaining the placeholder identifier.
-DISPLAY_MARK = "report-display:v26"
+#: v27: source types guessed from URL shape show unverified wording when their
+#: note matches.
+DISPLAY_MARK = "report-display:v27"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
