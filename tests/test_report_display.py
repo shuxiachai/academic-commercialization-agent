@@ -1126,3 +1126,44 @@ def test_url_shape_source_types_keep_citation_index_fields():
             assert entry["label"] == "Some page. Example"
             assert entry["published"] == "2026-04-22"
             assert entry["credibility"] == "medium"
+
+
+def test_unread_patent_pages_note_is_added_to_references_by_language():
+    saved_en = _delivered("English")
+    assert report_for_display(saved_en, "English", unread_patent_pages=((), 0)) == report_for_display(saved_en, "English")
+    assert report_for_display(saved_en, "English", unread_patent_pages=([], 3)) == report_for_display(saved_en, "English")
+
+    one = report_for_display(saved_en, "English", unread_patent_pages=(("P2",), 3))
+    assert (
+        "\n\n1 of 3 patent pages could not be read this time. "
+        "Applicants and dates may be missing for: P2.\n\n[A1]"
+    ) in one
+    head, rest = report_display.display_parts(saved_en, "English", unread_patent_pages=(("P2",), 3))
+    assert head + rest == one
+
+    all_three = report_for_display(saved_en, "English", unread_patent_pages=(("P1", "P2", "P3"), 3))
+    assert (
+        "3 of 3 patent pages could not be read this time. "
+        "Applicants and dates may be missing for: P1, P2, P3."
+    ) in all_three
+
+    zh = report_for_display(_delivered("Simplified Chinese"), "Simplified Chinese",
+                            unread_patent_pages=(("P1", "P3"), 4))
+    assert "这次有 2 个专利页面没有读到（共 4 个），以下专利可能缺少申请人和日期：P1, P3。" in zh
+
+    zh_tw = report_for_display(_delivered("Traditional Chinese"), "Traditional Chinese",
+                               unread_patent_pages=(("P1", "P3"), 4))
+    assert "這次有 2 個專利頁面沒有讀到（共 4 個），以下專利可能缺少申請人和日期：P1, P3。" in zh_tw
+
+    fr = report_for_display(_delivered("French"), "French", unread_patent_pages=(("P2",), 5))
+    assert (
+        "1 of 5 patent pages could not be read this time. "
+        "Applicants and dates may be missing for: P2."
+    ) in fr
+
+    no_legend = "# Report\n\n## References\n\n[P1] Title. Google. Published: 2024-01-01. Accessed: 2026-10-21. Type: patent. Credibility: high. Rationale: Note. https://patents.google.com/patent/US1/en\n"
+    shown_no_legend = report_for_display(no_legend, "English", unread_patent_pages=(("P1",), 1))
+    assert (
+        "## References\n\n1 of 1 patent pages could not be read this time. "
+        "Applicants and dates may be missing for: P1.\n\n[P1]"
+    ) in shown_no_legend

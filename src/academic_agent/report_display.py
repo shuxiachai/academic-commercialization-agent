@@ -989,7 +989,53 @@ def _published_for_display(source_id: str, published: str, note: str) -> str:
     return day.group("year")
 
 
-def _references(report: str, language: str, heading_language: str = "English") -> str:
+_UNREAD_PATENTS_NOTE: dict[str, str] = {
+    "English": (
+        "{n} of {total} patent pages could not be read this time. "
+        "Applicants and dates may be missing for: {ids}."
+    ),
+    "Simplified Chinese": (
+        "这次有 {n} 个专利页面没有读到（共 {total} 个），以下专利可能缺少申请人和日期：{ids}。"
+    ),
+    "Traditional Chinese": (
+        "這次有 {n} 個專利頁面沒有讀到（共 {total} 個），以下專利可能缺少申請人和日期：{ids}。"
+    ),
+}
+
+
+def unread_patent_pages_note(
+    ids: Sequence[str], total: int, language: str = "English",
+) -> str:
+    """The sentence naming patent pages that could not be read, or '' when none failed."""
+    cleaned = list(dict.fromkeys(
+        item.strip() for item in ids if isinstance(item, str) and item.strip()
+    ))
+    if not cleaned or total <= 0:
+        return ""
+    template = _UNREAD_PATENTS_NOTE.get(language, _UNREAD_PATENTS_NOTE["English"])
+    return template.format(n=len(cleaned), total=total, ids=", ".join(cleaned))
+
+
+def _insert_references_note(refs: str, heading: str, note: str) -> str:
+    if not refs.startswith(heading):
+        return refs
+    tail = refs[len(heading):]
+    # Keep the legend line directly under the heading when one is present.
+    legend = re.match(r"\n*\*[^*\n].*\*(?=\n|$)", tail)
+    if legend is not None:
+        return heading + tail[:legend.end()] + f"\n\n{note}" + tail[legend.end():]
+    stripped = tail.lstrip("\n")
+    if not stripped:
+        return heading + f"\n{note}\n"
+    return heading + f"\n{note}\n\n" + stripped
+
+
+def _references(
+    report: str,
+    language: str,
+    heading_language: str = "English",
+    unread_patent_pages: tuple[Sequence[str], int] | None = None,
+) -> str:
     marker = _REFERENCES
     at = report.find(marker)
     if at == -1:
@@ -1041,7 +1087,8 @@ def _references(report: str, language: str, heading_language: str = "English") -
             )
     refs = "\n".join(lines)
     if language == "Simplified Chinese":
-        refs = refs.replace(marker, "\n## 参考文献\n", 1)
+        heading = "\n## 参考文献\n"
+        refs = refs.replace(marker, heading, 1)
     elif heading_language in HEADING_TRANSLATIONS and heading_language != "Simplified Chinese":
         heading = f"\n{HEADING_TRANSLATIONS[heading_language][-1]}\n"
         refs = refs.replace(marker, heading, 1)
@@ -1049,10 +1096,21 @@ def _references(report: str, language: str, heading_language: str = "English") -
         english = heading + "\n" + _LEGEND_EN
         if heading_language in _DISPLAY_LEGENDS and refs.startswith(english):
             refs = heading + "\n" + _DISPLAY_LEGENDS[heading_language] + refs[len(english):]
+    else:
+        heading = marker
+    if unread_patent_pages is not None:
+        note = unread_patent_pages_note(*unread_patent_pages, heading_language)
+        if note:
+            refs = _insert_references_note(refs, heading, note)
     return body + refs
 
 
-def _after_the_scope(rest: str, language: str, heading_language: str) -> str:
+def _after_the_scope(
+    rest: str,
+    language: str,
+    heading_language: str,
+    unread_patent_pages: tuple[Sequence[str], int] | None = None,
+) -> str:
     """Everything after the scope paragraph (or the title), as shown.
 
     The verdict vocabulary and the mode codes are respelt in the report's
@@ -1070,10 +1128,18 @@ def _after_the_scope(rest: str, language: str, heading_language: str) -> str:
     refs, notes = (tail, "") if notes_at == -1 else (tail[:notes_at], tail[notes_at:])
     shown = (text_for_display(_sections(body, heading_language), heading_language) + refs
              + text_for_display(notes, heading_language))
-    return _notes_heading(_references(shown, language, heading_language), language)
+    return _notes_heading(
+        _references(shown, language, heading_language, unread_patent_pages),
+        language,
+    )
 
 
-def display_parts(report: str, language: str | None = None) -> tuple[str, str]:
+def display_parts(
+    report: str,
+    language: str | None = None,
+    *,
+    unread_patent_pages: tuple[Sequence[str], int] | None = None,
+) -> tuple[str, str]:
     """The displayed report in two parts: through its scope paragraph, and the rest.
 
     The PDF puts the decision-conclusion card between them, where the page
@@ -1113,12 +1179,17 @@ def display_parts(report: str, language: str | None = None) -> tuple[str, str]:
         bare = line.rstrip("\r\n")
         head = head[:opening.start()] + text_for_display(_title(bare, heading_language), heading_language) + line[len(bare):] \
             + head[opening.end():]
-    return head + paragraph, _after_the_scope(rest, own, heading_language)
+    return head + paragraph, _after_the_scope(rest, own, heading_language, unread_patent_pages)
 
 
-def report_for_display(report: str, language: str | None = None) -> str:
+def report_for_display(
+    report: str,
+    language: str | None = None,
+    *,
+    unread_patent_pages: tuple[Sequence[str], int] | None = None,
+) -> str:
     """The report as the page and the PDF show it. The saved bytes stay as they are."""
-    head, rest = display_parts(report, language)
+    head, rest = display_parts(report, language, unread_patent_pages=unread_patent_pages)
     return head + rest
 
 

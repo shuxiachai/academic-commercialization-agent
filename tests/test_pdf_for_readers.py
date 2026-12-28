@@ -1137,3 +1137,148 @@ def test_old_pdf_cache_regenerates_with_language_and_title(root):
     assert b"/DisplayDocTitle true" in reply.content
 
     assert _get(_EN_RUN).content == reply.content
+
+
+def _patent_unread_run(root, run_id, language, legend, sources_record):
+    run_dir = root / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    saved = (
+        f"# Report\n\n## Executive Summary\n\nEvidence cites [P1] and [P2].\n\n"
+        f"## References\n\n{legend}\n\n"
+        "[P1] Solid electrolyte separator. Google. Published: 2023-01-01. Accessed: 2026-10-21. "
+        "Type: patent. Credibility: high. Rationale: Patent record. https://patents.google.com/patent/US1/en\n\n"
+        "[P2] Cathode coating. Google. Published: 2024-01-01. Accessed: 2026-10-21. "
+        "Type: patent. Credibility: high. Rationale: Patent record. https://patents.google.com/patent/US2/en\n"
+    )
+    report_path = run_dir / "commercialization_report.md"
+    report_path.write_text(saved, encoding="utf-8")
+    (run_dir / "status.json").write_text(json.dumps({
+        "done": True, "stage": "Done", "topic": "solid electrolytes",
+        "output_language": language, "llm_model": "deepseek-v4-pro",
+    }), encoding="utf-8")
+    if sources_record is not None:
+        (run_dir / "validated_sources.json").write_text(json.dumps(sources_record), encoding="utf-8")
+    return report_path, report_path.read_bytes()
+
+
+@pytest.mark.parametrize("run_id,language,legend,expected_phrase,sources_record", [
+    (
+        "20261228T060000Z-11111111111111111111111111111111",
+        "English",
+        "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*",
+        "2 of 3 patent pages could not be read this time. Applicants and dates may be missing for: P1, P3.",
+        {
+            "unread_patent_pages": ["P1", "P3"],
+            "audit": [{
+                "domain": "patent",
+                "query": "[Patent-Applicants] current assignee from each patent's Google Patents page",
+                "result_count": 3,
+                "accepted_source_ids": ["P2"],
+                "rejected_reasons": ["P1: no applicant found (unreadable); HTTP 429", "P3: page not read within 20 s"],
+            }],
+        },
+    ),
+    (
+        "20261228T060000Z-22222222222222222222222222222222",
+        "Simplified Chinese",
+        "*文献编码说明：**A** = 学术论文 · **P** = 专利 · **M** = 市场/行业来源*",
+        "这次有 1 个专利页面没有读到（共 2 个），以下专利可能缺少申请人和日期：P2。",
+        {
+            "audit": [{
+                "domain": "patent",
+                "query": "[Patent-Applicants] current assignee from each patent's Google Patents page",
+                "result_count": 2,
+                "accepted_source_ids": [],
+                "rejected_reasons": ["P1: no applicant found (none)", "P2: no applicant found (unreadable)"],
+            }],
+        },
+    ),
+    (
+        "20261228T060000Z-33333333333333333333333333333333",
+        "Traditional Chinese",
+        "*文獻編碼說明：**A** = 學術論文 · **P** = 專利 · **M** = 市場/產業來源*",
+        "這次有 2 個專利頁面沒有讀到（共 2 個），以下專利可能缺少申請人和日期：P1, P2。",
+        {
+            "unread_patent_pages": ["P1", "P2"],
+            "audit": [{
+                "domain": "patent",
+                "query": "[Patent-Applicants] current assignee from each patent's Google Patents page",
+                "result_count": 2,
+                "accepted_source_ids": [],
+                "rejected_reasons": ["P1: page could not be read", "P2: no applicant found (unreadable)"],
+            }],
+        },
+    ),
+])
+def test_unread_patent_pages_appear_on_page_shared_report_and_pdf_without_changing_saved_file(
+    root, monkeypatch, run_id, language, legend, expected_phrase, sources_record,
+):
+    from api import access
+
+    report_path, saved_bytes = _patent_unread_run(root, run_id, language, legend, sources_record)
+    client = TestClient(app)
+
+    shown = client.get(f"/api/runs/{run_id}/report?view=display")
+    assert shown.status_code == 200
+    assert expected_phrase in shown.text
+
+    # Shared report link (unauthenticated viewer when an access code gates the server).
+    monkeypatch.setattr(access, "ACCESS_CODE", "secret123")
+    shared = client.get(f"/api/runs/{run_id}/report?view=display")
+    assert shared.status_code == 200
+    assert shared.text == shown.text
+
+    pdf_reply = client.get(f"/api/runs/{run_id}/report.pdf")
+    assert pdf_reply.status_code == 200
+    pages, _info = _read(pdf_reply.content)
+    everything = _flat(" ".join(pages))
+    comparable = everything.replace(" ", "") if "Chinese" in language else everything
+    target = expected_phrase.replace(" ", "") if "Chinese" in language else expected_phrase
+    assert target in comparable
+
+    saved_reply = client.get(f"/api/runs/{run_id}/report")
+    assert saved_reply.status_code == 200
+    assert saved_reply.content == saved_bytes
+    assert report_path.read_bytes() == saved_bytes
+
+
+def test_no_unread_patent_note_when_all_read_or_audit_missing_and_v28_cache_refreshes(root):
+    legend = "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*"
+    for run_id, sources_record in (
+        ("20261228T060000Z-44444444444444444444444444444444", {
+            "unread_patent_pages": [],
+            "audit": [{
+                "domain": "patent",
+                "query": "[Patent-Applicants] current assignee from each patent's Google Patents page",
+                "result_count": 2,
+                "accepted_source_ids": ["P1"],
+                "rejected_reasons": ["P2: no applicant found (none)"],
+            }],
+        }),
+        ("20261228T060000Z-55555555555555555555555555555555", {"audit": []}),
+    ):
+        _patent_unread_run(root, run_id, "English", legend, sources_record)
+        client = TestClient(app)
+        shown = client.get(f"/api/runs/{run_id}/report?view=display")
+        assert "patent pages could not be read" not in shown.text
+        everything = _flat(" ".join(_read(_get(run_id).content)[0]))
+        assert "patent pages could not be read" not in everything
+
+    v28_id = "20261228T060000Z-66666666666666666666666666666666"
+    _patent_unread_run(root, v28_id, "English", legend, {
+        "unread_patent_pages": ["P1"],
+        "audit": [{
+            "domain": "patent",
+            "query": "[Patent-Applicants] current assignee from each patent's Google Patents page",
+            "result_count": 2,
+            "accepted_source_ids": ["P2"],
+            "rejected_reasons": ["P1: no applicant found (unreadable)"],
+        }],
+    })
+    stale = b"%PDF-1.4 /Keywords (report-display:v28 decision-card:v1) old pages\n%%EOF"
+    (root / v28_id / "commercialization_report.pdf").write_bytes(stale)
+    reply = _get(v28_id)
+    assert reply.content != stale and DISPLAY_MARK.encode() in reply.content
+    everything = _flat(" ".join(_read(reply.content)[0]))
+    assert "1 of 2 patent pages could not be read this time. Applicants and dates may be missing for: P1." in everything
+    assert _get(v28_id).content == reply.content

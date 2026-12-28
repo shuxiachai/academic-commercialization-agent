@@ -118,7 +118,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: shows the year alone ("Published: 2017." / "发布：2017").
 #: v28: source types guessed from URL shape show unverified wording when their
 #: note matches.
-DISPLAY_MARK = "report-display:v28"
+#: v29: when patent pages could not be read, the reference list says how many
+#: failed and names their source ids.
+DISPLAY_MARK = "report-display:v29"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
