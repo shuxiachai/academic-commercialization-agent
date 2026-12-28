@@ -283,9 +283,9 @@ def test_the_page_date_sets_the_publication_year_in_the_note():
         return source
 
     filler = " A thermal storage module with a phase-change core and a sealed shell for buildings."
-    with_year = built("P1", "CN111525099A", "Priority to an application filed in 2010." + filler)
+    with_year = built("P1", "CN111525099A", "Publication Date 2010-05-01." + filler)
     without_year = built("P2", "CN106000000B", "No year is stated in this excerpt." + filler)
-    undated = built("P3", "CN107000000A", "Priority to an application filed in 2010." + filler)
+    undated = built("P3", "CN107000000A", "Publication Date 2010-05-01." + filler)
     other = patent("P4", "https://patents.google.com/patent/US4/en")
     assert "; publication year: 2010; " in with_year.credibility_reason
     assert "publication year" not in without_year.credibility_reason

@@ -2428,35 +2428,45 @@ def _market_source_profile(
     return None
 
 
-def _parse_patent_year(url: str, snippet: str = "") -> int | None:
-    """Extract an approximate patent publication year.
+# Publication numbers that carry the publication year. Korean grant numbers,
+# and the numbers of other offices, can carry a filing year or none at all.
+_NUMBER_YEARS = (
+    re.compile(r"WO(\d{4})\d{6}(?:[A-Z]\d?)?"),
+    re.compile(r"US(20\d{2})\d{7}(?:[A-Z]\d?)?"),
+    re.compile(r"KR(?:10|20)?((?:19|20)\d{2})\d{7}(?:[A-Z]\d?)?"),
+)
+_MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?"
+# A publication-date label and the date directly after it. Each date form has
+# one group, for the year.
+_LABELLED_PUBLICATION_DATE = re.compile(
+    r"(?:Publication Date|Date of Publication|Date of Patent|(?:公布日|公开日|公告日|公開日)期?)"
+    r"[\s:：*|]*"
+    r"(?:\d{1,2}\.\d{1,2}\.(\d{4})"
+    r"|(\d{4})-\d{1,2}-\d{1,2}"
+    r"|(\d{4})\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日"
+    rf"|{_MONTH}\s+\d{{1,2}},\s*(\d{{4}})"
+    rf"|\d{{1,2}}\s+{_MONTH}\s+(\d{{4}}))",
+    re.IGNORECASE,
+)
 
-    Patent identifiers encode publication years for several offices. The
-    snippet fallback remains patent-only: patent search excerpts commonly
-    state publication or priority metadata. Reusing it for market results was
-    unsafe because a company page mentioning "founded in 2018" was then
-    represented as though the page itself had been published in 2018.
+
+def _parse_patent_year(url: str, title: str = "", snippet: str = "") -> int | None:
+    """The publication year of a patent, or None when the result does not state it.
+
+    The year comes from the publication number or, failing that, from a date
+    the search excerpt labels as the publication date. An excerpt's other years
+    can be filing or priority dates, or those of cited papers, so they are not
+    used. Labelled dates of different years give no answer.
     """
     current_year = date.today().year
-    path = urlsplit(url).path
-    m = re.search(r"/patent/([A-Z]{2}\d[\w]*)(?:/|$)", path, re.IGNORECASE)
-    if m:
-        pnum = m.group(1).upper()
-        for pattern in (
-            r"^WO(\d{4})",              # WO2024149278A1 → 2024
-            r"^EP(\d{4})\d{5,}",        # EP1234567A1 (year-based numbering)
-            r"^KR(\d{4})\d+",           # KR20240123456 → 2024
-            r"^US(20\d{2})\d{7}[A-Z]",  # US20240194939A1 → 2024 (application numbers)
-        ):
-            pm = re.match(pattern, pnum)
-            if pm:
-                year = int(pm.group(1))
-                if 1990 <= year <= current_year + 1:
-                    return year
-    # Patent search excerpts place publication or priority metadata before
-    # years that may appear later in the abstract, so keep the first valid year.
-    for m2 in re.finditer(r"\b(20[0-2]\d|199\d)\b", snippet):
-        year = int(m2.group(1))
+    number = publication_number(url, title) or ""
+    for pattern in _NUMBER_YEARS:
+        match = pattern.fullmatch(number)
+        if match and 1990 <= int(match[1]) <= current_year:
+            return int(match[1])
+    years = {int(next(filter(None, m.groups()))) for m in _LABELLED_PUBLICATION_DATE.finditer(snippet)}
+    if len(years) == 1:
+        year = years.pop()
         if 1990 <= year <= current_year:
             return year
     return None
@@ -3083,7 +3093,7 @@ def _web_source(
         elif host == "patents.justia.com":
             title = _justia_patent_title(title, canonical)
         source_type = "patent"
-        patent_year = _parse_patent_year(canonical, snippet)
+        patent_year = _parse_patent_year(canonical, title, snippet)
         if host in _OFFICIAL_PATENT_HOSTS:
             credibility_tier = "high"
             record_description = "Official WIPO or EPO patent database record"
@@ -4531,11 +4541,11 @@ def _date_market_pages(
 _APPLICANT_DEADLINE_SECONDS = 20.0
 _APPLICANT_NOTE = (" Applicant: as listed by Google Patents, which notes its list may be "
                    "inaccurate; not a legal title search.")
-# _web_source() writes a patent's note with the year from its number or, for
-# most numbers, the first year its search snippet mentions, which can be a
-# priority or a cited date. Once the page dates the row, the note gives that
-# date's year, so a report does not list one year as the date and another in
-# the note. Notes of any other shape are left as they are.
+# _web_source() writes a patent's note with the year from its number or from a
+# labelled publication date in its search snippet, and with no year otherwise.
+# Once the page dates the row, the note gives that date's year, so a report
+# does not list one year as the date and another in the note. Notes of any
+# other shape are left as they are.
 _NOTE_YEAR = re.compile(r"; publication year: \d{4}; ")
 _NOTE_CLAIM_CLAUSE = "; legal scope still requires claim review."
 
