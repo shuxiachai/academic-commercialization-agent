@@ -1232,11 +1232,12 @@
     <section id="email-change-confirm" hidden aria-labelledby="email-change-confirm-title">
       <h2 class="gate__title" id="email-change-confirm-title" tabindex="-1" data-i18n="email_change_confirm_title">Confirm email change</h2>
       <p class="gate__sub" id="email-change-confirm-address"></p>
-      <p class="gate__hint" data-i18n="email_change_sessions">Confirming signs this account out on every device, including this one. Sign in again using the new address. An unrelated account signed in here is not changed.</p>
+      <p class="gate__hint" id="email-change-confirm-sessions" data-i18n="email_change_sessions">Confirming signs this account out on every device, including this one. Sign in again using the new address. An unrelated account signed in here is not changed.</p>
       <p class="gate__error" id="email-change-confirm-error" role="alert" hidden></p>
-      <p class="gate__hint" id="email-change-confirm-status" role="status" hidden></p>
+      <p class="gate__sub" id="email-change-confirm-status" role="status" hidden></p>
       <button type="button" class="btn btn--primary" id="email-change-confirm-submit" data-i18n="email_change_confirm_submit" disabled>Confirm change</button>
-      <a class="gate__switch" href="/" data-i18n="email_change_home">Continue to sign in</a>
+      <a class="gate__switch" id="email-change-confirm-home" href="/" data-i18n="email_change_home">Continue to sign in</a>
+      <a class="btn btn--primary" id="email-change-confirm-sign-in" href="/#sign-in" data-i18n="landing_sign_in" hidden>Sign in</a>
     </section>
 
     <section id="email-link-missing" hidden aria-labelledby="email-link-missing-title">

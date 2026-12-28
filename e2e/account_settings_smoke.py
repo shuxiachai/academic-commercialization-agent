@@ -42,6 +42,7 @@ MODEL = "qwen3.8-27b"
 NEW_MODEL = "qwen3.8-max"
 PHONE = {"width": 390, "height": 844}
 WIDE = {"width": 1280, "height": 900}
+RESULT_WIDE = {"width": 1440, "height": 900}
 
 ACCOUNTS = {
     "enabled": True,
@@ -1066,7 +1067,7 @@ def _email_change_journey(browser, base: str, locale: str) -> dict:
             _tab_to(confirm, "#email-change-confirm-submit")
             confirm.keyboard.press("Enter")
             expect(confirm.locator("#email-change-confirm-status")).to_be_visible()
-            expect(confirm.locator("#email-change-confirm-submit")).to_be_disabled()
+            expect(confirm.locator("#email-change-confirm-submit")).to_be_hidden()
             assert confirmations == [{"token": "fixture-proof"}]
         finally:
             anonymous.close()
@@ -1091,6 +1092,109 @@ def _email_change_journey(browser, base: str, locale: str) -> dict:
         assert not audit["page_errors"], audit["page_errors"]
     except Exception:  # noqa: BLE001 - retain visible evidence for a broken account journey
         capture_failure(page, {"locale": locale, "changes": changes, **audit})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
+# What the page of an email-change link says once there is a result: the
+# heading and a part of the text, in English and in Chinese.
+EMAIL_CHANGE_RESULTS = {
+    "done": {"en-US": ("Email changed", "All previous sessions and email links"),
+             "zh-CN": ("邮箱已更换", "所有旧会话和邮件链接均已失效")},
+    "done_mail": {"en-US": ("Email changed", "the notice to the old address could not be sent"),
+                  "zh-CN": ("邮箱已更换", "发给旧邮箱的通知未能送达")},
+    "invalid": {"en-US": ("This link can't be used", "This link is invalid or no longer active."),
+                "zh-CN": ("这个链接不能使用", "链接无效或已失效。")},
+    "expired": {"en-US": ("This link can't be used", "This link has expired."),
+                "zh-CN": ("这个链接不能使用", "链接已过期。")},
+    "unknown": {"en-US": ("The result is not known", "The change may have completed."),
+                "zh-CN": ("暂时不知道结果", "更换可能已经完成。")},
+}
+
+
+def _email_change_result(browser, base: str, locale: str, viewport: dict, outcome: str, *, signed_in: bool = False) -> dict:
+    """The result replaces the question, and its one button leads to the sign-in card."""
+    audit = _audit()
+    state = {"saved": True, "model": MODEL, "notify": False, "password": OLD_PASSWORD,
+             "deleted": False, "session_active": False}
+    context = browser.new_context(locale=locale, viewport=viewport)
+    _routes(context, base, audit, state)
+    confirmations = []
+
+    def confirm_route(route: Route) -> None:
+        if route.request.method == "GET":
+            # A dropped change is refused when the page opens; the others at the button.
+            if outcome == "invalid":
+                _json(route, {"detail": "Invalid"}, status=400, code="email_change_invalid")
+            else:
+                _json(route, {"email": "new@example.test"})
+            return
+        confirmations.append(_body(route.request, audit))
+        if outcome == "expired":
+            _json(route, {"detail": "Expired"}, status=400, code="email_change_expired")
+        elif outcome == "unknown":
+            route.abort()
+        else:
+            _json(route, {"email": "new@example.test", "notice_sent": outcome == "done"})
+
+    context.route("**/api/auth/email-change/confirm*", confirm_route)
+    page = context.new_page()
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    title = page.locator("#email-change-confirm-title")
+    submit = page.locator("#email-change-confirm-submit")
+    card = page.locator("#email-change-confirm")
+    try:
+        if signed_in:
+            page.goto(f"{base}/#sign-in", wait_until="domcontentloaded")
+            _sign_in(page, OLD_PASSWORD)
+            expect(page.locator("#gate")).to_be_hidden()
+        page.goto(f"{base}/email-change?token=fixture-proof", wait_until="domcontentloaded")
+        if outcome != "invalid":
+            expect(submit).to_be_enabled()
+            expect(page.locator("#email-change-confirm-sign-in")).to_be_hidden()
+            submit.click()
+
+        def expect_result(language: str) -> None:
+            heading, text = EMAIL_CHANGE_RESULTS[outcome][language]
+            expect(title).to_have_text(heading)
+            expect(card).to_contain_text(text)
+            expect(page.locator("#email-change-confirm-sign-in")).to_have_text("登录" if language == "zh-CN" else "Sign in")
+
+        expect_result(locale)
+        expect(title).to_be_focused()
+        for gone in ("address", "sessions", "submit", "home"):
+            expect(page.locator(f"#email-change-confirm-{gone}")).to_be_hidden()
+        expect(card.locator("a:visible, button:visible")).to_have_count(1)
+        assert card.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        _email_evidence(page, f"email-change-{outcome}-{locale}-{viewport['width']}")
+        # The first stop of the keyboard after the heading is the one button left.
+        page.keyboard.press("Tab")
+        expect(page.locator("#email-change-confirm-sign-in")).to_be_focused()
+        # The page offers no language switch, but the result is written for one.
+        other = "en-US" if locale == "zh-CN" else "zh-CN"
+        for language in (other, locale):
+            page.evaluate("async name => (await import('/static/js/i18n.js')).setLanguage(name)",
+                          "Simplified Chinese" if language == "zh-CN" else "English")
+            expect_result(language)
+
+        page.keyboard.press("Enter")
+        if signed_in:
+            expect(page.locator("#account-badge")).to_have_js_property("hidden", False)
+            expect(page.locator("#account-email")).to_have_text(EMAIL)
+            expect(page.locator("#gate")).to_be_hidden()
+            assert not audit["logout"], audit["logout"]
+        else:
+            expect(page.locator("#account-form")).to_be_visible()
+            expect(page.locator("#account-title")).to_have_text("登录" if locale == "zh-CN" else "Sign in")
+            expect(card).to_be_hidden()
+        assert confirmations == ([] if outcome == "invalid" else [{"token": "fixture-proof"}]), confirmations
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - keep what the browser showed
+        capture_failure(page, {"locale": locale, "viewport": viewport, "outcome": outcome,
+                               "signed_in": signed_in, **audit})
         raise
     finally:
         context.close()
@@ -1125,6 +1229,14 @@ def main() -> None:
                 _correction_journey(browser, base, "zh-CN"),
                 _email_change_journey(browser, base, "en-US"),
                 _email_change_journey(browser, base, "zh-CN"),
+            ] + [
+                _email_change_result(browser, base, locale, viewport, outcome)
+                for locale in ("en-US", "zh-CN")
+                for viewport in (PHONE, RESULT_WIDE)
+                for outcome in EMAIL_CHANGE_RESULTS
+            ] + [
+                _email_change_result(browser, base, locale, PHONE, "done", signed_in=True)
+                for locale in ("en-US", "zh-CN")
             ]
         finally:
             browser.close()
