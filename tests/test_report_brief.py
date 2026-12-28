@@ -883,3 +883,36 @@ def test_russian_and_arabic_reports_give_their_summary_route_and_first_gate():
         if summary:
             assert ours["summary"] == summary and page["summary"] == summary, (ours["summary"], page["summary"])
     _same(cases)
+
+
+def test_a_route_line_that_introduces_its_reasons_keeps_the_route():
+    scores = {"overall_score": 50.0}
+    en_reason = "- The industry has entered mass production."
+    zh_reason = "- 行业已进入量产。"
+    en_route = "License the material to a cell maker."
+    zh_route = "将技术许可给电芯制造商。"
+    long_route = "License the material to an established automotive battery cell manufacturer in Europe."
+    expected = [
+        (f"**Preferred route: license the material to a cell maker.** Reasons:\n{en_reason}", en_route),
+        (f"**Preferred route:** license the material to a cell maker. Reasons:\n{en_reason}", en_route),
+        (f"**首选商业化路径：将技术许可给电芯制造商。** 理由：\n{zh_reason}", zh_route),
+        (f"**首选商业化路径：** 将技术许可给电芯制造商。理由：\n{zh_reason}", zh_route),
+        (f"**Preferred route: license the material to a cell maker.**\n\nReasons:\n{en_reason}", en_route),
+        (f"**Preferred route:**\n{en_reason}", "The industry has entered mass production."),
+        (f"**Preferred route: license the material to a cell maker.** Why this route:\n{en_reason}", en_route),
+        (f"**Preferred route:** {long_route} Reasons:\n{en_reason}", long_route),
+        (f"**Preferred route:** license the material. Focus on Europe. Reasons:\n{en_reason}",
+         "License the material."),
+        (f"**Preferred route:** license the material to a cell maker [M1]. Reasons:\n{en_reason}", en_route),
+        (f"**Preferred route: license the material to a cell maker. [M1]** Reasons:\n{en_reason}", en_route),
+        (f"**Preferred route, for these reasons:**\n{en_reason}", "The industry has entered mass production."),
+        (f"**Preferred route: for these reasons:**\n{en_reason}", "The industry has entered mass production."),
+        (f"**Recommendation:** license the material to a cell maker. Reasons:\n{en_reason}",
+         "The industry has entered mass production."),
+    ]
+    cases = [{"scores": scores, "markdown": _report("Pilot lines exist [A1].", recommendations)}
+             for recommendations, _ in expected]
+    for case, page, (_, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"])
+        assert ours["next"] == page["next"] == step, (case["markdown"], ours["next"], page["next"])
+    _same(cases)
