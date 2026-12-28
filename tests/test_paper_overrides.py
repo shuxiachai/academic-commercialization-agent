@@ -11,6 +11,7 @@ import pytest
 
 from academic_agent.checkpoint_runtime import retrieval_identity
 from academic_agent.checkpoints import CheckpointStore, hash_json
+from academic_agent.report_display import paper_corrected_fields, report_for_display
 from academic_agent.run_spec import RunSpec
 from api import access, papers, runs
 from api.models import RunRequest
@@ -221,3 +222,156 @@ def test_resume_keeps_corrected_text_and_provenance_after_the_upload_is_gone(pai
     assert (child / ".run-spec.json").read_bytes() == before
     assert (directory / ".run-spec.json").read_bytes() == before
     assert launch.call_count == 2 and sum(runs._daily_counts.values()) == 2
+
+
+def test_paper_corrected_fields_helper_filters_and_never_returns_values(tmp_path):
+    assert paper_corrected_fields(tmp_path) == []
+    spec = tmp_path / ".run-spec.json"
+    for broken in ("{not json", "[]", json.dumps({"paper_overrides": "bad"}), json.dumps({"paper_overrides": []})):
+        spec.write_text(broken, encoding="utf-8")
+        assert paper_corrected_fields(tmp_path) == []
+    spec.write_text(json.dumps({
+        "paper_overrides": {
+            "title": "secret-unknown-title",
+            "delta_from_prior": "secret-delta",
+            "key_metrics": [],
+            "application_domain": None,
+            "core_contribution": "secret-contribution",
+        },
+    }), encoding="utf-8")
+    assert paper_corrected_fields(tmp_path) == ["core_contribution", "key_metrics", "delta_from_prior"]
+
+
+def _finish_with_report(directory, language="English"):
+    handle = runs._registry.pop(directory.name, None)
+    if handle is not None and handle.log_file:
+        handle.log_file.close()
+    report = (
+        "# Academic Commercialization Assessment: offline battery\n\n"
+        "## Executive Summary\n\n"
+        "Evidence summary [A1].\n\n"
+        "## References\n\n"
+        "*Reference codes: **A** = Academic paper*\n\n"
+        "[A1] Offline battery paper. Fixture Author. Published: 2024-01-01. Accessed: 2026-12-27. "
+        "Type: academic_paper. Credibility: medium. Rationale: Uploaded paper. "
+        "https://doi.org/10.1234/offline\n"
+    )
+    report_path = directory / "commercialization_report.md"
+    report_path.write_text(report, encoding="utf-8")
+    (directory / "status.json").write_text(
+        json.dumps({"stage": "Done", "done": True, "output_language": language}),
+        encoding="utf-8",
+    )
+    return report, report_path.read_bytes()
+
+
+_PRIVATE_TEXT = (
+    READING["title"],
+    READING["core_contribution"],
+    READING["application_domain"],
+    *READING["key_metrics"],
+    READING["delta_from_prior"],
+    CORRECTIONS["core_contribution"],
+    CORRECTIONS["application_domain"],
+    *CORRECTIONS["key_metrics"],
+    CORRECTIONS["delta_from_prior"],
+)
+_FIELD_ORDER = ("core_contribution", "application_domain", "key_metrics", "delta_from_prior")
+_FIELD_LABELS_EN = {
+    "core_contribution": "Core contribution",
+    "application_domain": "Field of application",
+    "key_metrics": "Key figures",
+    "delta_from_prior": "What is new compared with earlier work",
+}
+
+
+@pytest.mark.parametrize("changes", [{"key_metrics": ["8 mS/cm"]}, CORRECTIONS, {"key_metrics": []}])
+def test_run_endpoints_and_display_report_name_corrected_fields_for_owner_and_shared_visitor(paid_api, changes):
+    client, _, root = paid_api
+    started = client.post("/api/runs", headers=headers(), json={
+        "topic": "Offline battery research", "paper_id": _paper(), "paper_overrides": changes,
+    })
+    assert started.status_code == 202, started.text
+    run_id = started.json()["run_id"]
+    _, saved_bytes = _finish_with_report(root / run_id)
+    expected_fields = [field for field in _FIELD_ORDER if field in changes]
+    expected_sentence = (
+        "Of the text saved for A1, the uploader corrected: "
+        + ", ".join(_FIELD_LABELS_EN[field] for field in expected_fields)
+        + "."
+    )
+    for code in ("offline-owner-a", "offline-owner-b", None):
+        auth = {"X-Access-Code": code} if code else {}
+        for suffix in ("", "/progress"):
+            reply = client.get(f"/api/runs/{run_id}{suffix}", headers=auth)
+            assert reply.status_code == 200, reply.text
+            assert reply.json()["paper_corrected_fields"] == expected_fields
+            for secret in _PRIVATE_TEXT:
+                assert secret not in reply.text
+        display = client.get(f"/api/runs/{run_id}/report?view=display", headers=auth)
+        assert display.status_code == 200
+        assert expected_sentence in display.text
+        saved = client.get(f"/api/runs/{run_id}/report", headers=auth)
+        assert saved.status_code == 200
+        assert saved.content == saved_bytes
+        assert "uploader corrected" not in saved.text
+
+
+def test_resumed_run_keeps_corrected_fields_on_endpoints_and_display_report(paid_api):
+    client, _, root = paid_api
+    paper_id = _paper()
+    response = client.post("/api/runs", headers=headers(), json={
+        "topic": "Offline battery research", "paper_id": paper_id, "paper_overrides": CORRECTIONS,
+    })
+    assert response.status_code == 202, response.text
+    parent = response.json()["run_id"]
+    directory = root / parent
+    saved = RunSpec.load(directory)
+    handle = runs._registry.pop(parent)
+    handle.log_file.close()
+    (directory / "status.json").write_text(json.dumps({"done": True, "error": "offline failure"}))
+    CheckpointStore(directory).commit(
+        retrieval_identity(saved, revision="offline-revision", as_of_date=date(2026, 9, 10)),
+        json.dumps({"topic": saved.topic}), output_format="json",
+    )
+    papers.discard(paper_id)
+    resumed = client.post(f"/api/runs/{parent}/resume", headers=headers(), json={})
+    assert resumed.status_code == 202, resumed.text
+    child_id = resumed.json()["run_id"]
+    _finish_with_report(root / child_id)
+    expected_sentence = (
+        "Of the text saved for A1, the uploader corrected: Core contribution, Field of application, "
+        "Key figures, What is new compared with earlier work."
+    )
+    for code in ("offline-owner-a", None):
+        auth = {"X-Access-Code": code} if code else {}
+        for suffix in ("", "/progress"):
+            reply = client.get(f"/api/runs/{child_id}{suffix}", headers=auth)
+            assert reply.status_code == 200
+            assert reply.json()["paper_corrected_fields"] == list(_FIELD_ORDER)
+            for secret in _PRIVATE_TEXT:
+                assert secret not in reply.text
+        display = client.get(f"/api/runs/{child_id}/report?view=display", headers=auth)
+        assert display.status_code == 200
+        assert expected_sentence in display.text
+
+
+def test_run_without_corrections_keeps_empty_list_and_unchanged_report(paid_api):
+    client, _, root = paid_api
+    started = client.post("/api/runs", headers=headers(), json={
+        "topic": "Offline battery research", "paper_id": _paper(),
+    })
+    assert started.status_code == 202, started.text
+    run_id = started.json()["run_id"]
+    report, saved_bytes = _finish_with_report(root / run_id)
+    for suffix in ("", "/progress"):
+        reply = client.get(f"/api/runs/{run_id}{suffix}")
+        assert reply.status_code == 200
+        assert reply.json()["paper_corrected_fields"] == []
+    display = client.get(f"/api/runs/{run_id}/report?view=display")
+    assert display.status_code == 200
+    assert display.text == report_for_display(report, "English")
+    assert "uploader corrected" not in display.text
+    saved = client.get(f"/api/runs/{run_id}/report")
+    assert saved.status_code == 200
+    assert saved.content == saved_bytes

@@ -53,7 +53,8 @@ from academic_agent.decision_verdict import card_text, find_verdict  # noqa: E40
 from academic_agent import report_checks, report_summary  # noqa: E402
 from academic_agent.patent_applicants import unread_patent_pages  # noqa: E402
 from academic_agent.report_display import (  # noqa: E402
-    conclusion_for_display, display_parts, report_for_display, without_writer_notes,
+    conclusion_for_display, display_parts, paper_corrected_fields,
+    report_for_display, without_writer_notes,
 )
 from academic_agent.language import detect_language, get_lang_info  # noqa: E402
 from academic_agent.llm_config import (  # noqa: E402
@@ -3335,6 +3336,7 @@ def get_run(run_id: str, http_request: Request, response: Response) -> RunStatus
                      resume_preview=runs.read_resume_preview(run_id, state),
                      retrieval_shortfall=runs.read_retrieval_shortfall(run_id, state),
                      quality_check_failure=runs.read_quality_check_failure(run_id, state),
+                     paper_corrected_fields=paper_corrected_fields(runs.run_dir_for(run_id)),
                      continued_by=_continued_by(run_id, state["state"], may_modify),
                      **_saved_request(run_id, state["state"], may_modify))
 
@@ -3487,7 +3489,12 @@ def get_report(
         return PlainTextResponse(
             # The run's recorded language names the headings of a report that
             # names its language nowhere itself (report_display._heading_language).
-            report_for_display(text, language, unread_patent_pages=_run_unread_patent_pages(run_id)),
+            report_for_display(
+                text,
+                language,
+                unread_patent_pages=_run_unread_patent_pages(run_id),
+                corrected_fields=paper_corrected_fields(path.parent),
+            ),
             media_type="text/markdown; charset=utf-8",
         )
     # The saved view is every byte as saved, less those notes: read the file's
@@ -3628,6 +3635,7 @@ def get_progress(
         source_counts=state.get("source_counts"),
         evidence_incomplete=state.get("evidence_incomplete", False),
         failed_domains=state.get("failed_domains", []),
+        paper_corrected_fields=paper_corrected_fields(runs.run_dir_for(run_id)),
         output_language=state.get("output_language", "English"),
         # Threaded explicitly, like every other field here. That is the flaw
         # this pair of lines is fixing: RunStatus builds itself with
@@ -4090,7 +4098,12 @@ def get_report_pdf(run_id: str) -> FileResponse:
                 # The PDF is read like the page, not like the audit file.
                 text = (without_writer_notes(markdown_path.read_text(encoding="utf-8"), language)
                         if draft is None else draft.text)
-                head, rest = display_parts(text, language, unread_patent_pages=_run_unread_patent_pages(run_id))
+                head, rest = display_parts(
+                    text,
+                    language,
+                    unread_patent_pages=_run_unread_patent_pages(run_id),
+                    corrected_fields=paper_corrected_fields(run_dir),
+                )
                 shown = head + rest
                 origin = _public_origin()
                 _generate_pdf(
@@ -4304,6 +4317,7 @@ def get_artifact(run_id: str, artifact: str) -> Response:
                 draft.text,
                 state.get("output_language"),
                 unread_patent_pages=_run_unread_patent_pages(run_id),
+                corrected_fields=paper_corrected_fields(runs.run_dir_for(run_id)),
             ),
             media_type="text/markdown; charset=utf-8",
         )

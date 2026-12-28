@@ -1269,3 +1269,213 @@ def test_unread_patent_pages_note_is_added_to_references_by_language():
         "## References\n\n1 of 1 patent pages could not be read this time. "
         "Applicants and dates may be missing for: P1.\n\n[P1]"
     ) in shown_no_legend
+
+
+def test_paper_override_labels_and_sentence_match_i18n_js():
+    import re
+
+    text = (ROOT / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
+    _, _, rest = text.partition("\n  English: {\n")
+    assert rest
+    en_block, _, zh_rest = rest.partition('\n  "Simplified Chinese": {\n')
+    assert zh_rest
+    zh_block, _, _ = zh_rest.partition("\n};\n")
+    pair = re.compile(r'^\s*([a-z0-9_]+):\s*"([^"]*)",\s*$', re.MULTILINE)
+    tables = {
+        "English": dict(pair.findall(en_block)),
+        "Simplified Chinese": dict(pair.findall(zh_block)),
+    }
+    for lang, table in tables.items():
+        assert report_display.PAPER_OVERRIDE_LABELS[lang] == {
+            field: table[f"paper_{field}"] for field in report_display.PAPER_OVERRIDE_FIELDS
+        }
+        assert report_display._PAPER_CORRECTED_COPY[lang] == (
+            table["sources_a1_corrected"], table["list_sep"],
+        )
+    assert report_display.PAPER_OVERRIDE_LABELS["Traditional Chinese"] == {
+        "core_contribution": "核心貢獻",
+        "application_domain": "應用領域",
+        "key_metrics": "關鍵數據",
+        "delta_from_prior": "與既有研究相比的新意",
+    }
+    assert report_display._PAPER_CORRECTED_COPY["Traditional Chinese"] == (
+        "A1 保存的內容裡，以下各項由上傳者修改過：{fields}。", "、",
+    )
+
+
+@pytest.mark.parametrize(("language", "one_sentence", "all_sentence", "notes_heading"), [
+    (
+        "English",
+        "Of the text saved for A1, the uploader corrected: Key figures.",
+        "Of the text saved for A1, the uploader corrected: Core contribution, Field of application, "
+        "Key figures, What is new compared with earlier work.",
+        "## Reviewer Notes",
+    ),
+    (
+        "Simplified Chinese",
+        "A1 保存的内容里，以下各项由上传者修改过：关键数据。",
+        "A1 保存的内容里，以下各项由上传者修改过：核心贡献、应用领域、关键数据、与已有工作相比的新意。",
+        "## 自动校对记录",
+    ),
+    (
+        "Traditional Chinese",
+        "A1 保存的內容裡，以下各項由上傳者修改過：關鍵數據。",
+        "A1 保存的內容裡，以下各項由上傳者修改過：核心貢獻、應用領域、關鍵數據、與既有研究相比的新意。",
+        "## Reviewer Notes",
+    ),
+    (
+        "Japanese",
+        "Of the text saved for A1, the uploader corrected: Key figures.",
+        "Of the text saved for A1, the uploader corrected: Core contribution, Field of application, "
+        "Key figures, What is new compared with earlier work.",
+        "## Reviewer Notes",
+    ),
+])
+def test_corrected_fields_sentence_in_report_languages_and_placement(
+    language, one_sentence, all_sentence, notes_heading,
+):
+    saved = _delivered(language) + "\n## Reviewer Notes\n\n- Proofreading note.\n"
+    baseline = report_for_display(saved, language)
+    assert report_for_display(saved, language, corrected_fields=()) == baseline
+    assert report_for_display(saved, language, corrected_fields=["title"]) == baseline
+    assert one_sentence not in baseline
+
+    one = report_for_display(saved, language, corrected_fields=["key_metrics"])
+    assert one_sentence in one
+    assert one.index("https://e.test/m1") < one.index(one_sentence) < one.index(notes_heading)
+
+    reversed_all = list(reversed(report_display.PAPER_OVERRIDE_FIELDS))
+    all_shown = report_for_display(saved, language, corrected_fields=reversed_all)
+    assert all_sentence in all_shown
+    head, rest = report_display.display_parts(saved, language, corrected_fields=reversed_all)
+    assert head + rest == all_shown
+
+    no_refs = "# Report\n\n## Executive Summary\n\nText.\n"
+    assert report_for_display(
+        no_refs, language, corrected_fields=report_display.PAPER_OVERRIDE_FIELDS,
+    ) == report_for_display(no_refs, language)
+
+    if language == "Traditional Chinese":
+        bare_tw = "# Report\n\n" + BODY + REFERENCES
+        assert all_sentence in report_for_display(
+            bare_tw, "Traditional Chinese", corrected_fields=reversed_all,
+        )
+
+
+def test_sources_page_shows_corrected_fields_only_on_a1_in_english_and_chinese():
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    sources = {
+        "academic_sources": [
+            {"source_id": "A1", "title": "Uploaded paper", "publisher": "Author",
+             "published_date": "2024-05-01", "accessed_date": "2026-12-27",
+             "credibility_tier": "medium", "url": "https://doi.org/10.1234/a1",
+             "evidence_summary": "Saved summary.", "summary_source": "abstract"},
+            {"source_id": "A2", "title": "Other paper", "publisher": "Journal",
+             "published_date": "2024-05-01", "accessed_date": "2026-12-27",
+             "credibility_tier": "high", "url": "https://doi.org/10.1234/a2",
+             "evidence_summary": "Other summary.", "summary_source": "abstract"},
+        ],
+        "patent_sources": [
+            {"source_id": "P1", "title": "Patent", "publisher": "Firm",
+             "published_date": "2023-01-01", "accessed_date": "2026-12-27",
+             "credibility_tier": "medium", "url": "https://patents.google.com/patent/US1",
+             "evidence_summary": "Patent summary.", "summary_source": "abstract"},
+        ],
+        "market_sources": [
+            {"source_id": "M1", "title": "Market page", "publisher": "Firm",
+             "published_date": "2025-01-01", "accessed_date": "2026-12-27",
+             "credibility_tier": "medium", "url": "https://example.test/m1",
+             "evidence_summary": "Market summary.", "summary_source": "search_snippet"},
+        ],
+    }
+    saved_doc = _delivered("English")
+    shown_doc = report_for_display(
+        saved_doc, "English", corrected_fields=report_display.PAPER_OVERRIDE_FIELDS,
+    )
+    i18n_js = ROOT / "web" / "static" / "js" / "i18n.js"
+    result_js = ROOT / "web" / "static" / "js" / "result.js"
+    script = (
+        "function makeNode(tag) {\n"
+        "  return {\n"
+        "    tagName: tag.toUpperCase(), className: '', textContent: '', children: [],\n"
+        "    dataset: {}, attributes: {}, hidden: false, disabled: false, open: false, value: '',\n"
+        "    classList: { add() {}, remove() {} },\n"
+        "    append(...items) {\n"
+        "      for (const item of items) {\n"
+        "        this.children.push(typeof item === 'string' ? { tagName: '#TEXT', textContent: item, children: [] } : item);\n"
+        "      }\n"
+        "    },\n"
+        "    replaceChildren(...items) { this.children = []; this.append(...items); },\n"
+        "    setAttribute(k, v) { this.attributes[k] = String(v); },\n"
+        "    addEventListener() {}, focus() {},\n"
+        "  };\n"
+        "}\n"
+        "globalThis.document = { documentElement: { lang: 'en' }, activeElement: null, "
+        "querySelectorAll: () => [], createElement: makeNode };\n"
+        f"const {{ setLanguage }} = await import({json.dumps(i18n_js.as_uri())});\n"
+        f"const {{ renderSources, citationIndex }} = await import({json.dumps(result_js.as_uri())});\n"
+        "const input = JSON.parse(await new Response(process.stdin).text());\n"
+        "const findAll = (node, cls, out = []) => {\n"
+        "  if (String(node.className ?? '').split(/\\s+/).includes(cls)) out.push(node);\n"
+        "  for (const child of node.children ?? []) findAll(child, cls, out);\n"
+        "  return out;\n"
+        "};\n"
+        "const runCase = (lang, fields) => {\n"
+        "  setLanguage(lang);\n"
+        "  const tree = renderSources(input.sources, fields);\n"
+        "  return Object.fromEntries(findAll(tree, 'source').map((li) => [\n"
+        "    findAll(li, 'source__id')[0].textContent,\n"
+        "    findAll(li, 'source__corrected').map((p) => p.textContent),\n"
+        "  ]));\n"
+        "};\n"
+        "const allFields = ['delta_from_prior', 'key_metrics', 'application_domain', 'core_contribution', 'title'];\n"
+        "process.stdout.write(JSON.stringify({\n"
+        "  enOne: runCase('English', ['key_metrics']),\n"
+        "  enAll: runCase('English', allFields),\n"
+        "  enEmpty: runCase('English', []),\n"
+        "  enUnknown: runCase('English', ['title']),\n"
+        "  zhOne: runCase('Simplified Chinese', ['key_metrics']),\n"
+        "  zhAll: runCase('Simplified Chinese', allFields),\n"
+        "  zhEmpty: runCase('Simplified Chinese', []),\n"
+        "  indexSaved: Object.fromEntries(citationIndex(input.savedDoc)),\n"
+        "  indexShown: Object.fromEntries(citationIndex(input.shownDoc)),\n"
+        "}));\n"
+    )
+    proc = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        input=json.dumps({
+            "sources": sources, "savedDoc": report_for_display(saved_doc, "English"), "shownDoc": shown_doc,
+        }),
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout)
+    assert out["enOne"] == {
+        "A1": ["Of the text saved for A1, the uploader corrected: Key figures."],
+        "A2": [], "P1": [], "M1": [],
+    }
+    assert out["enAll"] == {
+        "A1": ["Of the text saved for A1, the uploader corrected: Core contribution, Field of application, "
+               "Key figures, What is new compared with earlier work."],
+        "A2": [], "P1": [], "M1": [],
+    }
+    assert out["enEmpty"] == {"A1": [], "A2": [], "P1": [], "M1": []}
+    assert out["enUnknown"] == {"A1": [], "A2": [], "P1": [], "M1": []}
+    assert out["zhOne"] == {
+        "A1": ["A1 保存的内容里，以下各项由上传者修改过：关键数据。"],
+        "A2": [], "P1": [], "M1": [],
+    }
+    assert out["zhAll"] == {
+        "A1": ["A1 保存的内容里，以下各项由上传者修改过：核心贡献、应用领域、关键数据、与已有工作相比的新意。"],
+        "A2": [], "P1": [], "M1": [],
+    }
+    assert out["zhEmpty"] == {"A1": [], "A2": [], "P1": [], "M1": []}
+    assert out["indexShown"] == out["indexSaved"]
