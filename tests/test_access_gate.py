@@ -30,6 +30,7 @@ from pydantic import ValidationError
 from api import access, papers, runs
 from api.main import app
 from api.models import RunRequest
+from tests.test_pdf_extraction import pdf_bytes
 from tests.scripted_waits import STEP
 
 
@@ -554,7 +555,7 @@ class PaperPaidBoundaryTests(_RunLifecycleTestBase):
             "/api/papers",
             headers=headers,
             data=data,
-            files={"file": ("paper.pdf", b"%PDF-1.4 body", "application/pdf")},
+            files={"file": ("paper.pdf", pdf_bytes(), "application/pdf")},
         )
 
     def test_operator_pdf_extraction_spends_the_same_daily_budget_as_a_run(self):
@@ -562,7 +563,7 @@ class PaperPaidBoundaryTests(_RunLifecycleTestBase):
         with patch.object(access, "ACCESS_CODE", "alice-code"), \
              patch.object(runs, "DAILY_CAP", 1), \
              patch.object(runs, "MAX_CONCURRENT", 10), \
-             patch("api.main.extract_paper_contribution", return_value=self._contribution()), \
+             patch("api.main.extract_paper_contribution_from_text", return_value=self._contribution()), \
              patch("api.runs.subprocess.Popen", _FakeProc):
             extracted = self._upload(code="alice-code")
             submitted = self.client.post(
@@ -587,7 +588,7 @@ class PaperPaidBoundaryTests(_RunLifecycleTestBase):
                 json={"topic": "a valid research topic"},
             )
             with patch(
-                "api.main.extract_paper_contribution",
+                "api.main.extract_paper_contribution_from_text",
                 return_value=self._contribution(),
             ) as extractor:
                 extracted = self._upload(code="alice-code")
@@ -634,7 +635,7 @@ class PaperPaidBoundaryTests(_RunLifecycleTestBase):
              patch.object(runs, "DAILY_CAP", 0), \
              patch.object(runs, "MAX_CONCURRENT", 1), \
              patch(
-                 "api.main.extract_paper_contribution",
+                 "api.main.extract_paper_contribution_from_text",
                  side_effect=RuntimeError("provider failed after admission"),
              ), \
              patch("api.runs.subprocess.Popen", _FakeProc):
@@ -684,7 +685,7 @@ class PaperPaidBoundaryTests(_RunLifecycleTestBase):
                 "http_version": "1.1",
             })
             upload = UploadFile(
-                file=io.BytesIO(b"%PDF-1.4 body"),
+                file=io.BytesIO(pdf_bytes()),
                 filename="paper.pdf",
             )
             task = asyncio.create_task(
@@ -716,7 +717,7 @@ class PaperPaidBoundaryTests(_RunLifecycleTestBase):
         with patch.object(runs, "DAILY_CAP", 0), \
              patch.object(runs, "MAX_CONCURRENT", 1), \
              patch.object(runs, "BYOK_MAX_CONCURRENT", 1), \
-             patch("api.main.extract_paper_contribution", side_effect=blocking_extractor):
+             patch("api.main.extract_paper_contribution_from_text", side_effect=blocking_extractor):
             asyncio.run(exercise_cancellation())
 
         self.assertEqual(
@@ -731,7 +732,7 @@ class PaperPaidBoundaryTests(_RunLifecycleTestBase):
              patch.object(runs, "MAX_CONCURRENT", 2), \
              patch.object(runs, "BYOK_MAX_CONCURRENT", 1), \
              patch("api.runs.subprocess.Popen", _FakeProc), \
-             patch("api.main.extract_paper_contribution", return_value=self._contribution()):
+             patch("api.main.extract_paper_contribution_from_text", return_value=self._contribution()):
             byok = runs.BYOKCredentials("deepseek", "visitor-key", "search-key")
             runs.start_run("visitor run", byok=byok)
             extracted = self._upload(byok=True)

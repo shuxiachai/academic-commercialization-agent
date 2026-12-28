@@ -12,6 +12,7 @@ import pytest
 from academic_agent import pdf_extractor as extractor
 from academic_agent.claim_grounding import check_report
 from api import access, main, papers, receipts, runs
+from tests.test_pdf_extraction import pdf_bytes
 from tests.test_pdf_input_identity_boundaries import _pdf, fields
 from tests.test_server_receipts import contribution, headers, paid_api  # noqa: F401
 from tests.scripted_waits import STEP
@@ -172,9 +173,9 @@ def test_pdf_receipt_commit_failure_is_not_a_false_extraction_failure(paid_api, 
     """A success whose journal write fails remains unresolved and cannot re-dispatch."""
     client, _, _ = paid_api
     model = MagicMock(return_value=contribution())
-    monkeypatch.setattr(main, 'extract_paper_contribution', model)
+    monkeypatch.setattr(main, 'extract_paper_contribution_from_text', model)
     auth = headers()
-    files = {'file': ('paper.pdf', b'%PDF-offline')}
+    files = {'file': ('paper.pdf', pdf_bytes())}
     with monkeypatch.context() as fault:
         committer = MagicMock(side_effect=receipts.ReceiptError(503, 'receipt_unavailable', 'unavailable'))
         fault.setattr(receipts.Ticket, 'finish', committer)

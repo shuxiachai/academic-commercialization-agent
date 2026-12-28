@@ -109,6 +109,8 @@ function operationErrorMessage(err) {
   if (err.code === "paid_ack_unknown") return t("msg_paid_ack_unknown");
   if (err.code === "paid_receipt_pending") return t("paid_receipt_unknown");
   if (err.code === "not_a_pdf") return t("msg_not_pdf");
+  if (err.code === "pdf_no_text") return t("msg_pdf_no_text");
+  if (err.code === "pdf_encrypted") return t("msg_pdf_encrypted");
   if (err.code === "paper_extraction_failed") return t("msg_paper_extraction_failed");
   if (err.code === "paper_storage_failed") return t("msg_paper_storage_failed");
   if (err.code === "paid_accounting_unavailable") return t("msg_paid_accounting_unavailable");

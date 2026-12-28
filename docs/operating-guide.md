@@ -2369,10 +2369,22 @@ multipart parsing, the entire request is capped at 51 MiB (50 MiB PDF plus
 1 MiB overhead), with 30-second idle and 120-second total body receive limits.
 The per-file 50 MiB cap and BYOK/code authentication still apply. A 429 with
 `upload_capacity` is not a daily quota charge; no extraction has started.
-Preprocessing slots release after local copying, before LLM work.
+Upload slots release after local copying. At most two saved PDFs can wait for
+or be in the text-reading stage. That stage also holds shared paid-operation
+capacity, including the account and bring-your-own-key limits. If capacity is
+full or the daily allowance is exhausted, PDF text extraction does not start.
 
-Cancelling an HTTP waiter does not kill its extraction thread: that thread
-still owns raw-file finalization. If cancellation arrives after successful
+A PDF with no readable text (`pdf_no_text`) or with a required password
+(`pdf_encrypted`) returns 422 without using one of today's runs. The same receipt
+replays the refusal. For a readable PDF, the worker checks today's allowance
+again and counts the operation before calling the model. A later model failure
+still counts.
+
+Cancelling an HTTP waiter does not kill its extraction thread. Queued work
+cleans up without reading or charging. A cancellation observed during reading
+stops the operation before charging. The worker owns the shared slot and raw
+file through finalization, including when a model call was already dispatched.
+If cancellation arrives after successful
 finalization, derived metadata may remain until the 24-hour pending-paper
 expiry. Hard process death/storage failure remains a maintenance boundary;
 cleanup failure is logged, not represented as successful erasure. History

@@ -105,6 +105,18 @@ def test_the_run_a_paper_uses_is_said_before_one_is_chosen(kind, language):
     assert "PASS paper_run_note" in result.stdout
 
 
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+@pytest.mark.parametrize("code", ["pdf_no_text", "pdf_encrypted"])
+def test_an_unreadable_pdf_explains_the_free_refusal_and_how_to_act(code, language):
+    node = shutil.which("node")
+    assert node, "Node is required for the paper refusal seam"
+    script = Path(__file__).with_name("js") / "composer_contract.mjs"
+    result = subprocess.run([node, str(script), "unreadable_pdf", code, language],
+                            capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS unreadable_pdf" in result.stdout
+
+
 def test_the_attached_papers_title_shares_its_line_with_the_remove_button_only():
     """The usage line shared it, and left the title 37 px of a phone's 390 (#1274)."""
     css = (Path(__file__).parents[1] / "web/static/css/workbench.css").read_text(encoding="utf-8")

@@ -1627,6 +1627,29 @@ const scenarios = {
     f.run("clearAttachment()");
     assert.deepEqual([note.hidden, note.textContent], [false, said.one], "Back once the paper is removed");
   },
+  async unreadable_pdf() {
+    const [code, language] = process.argv.slice(3);
+    const f = fixture(new Map(), { language });
+    const pending = f.upload();
+    f.respond(0, { detail: "Generic server refusal." }, 422, code);
+    await pending;
+    assert.equal(f.requests.filter(({ url }) => url === "/api/papers").length, 1);
+    assert.equal(f.run("attachedPaper"), null);
+    const message = f.get("#toasts").children.at(-1).textContent;
+    if (language === "English") {
+      assert.match(message, /(?:did not|didn't) (?:use|count).*(?:today|day).*run/i);
+      assert.match(message, code === "pdf_no_text"
+        ? /no (?:readable )?text.*selectable text/i
+        : /password.*remove (?:the )?password/i);
+      assert.doesNotMatch(message, /(?:^|[.!?]\s+)(?:try again|retry)\b|(?:retry|re-?upload) (?:this|the same) file/i);
+    } else {
+      assert.match(message, /(?:没有|未)(?:占用|消耗|使用).*(?:今天|今日).*次数/);
+      assert.match(message, code === "pdf_no_text"
+        ? /没有.*(?:文字|文本).*(?:可选中|可选择)/
+        : /密码.*(?:去掉|移除|解除|删除)密码/);
+      assert.doesNotMatch(message, /(?:^|[。！？])(?:请)?(?:直接)?重试|重新上传(?:同一|这)份文件/);
+    }
+  },
   async upload_during_submit() {
     const f = fixture(); f.topic("Pending assessment");
     const sent = f.submit(); const competing = f.upload();
