@@ -856,6 +856,43 @@ const scenarios = {
     assert.ok(toast.includes("The search results are reused. Every step after them runs again"), toast);
     actualI18n.setLanguage("English");
   },
+  async running_leave_note() {
+    const notes = {
+      English: {
+        history: "You can close this page. Find the finished assessment in your run history.",
+        tab: "You can close this page, but copy its link first: this assessment is listed only in this browser tab.",
+      },
+      "Simplified Chinese": {
+        history: "可以关掉这个页面，评估完成后可在历史记录中查看。",
+        tab: "可以关掉这个页面，但请先复制链接：这次评估只列在当前标签页里。",
+      },
+    };
+    const f = fixture(new Map(), { language: "English" });
+    const paint = (state = "running", owner = true) => f.run(
+      `paintHeader({ topic: "Fixture", state: "${state}", viewer_can_modify: ${owner} })`);
+    const text = () => f.get("#run-leave-text").textContent;
+    for (const language of ["English", "Simplified Chinese"]) {
+      actualI18n.setLanguage(language);
+      f.run("byokMode = true; accountMode = false");
+      paint();
+      assert.equal(f.get("#run-leave").hidden, false);
+      assert.equal(text(), notes[language].tab, `anonymous BYOK, ${language}`);
+      f.run("accountMode = true");
+      paint();
+      assert.equal(text(), notes[language].history, `after sign-in, ${language}`);
+      f.run("byokMode = false; accountMode = false");
+      paint();
+      assert.equal(text(), notes[language].history, `access code, ${language}`);
+      f.run("byokMode = true");
+      paint("running", false);
+      assert.equal(f.get("#run-leave").hidden, true);
+      assert.equal(text(), "");
+      paint("completed");
+      assert.equal(f.get("#run-leave").hidden, true);
+      assert.equal(text(), "");
+    }
+    actualI18n.setLanguage("English");
+  },
   async time_limit_without_a_checkpoint() {
     // The run page as a poll that ends the run draws it: the line under the
     // header, the toast and the buttons, from one reply.
