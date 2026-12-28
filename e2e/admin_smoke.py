@@ -4,7 +4,7 @@ The console has offline DOM contracts and its server routes have API tests,
 but this journey joins the shipped page to its fetch layer: it reads service,
 funnel, account, backup and link-probe fixtures, then resets, disables and
 re-enables another account. It also opens the console as a non-admin and as a
-signed-out visitor.
+signed-out visitor, and measures both dialogs at phone and desktop width.
 
 All API replies are fulfilled in the browser. The loopback server exposes only
 the shipped static files, so no account changes, provider probe or mail can
@@ -32,6 +32,7 @@ TARGET_EMAIL = "reader@example.test"
 ADMIN_PASSWORD = "the operator's own password"
 TEMPORARY_PASSWORD = "temporary-password-from-server"
 WIDE = {"width": 1280, "height": 900}
+DIALOG_WIDTHS = (320, 1440)
 
 COPY = {
     "en-US": {
@@ -575,6 +576,52 @@ def _admin_journey(browser, base: str, locale: str) -> dict:
     return audit
 
 
+def _expect_centred(page: Page, selector: str) -> None:
+    dialog = page.locator(selector)
+    expect(dialog).to_be_visible()
+    space = dialog.evaluate("""el => {
+        const box = el.getBoundingClientRect();
+        const root = document.documentElement;
+        return {left: box.left, right: root.clientWidth - box.right,
+                top: box.top, bottom: root.clientHeight - box.bottom};
+    }""")
+    where = (selector, page.viewport_size, space)
+    assert abs(space["left"] - space["right"]) <= 2, ("The dialog is not centred across the window.", where)
+    assert abs(space["top"] - space["bottom"]) <= 2, ("The dialog is not centred down the window.", where)
+    for scroller in (page.locator("html"), dialog):
+        assert scroller.evaluate("el => el.scrollWidth <= el.clientWidth"), ("Something scrolls sideways.", where)
+    buttons = dialog.locator("button")
+    expect(buttons).to_have_count(2)
+    for button in (buttons.nth(0), buttons.nth(1)):
+        button.click(trial=True)
+        expect(button).to_be_in_viewport(ratio=1)
+
+
+def _dialog_journey(browser, base: str, locale: str, width: int) -> None:
+    """Both dialogs once opened in the top left corner: base.css resets the margins that centre them."""
+    audit = _audit()
+    context = browser.new_context(locale=locale, viewport={"width": width, "height": 900})
+    _routes(context, base, audit, {"sessions": 2, "disabled": False})
+    page = context.new_page()
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    try:
+        response = page.goto(f"{base}/admin", wait_until="domcontentloaded")
+        assert response is not None and response.ok, "The admin fixture page did not load."
+        _row(page, TARGET_EMAIL).locator("button").nth(0).click()
+        _expect_centred(page, "#confirm-dialog")
+        page.locator("#confirm-password").fill(ADMIN_PASSWORD)
+        page.locator("#confirm-go").click()
+        expect(page.locator("#result-password")).to_have_text(TEMPORARY_PASSWORD)
+        _expect_centred(page, "#result-dialog")
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "width": width, **audit})
+        raise
+    finally:
+        context.close()
+
+
 def _denial_journey(browser, base: str, locale: str, identity: str) -> None:
     audit = _audit()
     context = browser.new_context(locale=locale, viewport=WIDE)
@@ -626,6 +673,8 @@ def main() -> None:
             for locale in ("en-US", "zh-CN"):
                 _denial_journey(browser, base, locale, "non_admin")
                 _denial_journey(browser, base, locale, "signed_out")
+                for width in DIALOG_WIDTHS:
+                    _dialog_journey(browser, base, locale, width)
         finally:
             browser.close()
 
@@ -634,6 +683,7 @@ def main() -> None:
         "status": "passed",
         "browser": "chromium",
         "languages": ["en-US", "zh-CN"],
+        "dialog_widths": DIALOG_WIDTHS,
         "account_list_reads": sum(len(audit["accounts"]) for audit in audits),
         "reset_attempts": sum(len(audit["reset"]) for audit in audits),
         "disable_changes": sum(len(audit["disabled"]) for audit in audits),
