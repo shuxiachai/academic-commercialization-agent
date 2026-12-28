@@ -39,7 +39,8 @@ class Element {
   querySelectorAll(selector) {
     // The contents read the article's h2 headings; the conclusion card's link
     // looks through its text blocks, of which the stub renderer draws only h2.
-    assert(selector === "h2" || selector === "p, li, td, h2, h3, h4", selector);
+    // So does a change of language, for the passage at the top of the window.
+    assert(["h2", "p, li, td, h2, h3, h4", "p, li, tr, h1, h2, h3, h4, h5, h6, summary"].includes(selector), selector);
     const found = [];
     const walk = (node) => { for (const child of node.children) { if (child.tag === "h2") found.push(child); walk(child); } };
     walk(this);
@@ -47,6 +48,8 @@ class Element {
   }
   closest(selector) { return this.className.split(" ").includes(selector.slice(1)) ? this : null; }
   scrollIntoView() { this.scrolledTo++; }
+  // No layout here: nothing is drawn, so a position is a number of pixels.
+  getBoundingClientRect() { return { top: 0, bottom: 0, height: 0 }; }
   focus(options) {
     // What is not shown does not take focus, as in a browser (scenario "others").
     if (folded() && this.className === "sample-card") return;
@@ -565,9 +568,12 @@ if (scenario === "each_sample") {
     const linked = article().querySelectorAll("h2")[1];
     assert.equal(linked.scrolledTo, 1, "Back scrolls to the restored section");
     assert.equal(linked.focused, 0, "Back does not apply initial-entry focus");
+    // The reader has read on from the heading; the address still names it.
+    scrollsTo(900);
     await switchLanguage("Simplified Chinese");
     const translated = article().querySelectorAll("h2")[1];
-    assert.equal(translated.scrolledTo, 1, "A language switch preserves the fragment scroll");
+    assert.equal(translated.scrolledTo, 0, "A language switch does not go back to the section's heading");
+    assert.deepEqual(moves.at(-1), { top: 900, behavior: "instant" }, "It keeps the reader where they were");
     assert.equal(translated.focused, 0, "A language switch does not apply initial-entry focus");
   } else if (variant === "delayed") {
     deferReads = true;
