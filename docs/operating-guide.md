@@ -604,6 +604,15 @@ are not relabelled. This protects the reserved metadata paragraph, not the
 semantic correctness of all report prose; see the
 [delivery regression and limits](results-2026-09-06-report-applicability-authority.md).
 
+`POST /api/runs` takes a report `language` and scoring `weight_profile` from
+the shared `academic_agent.run_options` lists (the same lists the command line
+uses). Case and spaces around a value are ignored, and the canonical spelling
+is saved; a missing value, `null`, empty text or `"Auto (detect from topic)"`
+means automatic detection and sends no worker flag. Any other value returns
+422 naming the accepted choices before a worker starts or a daily run is
+counted. Saved `RunSpec` records are not revalidated, so an older run with an
+unusual saved value can still be read and resumed.
+
 | Method | Route | Purpose |
 |---|---|---|
 | GET | `/health` | Liveness, capacity and the served `pipeline_revision`; not proof of report quality |

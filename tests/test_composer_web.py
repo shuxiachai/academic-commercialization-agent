@@ -34,7 +34,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "pending_submit", "rejected_submit", "existing_topic_pdf", "empty_topic_pdf", "paper_privacy",
     "topic_enter_shortcut", "plan_topic_enter_shortcut", "missing_suggestion_pdf", "serialized_pdf", "stale_pdf_response", "failed_pdf",
     "replacement_pdf_too_large", "upload_stopped_before_send", "paper_reading", "paper_pages", "paper_corrections", "paper_correction_limits",
-    "upload_during_submit", "classified_errors",
+    "upload_during_submit", "classified_errors", "run_option_validation",
     "accepted_history_failure", "resume_rerender", "lost_acknowledgement", "malformed_history",
     "gate_pending", "gate_finished", "cross_tab_exit", "receipt_handoff", "receipt_storage_failure",
     "receipt_navigation_failure", "session_ended_on_start", "session_ended_on_plan_preview", "coded_401_not_session_ended",

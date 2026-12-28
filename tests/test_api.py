@@ -8,6 +8,7 @@ need no network.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -414,6 +415,144 @@ class SubmitRunTests(_ApiTestCase):
 # ---------------------------------------------------------------------------
 # GET /api/runs/{run_id} — state derivation
 # ---------------------------------------------------------------------------
+
+class RunOptionTests(_ApiTestCase):
+    """A wrong language or profile is refused before a run is counted."""
+
+    def _menu_values(self) -> dict[str, list[str]]:
+        """Read both composer menus from the shipped page so they stay in sync."""
+        page = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+        found = {}
+        for element, field in (("language", "language"), ("profile", "weight_profile")):
+            start = page.index(f'id="{element}"')
+            end = page.index("</select>", start)
+            found[field] = re.findall(r'<option\s+value="([^"]*)"[^>]*>', page[start:end])
+        self.assertIn("Traditional Chinese", found["language"])
+        self.assertIn("biomedical", found["weight_profile"])
+        return found
+
+    @patch("api.runs.subprocess.Popen")
+    def test_unknown_values_are_rejected_with_choices_before_anything_is_counted(self, mock_popen):
+        from academic_agent import run_options
+
+        runs.DAILY_CAP = 3
+        before = self.client.get("/api/quota").json()
+        self.assertEqual(before["remaining"], 3)
+        cases = (
+            ("language", "Klingon", run_options.LANGUAGE_NAMES),
+            ("weight_profile", "nope", run_options.WEIGHT_PROFILE_NAMES),
+        )
+        for field, bad, names in cases:
+            with self.subTest(field=field):
+                response = self.client.post(
+                    "/api/runs", json={"topic": "solid-state batteries", field: bad}
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+                detail = response.json()["detail"]
+                self.assertTrue(detail)
+                message = " ".join(item["msg"] for item in detail)
+                for name in names:
+                    self.assertIn(name, message)
+                self.assertIn(run_options.AUTO_OPTION, message)
+        mock_popen.assert_not_called()
+        self.assertEqual(self.client.get("/api/quota").json(), before)
+        self.assertEqual(runs._daily_counts, {})
+
+    @patch("api.runs.subprocess.Popen")
+    def test_every_value_in_the_page_menus_is_accepted(self, mock_popen):
+        mock_popen.return_value = self._live_proc()
+        for field, values in self._menu_values().items():
+            for value in values:
+                if not value:
+                    continue
+                with self.subTest(field=field, value=value):
+                    runs._registry.clear()
+                    response = self.client.post(
+                        "/api/runs", json={"topic": "menu option check", field: value}
+                    )
+                    self.assertEqual(response.status_code, 202, response.text)
+                    command = mock_popen.call_args.args[0]
+                    parsed = pipeline_worker._parser().parse_args(command[3:])
+                    flag = "--language" if field == "language" else "--weight-profile"
+                    self.assertIn(flag, command)
+                    self.assertEqual(getattr(parsed, field), value)
+                    spec = RunSpec.load(self.tmp / response.json()["run_id"])
+                    self.assertEqual(getattr(spec, field), value)
+
+    @patch("api.runs.subprocess.Popen")
+    def test_valid_options_use_the_usual_spelling_and_automatic_passes_no_flag(self, mock_popen):
+        mock_popen.return_value = self._live_proc()
+        cases = (
+            ({}, None, None),
+            ({"language": None, "weight_profile": None}, None, None),
+            ({"language": "", "weight_profile": ""}, None, None),
+            ({"language": "   ", "weight_profile": " \t "}, None, None),
+            ({"language": "Auto (detect from topic)", "weight_profile": "Auto (detect from topic)"}, None, None),
+            ({"language": " auto (detect from topic) ", "weight_profile": "AUTO (DETECT FROM TOPIC)"}, None, None),
+            ({"language": "Chinese", "weight_profile": "industrial"}, "Chinese", "industrial"),
+            ({"language": "Simplified Chinese", "weight_profile": "material_science"},
+             "Simplified Chinese", "material_science"),
+            ({"language": " traditional chinese ", "weight_profile": " BIOMEDICAL "},
+             "Traditional Chinese", "biomedical"),
+            ({"language": "german", "weight_profile": "clean_tech"}, "German", "clean_tech"),
+            ({"language": " JAPANESE ", "weight_profile": "Software_AI"}, "Japanese", "software_ai"),
+        )
+        for body, language, profile in cases:
+            with self.subTest(body=body):
+                runs._registry.clear()
+                response = self.client.post(
+                    "/api/runs", json={"topic": "option normalisation", **body}
+                )
+                self.assertEqual(response.status_code, 202, response.text)
+                command = mock_popen.call_args.args[0]
+                parsed = pipeline_worker._parser().parse_args(command[3:])
+                if language is None:
+                    self.assertNotIn("--language", command)
+                else:
+                    self.assertIn("--language", command)
+                    self.assertEqual(parsed.language, language)
+                if profile is None:
+                    self.assertNotIn("--weight-profile", command)
+                else:
+                    self.assertIn("--weight-profile", command)
+                    self.assertEqual(parsed.weight_profile, profile)
+                spec = RunSpec.load(self.tmp / response.json()["run_id"])
+                self.assertEqual(spec.language, language)
+                self.assertEqual(spec.weight_profile, profile)
+
+    @patch("api.runs.subprocess.Popen")
+    def test_a_saved_run_with_an_odd_language_is_still_readable_and_resumable(self, mock_popen):
+        from academic_agent.checkpoint_runtime import analysis_revision, retrieval_identity
+        from academic_agent.checkpoints import CheckpointStore
+
+        mock_popen.return_value = self._live_proc()
+        rid = self._make_run(status={
+            "done": False, "stage": "Error", "error": "worker failed", "topic": "Saved odd option",
+        })
+        directory = self.tmp / rid
+        spec = RunSpec(topic="Saved odd option", language="Klingon", weight_profile="nope")
+        spec.save(directory)
+        CheckpointStore(directory).commit(
+            retrieval_identity(spec, revision=analysis_revision(), as_of_date=datetime.now(UTC).date()),
+            '{"topic":"fixture"}', output_format="json",
+        )
+        read = self.client.get(f"/api/runs/{rid}")
+        self.assertEqual(read.status_code, 200, read.text)
+        self.assertEqual(read.json()["state"], "failed")
+        self.assertEqual(read.json()["saved_language"], {"status": "chosen", "value": "Klingon"})
+        self.assertEqual(read.json()["saved_weight_profile"], {"status": "chosen", "value": "nope"})
+
+        resumed = self.client.post(f"/api/runs/{rid}/resume", json={})
+        self.assertEqual(resumed.status_code, 202, resumed.text)
+        child = resumed.json()["run_id"]
+        command = mock_popen.call_args.args[0]
+        parsed = pipeline_worker._parser().parse_args(command[3:])
+        self.assertEqual(parsed.language, "Klingon")
+        self.assertEqual(parsed.weight_profile, "nope")
+        child_spec = RunSpec.load(self.tmp / child)
+        self.assertEqual(child_spec.language, "Klingon")
+        self.assertEqual(child_spec.weight_profile, "nope")
+
 
 class RunStateTests(_ApiTestCase):
 
