@@ -2284,14 +2284,23 @@ _MARKET_WORD = re.compile(r"\bmarket\b", re.IGNORECASE)
 # "/publications/", then the paper's title, as in orbit.dtu.dk/en/publications/...
 # A paper is not market evidence (see _ACADEMIC_PUBLISHER_DOMAINS).
 _REPOSITORY_PAPER_PATH = re.compile(r"/[a-z]{2}(?:-[a-z]{2})?/publications/", re.IGNORECASE)
-# Paper paths on government hosts that also serve non-paper pages (e.g. NCBI
+# Paper pages on government hosts that also serve non-paper pages (e.g. NCBI
 # /books/ and OSTI reports under /biblio/ and /servlets/purl/). Checked before
-# the .gov rules so those other pages stay government sources.
+# the .gov rules so those other pages stay government sources. A pattern is
+# matched from the start of the path, with the query after it: ERIC names the
+# record there, EJ for a journal article and ED for everything else.
 _GOV_PAPER_PATHS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("ncbi.nlm.nih.gov", re.compile(r"/pmc/articles/", re.IGNORECASE)),
+    ("ncbi.nlm.nih.gov", re.compile(r"/(?:labs/)?pmc/articles/|/pubmed/\d", re.IGNORECASE)),
     ("ouci.dntb.gov.ua", re.compile(r"/(?:[a-z]{2}(?:-[a-z]{2})?/)?works/", re.IGNORECASE)),
     ("osti.gov", re.compile(r"/pages/", re.IGNORECASE)),
+    ("par.nsf.gov", re.compile(r"/(?:biblio|servlets/purl)/\d", re.IGNORECASE)),
+    ("eric.ed.gov", re.compile(r"/fulltext/EJ\d|/\?(?:.*&)?id=EJ\d", re.IGNORECASE)),
 )
+
+
+def _is_digital_commons_thesis(host: str, path: str) -> bool:
+    """A thesis in a university's Digital Commons repository."""
+    return host.removeprefix("www.").startswith("digitalcommons.") and "/etd/" in path.lower()
 
 
 def _market_source_profile(
@@ -2339,8 +2348,10 @@ def _market_source_profile(
             "high",
             "Official or WHO-recognised clinical-trial registry record.",
         )
+    parts = urlsplit(canonical_url)
+    path_and_query = f"{parts.path}?{parts.query}"
     if any(
-        _host_matches(host, {domain}) and pattern.match(urlsplit(canonical_url).path)
+        _host_matches(host, {domain}) and pattern.match(path_and_query)
         for domain, pattern in _GOV_PAPER_PATHS
     ):
         return None
@@ -2363,7 +2374,7 @@ def _market_source_profile(
         )
     # Checked after the lists above, so a listed institution's report page
     # under /en/publications/ (such as OECD's) is still accepted.
-    if _REPOSITORY_PAPER_PATH.match(urlsplit(canonical_url).path):
+    if _REPOSITORY_PAPER_PATH.match(parts.path) or _is_digital_commons_thesis(host, parts.path):
         return None
     if host.endswith(".edu") or re.search(r"\.edu\.[a-z]{2}$", host):
         return (
