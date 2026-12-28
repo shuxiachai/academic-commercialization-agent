@@ -696,6 +696,277 @@ def test_two_chinese_ways_of_stating_a_conclusion_are_found():
         assert find_verdict(_report(refused))["status"] == "not_stated", refused
 
 
+# ── Traditional Chinese (#1475) ───────────────────────────────────────────
+
+@pytest.mark.parametrize(("verdict", "simplified", "traditional"), [
+    # Every row of #1475's comparison table.
+    ("defer", "结论：DEFER（暂缓）。", "結論：DEFER（暫緩）。"),
+    ("defer", "决策结论：DEFER（暂缓）。", "決策結論：DEFER（暫緩）。"),
+    ("no_go", "决策建议：NO_GO（否决）。", "決策建議：NO_GO（否決）。"),
+    ("go", "最终建议：GO。", "最終建議：GO。"),
+    ("defer", "关键结论（决策支持模式）：DEFER。", "關鍵結論（決策支援模式）：DEFER。"),
+    ("defer", "结论为 DEFER。", "結論為 DEFER。"),
+    ("defer", "对「是否启动试点」之结论为 **DEFER（暂缓）**。", "對「是否啟動試點」之結論為 **DEFER（暫緩）**。"),
+    ("defer", "本报告给出 DEFER（暂缓）结论。", "本報告給出 DEFER（暫緩）結論。"),
+    ("no_go", "我们最终作出 NO_GO 决定。", "我們最終作出 NO_GO 決定。"),
+    ("conditional_go", "决策结论：有条件通过。", "決策結論：有條件通過。"),
+    ("conditional_go", "决策结论：GO（限小范围试点）。", "決策結論：GO（限小範圍試點）。"),
+    # Further label, statement, report-gives, token and conditional forms.
+    ("defer", "结论为 DEFER。", "結論爲 DEFER。"),
+    ("defer", "建议优先考虑技术许可路线，但针对该决策的结论是暂缓，原因是证据不足 [A2]。",
+     "建議優先考慮技術許可路線，但針對該決策的結論是暫緩，原因是證據不足 [A2]。"),
+    ("defer", "本报告对「是否启动试点」这一决策给出 DEFER（暂缓）结论。",
+     "本報告對「是否啟動試點」這一決策給出 DEFER（暫緩）結論。"),
+    ("defer", "本报告对「是否许可」这项决策给出 DEFER（暂缓）建议。",
+     "本報告對「是否許可」這項決策給出 DEFER（暫緩）建議。"),
+    ("defer", "本报告对「是否许可」这个决策给出 DEFER（暂缓）建议。",
+     "本報告對「是否許可」這個決策給出 DEFER（暫緩）建議。"),
+    ("no_go", "本评估据此得出 NO_GO 判定。", "本評估據此得出 NO_GO 判定。"),
+    ("no_go", "本评估明确得出 NO_GO 判定。", "本評估明確得出 NO_GO 判定。"),
+    ("conditional_go", "决策结论：有条件的推进。", "決策結論：有條件的推進。"),
+    ("conditional_go", "决策结论：有条件许可。", "決策結論：有條件許可。"),
+    ("conditional_go", "决策结论：有条件批准。", "決策結論：有條件批准。"),
+    ("conditional_go", "决策结论：有条件同意。", "決策結論：有條件同意。"),
+    ("no_go", "决策结论：不通过。", "決策結論：不通過。"),
+    ("no_go", "决策结论：不予推进。", "決策結論：不予推進。"),
+    ("no_go", "决策结论：不予投资。", "決策結論：不予投資。"),
+    ("defer", "决策结论：暂缓决策。", "決策結論：暫緩決策。"),
+    ("defer", "决策结论：推迟决策。", "決策結論：推遲決策。"),
+    ("defer", "决策结论：延后决策。", "決策結論：延後決策。"),
+    ("conditional_go", "本报告的结论为 GO，但仅限小范围试点[M2]。", "本報告的結論為 GO，但僅限小範圍試點[M2]。"),
+    ("conditional_go", "结论：GO，限于单一产线。", "結論：GO，限於單一產線。"),
+    ("conditional_go", "结论：GO，附条件。", "結論：GO，附條件。"),
+    ("conditional_go", "**有条件 GO。** 需先完成试验。", "**有條件 GO。** 需先完成試驗。"),
+    ("go", "结论：GO，限期两年内完成[M2]。", "結論：GO，限期兩年內完成[M2]。"),
+    ("go", "结论：GO，限额 100 万。", "結論：GO，限額 100 萬。"),
+    ("defer", "若干证据表明，决策结论为暂缓 [A1]。", "若干證據表明，決策結論為暫緩 [A1]。"),
+    ("defer", "若阶段 2 通过则进入阶段 3；当前决策结论为 DEFER [A1]。",
+     "若階段 2 通過則進入階段 3；當前決策結論為 DEFER [A1]。"),
+])
+def test_traditional_chinese_sentences_give_the_same_verdict_as_simplified(verdict, simplified, traditional):
+    """#1475: the rules knew only Simplified characters, so Traditional Chinese
+    conclusion lines returned not_stated."""
+    simp = _one(simplified)
+    trad = _one(traditional)
+    assert (simp["status"], simp["verdict"]) == ("stated", verdict), simp
+    assert (trad["status"], trad["verdict"]) == ("stated", verdict), trad
+
+
+@pytest.mark.parametrize(("simplified", "traditional"), [
+    # Negations.
+    ("结论不是 GO。", "結論不是 GO。"),
+    ("本报告的结论不是 GO。", "本報告的結論不是 GO。"),
+    ("该决策结论不会是 NO_GO。", "該決策結論不會是 NO_GO。"),
+    ("本报告给出的并非 DEFER，而是一组待确认的门槛。", "本報告給出的並非 DEFER，而是一組待確認的門檻。"),
+    ("决策结论：绝非 DEFER。", "決策結論：絕非 DEFER。"),
+    # "无法" / "無法" and "未给出" / "未給出" / mode statements.
+    ("结论：无法给出 GO。", "結論：無法給出 GO。"),
+    ("决策结论：未给出 GO。", "決策結論：未給出 GO。"),
+    ("由于处于导向模式，**不给出 GO/NO_GO 结论**。", "由於處於導向模式，**不給出 GO/NO_GO 結論**。"),
+    ("未评估针对具体决策者的 GO/NO_GO。", "未評估針對具體決策者的 GO/NO_GO。"),
+    ("允许针对具体决策者，结论为 DEFER。", "允許針對具體決策者，結論為 DEFER。"),
+    ("该模式不适用，结论为 DEFER。", "該模式不適用，結論為 DEFER。"),
+    # Questions ("是否为" / "是否為").
+    ("本报告给出的结论是否为 DEFER，取决于负责人确认的门槛。", "本報告給出的結論是否為 DEFER，取決於負責人確認的門檻。"),
+    ("结论是否 DEFER 仍待负责人确认。", "結論是否 DEFER 仍待負責人確認。"),
+    # Conditions before the tie.
+    ("如果证据满足，结论为 GO。", "如果證據滿足，結論為 GO。"),
+    ("一旦试点通过，决策建议为 GO。", "一旦試點通過，決策建議為 GO。"),
+    ("若阶段 2 通过，决策建议为 GO。", "若階段 2 通過，決策建議為 GO。"),
+    ("关键结论（若试点获批）：GO。", "關鍵結論（若試點獲批）：GO。"),
+    ("假如证据满足，结论为 GO。", "假如證據滿足，結論為 GO。"),
+    ("倘若试点通过，本报告给出 GO 结论。", "倘若試點通過，本報告給出 GO 結論。"),
+    ("只要成本达标，决策结论为 GO。", "只要成本達標，決策結論為 GO。"),
+    # Conditions and criteria after the verdict.
+    ("结论为 GO 的条件是试点通过。", "結論為 GO 的條件是試點通過。"),
+    ("结论为 DEFER 的条件是试点未通过。", "結論為 DEFER 的條件是試點未通過。"),
+    ("结论：GO 如果试点通过。", "結論：GO 如果試點通過。"),
+    ("结论：DEFER（当阶段 2 通过）。", "結論：DEFER（當階段 2 通過）。"),
+    ("本报告给出 NO_GO 的情形包括：自由实施意见为否定 [P1]。",
+     "本報告給出 NO_GO 的情形包括：自由實施意見為否定 [P1]。"),
+    ("决策结论为 DEFER 的情况包括数据完整。", "決策結論為 DEFER 的情況包括資料完整。"),
+    ("决策结论为 DEFER 的门槛是试点达标。", "決策結論為 DEFER 的門檻是試點達標。"),
+    ("决策结论为 DEFER 的判据是独立复测通过。", "決策結論為 DEFER 的判據是獨立複測通過。"),
+    ("决策结论为 DEFER 的标准是可靠性通过验证。", "決策結論為 DEFER 的標準是可靠性通過驗證。"),
+    ("决策结论为 DEFER 的前提是完成自由实施分析。", "決策結論為 DEFER 的前提是完成自由實施分析。"),
+    # Triggers ("…的触发条件" / "…的觸發條件").
+    ("决策结论为 NO_GO（否决）的触发条件：整机控温时长不优于对照方案。",
+     "決策結論為 NO_GO（否決）的觸發條件：整機控溫時長不優於對照方案。"),
+    # Lists of options ("GO 或 NO_GO").
+    ("决策结论：GO 或 NO_GO。", "決策結論：GO 或 NO_GO。"),
+    ("决策结论：GO, NO_GO 和 DEFER。", "決策結論：GO, NO_GO 和 DEFER。"),
+    ("决策结论：NO_GO 或 DEFER。", "決策結論：NO_GO 或 DEFER。"),
+])
+def test_traditional_chinese_non_conclusions_state_no_conclusion_in_both_scripts(simplified, traditional):
+    """#1475: negations, questions, conditions, triggers and enumerations move
+    together with the labels so Traditional Chinese never turns a guard or
+    criterion into a conclusion."""
+    for sentence in (simplified, traditional):
+        found = _one(sentence)
+        assert found["status"] == "not_stated", (sentence, found)
+        assert found["verdict"] is None and found["statement"] is None and found["statements"] == []
+
+
+@pytest.mark.parametrize("section", [
+    "參考文獻",
+    "證據侷限性",
+    "證據侷限",
+    "證據局限性",
+    "自動校對記錄",
+    "自動校對紀錄",
+])
+def test_traditional_chinese_skipped_sections_are_not_read_as_the_conclusion(section):
+    """#1475: verdict words inside references, evidence limitations or reviewer
+    notes of a Traditional Chinese report must not be read as its conclusion."""
+    report = (
+        "# 評估\n\n## 執行摘要\n\n早期階段，尚待驗證 [A1]。\n\n"
+        f"## {section}\n\n"
+        "- 結論：DEFER（暫緩）。\n"
+        "- 決策結論：DEFER（暫緩）。\n\n"
+        "### 決策結論：NO_GO\n\n"
+        "本報告給出 GO 結論。\n"
+    )
+    assert find_verdict(report)["status"] == "not_stated"
+
+
+def test_traditional_chinese_quote_needle_and_bare_stay_in_report_characters():
+    """#1475: normalization is for matching only — the quoted statement, its
+    needle, section heading and follow-up stay in the report's own Traditional
+    characters, and the needle is found in the displayed report."""
+    line = (
+        "關鍵結論（決策支援模式）：對「是否啟動試點」這一決策，本報告給出 **DEFER（暫緩）** 結論——"
+        "原因在於缺少實測資料 [A1]。"
+    )
+    next_sentence = "待完成第三方驗證後再行評估 [A2]。"
+    report = (
+        "# 學術成果商業化評估：冷鏈保溫材料\n\n"
+        "## 執行摘要\n\n"
+        f"{line}{next_sentence}\n\n"
+        "## 證據侷限性\n\n"
+        "決策結論：GO。\n\n"
+        "## 參考文獻\n\n"
+        "- 決策結論：NO_GO。\n"
+    )
+    found = find_verdict(report)
+    expected_statement = line.replace("**", "")
+    assert (found["status"], found["verdict"], found["bare"]) == ("stated", "defer", False)
+    assert found["statement"] == expected_statement
+    assert found["section"] == "執行摘要"
+    assert found["follows"] == [next_sentence]
+    assert found["needle"] and found["needle"] in found["statement"]
+    assert "[" not in found["needle"]
+    # The needle is in the report's own Traditional text, as displayed.
+    plain_displayed = re.sub(r"\*\*|__|`", "", report_for_display(report, "Traditional Chinese"))
+    assert found["needle"] in plain_displayed
+    # Bare detection works for Traditional labels and Traditional glosses too.
+    for bare_line, is_bare in [
+        ("決策結論：DEFER（暫緩）。", True),
+        ("決策結論：暫緩。", True),
+        ("決策結論：有條件通過。", True),
+        ("決策結論：Conditional GO（有條件 GO）。", True),
+        ("決策結論：DEFER（待模組資料）。", False),
+        ("決策結論：DEFER（暫緩），待模組資料。", False),
+    ]:
+        checked = _one(bare_line)
+        assert checked["status"] == "stated", bare_line
+        assert checked["bare"] is is_bare, bare_line
+
+
+def test_japanese_kanji_and_kana_sentences_keep_their_readings():
+    """#1475: kana keeps a Japanese sentence out of the Chinese rules, while
+    Kanji-only Japanese labels such as 最終判断 still match _OTHER_LABEL."""
+    kanji_only = _one("最終判断：DEFER。")
+    assert (kanji_only["status"], kanji_only["verdict"], kanji_only["bare"]) == ("stated", "defer", True)
+    assert _one("結論：NO_GO、パイロットが失敗すれば。")["status"] == "not_stated"
+    assert _one("結論：GO、パイロットが合格すれば。")["status"] == "not_stated"
+
+
+@pytest.mark.parametrize(("verdict", "simplified", "traditional"), [
+    # Post-verdict "if" conditions (#1498) read as criteria in both scripts.
+    (None, "决策结论：GO，若阶段 2 通过。", "決策結論：GO，若階段 2 通過。"),
+    (None, "结论为 GO，如果阶段 2 通过。", "結論為 GO，如果階段 2 通過。"),
+    (None, "决策结论：GO，假如阶段 2 通过。", "決策結論：GO，假如階段 2 通過。"),
+    (None, "决策结论：GO，倘若阶段 2 通过。", "決策結論：GO，倘若階段 2 通過。"),
+    (None, "决策结论：GO，只要阶段 2 通过。", "決策結論：GO，只要階段 2 通過。"),
+    (None, "决策结论：GO，一旦阶段 2 通过。", "決策結論：GO，一旦階段 2 通過。"),
+    (None, "决策结论：GO（如阶段 2 通过）。", "決策結論：GO（如階段 2 通過）。"),
+    (None, "决策结论：GO——若阶段 2 通过。", "決策結論：GO——若階段 2 通過。"),
+    (None, "决策结论：GO（推进），若阶段 2 通过。", "決策結論：GO（推進），若階段 2 通過。"),
+    (None, "决策结论：GO，若阶段 2 通过则推进。", "決策結論：GO，若階段 2 通過則推進。"),
+    (None, "决策结论：GO; 若阶段 2 通过。", "決策結論：GO; 若階段 2 通過。"),
+    (None, "决策结论：NO_GO，若成本超标。", "決策結論：NO_GO，若成本超標。"),
+    (None, "决策结论：NO_GO（否决），若成本超标。", "決策結論：NO_GO（否決），若成本超標。"),
+    (None, "决策结论：DEFER（暂缓），一旦成本超标。", "決策結論：DEFER（暫緩），一旦成本超標。"),
+    # Look-ahead guards inside _AS_ZH: these "如…" forms are conditions, not "as".
+    (None, "决策结论：GO，如实验通过。", "決策結論：GO，如實驗通過。"),
+    (None, "决策结论：GO，如实际成本达标。", "決策結論：GO，如實際成本達標。"),
+    (None, "决策结论：GO，如实测通过。", "決策結論：GO，如實測通過。"),
+    (None, "决策结论：GO，如实现量产。", "決策結論：GO，如實現量產。"),
+    (None, "决策结论：GO，如期权到期。", "決策結論：GO，如期權到期。"),
+    (None, "决策结论：GO，如期间无故障。", "決策結論：GO，如期間無故障。"),
+    (None, "决策结论：GO，如约定达成。", "決策結論：GO，如約定達成。"),
+    # Post-verdict conditional-GO forms (#1498 and #1537).
+    ("conditional_go", "决策结论：GO，前提是阶段 2 通过。", "決策結論：GO，前提是階段 2 通過。"),
+    ("conditional_go", "结论为 GO，前提：阶段 2 通过。", "結論為 GO，前提：階段 2 通過。"),
+    ("conditional_go", "决策结论：GO，条件是阶段 2 通过。", "決策結論：GO，條件是階段 2 通過。"),
+    ("conditional_go", "决策结论：GO，待阶段 2 通过后执行。", "決策結論：GO，待階段 2 通過後執行。"),
+    ("conditional_go", "决策结论：GO（待阶段 2 通过后）。", "決策結論：GO（待階段 2 通過後）。"),
+    ("conditional_go", "决策结论：GO，以阶段 2 通过为条件。", "決策結論：GO，以階段 2 通過為條件。"),
+    ("conditional_go", "决策结论：GO，以阶段 2 通过为前提。", "決策結論：GO，以階段 2 通過為前提。"),
+    ("conditional_go", "决策结论：GO，取决于阶段 2 结果。", "決策結論：GO，取決於階段 2 結果。"),
+    ("conditional_go", "决策结论：GO（推进），前提是阶段 2 通过。", "決策結論：GO（推進），前提是階段 2 通過。"),
+    ("conditional_go", "决策结论：GO，但须先完成中试验证。", "決策結論：GO，但須先完成中試驗證。"),
+    ("conditional_go", "决策结论：GO，但必须先完成中试验证。", "決策結論：GO，但必須先完成中試驗證。"),
+    ("conditional_go", "决策结论：GO，在完成中试后推进。", "決策結論：GO，在完成中試後推進。"),
+    ("conditional_go", "决策结论：GO，完成中试后启动。", "決策結論：GO，完成中試後啟動。"),
+    ("conditional_go", "决策结论：GO，完成中试后实施。", "決策結論：GO，完成中試後實施。"),
+    # Outcome-of-its-own clauses keep the verdict in both scripts.
+    ("go", "决策结论：GO，若阶段 2 失败则停止。", "決策結論：GO，若階段 2 失敗則停止。"),
+    ("go", "决策结论：GO，若阶段 2 失败，则该项目应终止。", "決策結論：GO，若階段 2 失敗，則該項目應終止。"),
+    ("go", "决策结论：GO，若阶段 2 失败，则该项目应终止。", "決策結論：GO，若階段 2 失敗，則該專案應終止。"),
+    ("go", "决策结论：GO，若阶段 2 失败，将放弃投入。", "決策結論：GO，若階段 2 失敗，將放棄投入。"),
+    ("go", "决策结论：GO，若阶段 2 失败，会撤销试点。", "決策結論：GO，若階段 2 失敗，會撤銷試點。"),
+    ("go", "决策结论：GO，若不达标则不应继续投入。", "決策結論：GO，若不達標則不應繼續投入。"),
+    ("go", "决策结论：GO，若成本超标则止损。", "決策結論：GO，若成本超標則止損。"),
+    ("go", "决策结论：GO，若成本超标则转而切换为 NO_GO。", "決策結論：GO，若成本超標則轉而切換為 NO_GO。"),
+    ("defer", "决策结论：DEFER，若阶段 2 通过则调整为 GO。", "決策結論：DEFER，若階段 2 通過則調整為 GO。"),
+    ("defer", "决策结论：DEFER，若阶段 2 通过则升级为 GO。", "決策結論：DEFER，若階段 2 通過則升級為 GO。"),
+    ("defer", "决策结论：DEFER，若风险升高则降级为 NO_GO。", "決策結論：DEFER，若風險升高則降級為 NO_GO。"),
+    # Non-condition lookalikes keep the plain verdict in both scripts.
+    ("no_go", "决策结论：NO_GO，除非阶段 2 通过。", "決策結論：NO_GO，除非階段 2 通過。"),
+    ("go", "决策结论：GO，如图 2 所示。", "決策結論：GO，如圖 2 所示。"),
+    ("go", "决策结论：GO，如图 2 数据偏低。", "決策結論：GO，如圖 2 數據偏低。"),
+    ("go", "决策结论：GO，如文献 A1 报道。", "決策結論：GO，如文獻 A1 報道。"),
+    ("go", "决策结论：GO，如文献 A1 报道。", "決策結論：GO，如文獻 A1 報導。"),
+    ("go", "决策结论：GO，如文献 A1 记载。", "決策結論：GO，如文獻 A1 記載。"),
+    ("go", "决策结论：GO，如实填报。", "決策結論：GO，如實填報。"),
+    ("go", "决策结论：GO，如约推进。", "決策結論：GO，如約推進。"),
+    ("go", "决策结论：GO，待办事项见附录。", "決策結論：GO，待辦事項見附錄。"),
+    ("go", "决策结论：GO，待办事项于下周后公布。", "決策結論：GO，待辦事項於下週後公布。"),
+    ("go", "决策结论：GO，待完成后续评估。", "決策結論：GO，待完成後續評估。"),
+    ("go", "决策结论：GO，待系统上线后台稳定。", "決策結論：GO，待系統上線後臺穩定。"),
+])
+def test_traditional_chinese_condition_after_the_verdict(verdict, simplified, traditional):
+    """#1475 + #1498: post-verdict Chinese conditions, conditional-GO qualifiers,
+    own-outcome exceptions and lookalikes behave the same in both scripts."""
+    for sentence in (simplified, traditional):
+        found = _one(sentence)
+        if verdict is None:
+            assert found["status"] == "not_stated", (sentence, found)
+        else:
+            assert (found["status"], found["verdict"]) == ("stated", verdict), (sentence, found)
+
+
+def test_a_plain_traditional_conclusion_beside_a_criterion_is_shown():
+    """#1475 + #1498: a Traditional criterion leaves room for the plain
+    Traditional conclusion elsewhere in the report."""
+    report = _report("決策結論：GO，若階段 2 通過。") + "\n## 5. 商業化機會與建議\n\n決策結論：DEFER（暫緩）。\n"
+    found = find_verdict(report)
+    assert (found["status"], found["verdict"]) == ("stated", "defer")
+    assert found["statement"] == "決策結論：DEFER（暫緩）。"
+    assert found["section"] == "5. 商業化機會與建議"
+
+
 def test_statements_that_disagree_are_reported_as_disagreeing_and_none_is_chosen():
     report = _report(_DEFER) + "\n## 5. Recommendations\n\n**Decision:** GO, subject to a durability test [A3].\n"
     found = find_verdict(report)
