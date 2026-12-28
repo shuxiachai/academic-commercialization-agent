@@ -1229,13 +1229,40 @@ const scenarios = {
     assert.equal(control("paper-editor").hidden, false);
     assert.equal(control("paper-edit-toggle").getAttribute("aria-expanded"), "true");
 
+    // The status and the fold's title line in each of the three states (#1489).
+    const status = () => control("paper-correction-status").textContent;
+    const flag = () => control("paper-correction-flag").textContent;
+    const says = (english, englishFlag, chinese, chineseFlag) => {
+      for (const [language, text, line] of [["Simplified Chinese", chinese, chineseFlag], ["English", english, englishFlag]]) {
+        actualI18n.setLanguage(language); f.run("repaintAttachment()");
+        assert.deepEqual([status(), flag()], [text, line], language);
+      }
+    };
+    says("", "", "", "");
+    edit("application_domain", "Backup power");
+    says("Your corrections will be used for this assessment.", " · corrected", "本次评估将使用你的修正。", " · 已修正");
+    edit("core_contribution", "too short");
+    says("Some corrections can't be used yet: Core contribution.", " · check corrections",
+      "有修正还不能使用：核心贡献。", " · 修正需检查");
     edit("application_domain", "x");
+    says("Some corrections can't be used yet: Core contribution, Field of application.", " · check corrections",
+      "有修正还不能使用：核心贡献、应用领域。", " · 修正需检查");
+    // An unchanged sentence is not written again.
+    let writes = 0, written = status();
+    Object.defineProperty(control("paper-correction-status"), "textContent",
+      {get: () => written, set: (text) => { writes += 1; written = text; }});
+    edit("core_contribution", "still short");
+    assert.equal(writes, 0);
+    control("paper-restore-core_contribution").listeners.click();
+    assert.equal(writes, 1);
+
     assert.equal(field("application_domain").getAttribute("aria-invalid"), "true");
     await f.submit();
     assert.equal(f.requests.length, 1, "Invalid corrections never reach paid intent/fetch");
     control("paper-restore-application_domain").listeners.click();
     assert.equal(field("application_domain").value, original.application_domain);
     assert.equal(changes(), null);
+    assert.deepEqual([status(), flag()], ["", ""]);
 
     const corrected = "The uploader corrects the core contribution for this assessment.";
     edit("core_contribution", `  ${corrected}  `);

@@ -3094,21 +3094,27 @@ function paperFieldProblem(field, value) {
   return length(value) < min || length(value) > max;
 }
 
+function invalidPaperFields(changes) {
+  return Object.entries(changes ?? {}).filter(([field, value]) => paperFieldProblem(field, value))
+    .map(([field]) => field);
+}
+
 function confirmedPaperChanges() {
   const changes = paperChanges();
-  const invalid = Object.entries(changes ?? {}).find(([field, value]) => paperFieldProblem(field, value));
+  const [invalid] = invalidPaperFields(changes);
   if (invalid) {
     paperEditorOpen = true;
     repaintAttachment();
     attachmentFolds[0].open = true;
-    $(`#paper-edit-${invalid[0]}`)?.focus();
+    $(`#paper-edit-${invalid}`)?.focus();
     toast(t("paper_check_corrections"), "error");
     return false;
   }
   return changes;
 }
 
-function paperEditor() {
+/** `flag` is on the fold's title line, which stays visible when it is folded. */
+function paperEditor(flag) {
   const box = document.createElement("div");
   box.className = "attachment__corrections";
   const toggle = document.createElement("button");
@@ -3135,7 +3141,16 @@ function paperEditor() {
     toggle.setAttribute("aria-expanded", String(paperEditorOpen));
   });
   const updateStatus = () => {
-    status.textContent = paperChanges() ? t("paper_corrections_used") : "";
+    const changes = paperChanges();
+    const invalid = invalidPaperFields(changes);
+    let text = "";
+    if (invalid.length) {
+      text = t("paper_corrections_invalid")
+        .replace("{fields}", invalid.map((field) => t(`paper_${field}`)).join(t("list_sep")));
+    } else if (changes) text = t("paper_corrections_used");
+    // A screen reader reads the status out, so write it only when it changes.
+    if (status.textContent !== text) status.textContent = text;
+    flag.textContent = changes ? ` · ${t(invalid.length ? "paper_flag_check" : "paper_flag_corrected")}` : "";
   };
   for (const field of PAPER_FIELDS) {
     const row = document.createElement("div");
@@ -3286,11 +3301,14 @@ function paintAttachment(paper, { suggestTopic = true } = {}) {
   });
 
   const pages = paperPages(paper.input_coverage);
+  const flag = document.createElement("span");
+  flag.id = "paper-correction-flag";
   attachmentFolds = [
     attachmentFold(t("paper_reading"), t("paper_reading_note"),
-      ...(pages ? [planNode("p", null, pages)] : []), paperReading(paper), paperEditor()),
+      ...(pages ? [planNode("p", null, pages)] : []), paperReading(paper), paperEditor(flag)),
     attachmentFold(t("paper_tech"), runView.auxiliarySummary(paper.auxiliary_usage)),
   ];
+  attachmentFolds[0].children[0].append(flag);
   if (failedReplacementUsage !== null) {
     // This belongs to the unsuccessful replacement, not the paper retained
     // above. A failed extraction may already have consumed provider tokens.

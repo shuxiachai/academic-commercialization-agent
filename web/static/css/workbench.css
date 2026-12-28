@@ -1079,7 +1079,8 @@
 }
 #paper-editor textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .attachment__edit-input::placeholder { color: var(--text-tertiary); opacity: 1; }
-#paper-editor textarea[aria-invalid="true"] { border-color: var(--danger); }
+/* Thicker and dashed, so that colour is not the only sign. */
+#paper-editor textarea[aria-invalid="true"] { border: 3px dashed var(--danger); }
 #paper-editor button { margin-top: var(--space-1); white-space: normal; }
 .attachment__failed-usage { margin-top: var(--space-2); font-size: var(--text-xs); }
 .attachment__failed-usage p { margin: var(--space-1) 0; }
