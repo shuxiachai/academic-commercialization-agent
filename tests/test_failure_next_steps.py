@@ -572,6 +572,16 @@ def test_the_running_note_names_the_history_without_assuming_the_sidebar_is_open
     assert "历史" in chinese and "左" not in chinese
 
 
+def test_the_running_note_respects_session_mode_and_language():
+    """The actual header warns an anonymous key user to retain the link before leaving."""
+    node = shutil.which("node")
+    assert node, "Node must execute the page's own module; skipping loses the seam"
+    done = subprocess.run([node, str(ROOT / "tests/js/composer_contract.mjs"), "running_leave_note"],
+                          capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "PASS running_leave_note" in done.stdout
+
+
 def test_the_lines_under_a_stopped_run_are_in_the_page_and_start_hidden():
     index = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     css = (ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
@@ -645,7 +655,7 @@ def test_every_new_string_is_in_both_languages():
     keys = ("advice_model_kind", "advice_model_short", "resume_note_quota", "resume_note_step", "resume_note_step_first",
             "resume_note_model", "resume_note_model_changed", "resume_note_output_limit", "resume_step_evidence",
             "resume_step_writing",
-            "resume_step_review", "fix_model", "fix_keys", "leave_note", "leave_notify")
+            "resume_step_review", "fix_model", "fix_keys", "leave_note", "leave_note_tab", "leave_notify")
     for key in keys:
         for table, pattern in ((english, r"[一-鿿]"), (chinese, None)):
             found = re.search(rf'^\s+{key}: "((?:[^"\\]|\\.)*)",$', table, re.M)
