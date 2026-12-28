@@ -147,6 +147,19 @@ def no_real_arxiv_lookup(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def pdfs_are_read_in_this_process(monkeypatch, request):
+    """Read PDFs without starting a process, so a test's stand-ins for the parser apply.
+
+    Opt out with @pytest.mark.pdf_process when exercising the process itself.
+    """
+    if request.node.get_closest_marker("pdf_process"):
+        return
+    from academic_agent import pdf_reader
+
+    monkeypatch.setattr(pdf_reader, "read_in_process", pdf_reader.read)
+
+
+@pytest.fixture(autouse=True)
 def no_real_runtime_limits(monkeypatch):
     """Do not let import-time .env caps decide which isolated tests get 429.
 
@@ -262,6 +275,10 @@ def pytest_configure(config):
         "markers",
         "allow_page_fetch: test exercises page_dates.fetch_html or patent_applicants.fetch_head "
         "itself and bypasses the offline stubs (it must still stub the opener)",
+    )
+    config.addinivalue_line(
+        "markers",
+        "pdf_process: test reads PDFs in the real separate process (pdf_reader.read_in_process)",
     )
     config.addinivalue_line(
         "markers",

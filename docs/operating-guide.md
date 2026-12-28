@@ -814,12 +814,13 @@ counted as an invented failed entry. Results remain paired with the last
 completion clock while another attempt is running. Per-entry failures do not
 abort peers or evict paid workers. See [cleanup counts and limits](results-2026-09-07-cleanup-outcome-observability.md).
 
-Concurrent PDF uploads share a process-wide PDFium parsing/closure mutex;
-their subsequent LLM calls remain under normal paid admission, not that mutex.
+Each uploaded PDF is read in a process of its own (`pdf_reader.py`), so two
+uploads can be read at the same time. The process gets none of the server's
+keys. Their subsequent LLM calls remain under normal paid admission.
 PDF export uses a bounded per-run striped lock and sibling-file atomic publication.
 Failed renders do not become downloadable caches; obvious old header/trailer-
 incomplete caches are rebuilt on demand. This does not establish arbitrary PDF
-validity, distributed locking or interruption of a stuck native parser. See the
+validity or distributed locking. See the
 [maintenance verification](results-2026-09-06-maintenance-runtime-paid-delivery.md).
 
 The LLM readiness check validates the selected supported provider and its effective
@@ -2377,6 +2378,10 @@ multipart parsing, the entire request is capped at 51 MiB (50 MiB PDF plus
 The per-file 50 MiB cap and BYOK/code authentication still apply. A 429 with
 `upload_capacity` is not a daily quota charge; no extraction has started.
 Preprocessing slots release after local copying, before LLM work.
+
+Reading the text of a PDF may take at most 20 seconds. After that the upload is
+refused with `paper_extraction_failed`, and it still uses one of today's runs.
+The reading process is ended then, and it ends itself if the server stops.
 
 Cancelling an HTTP waiter does not kill its extraction thread: that thread
 still owns raw-file finalization. If cancellation arrives after successful

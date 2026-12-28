@@ -123,6 +123,7 @@ _ANALYSIS_MODULES: Final[tuple[str, ...]] = (
     "patent_applicants.py",
     "patent_family.py",
     "pdf_extractor.py",
+    "pdf_reader.py",
     "pipeline_worker.py",
     "prompt_cache_marks.py",
     "report_applicability.py",
