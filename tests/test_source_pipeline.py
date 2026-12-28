@@ -3416,6 +3416,83 @@ class GooglePatentsLinkTests(TestCase):
         )
 
 
+class PatentPublicationYearTests(TestCase):
+    """The year comes from the number or a labelled date, never a filing date (#1536)."""
+
+    _FILLER = " A perovskite solar cell module with a sealed barrier layer and printed electrodes."
+    _SCOPE = "https://patentscope.wipo.int/search/en/detail.jsf?docId=CN123456789"
+    _WO_PAGE = "https://patentscope.wipo.int/search/en/WO2022123456"
+    _CN_PAGE = "https://patents.google.com/patent/CN111222333A/en"
+
+    def _build(self, link: str, snippet: str = "", title: str = "Perovskite solar module", domain="patent"):
+        source, reason = _web_source(
+            {"title": title, "snippet": snippet + self._FILLER, "link": link},
+            "P1", domain, date.today(), lambda _url: (True, ""),
+        )
+        assert source is not None, reason
+        return source
+
+    def _assert_year(self, expected: int | None, link: str, snippet: str = "", **kwargs):
+        source = self._build(link, snippet, **kwargs)
+        if expected is None:
+            self.assertIsNone(source.published_date)
+            self.assertNotIn("publication year", source.credibility_reason)
+        else:
+            self.assertEqual(source.published_date, date(expected, 1, 1))
+            self.assertIn(f"; publication year: {expected}; ", source.credibility_reason)
+
+    def test_year_of_each_kind_of_result(self):
+        justia = "https://patents.justia.com/patent/"
+        google = "https://patents.google.com/patent/"
+        for expected, link, snippet, title in (
+            (2022, self._SCOPE, "申请日 21.04.2021 公布日 31.10.2022", None),
+            (2022, self._SCOPE, "公布日 31.10.2022 申请日 21.04.2021", None),
+            (2022, self._SCOPE, "Filing Date 21.04.2021 Publication Date 31.10.2022", None),
+            (None, self._SCOPE, "申请日 21.04.2021", None),
+            (2022, self._WO_PAGE, "", None),
+            (2022, self._WO_PAGE, "Filed 2020", None),
+            (2022, self._SCOPE, "Filing Date 21.04.2021", "KR1020220123456 - Solar module"),
+            (2022, justia + "20220123456", "In 2006, the panel found", None),
+            (2021, justia + "11123456", "Filed: Jun 1, 2018 Date of Patent: Sep 14, 2021", None),
+            (None, self._CN_PAGE, "Since 2009, solar cells have improved.", None),
+            (None, google + "KR200412345Y1/en", "", None),
+            (2022, google + "US20220123456A1/en", "Filed 2019", None),
+            (2024, google + "US20240089371A1/en", "", None),
+            (2024, google + "WO2024149278A1/en", "", None),
+        ):
+            with self.subTest(link=link, snippet=snippet):
+                self._assert_year(expected, link, snippet, title=title or "Perovskite solar module")
+
+    def test_each_label_and_date_form(self):
+        for snippet in (
+            "Publication Date 31.10.2022",
+            "Date of Publication: 2022-10-31",
+            "**Date of Patent**: Oct 31, 2022",
+            "| Publication Date | 31 October 2022 |",
+            "公布日 2022年10月31日",
+            "公开日：2022-10-31",
+            "公告日期 31.10.2022",
+            "公開日 2022年10月31日",
+        ):
+            with self.subTest(snippet=snippet):
+                self._assert_year(2022, self._CN_PAGE, snippet)
+
+    def test_labelled_dates_of_different_years_give_no_year(self):
+        self._assert_year(None, self._CN_PAGE, "公布日 2020-01-01 授权公告日 2022-01-01")
+
+    def test_a_future_year_is_not_taken(self):
+        future = date.today().year + 1
+        self._assert_year(None, f"https://patents.google.com/patent/US{future}0123456A1/en")
+        self._assert_year(None, self._CN_PAGE, f"Publication Date 31.10.{future}")
+
+    def test_a_market_result_is_not_dated_from_its_excerpt(self):
+        source = self._build(
+            "https://www.reuters.com/technology/solar-module-news",
+            "Publication Date 31.10.2022", domain="market",
+        )
+        self.assertIsNone(source.published_date)
+
+
 class BackfilledCitationNoteTests(TestCase):
     """A count the backfill finds is stated in the note, with where it came from (#1035)."""
 
