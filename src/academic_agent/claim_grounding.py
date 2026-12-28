@@ -764,6 +764,53 @@ def _stated_as_bounded_power(number: str, haystack: str) -> bool:
     )
 
 
+_LIST_NUMBER = r"(?:(?:\d{1,3}(?:,\d{3}){1,5}|\d{1,18})(?:\.\d{1,18})?|\.\d{1,18})"
+_LIST_SPACE = r"(?:[ \t]+|[ \t]*\r?\n[ \t]*)"
+#: "97 and 95%", "5, 10, and 15 wt%": a short list of plain numbers, up to its
+#: last one. It doesn't begin inside a longer number, a range or a power of ten, nor
+#: right after one ("5–10, 20 and 25%").
+_NUMBER_LIST = re.compile(
+    rf"(?<![\w.,^±+*/×#$€£¥₹\-−–—])(?<!\d,\s)"
+    rf"(?P<earlier>{_LIST_NUMBER}(?:(?:,{_LIST_SPACE}{_LIST_NUMBER}){{1,8}},?)?)"
+    rf"{_LIST_SPACE}(?:and|or){_LIST_SPACE}(?P<last>{_LIST_NUMBER})",
+    re.IGNORECASE,
+)
+#: Before a list, a word whose number is a name ("Table 2", "phase 3", "refs 3,
+#: 4"), or one that makes the list a range ("between 5 and 10 µm").
+_NAMES_A_NUMBER = re.compile(
+    r"\b(?:(?:tab(?:le)?|fig(?:ure)?|scheme|chart|box|eq(?:uation)?|ref(?:erence)?|citation|claim|note"
+    r"|sec(?:tion)?|chapter|appendix|part|page|pp?|line|row|col(?:umn)?|item|no|number|step|phase|stage"
+    r"|tier|level|layer|grade|class|type|version|group|cohort|arm|trial|study|experiment|example|run"
+    r"|model|sample|batch|set|day|week|month|year)s?|trl|between)\.?[\s-]\s*$",
+    re.IGNORECASE,
+)
+
+
+def _source_figures(text: str) -> list[tuple[str, str]]:
+    """`checkable_figures()` of a source, where a unit written once counts for a whole list.
+
+    "Reached 97 and 95%" states 97% too. This is for sources only: in a finding
+    a wrong guess would become a false accusation. A source's "with 3 and 14%"
+    gives 3%, which can make a finding of 3% look supported. That does less harm.
+    """
+    figures = checkable_figures(text)
+    for listed in _NUMBER_LIST.finditer(text):
+        last = _FIGURE_RE.match(text, listed.start("last"))
+        # The last number may go on: "5 and 10–15%", "5 and 10^6 cycles".
+        if last is None or last.group("num") != listed.group("last") or "±" in last.group():
+            continue
+        unit = _figure_unit(last, text)
+        before = text[max(0, listed.start() - 24): listed.start()]
+        if not unit or unit.startswith(_UNKNOWN_UNIT) or _NAMES_A_NUMBER.search(before):
+            continue
+        for raw in re.findall(_LIST_NUMBER, listed.group("earlier")):
+            number = _normalize_number(raw)
+            is_year = "." not in number and 1900 <= int(number) <= 2100
+            if not is_year and (number, unit) not in figures:
+                figures.append((number, unit))
+    return figures
+
+
 def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
     """Whether a cited source states this round value in the same unit after a bound word.
 
@@ -865,12 +912,12 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
             continue
 
         haystack = _TEXT_BREAK.join(_source_text(s) for s in cited)
-        present = checkable_figures(haystack)
+        present = _source_figures(haystack)
         # Something unreadable in a text leaves open whether a figure is missing
         # from it. An excerpt can't show that a figure is missing anyway, so its
         # "25 pages" or "5–10 USD" must not excuse one the other sources lack.
         full_text = _TEXT_BREAK.join(_source_text(s) for s in checkable)
-        full_figures = checkable_figures(full_text)
+        full_figures = _source_figures(full_text)
         readable = [(number, unit) for number, unit in figures if not unit.startswith(_UNKNOWN_UNIT)]
         unreadable = [(number, unit) for number, unit in figures if unit.startswith(_UNKNOWN_UNIT)]
 
