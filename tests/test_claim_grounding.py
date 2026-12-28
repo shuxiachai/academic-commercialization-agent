@@ -288,6 +288,158 @@ class SilenceIsNotDisagreementTests(TestCase):
         )
         self.assertEqual(check_report(report).unverifiable_count, 1)
 
+    def test_excerpt_presence_issue_table(self):
+        snippet_reason = (
+            "every cited source carries only a search snippet, which is "
+            "a fragment — a figure missing from it is not evidence the "
+            "source lacks it"
+        )
+        cases = (
+            (
+                "efficiency reached 26.1%",
+                [_Source("M1", "We measured 26.1%.", summary_source="search_snippet")],
+                "grounded", ("26.1%",), (), (1, 0, 0), None,
+            ),
+            (
+                "efficiency reached 26.1%",
+                [_Source("M1", "No matching figure.", summary_source="search_snippet")],
+                "unverifiable", (), (), (0, 0, 1), snippet_reason,
+            ),
+            (
+                "efficiency reached 26.1% and lasted 500 cycles",
+                [_Source("M1", "We measured 26.1%.", summary_source="search_snippet")],
+                "unverifiable", ("26.1%",), (), (0, 0, 1), snippet_reason,
+            ),
+            (
+                "efficiency reached 26.1%",
+                [
+                    _Source("A1", _abstract("No matching figure.")),
+                    _Source("M1", "We measured 26.1%.", summary_source="search_snippet"),
+                ],
+                "grounded", ("26.1%",), (), (1, 0, 0), None,
+            ),
+            (
+                "efficiency reached 26.1%",
+                [
+                    _Source("A1", _abstract("No matching figure.")),
+                    _Source("M1", "Also no matching figure.", summary_source="search_snippet"),
+                ],
+                "ungrounded", (), ("26.1%",), (1, 1, 0), None,
+            ),
+        )
+        for claim, sources, status, grounded, ungrounded, counts, reason in cases:
+            with self.subTest(claim=claim, sources=[s.summary_source for s in sources]):
+                report = _Report([_Finding("F1", claim, [s.source_id for s in sources])], sources)
+                result = check_report(report)
+                check = result.checks[0]
+                self.assertEqual((result.checked_count, result.ungrounded_count,
+                                  result.unverifiable_count), counts)
+                self.assertEqual((check.status, check.grounded, check.ungrounded,
+                                  check.unverifiable_reason),
+                                 (status, grounded, ungrounded, reason))
+                self.assertEqual(check.as_dict().get("grounded_figures"),
+                                 list(grounded) if grounded else None)
+
+    def test_figures_split_across_excerpts_and_abstract_are_found(self):
+        cases = (
+            [
+                _Source("M1", "We measured 26.1%.", summary_source="search_snippet"),
+                _Source("M2", "The cell lasted 500 cycles.", summary_source="search_snippet"),
+            ],
+            [
+                _Source("A1", _abstract("We measured 26.1%.")),
+                _Source("M1", "The cell lasted 500 cycles.", summary_source="search_snippet"),
+            ],
+        )
+        for sources in cases:
+            with self.subTest(sources=[s.summary_source for s in sources]):
+                report = _Report(
+                    [_Finding("F1", "efficiency reached 26.1% and lasted 500 cycles",
+                              [s.source_id for s in sources])],
+                    sources,
+                )
+                result = check_report(report)
+                check = result.checks[0]
+                self.assertEqual((result.checked_count, result.ungrounded_count,
+                                  result.unverifiable_count), (1, 0, 0))
+                self.assertEqual((check.status, check.grounded, check.ungrounded),
+                                 ("grounded", ("26.1%", "500 cycles"), ()))
+
+    def test_short_unlabelled_text_counts_presence_but_not_absence(self):
+        snippet_reason = (
+            "every cited source carries only a search snippet, which is "
+            "a fragment — a figure missing from it is not evidence the "
+            "source lacks it"
+        )
+        source = _Source("A1", "Short note with 26.1%.", summary_source=None)
+
+        found = check_report(_Report([_Finding("F1", "efficiency reached 26.1%", ["A1"])], [source]))
+        self.assertEqual((found.checked_count, found.ungrounded_count, found.unverifiable_count), (1, 0, 0))
+        self.assertEqual((found.checks[0].status, found.checks[0].grounded), ("grounded", ("26.1%",)))
+
+        partial = check_report(_Report(
+            [_Finding("F1", "efficiency reached 26.1% and lasted 500 cycles", ["A1"])], [source]))
+        check = partial.checks[0]
+        self.assertEqual((partial.checked_count, partial.ungrounded_count, partial.unverifiable_count), (0, 0, 1))
+        self.assertEqual((check.status, check.grounded, check.ungrounded, check.unverifiable_reason),
+                         ("unverifiable", ("26.1%",), (), snippet_reason))
+        self.assertEqual(check.as_dict().get("grounded_figures"), ["26.1%"])
+
+    def test_excerpt_presence_still_checks_units_and_whole_numbers(self):
+        for summary, status, grounded, counts in (
+            ("We measured 26.1%.", "grounded", ("26.1%",), (1, 0, 0)),
+            ("We measured 26.1 Wh/kg.", "unverifiable", (), (0, 0, 1)),
+            ("We measured 126.1%.", "unverifiable", (), (0, 0, 1)),
+        ):
+            with self.subTest(summary=summary):
+                report = _Report(
+                    [_Finding("F1", "efficiency reached 26.1%", ["M1"])],
+                    [_Source("M1", summary, summary_source="search_snippet")],
+                )
+                result = check_report(report)
+                check = result.checks[0]
+                self.assertEqual((result.checked_count, result.ungrounded_count,
+                                  result.unverifiable_count), counts)
+                self.assertEqual((check.status, check.grounded, check.ungrounded),
+                                 (status, grounded, ()))
+
+    def test_an_excerpt_that_lacks_the_figure_does_not_hide_that_it_is_missing(self):
+        for claim, excerpt in (
+            ("efficiency reached 26.1%", "A module costs 5–10 USD."),
+            ("the share reached 25%", "Report, PDF, 25 pages."),
+            ("it was cooled by 4 °C", "It was charged at 4 C."),
+        ):
+            with self.subTest(claim=claim):
+                sources = [
+                    _Source("A1", _abstract("No matching figure.")),
+                    _Source("M1", excerpt, summary_source="search_snippet"),
+                ]
+                check = check_report(_Report([_Finding("F1", claim, ["A1", "M1"])], sources)).checks[0]
+                self.assertEqual((check.status, check.grounded), ("ungrounded", ()))
+
+    def test_a_figure_cut_off_in_an_excerpt_is_not_joined_with_the_next_text(self):
+        sources = [
+            _Source("M1", "The cell lasted 500", summary_source="search_snippet"),
+            _Source("M2", "No figure.", summary_source="search_snippet", title="Cycles of growth"),
+        ]
+        check = check_report(_Report(
+            [_Finding("F1", "the cell lasted 500 cycles", ["M1", "M2"])], sources)).checks[0]
+        self.assertEqual((check.status, check.grounded), ("unverifiable", ()))
+
+    def test_excerpts_alone_keep_their_reason_unless_they_state_a_limit(self):
+        for claim, summary, reason in (
+            ("it took 24.5 furlongs", "It took 24.5 furlongs.", "only a search snippet"),
+            ("it is 5–10% better", "It is better.", "only a search snippet"),
+            ("efficiency reached 26.1%", "It costs 5–10 USD.", "only a search snippet"),
+            ("it stores 400 Wh/kg", "It stores up to 400 Wh/kg.", "only as a limit or an estimate"),
+        ):
+            with self.subTest(claim=claim):
+                check = check_report(_Report(
+                    [_Finding("F1", claim, ["M1"])],
+                    [_Source("M1", summary, summary_source="search_snippet")])).checks[0]
+                self.assertEqual(check.status, "unverifiable")
+                self.assertIn(reason, check.unverifiable_reason)
+
     def test_a_claim_citing_nothing_in_the_registry_is_unverifiable(self):
         report = _Report(
             findings=[_Finding("F1", "efficiency reached 26.1%", ["A9"])],

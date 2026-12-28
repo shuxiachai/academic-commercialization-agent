@@ -530,7 +530,7 @@ const STRINGS = {
     // evidence agents' structured findings, and the report is written from
     // those afterwards. A reader who took the old sentence at face value would
     // have credited the final text with a check it never received.
-    grounding_lede: "Whether the figures the analysis relies on appear in the saved text of the sources cited for them. What is checked is the findings the report was written from, not every sentence of the finished report. The claims are quoted as the academic, patent and market agents recorded them, in English.",
+    grounding_lede: "Whether the figures the analysis relies on appear in the saved text of the sources cited for them. What is checked is the findings the report was written from, not every sentence of the finished report. The claims are quoted as the academic, patent and market agents recorded them, in English. For a source saved only as a search excerpt, a figure found in it counts; one not found there is left open.",
     grounding_checked: "checked",
     grounding_ungrounded: "figure not in the cited source",
     grounding_unverifiable: "could not be checked",
@@ -1661,7 +1661,7 @@ const STRINGS = {
     retrieval_flow_low_score: "相关度 {score}，低于 {min}",
     retrieval_flow_abstracts: "另有 {n} 篇标题对题的论文因为拿不到摘要没有采用，见下方查询审计。",
     retrieval_flow_abstracts_one: "另有 1 篇标题对题的论文因为拿不到摘要没有采用，见下方查询审计。",
-    grounding_lede: "评估所依据的数字，是否出现在所引来源保存下来的文本里。核对的是报告所依据的结论，不是成文报告的每一句话。结论按学术、专利、市场三个智能体记录的原文引用，均为英文。",
+    grounding_lede: "评估所依据的数字，是否出现在所引来源保存下来的文本里。核对的是报告所依据的结论，不是成文报告的每一句话。结论按学术、专利、市场三个智能体记录的原文引用，均为英文。如果来源只保存了搜索摘录，在摘录里找到的数字算作核对过；没有找到的不下结论。",
     grounding_checked: "已核对",
     grounding_ungrounded: "来源正文中没有该数字",
     grounding_unverifiable: "无法核对",
