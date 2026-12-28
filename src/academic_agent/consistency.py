@@ -19,7 +19,7 @@ Scoped to the conclusions rather than the whole report. Sections 1-4 describe
 what the evidence says, including what competitors claim, and a strong phrase
 there is usually a fact about somebody else.
 
-Reads English and Simplified Chinese. A report in another language is
+Reads English and Chinese in either script. A report in another language is
 reported as unchecked, never as consistent: the result page shows "not run"
 for an absent verdict, and an empty phrase table would otherwise turn every
 such report into "the recommendation matches the score".
@@ -43,7 +43,7 @@ from academic_agent.evidence import _REQUIRED_REPORT_HEADINGS
 #: are read as well when the caller has them.
 _CONCLUSION_SECTIONS: dict[str, tuple[str, ...]] = {
     "en": ("Executive Summary", "Commercialization Opportunities"),
-    "zh": ("执行摘要", "商业化机遇", "商业化机会"),
+    "zh": ("执行摘要", "商业化机遇", "商业化机会", "執行摘要", "商業化機遇", "商業化機會"),
 }
 #: Where the two conclusion headings sit in the required heading list, which
 #: is also the order the heading translator keeps.
@@ -120,6 +120,28 @@ _NEGATIONS_ZH = re.compile(
     r"(?:尚未|并未|未|不宜|不应|不能|不建议|不推荐|不足|不可|不具备|无法|并非|缺乏|难以|"
     r"仍需|还需|需要|须|之前|直到|一旦|除非|才|没有|尚不|还不|远未|有待|若|如果|假如|只有)")
 
+#: The same advice in a Traditional Chinese report, with the same thresholds, as
+#: Taiwan words it: 商品化 and 事業化 beside 商業化, 立刻 and 即刻 beside 立即,
+#: 切入市場 beside 進入市場, 水準 for 水平. Only a Traditional report is read for
+#: these. No such run is on disk, so they are not calibrated as the others are.
+_COMMERCIALISING_TW = "(?:商業化|產業化|市場化|商品化|事業化)"
+_AT_ONCE_TW = "(?:立即|立刻|即刻)"
+_STRONG_RECOMMENDATIONS_TW: tuple[tuple[str, float], ...] = (
+    (_AT_ONCE_TW + "(?:啟動|開展|推動|推進|進行|實施|投入)?" + _COMMERCIALISING_TW, 60),
+    ("建議" + _AT_ONCE_TW + "量產", 60),
+    ("已經?(?:具備|做好|達到)了?(?:" + _COMMERCIALISING_TW + "|量產)的?(?:條件|準備|要求|水準)", 60),
+    (_COMMERCIALISING_TW + "(?:條件)?已經?(?:成熟|就緒)", 60),
+    ("(?:應|應當|應該|可以|可|建議)(?:盡快|儘快|盡速|儘速|直接|馬上|" + _AT_ONCE_TW + ")?"
+     "(?:進入|推向|投放|切入|跨入)市場", 60),
+    ("強烈(?:建議|推薦)|高度推薦", 55),
+    ("極具投資價值|極具吸引力的投資|非常有吸引力的投資|絕佳的投資", 60),
+    ("低風險的?投資", 60),
+)
+_NEGATIONS_TW = re.compile(
+    "尚未|並未|未|不宜|不應|不能|不建議|不推薦|不足|不可|不具備|無法|並非|缺乏|難以|"
+    "仍需|還需|需要|須|之前|直到|一旦|除非|才|沒有|尚不|還不|遠未|有待|若|如果|假如|只有|"
+    "仍待|尚待|切勿|唯有|惟有|倘")
+
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 
 
@@ -195,15 +217,19 @@ def _conclusion_headings(localized_headings: Sequence[str]) -> tuple[str, ...]:
 def _readable(output_language: str | None) -> bool:
     """Whether a phrase table exists for the report's language.
 
-    None is a run that did not record one; its headings decide. Traditional
-    Chinese is excluded on purpose: the stems and phrases are simplified, and
-    reading a traditional report with them would find the headings through
-    the run's own translations and then nothing in the text.
+    None is a run that did not record one; its headings decide.
     """
     if output_language is None:
         return True
     name = output_language.casefold()
-    return "english" in name or ("chinese" in name and "traditional" not in name)
+    return "english" in name or "chinese" in name
+
+
+def _traditional(report_markdown: str, output_language: str | None) -> bool:
+    """Whether the report is in Traditional Chinese; its heading decides for a run that did not record a language."""
+    if output_language is None:
+        return "執行摘要" in report_markdown
+    return "traditional" in output_language.casefold()
 
 
 def _negated(text: str, start: int, negations: re.Pattern[str]) -> bool:
@@ -274,7 +300,9 @@ def _check(
     findings: list[Inconsistency] = []
 
     tables = [(_STRONG_RECOMMENDATIONS, _NEGATIONS)]
-    if _CJK.search(text):
+    if _traditional(report_markdown, output_language):
+        tables.append((_STRONG_RECOMMENDATIONS_TW, _NEGATIONS_TW))
+    elif _CJK.search(text):
         tables.append((_STRONG_RECOMMENDATIONS_ZH, _NEGATIONS_ZH))
     assertions = [hit for table, negations in tables
                   for hit in _assertions(text, table, negations)]

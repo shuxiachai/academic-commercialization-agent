@@ -881,8 +881,8 @@ than defaulting missing data to zero or agreement. This neither rewrites stored
 artifacts nor changes scoring/heuristics. Healthy report tabs remain usable.
 Normalized dimensions accept fractions in 1..maximum, not just rubric integers.
 
-The report-versus-scorecard check reads English and Simplified Chinese
-conclusions. It finds the two conclusion sections by built-in heading stems and
+The report-versus-scorecard check reads English, Simplified Chinese and
+Traditional Chinese conclusions. It finds the two conclusion sections by built-in heading stems and
 by the run's own translated headings, so a Chinese run gets a verdict; a report
 in a language without a phrase table is left unchecked, which the reliability
 panel shows as "not run", never as consistent. See the
@@ -905,7 +905,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v35`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v36`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -989,6 +989,8 @@ In v34, the decision card reads a French condition on a GO ("sous réserve",
 English and Chinese conditions.
 In v35, the brief removes empty brackets, including （）, and extra spaces left
 by citations such as `([A1])`. The report keeps its citations.
+In v36, the brief finds the summary sentence, the route and the first gate of a
+Traditional Chinese report, as it does in Simplified Chinese.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

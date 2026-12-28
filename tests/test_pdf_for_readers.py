@@ -330,7 +330,8 @@ def test_the_first_page_of_a_traditional_chinese_pdf_is_in_traditional_chinese(r
     title, summary, *others = HEADING_TRANSLATIONS["Traditional Chinese"]
     body = [f"{title}海水淡化薄膜", summary, "這份虛構的報告說明離島供水的薄膜 [A1]。"]
     for heading in others:
-        body += [heading, "**結論：DEFER。** 試驗廠數據尚未取得 [A1]。" if heading == others[4] else "內容。"]
+        body += [heading, "**結論：DEFER。** 試驗廠數據尚未取得 [A1]。\n\n**首選路線：** 授權給薄膜廠商 [A1]。"
+                 if heading == others[4] else "內容。"]
     (run_dir / "commercialization_report.md").write_text(add_applicability_block(
         "\n\n".join(body) + "\n", decision_gate=context.gate_snapshot(), output_language="Traditional Chinese",
     ), encoding="utf-8")
@@ -341,7 +342,8 @@ def test_the_first_page_of_a_traditional_chinese_pdf_is_in_traditional_chinese(r
                  "技術就緒度·TRL", "來源：共24筆·學術8·專利8·市場8",
                  "自動檢查：5項檢查中有1項提出提醒，使用本報告前建議先閱讀（引用查核）",
                  "決策情境：已提供：決策支援", "報告本身的摘要：", "最大風險：耐久性尚未證實。",
-                     "評分卡列出的一個機會："):
+                     # The report's own route, not the scorecard's opportunity (#1316).
+                     "如果決定推進，首選路線是：授權給薄膜廠商。"):
         assert said in first, said
     for page in pages:
         flat = _flat(page).replace("GO / NO-GO", "").replace("made-up", "").replace("DEFER", "")

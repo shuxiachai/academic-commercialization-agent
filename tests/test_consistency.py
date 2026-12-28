@@ -288,7 +288,7 @@ class ChineseReportTests(unittest.TestCase):
         japanese = ("# 学術成果商業化評価：", "## エグゼクティブサマリー", "## 1. 技術概要", "## 2. 特許",
                     "## 3. 対象産業", "## 4. 競合", "## 5. 商業化の機会と提言", "## 証拠の限界", "## 参考文献")
         report = "\n".join(f"{h}\n\n本文。" for h in japanese)
-        for language in ("Japanese", "Traditional Chinese", "German"):
+        for language in ("Japanese", "Korean", "German"):
             with self.subTest(language=language):
                 result = check(report, {"overall_score": 40.0},
                                output_language=language, localized_headings=japanese)
@@ -303,6 +303,120 @@ class ChineseReportTests(unittest.TestCase):
         clean = check(_report(), {"overall_score": 40.0}, output_language="English")
         self.assertTrue(clean.checked)
         self.assertEqual(clean.findings, ())
+
+
+_REPORT_TW = """# 學術成果商業化評估：示例技術
+
+## 執行摘要
+
+{summary}
+
+## 1. 技術概述與成熟度
+
+現有製程已商業化並廣泛部署，建議立即商業化的是既有業者。
+
+## 5. {heading}
+
+{recommendation}
+
+## 證據侷限
+
+來源稀少。
+"""
+
+
+def _report_tw(summary: str = "該領域尚處早期。", recommendation: str = "建議審慎推進。",
+               heading: str = "商業化機會與建議") -> str:
+    return _REPORT_TW.format(summary=summary, recommendation=recommendation, heading=heading)
+
+
+class TraditionalChineseReportTests(unittest.TestCase):
+    """The same findings in Traditional characters and in the words Taiwan uses."""
+
+    def _findings(self, phrasing, score=40.0, language="Traditional Chinese"):
+        result = check(_report_tw(recommendation=phrasing), {"overall_score": score}, output_language=language)
+        self.assertTrue(result.checked)
+        return result.findings
+
+    def test_a_contradiction_is_flagged_and_quoted_in_its_own_characters(self):
+        finding, = self._findings("綜合資料品質與軟體成熟度，建議立即啟動商業化。")
+        self.assertEqual((finding.severity, finding.kind), ("blocker", "recommendation_exceeds_score"))
+        self.assertIn("'立即啟動商業化'", finding.detail)
+        self.assertIn("綜合資料品質與軟體成熟度，建議立即啟動商業化。", finding.excerpt)
+
+    def test_the_same_report_without_the_contradiction_is_not_flagged(self):
+        self.assertEqual(self._findings("建議審慎推進。"), ())
+        self.assertEqual(self._findings("建議立即啟動商業化。", score=72.0), ())
+
+    def test_each_phrase_is_caught(self):
+        for phrasing in (
+            "建議立即進入市場。", "建議立即量產。", "立即推進產業化是最佳選擇。", "該技術已具備商業化條件。",
+            "該技術已經做好量產準備。", "商業化條件已成熟。", "商業化已經就緒。", "建議盡快進入市場。",
+            "應該馬上推向市場。", "強烈建議投資該方向。", "強烈推薦此方案。", "這是極具投資價值的機會。",
+            "這是極具吸引力的投資。", "對投資人而言這是低風險的投資。",
+            "建議立刻推動商品化。", "應即刻投入事業化。", "該技術已達到量產水準。", "商品化條件已就緒。",
+            "建議儘速切入市場。", "可直接跨入市場。",
+        ):
+            with self.subTest(phrasing=phrasing):
+                self.assertEqual(len(self._findings(phrasing)), 1)
+
+    def test_every_wording_of_a_phrase_is_caught(self):
+        wordings = [f"{at_once}{verb}{goal}。"
+                    for at_once in ("立即", "立刻", "即刻")
+                    for verb in ("", "啟動", "開展", "推動", "推進", "進行", "實施", "投入")
+                    for goal in ("商業化", "產業化", "市場化", "商品化", "事業化")]
+        wordings += [f"該技術{already}{has}{goal}{level}。"
+                     for already in ("已", "已經") for has in ("具備", "做好", "達到了")
+                     for goal in ("商業化", "產業化", "量產的", "商品化", "事業化")
+                     for level in ("條件", "準備", "要求", "水準")]
+        wordings += [f"{goal}已{ready}。" for goal in ("商業化", "商品化條件", "事業化") for ready in ("成熟", "經就緒")]
+        wordings += [f"{should}{soon}{enter}市場。"
+                     for should in ("應", "應當", "應該", "可以", "可", "建議")
+                     for soon in ("", "盡快", "儘快", "盡速", "儘速", "立即", "立刻", "即刻", "直接", "馬上")
+                     for enter in ("進入", "推向", "投放", "切入", "跨入")]
+        wordings += ["這是非常有吸引力的投資。", "這是絕佳的投資。", "高度推薦。"]
+        for phrasing in wordings:
+            if len(self._findings(phrasing)) != 1:
+                self.fail(f"not caught: {phrasing}")
+
+    def test_denied_or_conditional_advice_is_not_advice(self):
+        for phrasing in (
+            "目前尚不建議立即商業化。", "在完成中試驗證之前，不宜立即推進商業化。", "該技術尚未具備商業化條件。",
+            "若成本問題得到解決，可立即商業化。", "只有在介面穩定性驗證後才能進入市場。", "並非已具備量產條件。",
+            "沒有證據顯示商業化條件已成熟。", "難以立即商業化。", "無法立即商業化。", "仍須補足資料，方可進入市場。",
+            "還需驗證，再立即商業化。", "還不可立即商業化。", "遠未達到可立即商業化的程度。", "仍待驗證，再立即商業化。",
+            "毋須立即商業化。", "惟有取得認證，方可切入市場。", "不應立即商業化。", "切勿立即商業化。", "唯有取得認證，方可切入市場。", "倘取得認證，可立刻商品化。", "尚待臨床資料，應即刻投入事業化。",
+        ):
+            with self.subTest(phrasing=phrasing):
+                self.assertEqual(self._findings(phrasing), ())
+
+    def test_advice_about_patents_or_research_is_not_a_verdict(self):
+        for phrasing in ("建議立即申請專利。", "立即啟動研發計畫。", "低風險場景市場切入。", "這些技術進步值得投資。"):
+            with self.subTest(phrasing=phrasing):
+                self.assertEqual(self._findings(phrasing), ())
+
+    def test_section_one_is_not_read(self):
+        self.assertEqual(self._findings("建議審慎推進。"), ())
+        self.assertNotIn("既有業者", conclusion_text(_report_tw()))
+
+    def test_a_run_that_recorded_no_language_is_read_by_its_heading(self):
+        for heading in ("商業化機會與建議", "商業化機遇與建議"):
+            with self.subTest(heading=heading):
+                result = check(_report_tw(recommendation="建議立刻推動商品化。", heading=heading), {"overall_score": 40.0})
+                self.assertEqual(len(result.findings), 1)
+
+    def test_words_read_only_in_a_traditional_report_leave_a_simplified_one_as_before(self):
+        for phrasing in ("应立刻商品化。", "即刻商品化。"):
+            for language in ("Simplified Chinese", "Chinese", None):
+                with self.subTest(phrasing=phrasing, language=language):
+                    result = check(_report_zh(recommendation=phrasing), {"overall_score": 40.0}, output_language=language)
+                    self.assertEqual(result.findings, ())
+
+    def test_the_traditional_table_has_no_simplified_character(self):
+        from academic_agent import consistency
+
+        for pattern in (*(p for p, _ in consistency._STRONG_RECOMMENDATIONS_TW), consistency._NEGATIONS_TW.pattern):
+            pattern.encode("big5")  # which has no Simplified-only character
 
 
 class RealChineseReportsTests(unittest.TestCase):
