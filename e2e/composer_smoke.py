@@ -364,6 +364,151 @@ def _paid_refresh_case(browser, base: str, operation: str) -> int:
         context.close()
 
 
+def _offline_paid_journey(browser, base: str) -> int:
+    """Offline before dispatch sends nothing, leaves no mark, and works once online."""
+    return sum(
+        _offline_paid_case(browser, base, operation, language)
+        for operation, language in (
+            ("run", "English"),
+            ("pdf", "Simplified Chinese"),
+            ("resume", "English"),
+        )
+    )
+
+
+def _offline_paid_case(browser, base: str, operation: str, language: str) -> int:
+    """Exercise navigator.onLine === false across all three paid actions."""
+    context = browser.new_context(locale=SMOKE_LOCALE)
+    posts: list[Route] = []
+    faults: list[str] = []
+    run_id = "20260908T000000Z-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    expected = (
+        "Cannot reach the server. Check your connection and try again."
+        if language == "English"
+        else "连接不上服务器，请检查网络后重试。"
+    )
+
+    def intercept(route: Route) -> None:
+        request = route.request
+        url = urlsplit(request.url)
+        if url.netloc != urlsplit(base).netloc:
+            faults.append("External request")
+            route.abort()
+        elif request.method == "POST" and url.path in {
+            "/api/runs", "/api/papers", f"/api/runs/{run_id}/resume",
+        }:
+            posts.append(route)
+        elif request.method != "GET":
+            faults.append(f"Unexpected method: {request.method}")
+            route.abort()
+        elif url.path == "/api/access/check":
+            _json(route, {"ok": True})
+        elif url.path == "/api/runs":
+            _json(route, {"runs": []})
+        elif url.path == f"/api/runs/{run_id}/progress":
+            _json(route, {"run_id": run_id, "topic": "Offline parent", "state": "failed",
+                "stage": "Failed", "steps": [], "artifacts": [], "elapsed_seconds": 0,
+                "checkpointing": {"committed_nodes": ["retrieval"]}})
+        elif url.path == "/health":
+            _json(route, {"active_runs": 0, "active_paid_operations": 0, "max_concurrent": 5})
+        elif url.path == f"/run/{run_id}":
+            route.fulfill(path=str(PROJECT_ROOT / "web/index.html"), content_type="text/html")
+        elif answer_landing_read(route):
+            pass
+        elif url.path == "/" or url.path.startswith("/static/"):
+            route.continue_()
+        else:
+            faults.append(f"Unexpected path: {url.path}")
+            route.abort()
+
+    context.route("**/*", intercept)
+    page = context.new_page()
+    page.on("pageerror", lambda error: faults.append(str(error)))
+    pdf = {"name": "offline.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-offline"}
+    try:
+        page.goto(f"{base}/run/{run_id}" if operation == "resume" else base)
+        if language != "English":
+            page.locator("#ui-lang").select_option(language)
+        if operation == "run":
+            page.locator("#topic").fill("Offline assessment topic")
+            page.locator("#language").select_option("French")
+            page.locator("#profile").select_option("clean_tech")
+            page.locator("#pdf-input").set_input_files({
+                "name": "keep.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-keep",
+            })
+            _wait_requests(page, posts, 1)
+            _json(posts[0], {"paper_id": "keep-paper", "title": "Keep this paper"})
+            expect(page.locator("#attachment")).to_contain_text("Keep this paper")
+        elif operation == "pdf":
+            page.locator("#topic").fill("Offline paper topic")
+            page.locator("#language").select_option("French")
+            page.locator("#profile").select_option("clean_tech")
+        else:
+            expect(page.locator(f'[data-resume-run="{run_id}"]')).to_be_enabled()
+
+        before = len(posts)
+        context.set_offline(True)
+        page.wait_for_function("() => navigator.onLine === false")
+        if operation == "resume":
+            page.locator(f'[data-resume-run="{run_id}"]').click()
+        elif operation == "pdf":
+            page.locator("#pdf-input").set_input_files(pdf)
+        else:
+            page.locator("#run-btn").click()
+
+        expect(page.locator("#toasts .toast").last).to_have_text(expected)
+        expect(page.locator("#paid-receipt-notice")).to_be_hidden()
+        expect(page.locator("#paid-receipt-message")).to_have_text("")
+        assert page.evaluate(
+            "() => [sessionStorage.getItem('paid-request-unconfirmed-v1'), sessionStorage.getItem('paid-receipt-keys-v1')]"
+        ) == [None, None]
+        page.wait_for_timeout(30)
+        assert len(posts) == before, "Offline attempt must not send a request"
+        if operation == "run":
+            expect(page.locator("#run-btn")).to_be_enabled()
+            expect(page.locator("#topic")).to_have_value("Offline assessment topic")
+            expect(page.locator("#language")).to_have_value("French")
+            expect(page.locator("#profile")).to_have_value("clean_tech")
+            expect(page.locator("#attachment")).to_contain_text("Keep this paper")
+        elif operation == "pdf":
+            expect(page.locator("#attach-btn")).to_be_enabled()
+            expect(page.locator("#attach-btn")).not_to_have_attribute("aria-disabled", "true")
+            expect(page.locator("#topic")).to_have_value("Offline paper topic")
+            expect(page.locator("#language")).to_have_value("French")
+            expect(page.locator("#profile")).to_have_value("clean_tech")
+            expect(page.locator("#attachment")).to_be_hidden()
+        else:
+            expect(page.locator(f'[data-resume-run="{run_id}"]')).to_be_enabled()
+
+        context.set_offline(False)
+        page.wait_for_function("() => navigator.onLine === true")
+        if operation == "resume":
+            page.locator(f'[data-resume-run="{run_id}"]').click()
+        elif operation == "pdf":
+            page.locator("#pdf-input").set_input_files(pdf)
+        else:
+            page.locator("#run-btn").click()
+        _wait_requests(page, posts, before + 1)
+        expected_path = (
+            "/api/runs" if operation == "run"
+            else "/api/papers" if operation == "pdf"
+            else f"/api/runs/{run_id}/resume"
+        )
+        assert urlsplit(posts[-1].request.url).path == expected_path
+        _json(posts[-1], {"detail": "Explicit fixture rejection"}, status=422)
+        if operation == "resume":
+            expect(page.locator(f'[data-resume-run="{run_id}"]')).to_be_enabled()
+        elif operation == "pdf":
+            expect(page.locator("#attach-btn")).to_be_enabled()
+        else:
+            expect(page.locator("#run-btn")).to_be_enabled()
+        assert len(posts) == before + 1
+        assert not faults, faults
+        return len(posts)
+    finally:
+        context.close()
+
+
 def _plan_preview_journey(browser, base: str) -> int:
     """A code holder confirms or edits the planner's reading before a run.
 
@@ -1695,6 +1840,7 @@ def main() -> None:
             context_posts = _decision_context_journey(browser, base)
             wait_posts = _waiting_journey(browser, base)
             refresh_posts = _paid_refresh_journey(browser, base)
+            offline_posts = _offline_paid_journey(browser, base)
             history_reads = _history_generation_journey(browser, base)
             loading_posts = _loading_journey(browser, base)
             phone_bar_posts = _phone_bar_journey(browser, base)
@@ -1717,6 +1863,7 @@ def main() -> None:
                       "decision_context_stubbed_posts": context_posts,
                       "waiting_stubbed_posts": wait_posts,
                       "refresh_stubbed_posts": refresh_posts,
+                      "offline_stubbed_posts": offline_posts,
                       "history_held_reads": history_reads,
                       "loading_journey_posts": loading_posts,
                       "phone_bar_stubbed_posts": phone_bar_posts,

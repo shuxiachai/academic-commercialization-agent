@@ -226,8 +226,18 @@ function paintKeyFormDismiss() {
   button.textContent = t(key);
 }
 
+// Whether the browser has no network, and says so. Nothing was sent then, so
+// nothing has to be marked as unconfirmed. Only `false` counts: a browser that
+// is wrongly "online" locks after a failure, which is better than paying twice.
+function toldOffline() {
+  if (globalThis.navigator?.onLine !== false) return false;
+  toast(t("msg_network"), "error");
+  return true;
+}
+
 // `opener` is what was pressed: it gets focus back if the key form is closed.
 async function performPaidRequest(request, deliver, operation = "run", opener = null) {
+  if (toldOffline()) return false;
   if (accountMode && !accountVerified && !(await confirmVerified())) return false;
   // An account pays with its own keys. Ask for them here, once, rather than
   // letting the server refuse with byok_required after the intent is recorded.
@@ -2524,6 +2534,7 @@ $("#compose-form").addEventListener("submit", async (e) => {
   // run yet should not spend a model call learning that.
   const submittedTopic = topic.value.trim();
   if (accountMode && !accountVerified) {
+    if (toldOffline()) return;
     confirmingVerified = true;
     try {
       if (!(await confirmVerified())) return;
