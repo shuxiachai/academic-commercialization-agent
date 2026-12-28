@@ -3704,6 +3704,8 @@ export function renderRetrievalDiagnostics(data, shortfall = null) {
   wrap.append(plan);
 
   const audit = Array.isArray(data.audit) ? data.audit : [];
+  const unreadPatents = unreadPatentPages(data);
+  if (unreadPatents) wrap.append(el("p", "sources__warning", unreadPatentPagesNote(unreadPatents)));
   if (!audit.length) {
     wrap.append(el("p", "empty-note", t("retrieval_no_audit")));
     return wrap;
@@ -4061,6 +4063,39 @@ export function openSoleReadableSavedExcerpt(results) {
   return true;
 }
 
+const PATENT_UNREAD_NOTE = /^([^:]+): (?:no applicant found \(unreadable\)(?:; [^,]+(?:, .*)?)?|page not read within .+|page could not be read)$/;
+
+/** { ids, total } of patent pages that could not be read, or null when none failed. */
+export function unreadPatentPages(record) {
+  if (!detailRecord(record) || !Array.isArray(record.audit)) return null;
+  let total = 0;
+  const fromNotes = [];
+  for (const row of record.audit) {
+    if (!detailRecord(row) || typeof row.query !== "string" || !row.query.startsWith("[Patent-Applicants]")) continue;
+    if (Number.isSafeInteger(row.result_count) && row.result_count > 0) total += row.result_count;
+    if (Array.isArray(row.rejected_reasons)) {
+      for (const note of row.rejected_reasons) {
+        const m = typeof note === "string" ? PATENT_UNREAD_NOTE.exec(note) : null;
+        if (m && m[1].trim()) fromNotes.push(m[1].trim());
+      }
+    }
+  }
+  if (total <= 0) return null;
+  const explicit = record.unread_patent_pages;
+  const rawIds = Array.isArray(explicit) && explicit.every(item => typeof item === "string" && item.trim())
+    ? explicit.map(item => item.trim())
+    : fromNotes;
+  const ids = [...new Set(rawIds)];
+  return ids.length ? { ids, total } : null;
+}
+
+function unreadPatentPagesNote({ ids, total }) {
+  return t("sources_patent_pages_unread")
+    .replace("{n}", String(ids.length))
+    .replace("{total}", String(total))
+    .replace("{ids}", () => ids.join(", "));
+}
+
 function renderSources(collection) {
   const wrap = el("div", "sources sources--browser");
   const admitted = admitSavedSources(collection);
@@ -4070,6 +4105,8 @@ function renderSources(collection) {
   wrap.append(el("p", "sources__plain", t("sources_plain")));
   wrap.append(el("p", "sources__disclosure", t("sources_disclosure")));
   if (admitted.partial) wrap.append(el("p", "sources__warning", t("sources_incomplete")));
+  const unreadPatents = unreadPatentPages(collection);
+  if (unreadPatents) wrap.append(el("p", "sources__warning", unreadPatentPagesNote(unreadPatents)));
 
   const controls = el("div", "sources__controls");
   const label = el("label", "sources__search-label");

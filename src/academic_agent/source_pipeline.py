@@ -15,7 +15,13 @@ from urllib.error import URLError
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    model_serializer,
+)
 
 from academic_agent.evidence import (
     EvidenceSource, _WEIGHT_PROFILES, canonicalize_url, check_public_url,
@@ -30,7 +36,9 @@ from academic_agent.market_selection import (
     site_of,
 )
 from academic_agent.page_dates import page_publication_date, should_date
-from academic_agent.patent_applicants import google_patents_url, patent_page_facts
+from academic_agent.patent_applicants import (
+    google_patents_url, patent_page_facts, unread_patent_pages,
+)
 from academic_agent.patent_family import publication_number, same_invention
 from academic_agent.source_title_recovery import recover_official_source_title
 
@@ -821,6 +829,9 @@ class SourceCollection(BaseModel):
     academic_sources: list[EvidenceSource] = Field(min_length=1)
     patent_sources: list[EvidenceSource] = Field(default_factory=list)
     patent_assignees: list[str] = Field(default_factory=list)  # Deduplicated company/org names from patents
+    # Patent source ids whose Google Patents page could not be read (None on runs
+    # that asked for no patent pages, or saved before this field existed).
+    unread_patent_pages: list[str] | None = None
     market_sources: list[EvidenceSource] = Field(default_factory=list)
     academic_queries: list[str] = Field(min_length=1)
     patent_queries: list[str] = Field(min_length=1)
@@ -838,6 +849,16 @@ class SourceCollection(BaseModel):
     # result about the infrastructure, and they must not read the same in a
     # report. Empty on a healthy run.
     failed_domains: dict[str, str] = Field(default_factory=dict)
+
+    @model_serializer(mode="wrap")
+    def _serialize_model(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # Omit unread_patent_pages when None so collections that did not ask for
+        # patent pages keep their exact serialized shape and SHA-256 identity
+        # (including frozen evidence-gap audit fixtures).
+        data = handler(self)
+        if self.unread_patent_pages is None:
+            data.pop("unread_patent_pages", None)
+        return data
 
     def sources_for_prefix(self, prefix: str) -> list[EvidenceSource]:
         mapping = {
@@ -5301,6 +5322,10 @@ def collect_source_collection(
         all_audits.append(page_dates_audit)
     applicant_names, applicant_audits = _name_patent_applicants(patents, patent_applicant_lookup)
     all_audits.extend(applicant_audits)
+    unread_patents = (
+        list(unread_patent_pages({"audit": [a.model_dump() for a in applicant_audits]})[0])
+        if applicant_audits else None
+    )
 
     # Extract unique competitor/assignee names from patent sources.
     _GENERIC_ASSIGNEES = frozenset({
@@ -5333,6 +5358,7 @@ def collect_source_collection(
         academic_sources=academic,
         patent_sources=patents,
         patent_assignees=patent_assignees,
+        unread_patent_pages=unread_patents,
         market_sources=market,
         academic_queries=query_map["academic"],
         patent_queries=query_map["patent"],

@@ -33,8 +33,10 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+from collections.abc import Mapping
 from datetime import date
 from http.client import HTTPException
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
 from urllib.request import Request, build_opener
@@ -209,12 +211,20 @@ def patent_page_facts(url: str) -> tuple[list[str], str, dict[str, date], str]:
     return names, status, dates, ""
 
 
+PATENT_APPLICANTS_QUERY_PREFIX = "[Patent-Applicants]"
+
 # The notes source_pipeline._name_patent_applicants() leaves for a page that was
 # not read. Runs saved before the reason was kept have none after "(unreadable)".
 _UNREAD_NOTE = re.compile(
-    r"[^:]+: (?:no applicant found \(unreadable\)(?:; (?P<why>[^,]+)(?:, .*)?)?"
+    r"(?P<id>[^:]+): (?:no applicant found \(unreadable\)(?:; (?P<why>[^,]+)(?:, .*)?)?"
     r"|(?P<late>page not read within .+)|page could not be read)"
 )
+
+
+def unread_source_id(note: str) -> str | None:
+    """The source id a [Patent-Applicants] audit note says was not read; None if it was read."""
+    match = _UNREAD_NOTE.fullmatch(note)
+    return match["id"].strip() if match is not None else None
 
 
 def unread_reason(note: str) -> str | None:
@@ -231,6 +241,45 @@ def unread_reason(note: str) -> str | None:
         return READER_ERROR
     why = match["why"]
     return why if why in _REASONS or re.fullmatch(r"HTTP \d{3}", why or "") else NOT_RECORDED
+
+
+def unread_patent_pages(record: Mapping[str, Any] | None) -> tuple[tuple[str, ...], int]:
+    """((unread source ids), total pages asked for) from a saved source collection.
+
+    Reads `unread_patent_pages` when present and falls back to the
+    `[Patent-Applicants]` audit row's notes for runs saved before that field
+    existed. Returns `((), 0)` when no patent pages were asked for or none
+    failed to load.
+    """
+    if not isinstance(record, Mapping):
+        return (), 0
+    audit = record.get("audit")
+    if not isinstance(audit, list):
+        return (), 0
+    total = 0
+    from_notes: list[str] = []
+    for row in audit:
+        if not isinstance(row, Mapping):
+            continue
+        query = row.get("query")
+        if not isinstance(query, str) or not query.startswith(PATENT_APPLICANTS_QUERY_PREFIX):
+            continue
+        count = row.get("result_count")
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            total += count
+        notes = row.get("rejected_reasons")
+        if isinstance(notes, list):
+            for note in notes:
+                if isinstance(note, str) and (source_id := unread_source_id(note)) is not None:
+                    from_notes.append(source_id)
+    if total <= 0:
+        return (), 0
+    explicit = record.get("unread_patent_pages")
+    if isinstance(explicit, list) and all(isinstance(item, str) and item.strip() for item in explicit):
+        ids = list(dict.fromkeys(item.strip() for item in explicit))
+    else:
+        ids = list(dict.fromkeys(from_notes))
+    return (tuple(ids), total) if ids else ((), 0)
 
 
 def patent_applicants(url: str) -> tuple[list[str], str]:
