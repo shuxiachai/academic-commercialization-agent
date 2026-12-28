@@ -1772,11 +1772,9 @@
     break-inside: avoid;
     page-break-inside: avoid;
   }
-}
 
-/* On paper each brief row repeats the table's two side letters. Keep the
-   same column shares even when printing from a narrow browser window. */
-@media print {
+  /* On paper each brief row repeats the table's two side letters. Keep the
+     same column shares even when printing from a narrow browser window. */
   /* Named pages keep these margins and page numbers local to comparison
      printing, including continuation pages, without changing run reports. */
   @page comparison {
