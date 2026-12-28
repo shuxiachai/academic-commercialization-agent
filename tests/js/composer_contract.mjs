@@ -839,6 +839,47 @@ const scenarios = {
     }
     actualI18n.setLanguage("English");
   },
+  async continued_run_actions() {
+    for (const [language, label] of [
+      ["English", "Open the run that continued it"], ["Simplified Chinese", "打开接着它做的那次运行"],
+    ]) {
+      const f = fixture(new Map(), { language });
+      const row = () => f.get("#run-actions").children;
+      const paint = (state, later, owner = true) => f.run(`activeRunId = "parent";
+        paintActions("${state}", { committed_nodes: ["retrieval"] }, ${owner}, {
+          continued_by: ${JSON.stringify(later)}, error_code: "insufficient_evidence",
+        });`);
+      const drawn = () => row().map((el) => [el.dataset.resumeRun ? "resume" : el.id, el.className]);
+      const main = () => row().filter((el) => el.className?.includes("btn--primary"));
+      for (const state of ["failed", "cancelled", "timeout"]) {
+        paint(state, null);
+        const before = drawn();
+        assert.equal(byId(f.get("#run-actions"), "run-continued-open"), null);
+
+        // The value arrives with a later reading: the focus stays where it was.
+        row().find((el) => el.dataset.resumeRun).focus();
+        paint(state, "child");
+        assert.equal(f.document.activeElement, row().find((el) => el.dataset.resumeRun), state);
+        assert.equal(main().length, 1, state);
+        assert.equal(main()[0].id, "run-continued-open");
+        assert.equal(main()[0].textContent, label);
+        main()[0].listeners.click();
+        assert.deepEqual(f.opened.splice(0), ["child"]);
+        const resume = row().find((el) => el.dataset.resumeRun === "parent");
+        assert.equal(resume.className, "btn btn--secondary");
+        const pending = resume.listeners.click();
+        assert.equal(f.requests.at(-1).url, "/api/runs/parent/resume");
+        f.respond(f.requests.length - 1, {}, 503);
+        await pending;
+
+        paint(state, null);
+        assert.deepEqual(drawn(), before, state);
+        paint(state, "child", false);
+        assert.equal(byId(f.get("#run-actions"), "run-continued-open"), null, "not the reader's to open");
+      }
+    }
+    actualI18n.setLanguage("English");
+  },
   async resume_toast_on_another_model() {
     // The message gets the two models as they were when Resume was pressed.
     const f = fixture(new Map(), { language: "English" });

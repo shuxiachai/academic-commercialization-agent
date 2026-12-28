@@ -5562,6 +5562,7 @@ def _exercise_browser(
             # continued it either.
             expect(draft_note).not_to_contain_text("Resuming the run")
             expect(page.locator("#run-continued")).to_be_hidden()
+            expect(page.locator("#run-continued-open")).to_have_count(0)
             # A draft is read, not exported or compared: no report download is offered for it.
             expect(page.locator(f'#run-actions a[href$="/api/runs/{stopped_id}/report.pdf"]')).to_have_count(0)
 
@@ -5595,6 +5596,16 @@ def _exercise_browser(
             expect(page).to_have_url(f"{base_url}/run/{owned_stopped}")
             expect(page.locator("#run-pill")).to_have_text("failed")
             expect(page.locator("article.prose--draft")).to_contain_text(DRAFT_SENTINEL)
+            # It was resumed later: the run that continued it is the one main
+            # button, ahead of another resume (#1526).
+            primary = page.locator("#run-actions .btn--primary")
+            expect(primary).to_have_count(1)
+            expect(primary).to_have_id("run-continued-open")
+            expect(page.locator("#run-continued-open")).to_have_count(1)
+            expect(page.locator(f'[data-resume-run="{owned_stopped}"]')).to_have_class(re.compile(r"\bbtn--secondary\b"))
+            primary.click()
+            expect(page).to_have_url(f"{base_url}/run/{owned_resumed}")
+            expect(page.locator("#run-continued-open")).to_have_count(0)
 
             # A BYOK history GET failing transiently is not a failed worker.
             # Keep its capability entry visible, unknown and non-destructive,
