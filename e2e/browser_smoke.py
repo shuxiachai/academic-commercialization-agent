@@ -5977,7 +5977,7 @@ def _exercise_sources_print(browser, base_url: str, run_id: str) -> dict[str, in
     context.route("**/*", guard)
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
-    pages = 0
+    languages = 0
     try:
         for language, hint in (("English", "Type a whole ID"), ("Simplified Chinese", "输入完整 ID")):
             page.emulate_media(media="screen")
@@ -6020,16 +6020,16 @@ def _exercise_sources_print(browser, base_url: str, run_id: str) -> dict[str, in
             squeezed = text.replace(" ", "")
             assert long_address.replace(" ", "") in squeezed, (language, "The 300 character address is not printed in full.")
             assert "example.test/a1" in squeezed, (language, "The address of the first fixture source is not printed.")
-            assert hint not in text and "Clear search" not in text and "清除搜索" not in text, (language, text[:400])
-            assert status.split("：")[-1].split(". ")[-1].strip()[:6] in text or "Showing" in text or "当前显示" in text, (language, "The line with the number of sources is not printed.")
+            assert hint.replace(" ", "") not in squeezed and "Clearsearch" not in squeezed and "清除搜索" not in squeezed, (language, text[:400])
+            assert "".join(status.split()) in squeezed, (language, "The line with the number of sources is not printed.")
             assert " ".join(saved_text.split())[:60].replace(" ", "") in squeezed, (language, "The opened excerpt is not printed.")
-            assert text.count("Saved excerpt") + text.count("已保存摘录") == 1, (language, "A folded excerpt left its heading.")
-            pages += len(document) if False else 1
+            assert squeezed.count("Savedexcerpt") + squeezed.count("已保存摘录") == 1, (language, "A folded excerpt left its heading.")
+            languages += 1
     finally:
         context.close()
     assert not refused, refused
     assert not errors, errors
-    return {"sources_print_pages": pages}
+    return {"sources_print_languages": languages}
 
 
 def _exercise_sources_return(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
