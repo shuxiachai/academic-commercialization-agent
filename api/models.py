@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from academic_agent.byok_model import BYOK_MODEL_PATTERN
+from academic_agent.run_options import AUTO_OPTION, LANGUAGE_NAMES, WEIGHT_PROFILE_NAMES
 from academic_agent.run_spec import AssessmentMode, DecisionContext, PaperOverrides, SearchPlan
 from academic_agent.pdf_extractor import PDFInputCoverage
 
@@ -30,6 +31,31 @@ def _blank_model_is_missing(value: object) -> object:
     if isinstance(value, str) and not value.strip():
         return None
     return value.strip() if isinstance(value, str) else value
+
+
+def _normalised_choice(
+    field: str, value: object, names: tuple[str, ...]
+) -> object:
+    """Trim, ignore case, and reject a value outside the shared choices.
+
+    Empty text, null and the page's automatic label all mean "let the worker
+    detect it", so they become None and no worker flag is sent. A real choice
+    is returned in the canonical spelling from ``names``. The message names
+    every accepted value so a direct API caller can correct it.
+    """
+    if value is None or not isinstance(value, str):
+        return value
+    stripped = value.strip()
+    if not stripped or stripped.casefold() == AUTO_OPTION.casefold():
+        return None
+    folded = {name.casefold(): name for name in names}
+    canonical = folded.get(stripped.casefold())
+    if canonical is not None:
+        return canonical
+    raise ValueError(
+        f"{field} must be one of: {', '.join(names)}; "
+        f"leave it empty, null or {AUTO_OPTION!r} to detect it automatically."
+    )
 
 
 def _check_byok(provider, llm_key, serper_key, tavily_key, model) -> None:
@@ -119,6 +145,16 @@ class RunRequest(BaseModel):
         here so Pydantic still owns type and length errors.
         """
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def _valid_language(cls, value: object) -> object:
+        return _normalised_choice("language", value, LANGUAGE_NAMES)
+
+    @field_validator("weight_profile", mode="before")
+    @classmethod
+    def _valid_weight_profile(cls, value: object) -> object:
+        return _normalised_choice("weight_profile", value, WEIGHT_PROFILE_NAMES)
 
     _model_blank = field_validator("llm_model", mode="before")(classmethod(
         lambda cls, value: _blank_model_is_missing(value)))

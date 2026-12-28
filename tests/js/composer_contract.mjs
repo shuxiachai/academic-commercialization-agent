@@ -1653,6 +1653,27 @@ const scenarios = {
     }
     actualI18n.setLanguage("English");
   },
+  async run_option_validation() {
+    const message = (field) => `Value error, ${field} must be one of: `
+      + "English, Chinese, Simplified Chinese, Traditional Chinese, Japanese, Korean, German, French, "
+      + "Spanish, Italian, Portuguese, Russian, Arabic, Hindi; leave it empty, null or "
+      + "'Auto (detect from topic)' to detect it automatically.";
+    for (const field of ["language", "weight_profile"]) {
+      const f = fixture(); f.topic("Rejected option");
+      const pending = f.submit();
+      assert.equal(f.requests.length, 1);
+      f.respond(0, { detail: [{ type: "value_error", loc: ["body", field], msg: message(field) }] }, 422);
+      await pending;
+      const toast = f.get("#toasts").children.at(-1).textContent;
+      assert.equal(toast, `${field}: ${field} must be one of: `
+        + "English, Chinese, Simplified Chinese, Traditional Chinese, Japanese, Korean, German, French, "
+        + "Spanish, Italian, Portuguese, Russian, Arabic, Hindi; leave it empty, null or "
+        + "'Auto (detect from topic)' to detect it automatically.", field);
+      assert.equal(toast.includes("[object Object]"), false);
+      assert.equal(toast.includes("Value error"), false);
+      assert.equal(f.get("#run-btn").disabled, false, "A refused option keeps the composer usable");
+    }
+  },
   async account_keys() {
     // A signed-in account saving keys: the providers are asked first, their
     // refusal is advice and never a dead end, and no answer never blocks.

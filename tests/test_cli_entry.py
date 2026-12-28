@@ -118,9 +118,9 @@ class CommandConstructionTests(TestCase):
 
 
     def test_the_profile_names_match_the_scoring_module(self):
-        """The names are spelled out in the CLI on purpose — importing
-        `evidence` would load `.env` and start telemetry — so pin the copy to
-        the source of truth it mirrors."""
+        """The shared run_options list avoids importing `evidence` (which
+        loads `.env` and starts telemetry), so pin it to the source of truth
+        it mirrors."""
         from academic_agent.evidence import _WEIGHT_PROFILES
 
         self.assertEqual(
