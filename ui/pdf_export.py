@@ -124,6 +124,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: "個人發明人", and Traditional Chinese credibility notes.
 #: v31: reports show which A1 paper fields the uploader corrected, below the
 #: references.
+#: v31, too: the decision card reads GO with pending, assuming, only after, a
+#: limited or small pilot, 须先, 在…后 or 完成…后 as conditional, and GO
+#: followed by once as no conclusion.
 DISPLAY_MARK = "report-display:v31"
 
 _REPORT_LANGUAGE_TAGS = {

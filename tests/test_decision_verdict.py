@@ -255,6 +255,42 @@ def test_chinese_condition_after_the_verdict(verdict, sentence):
         assert (found["status"], found["verdict"]) == ("stated", verdict), found
 
 
+@pytest.mark.parametrize("verdict, sentence", [
+    *((verdict, f"{lead}{tail}") for lead in ("Decision: ", "The recommendation is ") for verdict, tail in [
+        ("conditional_go", "GO, subject to FTO clearance."),
+        ("conditional_go", "GO, pending FTO clearance."),
+        ("conditional_go", "GO pending FTO clearance."),
+        ("conditional_go", "GO, assuming the FTO review is clean."),
+        ("conditional_go", "GO, but only after a completed pilot."),
+        ("conditional_go", "GO only after a completed pilot."),
+        ("conditional_go", "GO for a limited pilot."),
+        ("conditional_go", "GO for a small pilot."),
+        (None, "GO, once stage 2 passes."),
+        ("go", "GO for a pilot."),
+        ("go", "GO, with two risks to track."),
+        ("go", "GO, because the pilot succeeded."),
+        ("go", "GO, but the patent position needs watching."),
+        ("defer", "DEFER, pending FTO clearance."),
+        ("no_go", "NO_GO, pending FTO clearance."),
+        ("go", "GO, pending items are listed below."),
+    ]),
+    ("conditional_go", "决策结论：GO，但须先完成中试验证。"),
+    ("conditional_go", "决策结论：GO，但必须先完成中试验证。"),
+    ("conditional_go", "决策结论：GO，在完成中试后推进。"),
+    ("conditional_go", "决策结论：GO，完成中试后推进。"),
+    ("go", "决策结论：GO，若干风险需跟踪。"),
+    ("go", "决策结论：GO，但应持续跟踪专利风险。"),
+    ("go", "决策结论：GO，中试已经完成。"),
+    ("go", "决策结论：GO，完成中试后成本下降。"),
+])
+def test_go_conditions_and_plain_conclusions(verdict, sentence):
+    found = _one(sentence)
+    if verdict is None:
+        assert found["status"] == "not_stated", found
+    else:
+        assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
 @pytest.mark.parametrize("criterion, plain, verdict", [
     ("决策结论：GO，若阶段 2 通过。", "决策结论：DEFER。", "defer"),
     ("决策结论：NO_GO，若成本超标。", "决策结论：GO。", "go"),
