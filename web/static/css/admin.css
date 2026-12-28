@@ -55,6 +55,15 @@
 .console__table td.is-actions { white-space: nowrap; }
 .console__table td.is-actions .btn + .btn { margin-left: var(--space-2); }
 .console__table tr.is-you td { background: var(--bg-hover); }
+/* The status tints are partly transparent. Over the darker own row they cost
+   the words their contrast, so there each tint is laid on the table's own
+   surface instead. */
+.console__table tr.is-you .pill--completed {
+  background: linear-gradient(var(--success-subtle), var(--success-subtle)), var(--bg-raised);
+}
+.console__table tr.is-you .pill--running {
+  background: linear-gradient(var(--accent-subtle), var(--accent-subtle)), var(--bg-raised);
+}
 .console__problem { color: var(--danger); }
 
 .pill {
