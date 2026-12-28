@@ -78,9 +78,15 @@ class _Site(BaseHTTPRequestHandler):
             self._send(int(case), CHALLENGE)
 
 
+class _Server(ThreadingHTTPServer):
+    # Eight pages are asked for at once. The default queue holds five, and a
+    # connection that finds it full tries again after a second: a false timeout.
+    request_queue_size = 32
+
+
 @pytest.fixture
 def site(monkeypatch):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Site)
+    server = _Server(("127.0.0.1", 0), _Site)
     server.daemon_threads = True
     server.asked, server.cases, server.release = [], {}, threading.Event()
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
