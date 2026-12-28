@@ -642,19 +642,15 @@ function paintLineage(facts) {
   });
 }
 
-/* On a run that stopped and was resumed later: that it was, and the way to
- * the run that continued it. The failed run of 2026-11-18 went on offering
- * "Resume from checkpoint" as if nobody had, and only the history showed
- * that a finished report existed. The server names that run only to whoever
- * may modify this one, so a reader of a shared link sees nothing here. */
+/* On a run that stopped and was resumed later: that it was. The way to the
+ * run that continued it is the main button in the row below (paintActions).
+ * The server names that run only to whoever may modify this one, so a reader
+ * of a shared link sees nothing here. */
 function paintContinued(runId) {
   const line = $("#run-continued");
   const known = typeof runId === "string" && runId !== "";
   line.hidden = !known;
   $("#run-continued-text").textContent = known ? runView.headerLabel("continued_note") : "";
-  const open = $("#run-continued-open");
-  open.textContent = known ? runView.headerLabel("continued_open") : "";
-  open.onclick = known ? () => openRun(runId) : null;
 }
 
 /* Under the reason a run failed, when it is one the reader cannot fix alone:
@@ -1070,6 +1066,12 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   // The same for More and what is behind it, by its place there.
   const keepMoreFocus = moreMenu?.runId === activeRunId
     ? [moreMenu.button, ...moreMenu.items].indexOf(document.activeElement) : -1;
+  // And for the other buttons in the row, which a later reading of the same
+  // run may draw in another order or another weight.
+  const actionKey = (button) => (button.dataset?.resumeRun ? "resume" : button.id);
+  const focused = lastActionFacts?.runId === activeRunId
+    ? Array.from(actions.children).find((button) => button === document.activeElement) : null;
+  const keepActionFocus = focused ? actionKey(focused) : null;
   liveDelete = null;
   actions.innerHTML = "";
   // What the run's record says, for the choice of main action below. Without
@@ -1163,6 +1165,22 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     otherKind: Boolean(modelKind(ranOn)), resumable: canResume, canModify, auxiliary_usage: facts.auxiliary_usage,
   }) : null;
   const main = guide ? guide.primary : (canResume ? "resume" : null);
+  // A run that was resumed later has its work, perhaps finished, in the run
+  // that continued it: opening that one is the main thing to do, and another
+  // paid resume is not. The server does not say how the later run ended, so
+  // the rest stays on offer, as secondary.
+  const later = canModify && state !== "completed" && typeof facts?.continued_by === "string"
+    ? facts.continued_by : "";
+  const weight = (name) => (!later && main === name ? "btn btn--primary" : "btn btn--secondary");
+  if (later) {
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "btn btn--primary";
+    open.id = "run-continued-open";
+    open.textContent = runView.headerLabel("continued_open");
+    open.addEventListener("click", () => openRun(later));
+    actions.append(open);
+  }
   if (guide?.advice) {
     $("#run-advice").textContent = guide.advice;
     $("#run-advice").hidden = false;
@@ -1170,7 +1188,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   if (main === "keys") {
     const fix = document.createElement("button");
     fix.type = "button";
-    fix.className = "btn btn--primary";
+    fix.className = weight("keys");
     fix.id = "run-fix";
     fix.textContent = runView.headerLabel(guide.keys === "keys" ? "fix_keys" : "fix_model");
     const reason = facts?.error_code === "provider_output_limit"
@@ -1184,8 +1202,9 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     const resume = document.createElement("button");
     resume.type = "button";
     // The main thing to do with a run that stopped short, unless its cause
-    // says otherwise; what it costs is said in the note beside it.
-    resume.className = main === "resume" ? "btn btn--primary" : "btn btn--secondary";
+    // says otherwise or a later run has continued it; what it costs is said
+    // in the note beside it.
+    resume.className = weight("resume");
     resume.textContent = t("resume");
     resume.dataset.resumeRun = sourceRunId;
     resume.disabled = pendingResumes.has(sourceRunId) || paidReceipts.state().uncertain;
@@ -1241,7 +1260,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   const retryFailed = state === "failed" && canModify;
   const again = document.createElement("button");
   again.type = "button";
-  again.className = main === "again" ? "btn btn--primary" : "btn btn--secondary";
+  again.className = weight("again");
   again.id = "run-again";
   // On someone else's run it is named for what it does: a new assessment of
   // the reader's own, on this topic.
@@ -1291,7 +1310,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
     // from that reading's Start, or from the run button, as always.
     const retry = document.createElement("button");
     retry.type = "button";
-    retry.className = "btn btn--primary";
+    retry.className = later ? "btn btn--secondary" : "btn btn--primary";
     retry.id = "run-retry";
     retry.textContent = t("run_retry_same");
     retry.title = t("run_retry_same_title");
@@ -1325,6 +1344,9 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
   behindMore(actions, rare);
   if (keepDeleteFocus && liveDelete) liveDelete.button.focus();
   else if (keepMoreFocus >= 0) [moreMenu.button, ...moreMenu.items][keepMoreFocus]?.focus();
+  else if (keepActionFocus) {
+    Array.from(actions.children).find((button) => actionKey(button) === keepActionFocus)?.focus();
+  }
 }
 
 /* Beside "Resume from checkpoint": what it costs, where it starts, and on

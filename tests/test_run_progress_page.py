@@ -544,9 +544,20 @@ def test_a_run_that_was_resumed_later_says_so_with_the_way_there(page):
     body = APP_JS[start:APP_JS.index("\n}\n", start)]
     assert 'const known = typeof runId === "string" && runId !== "";' in body
     assert "line.hidden = !known;" in body
-    assert "open.onclick = known ? () => openRun(runId) : null;" in body
+    # The way there is a button in the row, made once by the script.
+    assert "run-continued-open" not in INDEX
+    assert APP_JS.count('"run-continued-open"') == 1
     assert "paintContinued(continued_by);" in APP_JS
     assert "llm_model, lineage, run_id, continued_by," in APP_JS
+
+
+def test_the_run_that_continued_a_stopped_one_is_offered_first():
+    node = shutil.which("node")
+    assert node, "Node must execute the page's own module; skipping loses the seam"
+    done = subprocess.run([node, str(ROOT / "tests/js/composer_contract.mjs"), "continued_run_actions"],
+                          capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "PASS continued_run_actions" in done.stdout
 
 
 def test_the_page_hands_the_stage_list_the_runs_recovery_record():
