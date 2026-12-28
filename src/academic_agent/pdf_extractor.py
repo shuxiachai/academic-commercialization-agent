@@ -750,8 +750,12 @@ def extract_paper_contribution(
     it runs on the deployment's own credentials as before. title_lookup
     replaces the arXiv title lookup, for tests and offline callers.
     """
-    coverage: dict = {}
-    text = extract_pdf_text(pdf_path, coverage=coverage)
+    from academic_agent import pdf_reader
+
+    result = pdf_reader.read_in_process(str(pdf_path))
+    if "error" in result:
+        raise ValueError(f"PDF could not be read: {result['error']}")
+    text, coverage = result["text"], result["coverage"]
     if not text.strip():
         raise ValueError("PDF contains no extractable text")
     doi_found   = _find_doi(text)
