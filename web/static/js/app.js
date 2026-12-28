@@ -2589,8 +2589,8 @@ async function submitAssessment(submittedTopic, searchPlan) {
       resetComposerForm();
     }, "run", opener);
   } catch (err) {
-    if (err.code === "session_ended") handleSessionEnded();
-    else toast(operationErrorMessage(err), "error");
+    // The listener has said that the session ended (handleSessionEnded).
+    if (err.code !== "session_ended") toast(operationErrorMessage(err), "error");
   } finally {
     submitting = false;
     syncComposer();
@@ -2703,8 +2703,7 @@ async function previewPlan(submittedTopic) {
       next = { topic: submittedTopic, plan: null, cancelled: true, failure: own ? "cancelled_own" : "cancelled" };
     } else if (err.status === 401) {
       hidePlan();
-      if (err.code === "session_ended") handleSessionEnded();
-      else toast(operationErrorMessage(err), "error");
+      if (err.code !== "session_ended") toast(operationErrorMessage(err), "error");
       return;
     } else {
       next = { topic: submittedTopic, plan: null, reason: operationErrorMessage(err).replace(/[.。]$/, ""),
@@ -3345,7 +3344,6 @@ async function uploadPaper(file) {
       } else {
         clearAttachment();
       }
-      handleSessionEnded();
       return;
     }
     if (attachedPaper && err instanceof api.ApiError) {
@@ -3612,6 +3610,9 @@ let endedBeforeBoot = false;
 const signInEnded = () => endedBeforeBoot && Boolean(authConfig?.enabled);
 const openedByEmail = location.pathname === "/verify" || location.pathname === "/reset";
 
+/* Only api.js calls this, once for each session that ended. An error with the
+ * code session_ended reaches its caller later, with the reply's body, and by
+ * then the person may have signed in again: no caller may end that session. */
 function handleSessionEnded() {
   if (!accountMode && !openedByEmail) endedBeforeBoot = true;
   if (!accountMode || sessionEndHandled) return;

@@ -4302,6 +4302,63 @@ const scenarios = {
     assert.equal(f.get("#topic").value, "Keep this topic on expired sign-in", "typed topic should remain");
     assert.equal(f.get("#toasts").children.at(-1).textContent, "Your sign-in has ended. Sign in again to continue.");
   },
+  // The body of a refusal can arrive after the person has signed in again.
+  async session_ended_then_signed_in_before_the_body() {
+    const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve)); };
+    const account = { email: "a@example.com", verified: true, keys_saved: true };
+    const refuse = (request) => {
+      let body;
+      request.resolve(new Response(new ReadableStream({ start: (stream) => { body = stream; } }),
+        { status: 401, headers: { "Content-Type": "application/json" } }));
+      return () => {
+        body.enqueue(new TextEncoder().encode(JSON.stringify({ detail: "Sign in, or provide a valid access code." })));
+        body.close();
+      };
+    };
+    for (const operation of ["run", "upload"]) {
+      const f = fixture();
+      const signIn = (token) => {
+        f.run(`authConfig = { enabled: true };
+          api.setSessionToken(${JSON.stringify(token)});
+          applyAccountMode(${JSON.stringify(account)});`);
+        f.get("#gate").hidden = true;
+      };
+      signIn("sess-old");
+      f.get("#landing").hidden = true;
+      f.topic("Keep this topic");
+      if (operation === "upload") {
+        const first = f.upload();
+        f.requests.at(-1).resolve(new Response(JSON.stringify({ paper_id: "paper-1", title: "First paper" }),
+          { headers: { "Content-Type": "application/json" } }));
+        await first;
+        assert.equal(f.run("attachedPaper?.paper_id"), "paper-1");
+      }
+      const toasts = f.get("#toasts").children;
+      const before = toasts.length;
+      const pending = operation === "run" ? f.submit() : f.upload();
+      const request = f.requests.findLast(({ url }) => url === (operation === "run" ? "/api/runs" : "/api/papers"));
+      const deliverBody = refuse(request);
+      await settle();
+      assert.equal(f.get("#gate").hidden, false, `${operation}: the card opens before the body arrives`);
+      assert.deepEqual(toasts.slice(before).map((node) => node.textContent), [translations.msg_session_ended], operation);
+
+      signIn("sess-new");
+      deliverBody();
+      await pending;
+      await settle();
+      assert.equal(api.getSessionToken(), "sess-new", `${operation}: the new session is kept`);
+      assert.equal(f.run("accountMode"), true, `${operation}: the page still knows the account`);
+      assert.equal(f.get("#account-badge").hidden, false, operation);
+      assert.equal(f.get("#gate").hidden, true, `${operation}: the card stays closed`);
+      assert.equal(toasts.length, before + 1, `${operation}: nothing is said a second time`);
+      assert.equal(f.get("#topic").value, "Keep this topic", operation);
+      if (operation === "upload") {
+        assert.equal(f.run("attachedPaper?.paper_id"), "paper-1", "The attached paper is kept");
+        assert.equal(f.get("#attachment").hidden, false);
+        assert.equal(f.get("#attachment").children[0].textContent, "First paper");
+      }
+    }
+  },
   async session_ended_on_plan_preview() {
     const f = fixture();
     f.run(`authConfig = { enabled: true };

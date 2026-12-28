@@ -329,7 +329,12 @@ async function request(path, options = {}, responseBody = "auto") {
       response.status === 401 && session && headers.Authorization === `Bearer ${session}`
       && sessionAt === sessionSelection && !reason
     );
-    if (sessionDropped) setSessionToken(null);
+    if (sessionDropped) {
+      // Told before the body is read: another request refused meanwhile finds
+      // no session to end, and the page it draws has to know why.
+      setSessionToken(null);
+      for (const listener of sessionEndedListeners) listener();
+    }
     let detail = "";
     let auxiliary = null;
     let parsed = null;
@@ -344,9 +349,6 @@ async function request(path, options = {}, responseBody = "auto") {
     // Additive response metadata keeps the legacy string detail contract.
     // Status 429 alone cannot distinguish daily quota from transient capacity.
     const code = sessionDropped ? "session_ended" : reason;
-    if (sessionDropped) {
-      for (const listener of sessionEndedListeners) listener();
-    }
     throw new ApiError(response.status, detail, code, auxiliary, parsed, retryAfterSeconds(response.headers));
   }
 

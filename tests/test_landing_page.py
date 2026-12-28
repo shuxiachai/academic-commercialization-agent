@@ -57,6 +57,7 @@ SCENARIOS = (
     "anonymous_deep_link_signup_closed", "anonymous_compare_link", "anonymous_other_path_still_meets_the_card",
     # Someone whose own session ended is told that, on the page they opened.
     "a_session_that_ended_is_said_once_on_the_page_it_was_opened_for",
+    "a_session_that_ended_is_said_before_the_refusal_has_been_read",
     "a_session_that_ended_is_not_said_after_another_answer",
     "viewer_signs_in", "trial_said_on_the_way_in", "the_link_under_the_buttons_opens_the_key_guide",
     # The sample reader's "Create account" and "Sign in" are links to / that
