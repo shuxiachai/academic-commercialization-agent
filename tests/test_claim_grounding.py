@@ -158,6 +158,36 @@ class DetectionTests(TestCase):
         )
         self.assertEqual(check_report(report).ungrounded_count, 1)
 
+    def test_hyphenated_units_support_spaced_claims(self):
+        for source, claim, figure in (
+            ("an 18-month trial", "a trial of 18 months", ("18", "months")),
+            ("a 60-GWh plant", "a plant of 60 GWh", ("60", "gwh")),
+            ("a 300-mm wafer", "a wafer of 300 mm", ("300", "mm")),
+            ("a 1.5-mm film", "a film of 1.5 mm", ("1.5", "mm")),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(checkable_figures(source), [figure])
+                result = check_report(self._report(claim, source))
+                self.assertEqual(result.checks[0].status, "grounded")
+
+    def test_hyphenated_duration_must_match_the_claim(self):
+        result = check_report(self._report("A trial of 24 months", "an 18-month trial"))
+        self.assertEqual(result.checks[0].status, "ungrounded")
+
+    def test_hyphenated_units_can_start_compound_adjectives(self):
+        for hyphen in ("-", "\u2010", "\u2011"):
+            with self.subTest(hyphen=hyphen):
+                self.assertEqual(checkable_figures(f"a 2{hyphen}year-old child"), [("2", "years")])
+                self.assertEqual(checkable_figures(f"a 300{hyphen}mm-wide strip"), [("300", "mm")])
+
+    def test_hyphenated_units_leave_names_and_ranges_alone(self):
+        for text in ("Form 10-K", "8-K", "3-T", "10-V", "GPT-4", "COVID-19", "2024-2030",
+                     "10-fold", "18-monthly", "3--kg", "3–kg", "60-GWh2", "GPT-4-year",
+                     "Surpass-1-20-Billion-in-2026"):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), [])
+        self.assertEqual(checkable_figures("3-5 years"), [("3–5", "years")])
+
     def test_a_word_multiplier_is_grounded_by_the_hyphenated_form(self):
         result = check_report(self._report(
             "Uptake rose 3.73 times.",
