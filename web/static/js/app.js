@@ -580,7 +580,7 @@ function paintHeader(progress) {
   // it; an account that has not asked for the finish email is offered it.
   const leaving = state === "running" && !reader;
   $("#run-leave").hidden = !leaving;
-  $("#run-leave-text").textContent = leaving ? runView.headerLabel("leave_note") : "";
+  $("#run-leave-text").textContent = leaving ? runView.headerLabel(byokMode && !accountMode ? "leave_note_tab" : "leave_note") : "";
   const offer = $("#run-leave-notify");
   offer.hidden = !(leaving && accountMode && authConfig?.notices === true && !accountNotify);
   offer.textContent = runView.headerLabel("leave_notify");
