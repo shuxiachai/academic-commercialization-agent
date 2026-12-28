@@ -3811,6 +3811,25 @@ function showEmailLinkMissing() {
   $("#email-link-missing-title").focus();
 }
 
+/* Once an email-change link has a result, the page shows that and nothing of
+ * what was asked: a new heading, one text and the way to the sign-in card.
+ * With another account signed in here, the same link opens that account's
+ * page. The keys go on the elements, so that a change of the interface
+ * language (i18n.apply) writes the result again. */
+function showEmailChangeResult(title, box, key, text = t(key)) {
+  for (const part of ["address", "sessions", "submit", "home", "error", "status"]) {
+    $(`#email-change-confirm-${part}`).hidden = true;
+  }
+  const heading = $("#email-change-confirm-title");
+  heading.dataset.i18n = title;
+  heading.textContent = t(title);
+  if (key) box.dataset.i18n = key;
+  box.textContent = text;
+  box.hidden = false;
+  $("#email-change-confirm-sign-in").hidden = false;
+  heading.focus();
+}
+
 /* The page an email-change link opens (/email-change?token=…). Opening it
  * changes nothing: only the button confirms. */
 async function showEmailChangeConfirmation() {
@@ -3823,12 +3842,16 @@ async function showEmailChangeConfirmation() {
   $("#gate").hidden = false;
   const button = $("#email-change-confirm-submit");
   const error = $("#email-change-confirm-error");
+  // The server refused the link itself. Being told to wait says nothing about it.
+  const refused = (err) => err.status >= 400 && err.status < 500 && err.status !== 429;
+  const showRefused = (err) => showEmailChangeResult("email_change_unusable_title", error, emailChangeErrorKey(err), emailChangeError(err));
   button.disabled = true;
   try {
     const preview = await api.previewEmailChange(token);
     $("#email-change-confirm-address").textContent = t("email_change_confirm_address").replace("{email}", () => preview.email);
     button.disabled = false;
   } catch (err) {
+    if (refused(err)) { showRefused(err); return; }
     error.textContent = emailChangeError(err);
     error.hidden = false;
   }
@@ -3839,16 +3862,18 @@ async function showEmailChangeConfirmation() {
     error.hidden = true;
     try {
       const result = await api.confirmEmailChange(token);
-      const status = $("#email-change-confirm-status");
-      status.textContent = t(result.notice_sent === false ? "email_change_done_mail" : "email_change_done");
-      status.hidden = false;
+      showEmailChangeResult("email_change_done_title", $("#email-change-confirm-status"),
+        result.notice_sent === false ? "email_change_done_mail" : "email_change_done");
       // The server revokes the target account's sessions. Keep any unrelated
       // local identity untouched; this page never signs into the target.
     } catch (err) {
-      error.textContent = err.status ? emailChangeError(err) : t("email_change_confirm_unknown");
-      error.hidden = false;
-      // Do not retry an uncertain mutation or ask a scanner to spend proof.
-      button.disabled = true;
+      // Do not retry an uncertain mutation or ask a scanner to spend proof:
+      // the button stays disabled, and goes away with every result.
+      if (refused(err)) showRefused(err);
+      else if (err.status === 429) {
+        error.textContent = emailChangeError(err);
+        error.hidden = false;
+      } else showEmailChangeResult("email_change_unknown_title", error, "email_change_confirm_unknown");
     }
   };
 }
@@ -4182,8 +4207,8 @@ let changingEmail = false;
 let emailChangeGeneration = 0;
 let emailChangePanel = 0;
 
-function emailChangeError(err) {
-  const key = {
+function emailChangeErrorKey(err) {
+  return {
     invalid_credentials: "account_error_current", invalid_email: "account_error_email",
     email_taken: "account_error_taken", email_unchanged: "email_change_same",
     weak_password: "email_correct_password", locked: "account_error_locked", invite_required: "email_change_invite",
@@ -4192,6 +4217,10 @@ function emailChangeError(err) {
     email_change_missing: "email_change_missing", email_change_invalid: "email_change_invalid",
     email_change_expired: "email_change_expired", mail_unavailable: "verify_failed",
   }[err.code];
+}
+
+function emailChangeError(err) {
+  const key = emailChangeErrorKey(err);
   return key ? t(key).replace("{seconds}", String(err.retryAfter ?? 60)) : errorText(err);
 }
 
