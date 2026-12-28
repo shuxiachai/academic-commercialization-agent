@@ -101,6 +101,55 @@ def test_a_reachable_bibliography_doi_is_still_only_a_candidate():
     assert "not been independently checked" in source.credibility_reason
 
 
+@pytest.mark.parametrize(
+    ("pages", "model_extra", "expected_status"),
+    [
+        (["doi:10.1000/own"], {}, "text_candidate"),
+        (["doi:10.1000/own", "References: 10.1000/ref"], {}, "text_candidate"),
+        (["doi:10.1000/own", "References: 10.1000/ref"], {"doi": "10.1000/own"}, "text_candidate"),
+        (["doi:10.1000/own", "doi:10.1000/OWN"], {}, "text_candidate"),
+        (["doi:10.1000/own", "References: 10.1000/ref"], {"doi": "10.1000/not-in-text"}, "conflicting_candidates"),
+        (["doi:10.1000/own", "References: 10.1000/ref"], {"doi": "10.1000/ref"}, "conflicting_candidates"),
+        (["doi:10.1000/own"], {"doi": "10.1000/OWN"}, "text_candidate"),
+        (["doi:10.1000/own"], {"url": "https://doi.org/10.1000/OWN"}, "text_candidate"),
+        (["doi:10.1000/own"], {"url": "https://doi.org/10.1000/other"}, "conflicting_candidates"),
+    ],
+    ids=[
+        "single-doi-no-model-doi",
+        "own-and-ref-no-model-doi",
+        "own-and-ref-model-same",
+        "same-doi-different-case",
+        "own-and-ref-model-absent",
+        "own-and-ref-model-picks-ref",
+        "model-same-doi-uppercase",
+        "model-url-uppercase",
+        "model-url-differs",
+    ],
+)
+def test_multiple_text_dois_only_conflict_when_the_model_disagrees(pages, model_extra, expected_status):
+    with patch.object(extractor, "_call_llm_json", return_value=fields(**model_extra)):
+        pc = extractor.extract_paper_contribution(
+            _pdf(pages),
+            title_lookup=lambda title, authors: pytest.fail("looked up a title the text already located"),
+        )
+    assert pc.locator_status == expected_status
+    assert pc.candidate_doi == "10.1000/own"
+    assert pc.candidate_url == "https://doi.org/10.1000/own"
+    assert pc.url is None
+    assert pc.doi.startswith(extractor._PLACEHOLDER_DOI_PREFIX)
+    reason = extractor.paper_to_evidence_source(pc).credibility_reason
+    assert "not been independently checked" in reason
+    assert "not a registered DOI" in reason
+    if expected_status == "conflicting_candidates":
+        assert (
+            "Identifiers in the document text and identifiers named by the extraction model "
+            "disagree, so none was adopted as the citation identity."
+        ) in reason
+    else:
+        assert "disagree" not in reason
+        assert "a bibliography can cite other work, so it stays a candidate" in reason
+
+
 def _matched(title, authors):
     return extractor.TitleLookup("matched", "https://arxiv.org/abs/2610.06253")
 

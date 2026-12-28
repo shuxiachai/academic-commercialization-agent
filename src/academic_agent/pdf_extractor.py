@@ -784,10 +784,11 @@ def extract_paper_contribution(
     data["public_record_lookup"] = lookup.outcome
     data["candidate_doi"] = doi_found
     data["candidate_url"] = f"https://doi.org/{doi_found}" if doi_found else arxiv_url or lookup.url
+    # A bibliography prints other DOIs, so several in the text are no conflict.
+    # Only a different one from the model is. DOIs ignore upper and lower case.
     conflict = bool(
-        (model_doi and model_doi != doi_found)
-        or (model_url and model_url != data["candidate_url"])
-        or len({m.group(1).rstrip(".,;") for m in _DOI_RE.finditer(text)}) > 1
+        (model_doi and str(model_doi).casefold() != (doi_found or "").casefold())
+        or (model_url and str(model_url).casefold() != (data["candidate_url"] or "").casefold())
     )
     data["locator_status"] = (
         "conflicting_candidates" if conflict else
