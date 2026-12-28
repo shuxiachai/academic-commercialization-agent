@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 #: The whole file, by the clock.
@@ -26,18 +27,20 @@ _ENVIRONMENT = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR")
 
 
 def read(pdf_path: str) -> dict:
-    """The text with its coverage, or an error."""
+    """The text with its coverage, or an error, and the processor time it took."""
     from pypdfium2 import PdfiumError
     from pypdfium2.raw import FPDF_ERR_PASSWORD
 
     from academic_agent.pdf_extractor import extract_pdf_text
 
+    started = time.thread_time()
     coverage: dict = {}
     try:
-        return {"text": extract_pdf_text(pdf_path, coverage=coverage), "coverage": coverage}
+        result = {"text": extract_pdf_text(pdf_path, coverage=coverage), "coverage": coverage}
     except Exception as exc:  # noqa: BLE001 - any other parser error means the same to the caller
         locked = isinstance(exc, PdfiumError) and exc.err_code == FPDF_ERR_PASSWORD
-        return {"error": "password" if locked else "unreadable"}
+        result = {"error": "password" if locked else "unreadable"}
+    return {**result, "seconds": time.thread_time() - started}
 
 
 def read_in_process(pdf_path: str) -> dict:
@@ -52,13 +55,13 @@ def read_in_process(pdf_path: str) -> dict:
                 stderr=subprocess.DEVNULL, env=env, timeout=READ_SECONDS, check=False,
             )
         except subprocess.TimeoutExpired:
-            return {"error": "timeout"}
+            return {"error": "timeout", "seconds": READ_SECONDS}
         out.seek(0)
         try:
             return json.loads(out.read())
         except ValueError:
-            # The process ended before it could answer.
-            return {"error": "unreadable"}
+            # The process ended before it could answer. How long it had worked isn't known.
+            return {"error": "unreadable", "seconds": READ_SECONDS}
 
 
 def main(pdf_path: str) -> None:

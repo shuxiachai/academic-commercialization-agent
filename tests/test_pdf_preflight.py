@@ -11,7 +11,7 @@ import pypdfium2
 import pytest
 from reportlab.lib.pdfencrypt import StandardEncryption
 
-from academic_agent import pdf_extractor as extractor
+from academic_agent import pdf_extractor as extractor, pdf_reader
 from api import main, papers, runs
 from tests.scripted_waits import SCENARIO, STEP
 from tests.test_account_limits import BYOK, PASSWORD
@@ -544,3 +544,70 @@ def test_preflight_queue_full_receipt_replays_identical_429_after_capacity_recov
     assert not raw_paths()
     assert client.get("/health").json()["active_paid_operations"] == 0
 
+
+def _reading_takes(monkeypatch, seconds):
+    """Report this much processor time for every reading, whatever it really took."""
+    read = pdf_reader.read_in_process
+    monkeypatch.setattr(pdf_reader, "read_in_process", lambda path: {**read(path), "seconds": seconds})
+
+
+@pytest.mark.parametrize(("kind", "quick"), [
+    ("no_text", (422, "pdf_no_text")),
+    ("encrypted", (422, "pdf_encrypted")),
+    ("damaged", (422, "paper_extraction_failed")),
+])
+@pytest.mark.parametrize("over", [False, True], ids=["at-the-limit", "over-the-limit"])
+def test_a_pdf_without_text_is_free_only_when_reading_it_was_quick(
+    paid_api, pdf_payload, model, monkeypatch, kind, quick, over,
+):
+    client, _, _ = paid_api
+    _reading_takes(monkeypatch, main._FREE_READ_SECONDS + (0.01 if over else 0))
+    auth, payload = headers(), pdf_payload(kind)
+    first = upload(client, payload, auth=auth)
+    assert outcome(first) == ((422, "paper_extraction_failed") if over else quick)
+    assert ("did not use" in first.json()["detail"]) == (not over and kind != "damaged")
+    assert used(client.get("/api/quota", headers=CODE)) == int(over)
+
+    # The same request again gets the same answer and is not counted again.
+    assert outcome(upload(client, payload, auth=auth)) == outcome(first)
+    assert used(client.get("/api/quota", headers=CODE)) == int(over)
+    model.assert_not_called()
+    assert not raw_paths()
+    assert client.get("/health").json()["active_paid_operations"] == 0
+
+
+def test_a_readable_pdf_is_counted_once_however_long_reading_took(paid_api, pdf_payload, model, monkeypatch):
+    client, _, _ = paid_api
+    _reading_takes(monkeypatch, main._FREE_READ_SECONDS + 5)
+    assert upload(client, pdf_payload()).status_code == 200
+    assert used(client.get("/api/quota", headers=CODE)) == model.call_count == 1
+
+
+@pytest.mark.parametrize("kind", ["readable", "no_text"])
+@pytest.mark.parametrize("over", [False, True], ids=["quick", "over-the-limit"])
+def test_a_reading_whose_sender_left_is_counted_only_when_it_was_not_quick(
+    paid_api, pdf_payload, model, monkeypatch, kind, over,
+):
+    client, _, _ = paid_api
+    _reading_takes(monkeypatch, main._FREE_READ_SECONDS + (1 if over else 0))
+    payload = pdf_payload(kind)
+
+    async def exercise():
+        gate = _HeldPdfReads(monkeypatch)
+        async with async_client() as ac:
+            waiter = asyncio.create_task(upload(ac, payload))
+            try:
+                await asyncio.wait_for(gate.entered.get(), STEP)
+                waiter.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await waiter
+            finally:
+                gate.release.set()
+                await asyncio.wait_for(asyncio.gather(*main._paper_jobs, return_exceptions=True), STEP)
+                await asyncio.gather(waiter, return_exceptions=True)
+
+    asyncio.run(exercise())
+    assert used(client.get("/api/quota", headers=CODE)) == int(over)
+    model.assert_not_called()
+    assert not raw_paths()
+    assert client.get("/health").json()["active_paid_operations"] == 0

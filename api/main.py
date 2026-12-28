@@ -69,6 +69,7 @@ from academic_agent.auxiliary_usage import (  # noqa: E402
 from academic_agent.pdf_extractor import (  # noqa: E402
     PDFNoText,
     PDFPasswordRequired,
+    PDFReadError,
     PaperContribution,
     extract_paper_contribution_from_text,
     read_paper_text,
@@ -152,6 +153,10 @@ _maintenance_lock = threading.Lock()
 # threads own persistence/raw cleanup; cancellation is not a thread kill.
 _paper_jobs: set[asyncio.Task] = set()
 _paper_preflight_slots = threading.BoundedSemaphore(MAX_UPLOAD_PARSERS)
+# In seconds of processor time. A PDF that gives no text is refused without
+# using a run only when reading it was quick, as it is for scans and protected
+# files. Longer reading counts as a run, also when the sender has left.
+_FREE_READ_SECONDS = 3.0
 _PAPER_PREFLIGHT_REFUSALS = {
     "pdf_no_text": (
         "This PDF has no text to read; it may be a scan. Use a version with selectable text. "
@@ -3742,13 +3747,19 @@ def _extract_paper_with_paid_reservation(
     if abandoned.is_set():
         raise _PaperAbandoned
     try:
-        text, coverage = read_paper_text(pdf_path)
-    except (PDFNoText, PDFPasswordRequired) as exc:
+        text, coverage, seconds = read_paper_text(pdf_path)
+    except PDFReadError as exc:
+        if exc.seconds > _FREE_READ_SECONDS:
+            charge(lambda: False)
+            raise ValueError("Reading the PDF took too long") from exc
+        if not isinstance(exc, (PDFNoText, PDFPasswordRequired)):
+            raise
         code = "pdf_no_text" if isinstance(exc, PDFNoText) else "pdf_encrypted"
         raise _PaperReadRefusal(
             HTTPException(422, _PAPER_PREFLIGHT_REFUSALS[code], headers={"X-Error-Code": code})
         ) from exc
-    if not charge(abandoned.is_set):
+    quick = seconds <= _FREE_READ_SECONDS
+    if not charge(lambda: quick and abandoned.is_set()) or (not quick and abandoned.is_set()):
         raise _PaperAbandoned
     release_preflight()
     return extract_paper_contribution_from_text(

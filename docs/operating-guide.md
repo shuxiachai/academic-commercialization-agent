@@ -2383,8 +2383,8 @@ capacity, including the account and bring-your-own-key limits. If capacity is
 full or the daily allowance is exhausted, PDF text extraction does not start.
 
 Reading the text of a PDF may take at most 20 seconds. After that the upload is
-refused with `paper_extraction_failed`, and it still uses one of today's runs.
-The reading process is ended then, and it ends itself if the server stops.
+refused with `paper_extraction_failed`. The reading process is ended then, and
+it ends itself if the server stops.
 
 A PDF with no readable text (`pdf_no_text`) or with a required password
 (`pdf_encrypted`) returns 422 without using one of today's runs. The same receipt
@@ -2392,9 +2392,15 @@ replays the refusal. For a readable PDF, the worker checks today's allowance
 again and counts the operation before calling the model. A later model failure
 still counts.
 
+A PDF that can't be read is free only when reading it took at most 3 seconds of
+processor time (`_FREE_READ_SECONDS`), which is enough for scans, protected and
+damaged files. One that took longer, or that reached the 20 seconds, uses one of
+today's runs and gets `paper_extraction_failed`.
+
 Cancelling an HTTP waiter does not kill its extraction thread. Queued work
 cleans up without reading or charging. A cancellation observed during reading
-stops the operation before charging. The worker owns the shared slot and raw
+stops the operation before the model call; it uses a run only when the reading
+took more than those 3 seconds. The worker owns the shared slot and raw
 file through finalization, including when a model call was already dispatched.
 If cancellation arrives after successful
 finalization, derived metadata may remain until the 24-hour pending-paper

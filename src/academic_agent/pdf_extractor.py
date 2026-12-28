@@ -750,33 +750,47 @@ def extract_paper_contribution(
     it runs on the deployment's own credentials as before. title_lookup
     replaces the arXiv title lookup, for tests and offline callers.
     """
-    text, coverage = read_paper_text(pdf_path)
+    text, coverage, _ = read_paper_text(pdf_path)
     return extract_paper_contribution_from_text(
         text, coverage, llm_provider=llm_provider, llm_api_key=llm_api_key,
         llm_model=llm_model, title_lookup=title_lookup,
     )
 
 
-class PDFNoText(ValueError):
+class PDFReadError(ValueError):
+    """No text came out of a PDF. ``seconds`` is the processor time spent on it."""
+
+    def __init__(self, message: str, seconds: float = 0.0):
+        super().__init__(message)
+        self.seconds = seconds
+
+
+class PDFNoText(PDFReadError):
     """A PDF was read successfully but contained no usable text."""
 
 
-class PDFPasswordRequired(ValueError):
+class PDFPasswordRequired(PDFReadError):
     """PDFium could not open a document without its password."""
 
 
-def read_paper_text(pdf_path: str | Path) -> tuple[str, dict]:
+class PaperText(NamedTuple):
+    text: str
+    coverage: dict
+    seconds: float
+
+
+def read_paper_text(pdf_path: str | Path) -> PaperText:
     from academic_agent import pdf_reader
 
     result = pdf_reader.read_in_process(str(pdf_path))
+    seconds = result["seconds"]
     if result.get("error") == "password":
-        raise PDFPasswordRequired("PDF requires a password")
+        raise PDFPasswordRequired("PDF requires a password", seconds)
     if "error" in result:
-        raise ValueError(f"PDF could not be read: {result['error']}")
-    text, coverage = result["text"], result["coverage"]
-    if not text.strip():
-        raise PDFNoText("PDF contains no extractable text")
-    return text, coverage
+        raise PDFReadError(f"PDF could not be read: {result['error']}", seconds)
+    if not result["text"].strip():
+        raise PDFNoText("PDF contains no extractable text", seconds)
+    return PaperText(result["text"], result["coverage"], seconds)
 
 
 def extract_paper_contribution_from_text(
