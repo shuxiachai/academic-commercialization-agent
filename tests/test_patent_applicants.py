@@ -343,7 +343,8 @@ def test_unread_patent_pages_reads_every_outcome_written_by_name_patent_applican
         if url.endswith("US5/en"):
             return [], "unreadable", {}
         if url.endswith("US6/en"):
-            return [], "unreadable", {}, "HTTP 429, retry after 120 s"
+            # Not a refusal, which would keep the pages below from being asked for.
+            return [], "unreadable", {}, "HTTP 500, after 1 redirect"
         if url.endswith("US7/en"):
             raise OSError("reset")
         release.wait(5)
@@ -358,11 +359,20 @@ def test_unread_patent_pages_reads_every_outcome_written_by_name_patent_applican
     ids, total = patent_applicants.unread_patent_pages(record)
     assert total == 8
     assert ids == ("P5", "P6", "P7", "P8")
+    assert audits[0].rejected_reasons[2:] == [
+        "P5: no applicant found (unreadable)",
+        "P6: no applicant found (unreadable); HTTP 500, after 1 redirect",
+        "P7: page could not be read",
+        "P8: page not read within 0.2 s",
+    ]
 
 
 def test_collector_saves_unread_patent_pages_for_all_some_and_none():
     all_unread = _collect(patent_applicant_lookup=lambda url: ([], "unreadable", {}, "HTTP 429"))
     assert all_unread.unread_patent_pages == ["P1", "P2", "P3"]
+    # A refusal stops the reading; the pages not asked for count as not read.
+    notes = [note for row in all_unread.audit for note in row.rejected_reasons]
+    assert notes.count(f"P3: no applicant found (unreadable); {patent_applicants.NOT_ASKED}") == 1
     assert patent_applicants.unread_patent_pages(all_unread.model_dump(mode="json")) == (
         ("P1", "P2", "P3"), 3,
     )
