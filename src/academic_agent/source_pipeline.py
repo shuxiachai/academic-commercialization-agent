@@ -177,9 +177,13 @@ def _detect_weight_profile(topic: str) -> str:
 SearchFunction = Callable[[str], dict[str, Any]]
 UrlChecker = Callable[[str], tuple[bool, str]]
 PageDater = Callable[[str, date], tuple[date | None, str]]
-# (names, status) or, from the page reader, (names, status, dates); an older
-# two-value lookup still names applicants and simply dates nothing.
-ApplicantLookup = Callable[[str], "tuple[list[str], str] | tuple[list[str], str, dict[str, date]]"]
+# (names, status) or, from the page reader, (names, status, dates, why the page
+# was not read); a shorter lookup still names applicants, and dates nothing or
+# gives no reason.
+ApplicantLookup = Callable[
+    [str],
+    "tuple[list[str], str] | tuple[list[str], str, dict[str, date]] | tuple[list[str], str, dict[str, date], str]",
+]
 
 _DOI_PATTERN = re.compile(r"10\.\d{4,9}/[-._;()/:A-Z0-9]+", re.IGNORECASE)
 _TAG_PATTERN = re.compile(r"<[^>]+>")
@@ -4513,6 +4517,9 @@ def _name_patent_applicants(
 
     Returns ({source_id: company names, [] if inventor-owned}, audit rows): one
     row for the applicants and, when the lookup reports dates, one for them.
+    The first counts the pages asked for and says why each was not read, in
+    words patent_applicants.unread_reason() reads back; the second counts the
+    pages read.
     The page's publication date replaces the row's date whatever it was: the
     row had at best the year out of the publication number as 1 January, and
     on the saved registries a third of those years were wrong. The note's
@@ -4542,6 +4549,7 @@ def _name_patent_applicants(
     dated: list[str] = []
     date_notes: list[str] = []
     saw_dates = False
+    pages_read = 0
     for future, source in futures.items():
         if future not in done:
             notes.append(f"{source.source_id}: page not read within {_APPLICANT_DEADLINE_SECONDS:g} s")
@@ -4550,6 +4558,7 @@ def _name_patent_applicants(
             notes.append(f"{source.source_id}: page could not be read")
             continue
         names, status, *extra = future.result()
+        pages_read += status not in {"unreadable", "no_number"}
         if extra:
             saw_dates = True
             published = extra[0].get("publication") if isinstance(extra[0], dict) else None
@@ -4570,7 +4579,8 @@ def _name_patent_applicants(
             source.publisher = ("Individual inventor: " + "; ".join(names)) if names else "Individual inventor"
             companies[source.source_id] = []
         else:
-            notes.append(f"{source.source_id}: no applicant found ({status})")
+            why = extra[1] if len(extra) > 1 else ""
+            notes.append(f"{source.source_id}: no applicant found ({status})" + (f"; {why}" if why else ""))
             continue
         source.credibility_reason += _APPLICANT_NOTE
         named.append(source.source_id)
@@ -4585,7 +4595,7 @@ def _name_patent_applicants(
         audits.append(SearchAudit(
             domain="patent",
             query="[Patent-Dates] publication date from each patent's Google Patents page",
-            result_count=len(pending),
+            result_count=pages_read,
             accepted_source_ids=dated,
             rejected_reasons=date_notes,
         ))
