@@ -1125,7 +1125,10 @@ web-search patent's Google Patents page is read once, first 256 KB only:
 - **Named holder.** The current assignee becomes the row's publisher and joins the assignee list the patent analyst receives.
 - **Inventor-owned patent.** The inventors are named instead, and never listed as a company.
 
-Up to eight pages are read at a time, with a 20-second deadline. A
+The pages are read one after another, with a 20-second deadline for all of
+them. After HTTP 403, 429 or 503 the rest are not asked for: the refused page
+keeps its status code and the others are noted `not asked after a refusal`.
+After any other failure the next page is read. A
 `[Patent-Applicants]` audit row counts the pages asked for, lists the rows
 named and says why the others were not. A page that was not read is noted as
 `P1: no applicant found (unreadable); HTTP 429, retry after 120 s`: the status

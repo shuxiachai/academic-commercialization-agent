@@ -124,6 +124,8 @@ REDIRECT_WITHOUT_ADDRESS = "redirect without an address"
 ADDRESS_REFUSED = "address not allowed"
 NO_PATENT_CONTENT = "no patent content"
 UNUSABLE_REPLY = "unusable reply"
+# A page nobody asked for, because the site had just refused the one before it.
+NOT_ASKED = "not asked after a refusal"
 # Only read back from an audit note, for a page whose reader never answered.
 PAST_DEADLINE = "over the shared deadline"
 READER_ERROR = "reader error"
@@ -131,7 +133,11 @@ NOT_RECORDED = "not recorded"
 _REASONS = frozenset({
     TIMED_OUT, CONNECTION_FAILED, DNS_FAILED, NOT_HTML, TOO_MANY_REDIRECTS, REDIRECT_WITHOUT_ADDRESS,
     ADDRESS_REFUSED, NO_PATENT_CONTENT, UNUSABLE_REPLY,
+    NOT_ASKED,
 })
+# The site turning the reader away, not one page's fault. Another 5xx or a 404
+# can be about one page, so reading goes on after those.
+_REFUSALS = frozenset({"HTTP 403", "HTTP 429", "HTTP 503"})
 
 
 class PageNotRead(Exception):
@@ -144,6 +150,11 @@ class PageNotRead(Exception):
         if redirects:
             details.append(f"after {redirects} redirect{'s' if redirects > 1 else ''}")
         super().__init__(", ".join(details))
+
+
+def is_refusal(why: str) -> bool:
+    """Whether the reason a page was not read means the site refuses the reader."""
+    return why.partition(",")[0] in _REFUSALS
 
 
 def fetch_head(url: str) -> str:

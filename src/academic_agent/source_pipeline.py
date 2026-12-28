@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import time
 import unicodedata
 import warnings
 from datetime import date, datetime, UTC
@@ -30,7 +31,7 @@ from academic_agent.market_selection import (
     site_of,
 )
 from academic_agent.page_dates import page_publication_date, should_date
-from academic_agent.patent_applicants import google_patents_url, patent_page_facts
+from academic_agent.patent_applicants import NOT_ASKED, google_patents_url, is_refusal, patent_page_facts
 from academic_agent.patent_family import publication_number, same_invention
 from academic_agent.source_title_recovery import recover_official_source_title
 
@@ -50,6 +51,8 @@ from academic_agent.source_clients import (  # noqa: F401  (re-exported below)
 )
 
 if TYPE_CHECKING:
+    from concurrent.futures import Future
+
     from academic_agent.run_spec import SearchPlan
 
 
@@ -4484,10 +4487,13 @@ def _date_market_pages(
 # Web search returns patent rows without an applicant: 66 of 69 saved runs
 # listed none, and each row's publisher read "Google". Each web-search patent
 # takes the current assignee its Google Patents page lists, checked in
-# docs/results-2026-10-22-patent-applicants-check.md, with the same bounded
-# fan-out as page dates. A "[Patent-Applicants]" audit row records which
-# rows were named and why the others were not.
-_APPLICANT_WORKERS = 8
+# docs/results-2026-10-22-patent-applicants-check.md. A "[Patent-Applicants]"
+# audit row records which rows were named and why the others were not.
+#
+# Unlike the page dates, which come from many sites, these pages all come from
+# one. They are read one after another, and a refusal ends the reading: all
+# eight used to be asked for at once, so a site refusing the first still got
+# the other seven.
 _APPLICANT_DEADLINE_SECONDS = 20.0
 _APPLICANT_NOTE = (" Applicant: as listed by Google Patents, which notes its list may be "
                    "inaccurate; not a legal title search.")
@@ -4509,6 +4515,42 @@ def _note_with_page_year(note: str, year: int) -> str:
     return note
 
 
+def _ask_in_turn(lookup: ApplicantLookup, links: list[str]) -> "list[Future[Any] | str]":
+    """Each link's finished lookup, one at a time, or the note for a link that has none.
+
+    The deadline is shared. A lookup that outlasts it is abandoned rather than
+    awaited (each fetch has its own timeout), and nothing is asked after it.
+    """
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    late = f"page not read within {_APPLICANT_DEADLINE_SECONDS:g} s"
+    ends = time.monotonic() + _APPLICANT_DEADLINE_SECONDS
+    answers: list[Future[Any] | str] = []
+    stopped = ""
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        for link in links:
+            if not stopped and time.monotonic() >= ends:
+                stopped = late
+            if stopped:
+                answers.append(stopped)
+                continue
+            future = pool.submit(lookup, link)
+            wait([future], timeout=max(0.0, ends - time.monotonic()))
+            if not future.done():
+                stopped = late
+                answers.append(late)
+                continue
+            answers.append(future)
+            if future.exception() is None:
+                _names, status, *extra = future.result()
+                if status == "unreadable" and len(extra) > 1 and is_refusal(extra[1]):
+                    stopped = f"no applicant found (unreadable); {NOT_ASKED}"
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return answers
+
+
 def _name_patent_applicants(
     sources: list[EvidenceSource],
     lookup: ApplicantLookup,
@@ -4525,8 +4567,6 @@ def _name_patent_applicants(
     on the saved registries a third of those years were wrong. The note's
     publication year follows it (_note_with_page_year).
     """
-    from concurrent.futures import ThreadPoolExecutor, wait
-
     pending = [source for source in sources
                if source.url is not None and google_patents_url(str(source.url), source.title)]
     if not pending:
@@ -4538,11 +4578,7 @@ def _name_patent_applicants(
         url = str(source.url)
         return url if publication_number(url) else google_patents_url(url, source.title) or url
 
-    pool = ThreadPoolExecutor(max_workers=min(_APPLICANT_WORKERS, len(pending)))
-    futures = {pool.submit(lookup, page_link(source)): source for source in pending}
-    done, _late = wait(futures, timeout=_APPLICANT_DEADLINE_SECONDS)
-    # Late pages are abandoned rather than awaited; each fetch has its own timeout.
-    pool.shutdown(wait=False, cancel_futures=True)
+    answers = _ask_in_turn(lookup, [page_link(source) for source in pending])
     companies: dict[str, list[str]] = {}
     named: list[str] = []
     notes: list[str] = []
@@ -4550,9 +4586,9 @@ def _name_patent_applicants(
     date_notes: list[str] = []
     saw_dates = False
     pages_read = 0
-    for future, source in futures.items():
-        if future not in done:
-            notes.append(f"{source.source_id}: page not read within {_APPLICANT_DEADLINE_SECONDS:g} s")
+    for source, future in zip(pending, answers, strict=True):
+        if isinstance(future, str):
+            notes.append(f"{source.source_id}: {future}")
             continue
         if future.exception() is not None:
             notes.append(f"{source.source_id}: page could not be read")
