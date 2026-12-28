@@ -1328,3 +1328,56 @@ class PowerOfTenTests(TestCase):
             with self.subTest(finding=finding, source=source):
                 self.assertEqual(self._result(finding, source).checks[0].status, "unverifiable")
         self.assertEqual(self._result("10^4 cycles", "more than 10^5 cycles").checks[0].status, "ungrounded")
+
+
+class NumberAfterCjkTextTests(TestCase):
+    """Chinese, Japanese and Korean text puts no space before a number."""
+
+    WORDS = ("效率为", "能量密度為", "導電率は", "カタカナ", "전도도는")
+
+    @staticmethod
+    def _checks(claim, source):
+        return check_report(_Report(
+            [_Finding("F1", claim, ["A1"])], [_Source("A1", _abstract(source))],
+        )).checks
+
+    def test_a_number_reads_the_same_with_and_without_the_space(self):
+        cases = (
+            ("26.1%", [("26.1", "%")]),
+            ("350 Wh/kg", [("350", "wh/kg")]),
+            ("10–15 MPa", [("10–15", "mpa")]),
+            ("-5 °C", [("-5", "°c")]),
+            ("10^-2 S/cm", [("0.01", "s/cm")]),
+            ("10−2 S/cm", [("0.01", "s/cm")]),
+            ("10⁻² S/cm", [("0.01", "s/cm")]),
+            ("10^{-2} S/cm", [("0.01", "s/cm")]),
+            ("1.2×10⁻² S/cm", [("1.2×10⁻²", "?unknown:numeric notation")]),
+            ("10^5 cycles", [("100000", "cycles")]),
+        )
+        for word in self.WORDS:
+            for figure, expected in cases:
+                with self.subTest(word=word, figure=figure):
+                    self.assertEqual(checkable_figures(f"{word} {figure}"), expected)
+                    self.assertEqual(checkable_figures(word + figure), expected)
+
+    def test_a_finding_is_compared_with_a_chinese_source(self):
+        cases = (
+            ("The cell reached an efficiency of 26.1%.", "效率为26.1%。", "grounded"),
+            ("The cell reached a density of 350 Wh/kg.", "能量密度为350 Wh/kg，", "grounded"),
+            ("The cell reached a life of 10^5 cycles.", "寿命约10^5 cycles，", "grounded"),
+            ("The cell reached a density of 350 Wh/kg.", "能量密度为310 Wh/kg，", "ungrounded"),
+            ("It has a conductivity of 10^-2 S/cm.", "电导率为10^-3 S/cm，", "ungrounded"),
+        )
+        for claim, source, status in cases:
+            with self.subTest(source=source):
+                self.assertEqual([check.status for check in self._checks(claim, source)], [status])
+
+    def test_other_characters_before_a_number_still_stop_it(self):
+        for text, expected in (
+            ("mAP@0.5", []),
+            ("A10^5 cycles", [("5", "cycles")]),
+            ("α10^5 cycles", [("5", "cycles")]),
+            ("2025年", []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), expected)

@@ -221,6 +221,12 @@ _POWER_OF_TEN_RE = re.compile(
     r")"
 )
 
+# Chinese, Japanese and Korean text has no space before a number: "效率为26.1%".
+# These characters are word characters to `re`, so without this exception the
+# number is skipped and the search goes on inside it, at an exponent or at the
+# end of a range. Kana, Han (with extension A and compatibility forms), Hangul.
+_CJK_LETTERS = r"\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af"
+
 _FIGURE_RE = re.compile(
     # Consume the entire exponent and a spaced unary sign. Otherwise 1e-3%
     # restarts at the exponent suffix and a detached minus becomes unsigned.
@@ -228,7 +234,8 @@ _FIGURE_RE = re.compile(
     # Also consume an attached ± uncertainty so "a ± b unit" and "(a ± b) unit"
     # bind `unit` to `a` without emitting `b` as a separate figure.
     # Do not start right after '@' in metric thresholds like "mAP@0.5" or "AP@50".
-    r"(?<![\w.@])(?P<num>(?:[+\-−]\s*)?(?:"
+    # Nor after a word character, as in "A5", unless it is a CJK one.
+    r"(?<![.@])(?<![^\W" + _CJK_LETTERS + r"])(?P<num>(?:[+\-−]\s*)?(?:"
     # A range with a power of ten at either end is one notation.
     + _PLAIN_NUMBER + _RANGE_SEP + _POW10_ITEM +
     r"|" + _POW10_ITEM + r"(?:" + _RANGE_SEP + r"(?:" + _POW10_ITEM + r"|" + _PLAIN_NUMBER + r"))?"
@@ -756,7 +763,8 @@ def _c_unit_collision(number: str, unit: str, present: list[tuple[str, str]],
     A C-rate and a temperature are never the same figure, but the same value
     under the other one, or a rate written as "C/2", is no proof of absence:
     the screen may have read the letter wrongly, or can't convert the form. Nor
-    is a rate that touches a Chinese character, which the screen doesn't read.
+    is a rate with a Chinese character right after the "C", as in "0.5C倍率":
+    the number is read, but the unit runs into the next word and stays unknown.
     """
     if unit == _C_RATE and (
         _C_FRACTION_RATE.search(haystack)
