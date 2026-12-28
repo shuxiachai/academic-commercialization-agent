@@ -13,7 +13,7 @@ from academic_agent import patent_applicants, source_pipeline
 from academic_agent.credibility_notes_zh import note_in_chinese
 from academic_agent.evidence import EvidenceSource
 from academic_agent.patent_applicants import (
-    applicants, assignees_from_html, google_patents_url, patent_dates, patent_page_facts,
+    PageNotRead, applicants, assignees_from_html, google_patents_url, patent_dates, patent_page_facts,
 )
 from academic_agent.source_pipeline import _name_patent_applicants, collect_source_collection
 from api.retrieval_health import run_lanes
@@ -117,15 +117,16 @@ class _NoRequests:
 @pytest.mark.parametrize("url", ["http://127.0.0.1/patent/US1/en", "http://10.0.0.5/x", "file:///etc/passwd"])
 def test_fetching_refuses_a_non_public_address_before_any_request(url):
     with patch.object(patent_applicants, "build_opener", return_value=_NoRequests()):
-        assert patent_applicants.fetch_head(url) is None
+        with pytest.raises(PageNotRead, match="^address not allowed$"):
+            patent_applicants.fetch_head(url)
 
 
 def test_a_page_that_cannot_be_read_or_mapped_names_nobody():
-    with patch.object(patent_applicants, "fetch_head", return_value=None):
+    with patch.object(patent_applicants, "fetch_head", side_effect=PageNotRead("HTTP 403")):
         assert patent_applicants.patent_applicants("https://patents.google.com/patent/US1/en") == ([], "unreadable")
-        assert patent_page_facts("https://patents.google.com/patent/US1/en") == ([], "unreadable", {})
+        assert patent_page_facts("https://patents.google.com/patent/US1/en") == ([], "unreadable", {}, "HTTP 403")
     assert patent_applicants.patent_applicants("https://patents.justia.com/assignee/x") == ([], "no_number")
-    assert patent_page_facts("https://patents.justia.com/assignee/x") == ([], "no_number", {})
+    assert patent_page_facts("https://patents.justia.com/assignee/x") == ([], "no_number", {}, "")
 
 
 _SUMMARY = ("Official patent database record for the claimed invention, verified against the national "
@@ -202,8 +203,12 @@ def test_the_collector_lists_applicants_as_competitors_with_their_commas_intact(
 
 
 def test_by_default_the_collector_reads_the_patents_google_patents_page(monkeypatch):
-    pages = {"https://patents.google.com/patent/US10000002/en": header(current=("Climeworks AG",))}
-    monkeypatch.setattr("academic_agent.patent_applicants.fetch_head", pages.get)
+    def fetch_head(url):
+        if url == "https://patents.google.com/patent/US10000002/en":
+            return header(current=("Climeworks AG",))
+        raise PageNotRead("timeout")
+
+    monkeypatch.setattr("academic_agent.patent_applicants.fetch_head", fetch_head)
     collection = _collect()
     assert collection.patent_assignees == ["Climeworks AG"]
     dated = {str(s.url).rsplit("/", 1)[-1]: s.published_date for s in collection.patent_sources}
@@ -234,7 +239,7 @@ def test_page_facts_carry_names_status_and_dates_together():
     with patch.object(patent_applicants, "fetch_head", return_value=header(current=("Climeworks AG",))):
         assert patent_page_facts("https://patents.google.com/patent/US1/en") == (
             ["Climeworks AG"], "named",
-            {"priority": date(2005, 4, 15), "filing": date(2006, 3, 8), "publication": date(2012, 5, 15)})
+            {"priority": date(2005, 4, 15), "filing": date(2006, 3, 8), "publication": date(2012, 5, 15)}, "")
 
 
 def test_the_page_date_fills_an_undated_row_and_replaces_a_number_derived_one():

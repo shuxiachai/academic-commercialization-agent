@@ -1419,11 +1419,24 @@ class ReadinessStatus(BaseModel):
     )
 
 
+class RetrievalPageCounts(BaseModel):
+    """Pages, not runs, over the examined runs."""
+
+    asked: int
+    read: int
+    unread: dict[str, int] = Field(
+        description="Why pages were not read, e.g. {'HTTP 429': 8, 'timeout': 1}. 'not recorded' is a run saved "
+                    "before the reason was kept.",
+    )
+
+
 class RetrievalLaneHealth(BaseModel):
     lane: str = Field(description="Audit label such as 'OA-Cited', 'S2' or 'market web search'.")
     observed_runs: int = Field(description="Examined runs whose audit has this lane.")
     empty_runs: int = Field(description="Runs in which the lane returned no result.")
-    failed_runs: int = Field(description="Runs in which the lane recorded a refusal or failed request.")
+    failed_runs: int = Field(description="Runs in which the lane recorded a refusal or failed request; for "
+                                         "'Patent-Pages', runs in which no page could be read.")
+    pages: RetrievalPageCounts | None = Field(default=None, description="For 'Patent-Pages' only.")
 
 
 class AuthCredentials(BaseModel):

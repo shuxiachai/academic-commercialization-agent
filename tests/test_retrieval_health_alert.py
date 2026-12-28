@@ -47,8 +47,19 @@ def test_no_runs_yet_is_not_an_alert():
 
 
 def test_every_lane_label_gets_a_hint():
-    for lane in ("OA-Recent", "S2", "PubMed", "arXiv", "Lens.org", "market web search", "patent web search"):
+    for lane in ("OA-Recent", "S2", "PubMed", "arXiv", "Lens.org", "market web search", "patent web search",
+                 "Patent-Pages"):
         assert alert.hint(lane) != "the lane's client", lane
+
+
+def test_unread_patent_pages_are_listed_with_their_reasons():
+    lane = {"lane": "Patent-Pages", "observed_runs": 6, "empty_runs": 3, "failed_runs": 3,
+            "pages": {"asked": 48, "read": 24, "unread": {"HTTP 429": 20, "timeout": 4}}}
+    decision, body = alert.decide(health(failing=["Patent-Pages"], lanes=[lane]))
+    assert decision == "alert"
+    assert "Patent-Pages: 24 of 48 pages read. Not read: HTTP 429 (20), timeout (4)." in body
+    # The lanes that search carry "pages": null in the endpoint's reply.
+    assert "pages read" not in alert.decide(health(lanes=[{**lane, "lane": "S2", "pages": None}]))[1]
 
 
 def test_the_script_prints_its_decision_and_writes_the_body(tmp_path):

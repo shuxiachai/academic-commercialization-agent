@@ -99,7 +99,11 @@ def test_only_html_is_read_and_only_up_to_the_byte_ceiling(module, fetch, opener
     text = getattr(module, fetch)("https://news.sample-press.net/page")
     assert text is not None and len(text) == module.MAX_BYTES
     assert page.reads == [module.MAX_BYTES]
-    assert getattr(module, fetch)("https://news.sample-press.net/pdf") is None
+    if module is page_dates:
+        assert page_dates.fetch_html("https://news.sample-press.net/pdf") is None
+    else:   # the patent reader says why (tests/test_patent_page_failures.py)
+        with pytest.raises(patent_applicants.PageNotRead, match="^not HTML$"):
+            patent_applicants.fetch_head("https://news.sample-press.net/pdf")
     assert fake.requested == ["https://news.sample-press.net/page", "https://news.sample-press.net/pdf"]
 
 

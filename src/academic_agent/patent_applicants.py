@@ -22,6 +22,11 @@ and the rest carried the year read out of the publication number as
 publication date inside the bytes already read, none of the 30 existing dates
 matched it exactly, and 10 of the 30 had the wrong year. The page's
 publication date therefore replaces whatever the row had.
+
+A page that cannot be read says why, in a few fixed words (PageNotRead). When
+every page was only "unreadable", the saved record could not tell a refusal
+from a timeout. Only the kind of failure and its numbers are kept, never the
+site's text, headers or redirect address.
 """
 
 from __future__ import annotations
@@ -29,12 +34,14 @@ from __future__ import annotations
 import html as html_lib
 import re
 from datetime import date
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
 from urllib.request import Request, build_opener
 
 from academic_agent.evidence import _NoRedirectHandler, _validate_public_url
 from academic_agent.patent_family import publication_number
+from academic_agent.source_clients import _retry_after_seconds
 
 MAX_BYTES = 256 * 1024
 TIMEOUT_SECONDS = 8
@@ -107,46 +114,126 @@ def patent_dates(html: str) -> dict[str, date]:
     return found
 
 
-def fetch_head(url: str) -> str | None:
-    """The page's first MAX_BYTES as text, following only public redirects."""
+# Why a page was not read. An HTTP refusal is written as "HTTP <status>".
+TIMED_OUT = "timeout"
+CONNECTION_FAILED = "connection failed"
+DNS_FAILED = "DNS lookup failed"
+NOT_HTML = "not HTML"
+TOO_MANY_REDIRECTS = "too many redirects"
+REDIRECT_WITHOUT_ADDRESS = "redirect without an address"
+ADDRESS_REFUSED = "address not allowed"
+NO_PATENT_CONTENT = "no patent content"
+UNUSABLE_REPLY = "unusable reply"
+# Only read back from an audit note, for a page whose reader never answered.
+PAST_DEADLINE = "over the shared deadline"
+READER_ERROR = "reader error"
+NOT_RECORDED = "not recorded"
+_REASONS = frozenset({
+    TIMED_OUT, CONNECTION_FAILED, DNS_FAILED, NOT_HTML, TOO_MANY_REDIRECTS, REDIRECT_WITHOUT_ADDRESS,
+    ADDRESS_REFUSED, NO_PATENT_CONTENT, UNUSABLE_REPLY,
+})
+
+
+class PageNotRead(Exception):
+    """A patent page that gave no usable text; str() is the reason and its numbers."""
+
+    def __init__(self, reason: str, *, redirects: int = 0, retry_after: float | None = None) -> None:
+        details = [reason]
+        if retry_after is not None:
+            details.append(f"retry after {min(retry_after, 9_999_999):.0f} s")
+        if redirects:
+            details.append(f"after {redirects} redirect{'s' if redirects > 1 else ''}")
+        super().__init__(", ".join(details))
+
+
+def fetch_head(url: str) -> str:
+    """The page's first MAX_BYTES as text, following only public redirects.
+
+    Raises PageNotRead when there is none.
+    """
     opener = build_opener(_NoRedirectHandler)
     current = url
-    for _ in range(5):
-        safe, _reason = _validate_public_url(current)
-        if not safe:
-            return None
+    for redirects in range(5):
         try:
+            safe, why = _validate_public_url(current)
+            if not safe:
+                # An unresolved host fails the same check; it is an outage, not a refused address.
+                raise PageNotRead(DNS_FAILED if why.startswith("DNS resolution failed") else ADDRESS_REFUSED,
+                                  redirects=redirects)
             with opener.open(Request(current, headers=_HEADERS), timeout=TIMEOUT_SECONDS) as response:
                 if "html" not in (response.headers.get("Content-Type") or "").lower():
-                    return None
+                    raise PageNotRead(NOT_HTML, redirects=redirects)
                 raw = response.read(MAX_BYTES)
                 return raw.decode(response.headers.get_content_charset() or "utf-8", errors="replace")
         except HTTPError as exc:
-            location = exc.headers.get("Location") if exc.code in {301, 302, 303, 307, 308} else None
+            if exc.code not in {301, 302, 303, 307, 308}:
+                raise PageNotRead(f"HTTP {exc.code}", redirects=redirects,
+                                  retry_after=_retry_after_seconds(exc.headers.get("Retry-After"))) from None
+            location = exc.headers.get("Location")
             if not location:
-                return None
-            current = urljoin(current, location)
-        except (URLError, TimeoutError, OSError, ValueError, LookupError):
-            return None
-    return None
+                raise PageNotRead(REDIRECT_WITHOUT_ADDRESS, redirects=redirects) from None
+            try:
+                current = urljoin(current, location)
+            except ValueError:
+                raise PageNotRead(UNUSABLE_REPLY, redirects=redirects) from None
+        except (OSError, HTTPException) as exc:
+            # URLError wraps what stopped the connection; a stalled read raises TimeoutError itself.
+            cause = exc.reason if isinstance(exc, URLError) else exc
+            raise PageNotRead(TIMED_OUT if isinstance(cause, TimeoutError) else CONNECTION_FAILED,
+                              redirects=redirects) from None
+        except (ValueError, LookupError):
+            raise PageNotRead(UNUSABLE_REPLY, redirects=redirects) from None
+    raise PageNotRead(TOO_MANY_REDIRECTS)
 
 
-def patent_page_facts(url: str) -> tuple[list[str], str, dict[str, date]]:
-    """(names, status, dates) for a patent URL, from one read of its Google Patents page.
+def patent_page_facts(url: str) -> tuple[list[str], str, dict[str, date], str]:
+    """(names, status, dates, why) for a patent URL, from one read of its Google Patents page.
 
     status adds "unreadable" and "no_number"; dates is empty in both cases.
+    why is the reason an unreadable page was not read, else "".
     """
     page_url = google_patents_url(url)
     if page_url is None:
-        return [], "no_number", {}
-    html = fetch_head(page_url)
-    if html is None:
-        return [], "unreadable", {}
+        return [], "no_number", {}, ""
+    try:
+        html = fetch_head(page_url)
+    except PageNotRead as exc:
+        return [], "unreadable", {}, str(exc)
     names, status = applicants(html)
-    return names, status, patent_dates(html)
+    dates = patent_dates(html)
+    # All 276 pages checked named an inventor or an assignee, and all 60 stated
+    # dates. HTML with none of them is some other page, such as a check that
+    # the visitor is human, or a layout this module no longer reads.
+    if status == "none" and not dates and not assignees_from_html(html)["inventors"]:
+        return [], "unreadable", {}, NO_PATENT_CONTENT
+    return names, status, dates, ""
+
+
+# The notes source_pipeline._name_patent_applicants() leaves for a page that was
+# not read. Runs saved before the reason was kept have none after "(unreadable)".
+_UNREAD_NOTE = re.compile(
+    r"[^:]+: (?:no applicant found \(unreadable\)(?:; (?P<why>[^,]+)(?:, .*)?)?"
+    r"|(?P<late>page not read within .+)|page could not be read)"
+)
+
+
+def unread_reason(note: str) -> str | None:
+    """Why a [Patent-Applicants] audit note says a page was not read; None if it was read.
+
+    One of this module's reasons or "HTTP <status>", without the numbers beside it.
+    """
+    match = _UNREAD_NOTE.fullmatch(note)
+    if match is None:
+        return None
+    if match["late"]:
+        return PAST_DEADLINE
+    if "(unreadable)" not in note:
+        return READER_ERROR
+    why = match["why"]
+    return why if why in _REASONS or re.fullmatch(r"HTTP \d{3}", why or "") else NOT_RECORDED
 
 
 def patent_applicants(url: str) -> tuple[list[str], str]:
     """(names, status) for a patent URL; status adds "unreadable" and "no_number"."""
-    names, status, _dates = patent_page_facts(url)
+    names, status, _dates, _why = patent_page_facts(url)
     return names, status
