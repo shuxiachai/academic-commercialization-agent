@@ -67,17 +67,26 @@ _ENUMERATION = re.compile(
 # A verdict word as the writer's contract spells it. Upper case in prose:
 # "we defer to the registry" and "go to market" are not conclusions.
 _CONDITIONAL_BEFORE = r"(?:CONDITIONAL|Conditional|conditional|QUALIFIED|Qualified|qualified|有条件(?:的)?)[ _-]?"
+# A short bracketed gloss between a verdict word and its separator or "的":
+# "GO（推进），若阶段 2 通过", "NO_GO（否决）的触发条件".
+_SHORT_GLOSS = r"(?:[（(][^）)]{1,12}[）)])"
+_AFTER_SEP = r"(?:[,，(（]|—{1,2}|–|-)"
 # A GO limited to part of what was asked is not a plain GO either (#1168):
 # "GO, limited to a small-scale pilot", "GO for a small pilot only",
 # "GO（限小范围试点）", "GO，但仅限...". A pilot with no limiting word stays
 # GO, since starting a pilot may be the whole question, and 限制, 限期 and
-# 限额 name a limit without limiting the GO.
+# 限额 name a limit without limiting the GO. The last line holds the Chinese
+# for "provided that" and "subject to", which may follow a gloss. 待办 and
+# 待定 begin like 待…后 but name things still to do.
 _CONDITIONAL_AFTER = (
     r"\s*[,，(（—–-]?\s*(?:with conditions?|conditional(?:ly)?\b|subject to\b|contingent (?:up)?on\b"
     r"|provided that\b|附条件|有条件"
     r"|(?:but\s+)?(?:limited|restricted)\s+to\b"
     r"|(?:for\s+a\s+)?(?:[\w-]+\s+){0,2}pilot\s+only\b"
     r"|但?仅限|限于|限(?![制期额]))"
+    rf"|\s*(?:{_SHORT_GLOSS}\s*)?{_AFTER_SEP}?\s*"
+    r"(?:附条件|前提[是：:]|条件是|以[^。！？；;，,）)]{1,40}为(?:条件|前提)"
+    r"|待(?!办|定)[^。！？；;，,）)]{1,40}后(?![文续面附台端表])|取决于)"
 )
 _TOKEN = re.compile(
     rf"(?P<conditional>{_CONDITIONAL_BEFORE}GO\b|\bGO\b(?={_CONDITIONAL_AFTER}))"
@@ -231,9 +240,33 @@ _CONDITIONED_CLAUSE = re.compile(
 # "because" are not here: "DEFER until module data exist" concludes now. Nor
 # is the Chinese for "the conditions of": "NO_GO（否决）的触发条件：…" names the
 # gate, where "DEFER 的理由" gives the conclusion's reasons.
+# A Chinese "if" clause that goes on to an outcome of its own ("GO，若阶段 2
+# 失败则停止", "GO，若不达标则不再推进", "DEFER，若阶段 2 通过，改为 GO") leaves the
+# verdict standing. One that goes on with the verdict ("GO，若阶段 2 通过则推进")
+# is a criterion. 除非 stays out, as "unless" does above.
+_OTHER_OUTCOME = (
+    r"[^。！？；;，,]{0,80}(?:[，,]\s*[则就便]?|[则就即便])\s*(?:该|本)?(?:项目)?"
+    r"(?:立即|直接|应|须|需|必须|将|会|转而|先)?"
+    r"(?:停止|终止|中止|叫停|暂停|暂缓|推迟|延后|退出|撤回|撤销|取消|放弃"
+    r"|不再|不予|不[应宜得]?(?:推进|继续|投入|投资|启动)"
+    r"|止损|否决|改判|改为|转为|切换为|调整为|降级为|升级为|重新评估)"
+)
+# 如 is also "as", which sets no condition: 如期, 如同预期, 如前所述, 如图 2, 如附件,
+# 如第 5 节所示, 如文献 A1 报道. The look-aheads inside keep the words that only
+# begin alike: 如同意, 如前期试验通过, 如实验通过.
+_AS_ZH = (
+    r"(?:此|何|今|期(?![权限间])|同(?!意)|实(?![验际施测现])|约(?![定束])|图(?![像形])"
+    r"|[前上下](?=[所文述图表：:。！？；;，,]|$)|附[件录图表]|表\s*\d"
+    r"|[^。！？；;，,]{0,20}(?:所[示述列载]|报道|记载)\s*(?:[。！？；;，,）)]|$))"
+)
+_IF_ZH = (
+    rf"(?:如果|假如|倘若|若(?!干)|一旦|只要|如(?!{_AS_ZH}))"
+    rf"(?!{_OTHER_OUTCOME})"
+)
 _CRITERION_AFTER = re.compile(
-    r"\s*[,;(（]?\s*(?:(?:only\s+)?(?:if|when|whenever|where|should|in case|in the event|otherwise)\b|如果|若|当)"
-    r"|\s*(?:[（(][^）)]{1,12}[）)])?\s*的[一-鿿]{0,2}(?:条件|情形|情况|门槛|判据|标准|前提)",
+    r"\s*[,;(（]?\s*(?:(?:only\s+)?(?:if|when|whenever|where|should|in case|in the event|otherwise)\b|当)"
+    rf"|\s*(?:{_SHORT_GLOSS}\s*)?(?:{_AFTER_SEP}|;)?\s*{_IF_ZH}"
+    rf"|\s*{_SHORT_GLOSS}?\s*的[一-鿿]{{0,2}}(?:条件|情形|情况|门槛|判据|标准|前提)",
     re.IGNORECASE,
 )
 # Said of the report's mode or of a criterion, wherever the word stands.
