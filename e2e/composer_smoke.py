@@ -1513,7 +1513,10 @@ def main() -> None:
             _wait_requests(page, requests, 5)
             _json(requests[4], {"detail": "Daily fixture limit"}, status=429, code="daily_quota_exceeded")
             expect(page.locator("#toasts .toast").last).to_contain_text("每日付费操作额度")
-            expect(page.locator("#attachment")).to_be_hidden()
+            # A refused replacement keeps the paid reading and any uploader
+            # corrections (#1275); losing them would require another upload.
+            expect(page.locator("#attachment")).to_be_visible()
+            expect(page.locator("#attachment")).to_contain_text("Auto-filled paper")
             expect(run).to_be_enabled()
             for code, expected in [("concurrency_limit", "并发已满"), ("rate_limited", "请求过于频繁")]:
                 count = len(requests)

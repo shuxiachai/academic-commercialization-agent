@@ -1059,6 +1059,30 @@
 .attachment__fields dt { font-size: var(--text-xs); font-weight: 600; }
 .attachment__fields dd { margin: 0 0 var(--space-2); color: var(--text-primary); }
 .attachment__fields ul { margin: 0; padding-left: var(--space-5); }
+.attachment__corrections { margin: var(--space-2) 0; }
+.attachment__corrections p, .attachment__edit-hint { font-size: var(--text-xs); }
+#paper-editor > div { margin: var(--space-3) 0; }
+#paper-editor label { display: block; font-weight: 600; }
+#paper-editor textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: var(--space-1) 0;
+  padding: var(--space-2);
+  resize: vertical;
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+}
+#paper-editor textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.attachment__edit-input::placeholder { color: var(--text-tertiary); opacity: 1; }
+#paper-editor textarea[aria-invalid="true"] { border-color: var(--danger); }
+#paper-editor button { margin-top: var(--space-1); white-space: normal; }
+.attachment__failed-usage { margin-top: var(--space-2); font-size: var(--text-xs); }
+.attachment__failed-usage p { margin: var(--space-1) 0; }
 
 .composer__quota {
   color: var(--text-tertiary);

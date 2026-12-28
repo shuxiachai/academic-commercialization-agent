@@ -53,6 +53,25 @@ if (["run", "resume", "paper"].includes(mode)) {
   });
   assert.equal((await after("getPaidReceipt(pendingReceiptKeys()[0].key)")).state, "unknown");
   assert.equal(calls, 1);
+} else if (mode === "paper_corrections") {
+  const observed = [];
+  const run = client(async (path, options) => {
+    observed.push({path, options, journal: data.get(journalName)});
+    return new Response(JSON.stringify({run_id: "offline-run"}), {headers: {"content-type": "application/json"}});
+  });
+  run("globalThis.key = beginReceipt('run')");
+  await run("startRun({topic:'Battery research', paper_id:'paper-A', paper_overrides:{application_domain:'private corrected domain', key_metrics:[]}}, key)");
+  assert.equal(observed[0].path, "/api/runs");
+  const payload = JSON.parse(observed[0].options.body);
+  assert.deepEqual(payload.paper_overrides, {application_domain: "private corrected domain", key_metrics: []});
+  assert.equal(payload.paper_id, "paper-A");
+  assert.equal(observed[0].options.headers["Idempotency-Key"], run("key"));
+  assert.ok(!/private|domain|metrics|paper-A/.test(observed[0].journal), "Corrections cannot enter the session receipt journal");
+  for (const value of ["undefined", "null", "{}"]) {
+    await run(`startRun({topic:'Battery research', paper_id:'paper-A', paper_overrides:${value}}, key)`);
+    assert.equal("paper_overrides" in JSON.parse(observed.at(-1).options.body), false,
+      "Unedited requests preserve their old wire shape");
+  }
 } else if (mode === "corrupt") {
   data.set(journalName, '{"unknown":true}');
   const run = client(() => {calls++; throw Error("request leaked");});

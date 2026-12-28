@@ -1098,9 +1098,208 @@ const scenarios = {
     await attachA(otherError);
     const rejected = otherError.upload();
     otherError.respond(1, {detail: "not usable"}, 422); await rejected;
-    assert.equal(otherError.run("attachedPaper"), null);
-    assert.equal(otherError.get("#attachment").hidden, true,
-      "Non-size replacement errors retain the existing clear behavior");
+    assert.equal(otherError.run("attachedPaper.paper_id"), "paper-A");
+    assert.equal(otherError.get("#attachment").hidden, false,
+      "A rejected replacement cannot discard the attached reading or its corrections");
+  },
+  async paper_correction_limits() {
+    const f = fixture(new Map(), {language: "English"});
+    f.topic("Offline battery research");
+    const upload = f.upload(); f.respond(0, {...paper, core_contribution: "Original model contribution for the assessment.",
+      application_domain: "Energy storage", key_metrics: ["model figure"], delta_from_prior: "Original model comparison."}); await upload;
+    const control = (id) => byId(f.get("#attachment"), id);
+    const edit = (key, text) => {
+      const input = control(`paper-edit-${key}`);
+      input.value = text; input.listeners.input();
+    };
+    const cases = [
+      ["core_contribution", ["x".repeat(19), "x".repeat(4001)], ["x".repeat(20), "x".repeat(4000)]],
+      ["application_domain", ["  ", "x".repeat(201)], ["x".repeat(3), "🙂".repeat(200)]],
+      ["delta_from_prior", ["x".repeat(9), "x".repeat(4001)], ["x".repeat(10), "x".repeat(4000)]],
+      ["key_metrics", ["x".repeat(501), Array(51).fill("figure").join("\n")],
+        ["", Array(50).fill("x".repeat(500)).join("\n")]],
+    ];
+    for (const [key, invalid, valid] of cases) {
+      for (const text of invalid) {
+        edit(key, text);
+        f.run("planPreviewEnabled = true");
+        const count = f.requests.length;
+        const blocked = f.submit();
+        assert.equal(f.requests.length, count, `${key} outside the limit reached paid fetch`);
+        await blocked;
+        f.run("planPreviewEnabled = false");
+        assert.equal(control(`paper-edit-${key}`).getAttribute("aria-invalid"), "true");
+        control(`paper-restore-${key}`).listeners.click();
+      }
+      for (const text of valid) {
+        edit(key, text);
+        const count = f.requests.length;
+        const submitted = f.submit();
+        assert.equal(f.requests.length, count + 1, `${key} at the limit was refused`);
+        const sent = JSON.parse(f.requests[count].options.body);
+        assert.deepEqual(Object.keys(sent.paper_overrides), [key]);
+        assert.deepEqual(sent.paper_overrides[key], key === "key_metrics" ? text.split("\n").filter(Boolean) : text);
+        f.respond(count, {detail: "fixture refusal"}, 422); await submitted;
+        control(`paper-restore-${key}`).listeners.click();
+      }
+    }
+  },
+  async paper_corrections() {
+    const original = {paper_id: "paper-A", title: "Paper A",
+      core_contribution: "A model reading with <img src=x onerror=alert(1)> as plain text.",
+      application_domain: "Energy storage", key_metrics: ["12 mS/cm", "1000 h"],
+      delta_from_prior: "The original comparison with earlier work."};
+    const f = fixture(new Map(), {language: "English"});
+    const control = (id) => byId(f.get("#attachment"), id);
+    const field = (key) => control(`paper-edit-${key}`);
+    const changes = () => JSON.parse(f.run("JSON.stringify(paperChanges())"));
+    const edit = (key, value) => { field(key).value = value; field(key).listeners.input(); };
+    f.topic("An existing battery topic");
+    const uploaded = f.upload(); f.respond(0, original); await uploaded;
+    assert.equal(control("paper-editor").hidden, true);
+    assert.equal(changes(), null);
+    assert.equal(field("core_contribution").value, original.core_contribution);
+    assert.equal(field("key_metrics").value, "12 mS/cm\n1000 h");
+    assert.equal(field("core_contribution").getAttribute("aria-describedby"), "paper-edit-core_contribution-hint");
+    control("paper-edit-toggle").listeners.click();
+    assert.equal(control("paper-editor").hidden, false);
+    assert.equal(control("paper-edit-toggle").getAttribute("aria-expanded"), "true");
+
+    edit("application_domain", "x");
+    assert.equal(field("application_domain").getAttribute("aria-invalid"), "true");
+    await f.submit();
+    assert.equal(f.requests.length, 1, "Invalid corrections never reach paid intent/fetch");
+    control("paper-restore-application_domain").listeners.click();
+    assert.equal(field("application_domain").value, original.application_domain);
+    assert.equal(changes(), null);
+
+    const corrected = "The uploader corrects the core contribution for this assessment.";
+    edit("core_contribution", `  ${corrected}  `);
+    edit("key_metrics", "  8 mS/cm\n\n 500 h  ");
+    edit("delta_from_prior", "An amended comparison with prior work.");
+    control("paper-restore-delta_from_prior").listeners.click();
+    assert.deepEqual(changes(), {core_contribution: corrected, key_metrics: ["8 mS/cm", "500 h"]});
+    edit("key_metrics", " \n ");
+    assert.deepEqual(changes(), {core_contribution: corrected, key_metrics: []}, "Clearing figures is an explicit correction");
+    const savedDraft = field("core_contribution").value;
+    actualI18n.setLanguage("Simplified Chinese"); f.run("repaintAttachment()");
+    assert.equal(field("core_contribution").value, savedDraft);
+    assert.equal(control("paper-editor").hidden, false);
+    assert.equal(control("paper-edit-toggle").textContent, "收起修正");
+    assert.equal(JSON.parse(f.run("JSON.stringify(attachedPaper)")).core_contribution, original.core_contribution,
+      "The model's answer remains intact");
+
+    const replacement = f.upload();
+    f.respond(1, {detail: "unusable"}, 422); await replacement;
+    assert.equal(f.run("attachedPaper.paper_id"), "paper-A");
+    assert.equal(field("core_contribution").value, savedDraft);
+    const submitted = f.submit();
+    assert.equal(f.requests.length, 3);
+    const sent = JSON.parse(f.requests[2].options.body);
+    assert.equal(sent.paper_id, "paper-A");
+    assert.deepEqual(sent.paper_overrides, {core_contribution: corrected, key_metrics: []});
+    control("paper-restore-core_contribution").listeners.click();
+    assert.equal(changes().core_contribution, corrected, "A queued restore cannot change an in-flight request");
+    f.respond(2, {detail: "fixture refusal"}, 422); await submitted;
+    assert.equal(changes().core_contribution, corrected, "Refused starts keep the draft");
+    const next = f.upload(); f.respond(3, {...original, paper_id: "paper-B"}); await next;
+    assert.equal(changes(), null, "A new paper starts from its own reading");
+    assert.equal(control("paper-editor").hidden, true);
+    edit("application_domain", "Backup power");
+    f.run("clearAttachment()");
+    assert.equal(changes(), null);
+    assert.equal(f.get("#attachment").children.length, 0);
+    const again = f.upload(); f.respond(4, original); await again;
+    edit("application_domain", "Private corrected application");
+    f.run("accountMode = true; accountEmail = 'old@example.test'; handleSessionEnded()");
+    assert.equal(changes().application_domain, "Private corrected application", "An ended session keeps a paid reading for reauthentication");
+    f.run("applyAccountMode({email: 'new@example.test', keys_saved: true})");
+    assert.equal(changes(), null, "Another account cannot inherit corrections");
+    assert.equal(f.get("#attachment").hidden, true);
+  },
+  async paper_replacement_usage() {
+    const usage = {schema_version: 1, record_state: "recorded", coverage: "partial",
+      accounting_scope: "auxiliary_llm", end_to_end_cost_complete: false,
+      call_count: 1, provider_attempt_count: null, total_tokens: null,
+      observed_tokens: 12, observed_cost_usd: 0.000013, cost_complete: false, calls: [], pdf_reference: null};
+    const original = {...paper, core_contribution: "The original contribution of this paper.",
+      application_domain: "Energy storage", auxiliary_usage: {...usage, observed_tokens: 3}};
+    const f = fixture(new Map(), {language: "English"});
+    const textOf = (el) => [el.textContent, ...el.children.map(textOf)].join(" ");
+    const first = f.upload(); f.respond(0, original); await first;
+    const field = byId(f.get("#attachment"), "paper-edit-application_domain");
+    field.value = "Corrected storage application"; field.listeners.input();
+    const failed = f.upload(); f.respond(1, {detail: "Extraction failed after usage", auxiliary_usage: usage}, 422); await failed;
+    assert.equal(f.run("attachedPaper.paper_id"), original.paper_id);
+    assert.equal(f.run("paperChanges().application_domain"), field.value);
+    assert.equal(f.run("attachedPaper.auxiliary_usage.observed_tokens"), 3, "Failed replacement usage cannot overwrite the attached paper's accounting");
+    const failure = () => byId(f.get("#attachment"), "paper-replacement-usage");
+    assert.ok(failure(), "Failed replacement usage must reach the attached view");
+    assert.match(textOf(failure()), /Observed tokens: 12/);
+    assert.match(textOf(failure()), /Unsuccessful replacement/);
+    assert.match(textOf(f.get("#attachment")), /Observed tokens: 3/);
+    actualI18n.setLanguage("Simplified Chinese"); f.run("repaintAttachment()");
+    assert.match(textOf(failure()), /替换失败/);
+    assert.match(textOf(failure()), /12/);
+    const next = f.upload(); f.respond(2, {...original, paper_id: "new-paper"}); await next;
+    assert.equal(failure(), null, "The old failure is not attributed to a new paper");
+  },
+  async paper_session_relogin() {
+    const mode = process.argv[3];
+    const f = fixture(new Map(), {language: "English"});
+    f.run("authConfig = {enabled: true}; api.setSessionToken('old-session'); applyAccountMode({email: 'old@example.test', keys_saved: true})");
+    const uploaded = f.upload(); f.respond(0, {...paper, core_contribution: "The original paper's contribution.", application_domain: "Storage"}); await uploaded;
+    f.topic("Private topic kept through reauthentication");
+    const field = byId(f.get("#attachment"), "paper-edit-application_domain");
+    field.value = "Private corrected application"; field.listeners.input();
+    const start = f.submit(); f.respond(1, {detail: "Sign in again"}, 401); await start;
+    assert.equal(f.run("attachedPaper?.paper_id"), paper.paper_id, "Expiry cannot discard a paid paper");
+    assert.equal(f.run("paperChanges()?.application_domain"), field.value);
+    assert.equal(f.get("#topic").value, "Private topic kept through reauthentication");
+    if (mode === "code") f.run("api.setAccessCode('another-code'); applyCodeMode()");
+    else if (mode === "byok") f.run("api.setByok({provider:'qwen', llmKey:'fixture-key', llmModel:'qwen3.8-27b', serperKey:'fixture-search'}); applyByokMode()");
+    else {
+      const email = mode === "same" ? "old@example.test" : "another@example.test";
+      f.get("#account-email-input").value = email;
+      f.get("#account-password").value = "fixture-password";
+      const login = f.get("#account-form").onsubmit({preventDefault() {}});
+      const index = f.requests.findIndex((request) => request.url === "/api/auth/login");
+      assert.ok(index >= 0, "Sign-in must cross the actual API client");
+      f.respond(index, {token: "new-session", email, keys_saved: true}); await login;
+    }
+    if (mode === "same") {
+      assert.equal(f.run("attachedPaper.paper_id"), paper.paper_id);
+      assert.equal(f.run("paperChanges().application_domain"), field.value);
+      assert.equal(f.get("#topic").value, "Private topic kept through reauthentication");
+    } else {
+      assert.equal(f.run("attachedPaper"), null);
+      assert.equal(f.run("paperChanges()"), null);
+      assert.equal(f.get("#attachment").hidden, true);
+      assert.equal(f.get("#topic").value, "", "A different identity cannot inherit the previous topic");
+      f.topic("Fresh topic for the new identity");
+    }
+    const next = f.submit();
+    const index = f.requests.findLastIndex((request) => request.url === "/api/runs");
+    const body = JSON.parse(f.requests[index].options.body);
+    assert.equal(body.paper_id, mode === "same" ? paper.paper_id : null);
+    assert.deepEqual(body.paper_overrides, mode === "same" ? {application_domain: field.value} : undefined);
+    f.respond(index, {detail: "fixture refusal"}, 422); await next;
+  },
+  async paper_summary_limits() {
+    for (const language of ["English", "Simplified Chinese"]) {
+      const f = fixture(new Map(), {language});
+      const uploaded = f.upload(); f.respond(0, paper); await uploaded;
+      const hint = (key) => byId(f.get("#attachment"), `paper-edit-${key}-hint`).textContent;
+      assert.match(hint("application_domain"), /200/);
+      assert.match(hint("core_contribution"), /1,500/, "Contribution truncation must be disclosed beside the field");
+      assert.match(hint("delta_from_prior"), /400[^0]/, "Novelty summary limit must be disclosed, distinct from the 4000-character input limit");
+      assert.match(hint("key_metrics"), language === "English" ? /500 characters.*together/ : /合计最多 500/, "The combined figure budget is distinct from the per-item limit");
+      if (language === "Simplified Chinese") {
+        const field = byId(f.get("#attachment"), "paper-edit-application_domain");
+        field.value = "Corrected application"; field.listeners.input();
+        assert.equal(byId(f.get("#attachment"), "paper-correction-status").textContent, "本次评估将使用你的修正。");
+      }
+    }
   },
   // #1274: what the model read from the paper went into the run without being
   // shown, so a wrong reading was found in the finished, paid-for report.
@@ -1176,7 +1375,8 @@ const scenarios = {
       await sent;
     };
     // The lines between the fold's own name and the fields read.
-    const lines = () => f.get("#attachment").children[2].children.slice(1, -1).map((el) => el.textContent);
+    const lines = () => f.get("#attachment").children[2].children.slice(1)
+      .filter((el) => !["attachment__fields", "attachment__corrections"].includes(el.className)).map((el) => el.textContent);
     const notes = {English: "A model read these from the paper, and they may be wrong.",
       "Simplified Chinese": "这些内容由模型从论文中读出，可能有误。"};
     const says = async (coverage, english, chinese) => {
@@ -2692,12 +2892,13 @@ const scenarios = {
     const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
     const topic = kind === 'chinese' ? '固态电池在电动汽车中的应用' : 'Festkörperbatterien für Elektrofahrzeuge';
     const menu = f.get('#language');
-    menu.value = kind === 'chosen' ? 'French' : '';
+    menu.value = { chosen: 'French', chosen_traditional: 'Traditional Chinese' }[kind] ?? '';
     f.topic(topic);
     const submitted = f.submit();
     assert.equal(f.requests[0].url, '/api/plan');
     const reading = { planned: true, resolved: kind !== 'unresolved', search_topic: 'solid-state batteries',
-      aliases: [], components: [], report_language: { chinese: 'Simplified Chinese', unnamed: 'Klingon' }[kind] ?? 'English' };
+      aliases: [], components: [], report_language: { chinese: 'Simplified Chinese',
+        traditional: 'Traditional Chinese', unnamed: 'Klingon' }[kind] ?? 'English' };
     if (kind === 'old') delete reading.report_language;
     if (kind === 'failed') f.respond(0, { detail: 'Used up.' }, 429, 'plan_preview_limit');
     else f.respond(0, reading);
@@ -2706,7 +2907,8 @@ const scenarios = {
     const panel = f.get('#plan-panel');
     const line = () => { const node = byId(panel, 'plan-language'); return node && !node.hidden ? node.children[0].textContent : null; };
     const expected = { german: 'The report will be written in English.', chinese: 'The report will be written in Chinese.',
-      chosen: 'The report will be written in French.' }[kind] ?? null;
+      traditional: 'The report will be written in Traditional Chinese.', chosen: 'The report will be written in French.',
+      chosen_traditional: 'The report will be written in Traditional Chinese.' }[kind] ?? null;
     assert.equal(line(), expected);
     if (kind !== 'german') return;
 
@@ -3859,7 +4061,7 @@ const scenarios = {
     }`);
     const language = f.get("#language"), profile = f.get("#profile"), note = f.get("#rerun-note");
     // A select that is given a value it has no option for reads back as "".
-    for (const [select, offered] of [[language, ["Chinese", "Japanese"]], [profile, ["biomedical"]]]) {
+    for (const [select, offered] of [[language, ["Chinese", "Traditional Chinese", "Japanese"]], [profile, ["biomedical"]]]) {
       let value = "";
       Object.defineProperty(select, "value", { get: () => value, set: (next) => { value = offered.includes(next) ? next : ""; } });
     }
@@ -3888,6 +4090,9 @@ const scenarios = {
     // The API takes the language by either name, and the form has one of them.
     again({ ...full, saved_language: chosen("Simplified Chinese") });
     assert.equal(language.value, "Chinese");
+    assert.equal(note.hidden, true);
+    again({ ...full, saved_language: chosen("Traditional Chinese") });
+    assert.equal(language.value, "Traditional Chinese");
     assert.equal(note.hidden, true);
 
     // Started without a context, on automatic: a brief again, and said as one.

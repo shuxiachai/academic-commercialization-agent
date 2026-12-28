@@ -55,6 +55,8 @@ COPY = {
         "reading_fold": "What was read from the paper",
         "tech_fold": "Technical details",
         "nothing_found": "Nothing found.",
+        "edit": "Correct this reading",
+        "restore": "Restore model reading",
         "some_pages": "Read from 7 of 120 pages: 1–3, 100, 101, 119 and 120. Some of them only in part.",
         "all_pages": "All 4 pages were read.",
         "run_note": "Attaching a paper uses 1 of today's runs, and starting uses another.",
@@ -73,6 +75,8 @@ COPY = {
         "reading_fold": "从论文读到的内容",
         "tech_fold": "技术信息",
         "nothing_found": "没有找到。",
+        "edit": "修正这些内容",
+        "restore": "恢复模型读到的内容",
         "some_pages": "读取了 120 页中的 7 页：第 1–3、100、101、119、120 页，其中有的只读了一部分。",
         "all_pages": "全部 4 页都已读取。",
         "run_note": "上传论文会使用 1 次今日额度，开始评估再使用 1 次。",
@@ -276,6 +280,21 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(read_values).to_have_text([CORE_WITH_MARKUP, "Electric vehicles", "12 mS/cm1000 h", copy["nothing_found"]])
         expect(read_values.first).to_be_visible()
         expect(reading_fold.locator("b, img")).to_have_count(0)
+        # The model reading remains available for comparison; corrections are
+        # inert textarea values, opened and restored from the keyboard (#1275).
+        edit = reading_fold.get_by_role("button", name=copy["edit"], exact=True)
+        edit.focus()
+        page.keyboard.press("Enter")
+        contribution = page.locator("#paper-edit-core_contribution")
+        expect(contribution).to_have_value(CORE_WITH_MARKUP)
+        contribution.fill("A corrected contribution <img src=x onerror=alert(1)>.")
+        restore = page.locator("#paper-restore-core_contribution")
+        restore.focus()
+        page.keyboard.press("Enter")
+        expect(contribution).to_have_value(CORE_WITH_MARKUP)
+        page.locator("#paper-edit-application_domain").fill("Backup power")
+        expect(page.locator("#paper-correction-status")).not_to_be_empty()
+        expect(read_values.nth(1)).to_have_text("Electric vehicles")
         assert attachment.locator(":scope > span").evaluate("title => title.getBoundingClientRect().width") >= 200
         # Which pages that was read from, on more than one line on a phone (#1312).
         expect(read_pages).to_have_text(copy["some_pages"])
@@ -311,6 +330,11 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(read_pages).to_have_text(copy["all_pages"])
         expect(topic).to_have_value("Existing typed topic")
         expect(latest_toast).to_have_text(copy["attached"])
+        expect(page.locator("#paper-editor")).to_be_hidden()
+        expect(page.locator("#paper-correction-status")).to_be_empty()
+        reading_fold.locator("summary").click()
+        reading_fold.get_by_role("button", name=copy["edit"], exact=True).click()
+        page.locator("#paper-edit-core_contribution").fill("The corrected contribution of the second paper.")
 
         # 5. Dropping a .docx is refused client-side without sending a request.
         _drop_file(
@@ -329,10 +353,25 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(attachment).to_be_visible()
         expect(attachment).to_contain_text("Perovskite Tandem Absorber")
         expect(read_values.first).to_have_text("A second reading")
+        expect(page.locator("#paper-edit-core_contribution")).to_have_value("The corrected contribution of the second paper.")
         expect(remove_btn).to_be_visible()
         expect(latest_toast).to_have_text(copy["too_large"])
 
         # 7. Removing the paper and submitting a run sends POST /api/runs with paper_id=None.
+        # A failed extraction can already have consumed tokens. Its receipt
+        # remains separate from the retained paper's own usage (#1275 review).
+        _drop_file(page, "failed-replace.pdf", "application/pdf", PDF_BYTES)
+        _wait_requests(page, audit["paper_posts"], 4)
+        _json(audit["paper_posts"][3], {
+            "detail": "Fixture extraction failed after usage", "auxiliary_usage": AUXILIARY_FIXTURE,
+        }, status=422, code="paper_extraction_failed")
+        expect(attachment).to_contain_text("Perovskite Tandem Absorber")
+        expect(page.locator("#paper-edit-core_contribution")).to_have_value("The corrected contribution of the second paper.")
+        tech_fold.locator("summary").click()
+        expect(page.locator("#paper-replacement-usage")).to_contain_text(copy["aux_tokens"])
+        expect(page.locator("#paper-replacement-usage strong")).to_contain_text(
+            "Unsuccessful replacement" if locale == "en-US" else "替换失败")
+
         remove_btn.click()
         expect(attachment).to_be_hidden()
         # The one run left would go on the paper, and none on the assessment.
@@ -341,40 +380,71 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         run_btn.click()
         _wait_requests(page, audit["run_posts"], 1)
         assert audit["run_posts"][0].request.post_data_json["paper_id"] is None
+        assert "paper_overrides" not in audit["run_posts"][0].request.post_data_json
         _json(audit["run_posts"][0], {"detail": "Fixture refusal"}, status=422)
         expect(run_btn).to_be_enabled()
 
         # 8. 413 with no paper attached clears attachment row and shows size message.
         _drop_file(page, "oversized-fresh.pdf", "application/pdf", PDF_BYTES)
-        _wait_requests(page, audit["paper_posts"], 4)
-        _json(audit["paper_posts"][3], {"detail": "Payload too large."}, status=413)
+        _wait_requests(page, audit["paper_posts"], 5)
+        _json(audit["paper_posts"][4], {"detail": "Payload too large."}, status=413)
         expect(attachment).to_be_hidden()
         expect(latest_toast).to_have_text(copy["too_large"])
 
         # 9. 429 with X-Error-Code: rate_limited clears attachment row and shows rate-limit message.
         _drop_file(page, "rate-limited.pdf", "application/pdf", PDF_BYTES)
-        _wait_requests(page, audit["paper_posts"], 5)
-        _json(audit["paper_posts"][4], {"detail": "Slow down."}, status=429, code="rate_limited")
+        _wait_requests(page, audit["paper_posts"], 6)
+        _json(audit["paper_posts"][5], {"detail": "Slow down."}, status=429, code="rate_limited")
         expect(attachment).to_be_hidden()
         expect(latest_toast).to_have_text(copy["rate_limited"])
 
         # 10. Re-attaching a paper and submitting sends POST /api/runs with its paper_id.
         _drop_file(page, "final.pdf", "application/pdf", PDF_BYTES)
-        _wait_requests(page, audit["paper_posts"], 6)
-        _json(audit["paper_posts"][5], {
+        _wait_requests(page, audit["paper_posts"], 7)
+        _json(audit["paper_posts"][6], {
             "paper_id": "paper-final",
             "title": "Commercial Binder Study",
             "commercialization_topic": "",
+            "core_contribution": "The original contribution of the binder study.",
+            "application_domain": "Energy storage",
+            "key_metrics": ["Model's original figure"],
+            "delta_from_prior": "The original comparison for the binder study.",
             "auxiliary_usage": AUXILIARY_FIXTURE,
         })
         expect(attachment).to_contain_text("Commercial Binder Study")
         # No record of its pages in this answer: only the note on the reading.
-        expect(reading_fold.locator("p")).to_have_count(1)
+        expect(reading_fold.locator(":scope > p")).to_have_count(1)
+        reading_fold.locator("summary").click()
+        reading_fold.get_by_role("button", name=copy["edit"], exact=True).click()
+        corrected = "The uploader's corrected binder contribution <b>as plain text</b>."
+        page.locator("#paper-edit-core_contribution").fill(corrected)
+        page.locator("#paper-edit-key_metrics").fill("")
+        page.locator("#paper-edit-delta_from_prior").fill("A corrected comparison for this assessment.")
+        # An invalid field blocks before a paid POST, then Restore removes it
+        # from the sparse request without disturbing the other corrections.
+        page.locator("#paper-edit-application_domain").fill("x")
+        run_btn.click()
+        assert len(audit["run_posts"]) == 1
+        expect(page.locator("#paper-edit-application_domain")).to_be_focused()
+        page.locator("#paper-restore-application_domain").click()
+        for width in (320, 390, 1440):
+            page.set_viewport_size({"width": width, "height": PHONE["height"]})
+            assert page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+            assert page.locator("#paper-editor").evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.set_viewport_size(PHONE if phone else WIDE)
         run_btn.click()
         _wait_requests(page, audit["run_posts"], 2)
         assert audit["run_posts"][1].request.post_data_json["paper_id"] == "paper-final"
+        assert audit["run_posts"][1].request.post_data_json["paper_overrides"] == {
+            "core_contribution": corrected, "key_metrics": [],
+            "delta_from_prior": "A corrected comparison for this assessment.",
+        }
+        for control in reading_fold.locator("textarea, button").all():
+            expect(control).to_be_disabled()
         _json(audit["run_posts"][1], {"detail": "Fixture refusal"}, status=422)
         expect(run_btn).to_be_enabled()
+        expect(page.locator("#paper-edit-core_contribution")).to_have_value(corrected)
+        expect(page.locator("#paper-edit-core_contribution")).to_be_enabled()
 
         assert not audit["unexpected"], audit["unexpected"]
         assert not audit["page_errors"], audit["page_errors"]

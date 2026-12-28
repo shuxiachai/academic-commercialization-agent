@@ -20,10 +20,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from academic_agent.decision_verdict import question_in
 
@@ -268,6 +268,37 @@ class SearchPlan(BaseModel):
         return self
 
 
+class PaperOverrides(BaseModel):
+    """Sparse uploader corrections; paper identity remains model/store owned.
+
+    Omission preserves a field. Explicit null is not a way to erase required
+    contribution text; an empty metrics list deliberately clears the figures.
+    The text minima also satisfy the worker's PaperContribution contract.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    core_contribution: Annotated[
+        str, StringConstraints(strict=True, strip_whitespace=True, min_length=20, max_length=4000),
+    ] | None = Field(default=None, exclude_if=lambda v: v is None)
+    application_domain: Annotated[
+        str, StringConstraints(strict=True, strip_whitespace=True, min_length=3, max_length=200),
+    ] | None = Field(default=None, exclude_if=lambda v: v is None)
+    key_metrics: list[Annotated[
+        str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=500),
+    ]] | None = Field(default=None, max_length=50, exclude_if=lambda v: v is None)
+    delta_from_prior: Annotated[
+        str, StringConstraints(strict=True, strip_whitespace=True, min_length=10, max_length=4000),
+    ] | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_null_fields(cls, value: object) -> object:
+        if isinstance(value, dict) and any(item is None for item in value.values()):
+            raise ValueError("Omit unchanged paper fields; corrections cannot be null")
+        return value
+
+
 class RunSpec(BaseModel):
     """Frozen request values needed to repeat or resume a run."""
 
@@ -282,10 +313,23 @@ class RunSpec(BaseModel):
     language: str | None = Field(default=None, max_length=100)
     weight_profile: str | None = Field(default=None, max_length=100)
     paper_contribution: dict[str, Any] | None = None
+    # Omitted, including in model_dump/hash_json, on old and unedited runs.
+    # A default null key would otherwise change every legacy checkpoint hash.
+    paper_overrides: PaperOverrides | None = Field(default=None, exclude_if=lambda v: v is None)
     decision_context: DecisionContext | None = None
     # None: the worker plans the search itself, as every run before plan
     # previews did. Part of the retrieval identity through the spec hash.
     search_plan: SearchPlan | None = None
+
+    @model_validator(mode="after")
+    def _paper_provenance(self) -> "RunSpec":
+        if self.paper_overrides is not None:
+            changes = self.paper_overrides.model_dump()
+            if not changes or self.paper_contribution is None or any(
+                self.paper_contribution.get(key) != value for key, value in changes.items()
+            ):
+                raise ValueError("Paper corrections must match this run's saved reading")
+        return self
 
     @field_validator("topic")
     @classmethod

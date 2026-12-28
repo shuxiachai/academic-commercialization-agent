@@ -137,7 +137,7 @@ def test_the_table_has_every_language_a_report_can_be_asked_for():
     page = (_ROOT / "web" / "index.html").read_text(encoding="utf-8")
     menu = re.search(r'<select class="chip-select" id="language".*?</select>', page, re.DOTALL)[0]
     offered = set(re.findall(r'<option value="([^"]+)"', menu)) - {"English"}
-    assert len(offered) == 10
+    assert len(offered) == 11
     assert {"Simplified Chinese" if value == "Chinese" else value for value in offered} <= set(HEADING_TRANSLATIONS)
     worker = (_ROOT / "src" / "academic_agent" / "pipeline_worker.py").read_text(encoding="utf-8")
     assert '_UI_TO_API_LANG: dict[str, str] = {"Chinese": "Simplified Chinese"}' in worker

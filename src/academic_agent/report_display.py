@@ -75,7 +75,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from academic_agent.credibility_notes_zh import note_in_chinese
@@ -125,6 +125,16 @@ _SCOPE: dict[str, dict[str, str]] = {
         "not_established": "未提供成功标准，报告中的决策门槛均为分析者建议。",
         "user_supplied_unapproved": "已提供成功标准，但未经决策者确认。",
         "owner_approved": "成功标准已获决策者批准。",
+    },
+    "Traditional Chinese": {
+        "label": "評估範圍",
+        "orientation": f"方向性簡報：未提供具體的決策情境，因此不針對任何決策者提出 {GO_NO_GO}。",
+        "decision_context_incomplete": f"決策情境資訊不完整，因此不針對特定決策者提出 {GO_NO_GO}。",
+        "decision_support": f"決策支援：依所提供的決策情境，可針對該決策者提出 {GO_NO_GO}，結論仍以引用的證據為準。",
+        "not_allowed": f"不針對特定決策者提出 {GO_NO_GO}。",
+        "not_established": "未提供成功標準，報告中的決策門檻均為分析者的建議。",
+        "user_supplied_unapproved": "已提供成功標準，但未經決策者確認。",
+        "owner_approved": "成功標準已獲決策者核准。",
     },
     "Japanese": {
         "label": "評価の範囲",
@@ -275,6 +285,11 @@ SOURCE_TYPES: dict[str, dict[str, str]] = {
         "government": "政府来源", "standards_body": "标准机构", "research_institute": "研究机构",
         "market_report": "市场报告", "reputable_news": "新闻报道", "other": "其他",
     },
+    "Traditional Chinese": {
+        "academic_paper": "學術論文", "patent": "專利", "company_disclosure": "公司揭露資訊",
+        "government": "政府來源", "standards_body": "標準機構", "research_institute": "研究機構",
+        "market_report": "市場報告", "reputable_news": "新聞報導", "other": "其他",
+    },
 }
 _TIERS_ZH = {"high": "高", "medium": "中", "low": "低"}
 
@@ -289,6 +304,7 @@ _UPLOAD_PLACEHOLDER_NOTE_TAIL = re.compile(rf"[ \t]*{re.escape(_UPLOAD_PLACEHOLD
 _UPLOAD_PLACEHOLDER_TEXT: dict[str, str] = {
     "English": "Uploaded paper, no public link",
     "Simplified Chinese": "上传的论文，没有公开链接",
+    "Traditional Chinese": "上傳的論文，沒有公開連結",
 }
 
 # Google Patents ends the page title it serves with " - Google Patents", and
@@ -342,6 +358,9 @@ _MODE_WORDS: dict[str, dict[str, str]] = {
     "Simplified Chinese": {"decision_support": "决策支持",
                            "decision_context_incomplete": "决策背景不完整",
                            "orientation": "方向性简报"},
+    "Traditional Chinese": {"decision_support": "決策支援",
+                            "decision_context_incomplete": "決策情境不完整",
+                            "orientation": "方向性簡報"},
     "Spanish": {"decision_support": "apoyo a la decisión",
                 "decision_context_incomplete": "contexto de decisión incompleto",
                 "orientation": "orientación"},
@@ -389,6 +408,7 @@ _MODE_CODE_OR_PHRASE = re.compile(
 _NOT_ESTABLISHED_WORDS: dict[str, str] = {
     "Spanish": "no establecido",
     "French": "à établir",
+    "Traditional Chinese": "未確立",
     "Japanese": "未確定",
     "Korean": "미확정",
     "German": "nicht festgestellt",
@@ -415,6 +435,13 @@ def _drop_bracketed_repeat(text: str, words: tuple[str, ...]) -> str:
     return text
 
 
+def _without_gaps(text: str, words: Iterable[str]) -> str:
+    """The spaces that set an English term off from the Chinese around it go with the term."""
+    for word in words:
+        text = re.sub(rf"(?<=[\u4e00-\u9fff]) (?={word})|(?<={word}) (?=[\u4e00-\u9fff])", "", text)
+    return text
+
+
 def _mode_words(text: str, language: str | None) -> str:
     chinese = language == "Simplified Chinese"
     words = _MODE_WORDS.get(language or "", _MODE_WORDS["English"])
@@ -422,7 +449,8 @@ def _mode_words(text: str, language: str | None) -> str:
         replaced = _MODE_CODE_OR_PHRASE.sub(
             lambda m: words[(m.group(1) or m.group(2)).lower().replace(" ", "_")], text
         )
-        return _drop_bracketed_repeat(replaced, tuple(words.values()))
+        replaced = _drop_bracketed_repeat(replaced, tuple(words.values()))
+        return _without_gaps(replaced, words.values()) if language == "Traditional Chinese" else replaced
     if not chinese:
         return _MODE_CODE.sub(lambda m: words[m.group(1) or m.group(2)], text)
     for gloss in _ZH_MODE_GLOSSES:
@@ -466,7 +494,8 @@ def _not_established_words(text: str, language: str | None) -> str:
             return word.capitalize()
         return word
 
-    return _drop_bracketed_repeat(_NOT_ESTABLISHED_PROSE.sub(translate, text), (word,))
+    text = _drop_bracketed_repeat(_NOT_ESTABLISHED_PROSE.sub(translate, text), (word,))
+    return _without_gaps(text, (word,)) if language == "Traditional Chinese" else text
 
 _REFERENCES = "\n## References\n"
 # evidence._REF_LEGEND, the first line under the heading, in the report's
@@ -775,7 +804,7 @@ def _scope_paragraph(block: str, language: str, saved_language: str) -> str | No
         sentences.append(scope.get("caveat", _COPY[saved_language]["caveat"]))
     # Chinese and Japanese take a full-width colon after the label and set no
     # space between sentences.
-    if language in ("Simplified Chinese", "Japanese"):
+    if language in ("Simplified Chinese", "Traditional Chinese", "Japanese"):
         return f"**{scope['label']}：**" + "".join(sentences)
     if language == "French":
         return f"**{scope['label']} :** " + " ".join(sentences)

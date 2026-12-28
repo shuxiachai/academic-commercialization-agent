@@ -523,6 +523,63 @@ found nothing, or could not run. A1's credibility reason states the same in
 words, so the report's reference list no longer paraphrases "no candidate" as
 the paper lacking a DOI. The candidate is never A1's citation identity.
 
+Before starting an assessment, expand **What was read from the paper** and
+choose **Correct this reading**. The model's original reading stays above the
+editor for comparison. You can correct the core contribution, application
+domain, key figures and comparison with earlier work, or restore each field
+with **Restore model reading**. Corrections apply to this assessment only;
+the uploaded paper's stored extraction stays unchanged. Closing the editor or
+changing the interface language keeps the corrections. A refused replacement
+keeps the attached paper and its corrections; if the failure reports extraction
+usage, Technical details shows it separately from the attached paper's usage.
+A successful replacement, removal or sign-out clears them. An ended session
+keeps the paper and corrections while asking for sign-in: the same account
+keeps them after reauthentication; another account or access identity clears
+the previous form before starting new work. Corrections remain in this page's
+memory, not the tab's persisted composer draft.
+
+`POST /api/runs` accepts an optional `paper_overrides` object beside `paper_id`,
+containing only changed fields:
+
+```json
+{
+  "topic": "Solid-state battery commercialization",
+  "paper_id": "paper-<id returned by the upload>",
+  "paper_overrides": {
+    "application_domain": "Industrial backup power",
+    "key_metrics": ["8 mS/cm", "500 h"]
+  }
+}
+```
+
+The allowed keys are `core_contribution` (20–4,000 characters),
+`application_domain` (3–200), `delta_from_prior` (10–4,000), and `key_metrics`
+(at most 50 nonempty strings, each at most 500 characters). Text is trimmed
+before the length check. In the editor, write one figure per line; blank lines
+are ignored. An empty list clears the figures. Omitted fields retain the
+model's values; null field values, other keys, and corrections without a paper
+are refused. A null object means no corrections; an empty object does too when
+a paper is supplied. The paper must be accessible to the same owner, as for a
+request without corrections. Invalid corrections are rejected before paid
+admission. The title, authors and paper links are not editable here.
+
+The full corrections are saved for this run, but the paper source cited by
+the report uses a bounded summary: at most 400 characters for novelty and
+500 characters for all figures together, including labels and separators.
+Only whole figures that fit are included. Contribution shares the remaining
+space in the total 1,500-character summary and may be shortened. These limits
+are stated beside the corresponding editor fields before submission. The
+application field is capped at 200 characters because it seeds search queries.
+
+The saved `.run-spec.json` contains the effective `paper_contribution` and,
+only for effective changes, a sparse `paper_overrides` record identifying the
+uploader's fields. A recovery child keeps both even after the pending upload
+is pruned. Without corrections, the request and saved input retain their old
+shape. Corrections are part of the normalized paid-request receipt input:
+repeating the same key and corrections replays the acceptance; changing the
+corrections with that key returns 409 instead of launching another assessment.
+The browser's receipt journal still stores only its random key and operation.
+
 The composer permits one in-flight submission and one serial PDF extraction,
 never both at once. It preserves an existing topic when a paper is attached;
 only an empty topic is auto-filled. A second upload during extraction is rejected

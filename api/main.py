@@ -3091,6 +3091,7 @@ def _submit_run_without_receipt(request: RunRequest, http_request: Request) -> R
                 language=request.language,
                 weight_profile=request.weight_profile,
                 paper_json_path=paper_json_path,
+                **({"paper_overrides": request.paper_overrides} if request.paper_overrides is not None else {}),
                 **({"auxiliary_pdf_reference": auxiliary_pdf_reference} if auxiliary_pdf_reference is not None else {}),
                 decision_context=request.decision_context,
                 byok=byok,

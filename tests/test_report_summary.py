@@ -138,6 +138,16 @@ def test_the_summary_in_chinese():
                                    f"{_CARD_COPY['Simplified Chinese']['decision']}：License it"]
 
 
+def test_the_summary_in_traditional_chinese():
+    shown = _summary(language="Traditional Chinese")
+    assert shown["band"] == "中等" and shown["title"] == "評估摘要"
+    assert shown["rows"][0] == ("技術就緒度 · TRL 7", "7.3 / 9",
+                                "TRL 依定義是整數等級。評分代理程式以 10 到 90 評分，再除以 10，所以分數可能落在兩級之間，"
+                                "這裡是 7.3 / 9；顯示的等級取最接近的整數：TRL 7（系統原型在實際運作環境中完成展示）。")
+    assert shown["sources"] == ("來源", "共 24 筆 · 學術 8 · 專利 7 · 市場 9")
+    assert shown["context"][2] == ["決策者：A transfer office", "待決事項：License it"]
+
+
 def test_a_deferred_conclusion_leads_the_route_in_the_report_s_language():
     """A DEFER or NO_GO conclusion and no gated plan: the route is given as
     the route if the decision is to proceed, in the report's language (#977)."""

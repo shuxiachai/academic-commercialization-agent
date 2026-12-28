@@ -961,6 +961,35 @@ class MainEndToEndTests(unittest.TestCase):
         saved = RunSpec.load(run_dir)
         self.assertEqual(saved.decision_context.decision_owner, "技术转移办公室")
 
+    def test_a_chosen_chinese_is_recorded_as_the_one_the_menu_names(self):
+        """#1315: "Chinese" keeps meaning Simplified, and "Traditional Chinese"
+        reaches the prompts, the headings and status.json under its own name."""
+        from academic_agent.report_display import HEADING_TRANSLATIONS
+
+        page = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+        for label, value, recorded in (
+            ("简体中文", "Chinese", "Simplified Chinese"),
+            ("繁體中文", "Traditional Chinese", "Traditional Chinese"),
+        ):
+            with self.subTest(label):
+                self.assertIn(f'<option value="{value}">{label}</option>', page)
+                self._source_collection.output_language = "English"
+                self._source_collection.localized_headings = []
+                crew = MagicMock()
+                crew.agents = []
+                crew.kickoff.return_value = self._crew_result()
+                with patch("academic_agent.crew.AcademicAgent") as agent_cls, \
+                     patch("academic_agent.language.translate_to_language", side_effect=lambda text, _: text) as translate:
+                    agent_cls.return_value.crew.return_value = crew
+                    run_dir = self._run(f"20260101T000000Z-{len(value):08d}",
+                                        spec=RunSpec(topic="a topic", language=value), extra_args=["--language", value])
+
+                status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
+                self.assertEqual(status["output_language"], recorded)
+                self.assertEqual(RunSpec.load(run_dir).language, value)
+                self.assertEqual(self._source_collection.localized_headings, list(HEADING_TRANSLATIONS[recorded]))
+                translate.assert_called_once_with("a topic", recorded)
+
     def test_enabled_shadow_records_eligibility_without_search_calls(self):
         crew = MagicMock()
         crew.agents = []
