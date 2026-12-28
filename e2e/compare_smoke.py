@@ -563,12 +563,14 @@ def _exercise_long_score_table(browser, base_url: str, a, b) -> None:
             try:
                 _assert_compare_paper(document)
                 texts = [" ".join(sheet.get_textpage().get_text_range().split()) for sheet in document]
-                table_sheets = [sheet for sheet in texts if any(marker in sheet for marker in markers)]
+                # PDFium can read a wide-set line as single letters: "P R I N T".
+                packed = ["".join(sheet.split()) for sheet in texts]
+                table_sheets = [sheet for sheet in packed if any(marker in sheet for marker in markers)]
                 assert len(table_sheets) >= 2, "The oversized table must actually split"
                 heading = "".join("".join(headers).split())
-                assert all(heading in "".join(sheet.split()) for sheet in table_sheets), texts
-                assert heading in "".join(texts[0].split()), "A long table should use available first-page space"
-                assert all(sum(sheet.count(marker) for sheet in texts) == 1 for marker in markers), texts
+                assert all(heading in sheet for sheet in table_sheets), texts
+                assert heading in packed[0], "A long table should use available first-page space"
+                assert all(sum(sheet.count(marker) for sheet in packed) == 1 for marker in markers), texts
                 assert page.locator("#compare-body .table-wrap").evaluate(
                     "node => getComputedStyle(node).borderLeftWidth === '0px' && "
                     "getComputedStyle(node).borderRightWidth === '0px'"), "No clipped outer side borders on paper"
