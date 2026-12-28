@@ -265,6 +265,59 @@ def test_a_plain_conclusion_beside_a_chinese_criterion_is_shown(criterion, plain
     assert found["statement"] == plain
 
 
+@pytest.mark.parametrize(("verdict", "sentence"), [
+    ("defer", "结论：建议暂缓决策（DEFER）。"),
+    ("no_go", "结论：不建议许可（NO-GO）。"),
+    ("no_go", "结论：不推荐投资（NO_GO）。"),
+    ("go", "结论：建议推进（GO）。"),
+    ("go", "结论：建议许可（GO）。"),
+    ("go", "结论：建议推进 (GO)。"),
+    ("no_go", "结论：不建议许可（NO_GO）。"),
+    ("no_go", "结论：不建议许可（NO GO）。"),
+    ("no_go", "结论：不建议许可 (NO-GO)。"),
+    ("no_go", "结论：不建议许可 (NO_GO)。"),
+    ("no_go", "结论：不建议许可 (NO GO)。"),
+    ("no_go", "结论：我们不建议许可（NO-GO）。"),
+    ("go", "结论：本报告建议推进（GO）。"),
+    ("defer", "结论：建议暂缓决策 (DEFER)。"),
+    ("no_go", "结论：不建议在当前阶段推进该技术的商业化许可（NO-GO）。"),
+    # Read before as well, by the other rules.
+    ("no_go", "结论：建议放弃（NO_GO）。"),
+    ("no_go", "结论：建议停止项目（NO-GO）。"),
+    ("conditional_go", "结论：建议有条件推进（GO）。"),
+    ("conditional_go", "结论：建议推进（GO），前提是阶段 2 通过。"),
+    ("conditional_go", "结论：建议推进（GO），但仅限小范围试点。"),
+    ("conditional_go", "结论：建议推进 (GO)，前提是阶段 2 通过。"),
+])
+def test_chinese_advice_with_bracketed_code_states_its_verdict(verdict, sentence):
+    found = _one(sentence)
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
+@pytest.mark.parametrize("sentence", [
+    "我们不认为应当推进（GO）。",
+    "结论：我们不认为应当推进（GO）。",
+    "结论：专家建议推进（GO）。",
+    "结论：不应建议推进（GO）。",
+    "结论：并非不建议许可（NO-GO）。",
+    "结论：不建议推进（GO）。",
+    "结论：主要材料是氧化石墨烯（GO）。",
+    "如果试点通过，结论：建议推进（GO）。",
+    "结论：建议推进（NO_GO）。",
+    "结论：建议推进 (NO_GO)。",
+    "结论：不建议许可（DEFER）。",
+    "结论：建议停止项目（GO）。",
+    "结论：建议不推进（GO）。",
+    "结论：不建议不推进（NO_GO）。",
+    "结论：建议推进（GO），若阶段 2 通过。",
+    "结论：建议推进（GO）的条件是试点通过。",
+    "结论：建议推进（GO）并启动试点。",
+])
+def test_chinese_advice_rejects_mismatched_and_non_advice_forms(sentence):
+    found = _one(sentence)
+    assert found["status"] == "not_stated", found
+
+
 def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     found = find_verdict("## 5. Recommendations\n\n### Decision: DEFER\n\nModule data are missing [A1].\n")
     assert (found["status"], found["verdict"], found["section"]) == ("stated", "defer", "5. Recommendations")

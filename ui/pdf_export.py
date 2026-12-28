@@ -122,7 +122,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: failed and names their source ids.
 #: v30: a Traditional Chinese report shows Chinese reference labels,
 #: "個人發明人", and Traditional Chinese credibility notes.
-DISPLAY_MARK = "report-display:v30"
+#: v31: the decision card reads Chinese advice paired with its bracketed code,
+#: such as "不建议许可（NO-GO）" and "建议推进（GO）".
+DISPLAY_MARK = "report-display:v31"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

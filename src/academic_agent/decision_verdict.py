@@ -110,6 +110,18 @@ _CHINESE_TOKEN = re.compile(
     r"|(?P<no_go>不通过|否决|不予(?:推进|许可|批准|投资))"
     r"|(?P<defer>暂缓(?:决策|决定|推进|许可|投资)?|推迟决策|延后决策)"
 )
+# Chinese advice with its code in brackets, right after a label: "不建议许可
+# （NO-GO）", "建议推进（GO）". Read as one unit, because this 不 agrees with the
+# code instead of denying it. "）" isn't allowed after every GO: "主要材料是氧化
+# 石墨烯（GO）" is graphene oxide. Advice that turns itself round or sets a
+# condition ("建议停止（GO）", "建议有条件推进（GO）") is left to the other rules.
+_CHINESE_ADVICE = re.compile(
+    r"\s*(?:(?:我们|本报告)\s*)?(?P<no>不)?(?:建议|推荐)"
+    r"(?:(?!不|未|无法|别|勿|暂|缓|推迟|延后|停|终止|中止|放弃|否决|拒绝|退出|搁置|观望|有条件)"
+    r"[^。！？；;，,（）()：:]){1,24}"
+    rf"[（(]\s*(?:(?P<no_go>{_NO_GO})|GO)\s*[）)]"
+    r"(?=\s*(?:$|[.。;；,，:：—–]))"
+)
 _AFTER_A_LABELLED_WORD = re.compile(
     r"\s*(?:$|[.。;；,，:：—–(（\[]|\*\*|`|-\s"
     r"|(?:because|since|given|until|pending|unless|while|for now|at this stage|subject to)\b)",
@@ -351,6 +363,14 @@ def _conditioned(before: str) -> bool:
 
 def _bound_verdict(rest: str, *, labelled: bool) -> str | None:
     """The verdict word the tie reaches in `rest`, or None."""
+    advice = _CHINESE_ADVICE.match(rest) if labelled else None
+    if advice:
+        after = rest[advice.end():]
+        if bool(advice["no"]) != bool(advice["no_go"]) or _CRITERION_AFTER.match(after):
+            return None
+        if advice["no_go"]:
+            return "no_go"
+        return "conditional_go" if re.match(_CONDITIONAL_AFTER, after, re.IGNORECASE) else "go"
     found = _first_token(rest, _LABELLED_TOKEN if labelled else _TOKEN)
     chinese = _CHINESE_TOKEN.search(rest)
     if chinese and (found is None or chinese.start() < found[1].start()):
