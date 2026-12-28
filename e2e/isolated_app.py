@@ -24,7 +24,7 @@ import uvicorn
 from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, hash_text
 from academic_agent.run_output import create_run_id, save_report
 from academic_agent.report_audit import save_report_audit
-from academic_agent.run_spec import DecisionContext, RunSpec
+from academic_agent.run_spec import RESUME_SNAPSHOT_DIRECTORY, DecisionContext, RunSpec
 from academic_agent.run_terminal import (
     TerminalRecord,
     UsageAccounting,
@@ -336,6 +336,11 @@ def _write_resumed_pair(
     # run; a real record is written once.
     recovery = {"state": "reused", "source_run_id": parent_id, "reused_nodes": list(_REUSED_BY_THE_RESUME),
                 "next_node": "scorer"}
+    # What the server looks for to say the parent was continued (continued_by).
+    (output_root / child_id / RESUME_SNAPSHOT_DIRECTORY).mkdir()
+    status_path = output_root / child_id / "status.json"
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    status["recovery"] = recovery
     terminal_path = output_root / child_id / "terminal.json"
     record = json.loads(terminal_path.read_text(encoding="utf-8"))
     record.update(elapsed_seconds=228, recovery=recovery)
@@ -345,10 +350,8 @@ def _write_resumed_pair(
         # a model with no price on record, and the model its worker was given.
         record["usage"].update(cost_usd=None, cost_complete=False, unpriced_models=[model],
                                agents=[{"role": "Commercialization Scorer", "model": model, "total_tokens": 35_012}])
-        status_path = output_root / child_id / "status.json"
-        status = json.loads(status_path.read_text(encoding="utf-8"))
         status["llm_model"] = model
-        status_path.write_text(json.dumps(status, indent=2), encoding="utf-8")
+    status_path.write_text(json.dumps(status, indent=2), encoding="utf-8")
     terminal_path.write_text(json.dumps(record), encoding="utf-8")
     return parent_id, child_id
 
