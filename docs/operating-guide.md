@@ -903,7 +903,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v27`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v28`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -968,6 +968,8 @@ with no link, without the sentence explaining the placeholder identifier.
 In v27, a patent dated 1 January whose note gives only that same publication
 year, without the applicant sentence, shows the year alone: "Published: 2017."
 or 发布：2017. The saved date is unchanged.
+In v28, a market source whose type was only guessed from its address says so:
+"Company-style page (unverified)" or 公司类网页（未核实）, not "Company disclosure".
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

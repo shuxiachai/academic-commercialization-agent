@@ -305,6 +305,42 @@ SOURCE_TYPES: dict[str, dict[str, str]] = {
         "market_report": "市場報告", "reputable_news": "新聞報導", "other": "其他",
     },
 }
+# source_pipeline.py's notes for rows typed by URL shape alone. Kept as a copy
+# for the same reason _LEGENDS is one; tests/test_report_display.py holds them
+# to the originals.
+_URL_SHAPE_NOTES: dict[str, str] = {
+    "reputable_news": (
+        "News-style page inferred from URL shape; the site is on none of the "
+        "approved news lists, and its publisher and ownership are unverified. "
+        "Corroborate claims at the original source."
+    ),
+    "company_disclosure": (
+        "Company-style content candidate inferred from URL shape; ownership "
+        "and first-party attribution are unverified. Corroborate claims at "
+        "the original source."
+    ),
+    "other": (
+        "Organisation site (.org) admitted by its URL shape: not a company, and "
+        "on none of the approved lists. Corroborate claims at the original source."
+    ),
+}
+_URL_SHAPE_SOURCE_TYPES: dict[str, dict[str, str]] = {
+    "English": {
+        "reputable_news": "News-style page (unverified)",
+        "company_disclosure": "Company-style page (unverified)",
+        "other": "Organisation site (unverified)",
+    },
+    "Simplified Chinese": {
+        "reputable_news": "新闻类网页（未核实）",
+        "company_disclosure": "公司类网页（未核实）",
+        "other": "机构网站（未核实）",
+    },
+    "Traditional Chinese": {
+        "reputable_news": "新聞類網頁（未核實）",
+        "company_disclosure": "公司類網頁（未核實）",
+        "other": "機構網站（未核實）",
+    },
+}
 _TIERS_ZH = {"high": "高", "medium": "中", "low": "低"}
 
 # pdf_extractor._PLACEHOLDER_DOI_PREFIX, joined to https://doi.org/ by the
@@ -985,12 +1021,17 @@ def _references(report: str, language: str, heading_language: str = "English") -
             url = _UPLOAD_PLACEHOLDER_TEXT.get(language, _UPLOAD_PLACEHOLDER_TEXT["English"])
         # An unknown code (a type evidence.py did not have when this was
         # written) is shown as saved rather than guessed at.
-        kind = SOURCE_TYPES.get(language, SOURCE_TYPES["English"]).get(entry["type"], entry["type"])
+        rationale = why + "."
+        guess_note = _URL_SHAPE_NOTES.get(entry["type"])
+        if guess_note and (rationale == guess_note or rationale.startswith(guess_note + " ")):
+            kind = _URL_SHAPE_SOURCE_TYPES.get(language, _URL_SHAPE_SOURCE_TYPES["English"])[entry["type"]]
+        else:
+            kind = SOURCE_TYPES.get(language, SOURCE_TYPES["English"]).get(entry["type"], entry["type"])
         if language == "Simplified Chinese":
             lines.append(
                 f"[{entry['id']}] {head}. 发布：{'未注明' if published == 'n.d.' else published} · "
                 f"访问：{entry['accessed']} · 类型：{kind} · "
-                f"可信度：{_TIERS_ZH[entry['credibility']]} · 依据：{note_in_chinese(why + '.') or why + '.'} "
+                f"可信度：{_TIERS_ZH[entry['credibility']]} · 依据：{note_in_chinese(rationale) or rationale} "
                 f"{url}"
             )
         else:
