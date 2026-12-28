@@ -572,3 +572,66 @@ def test_run_read_refusals_never_echo_payload_and_keep_retry(language, messages,
     assert result["requests"] == [{"runId": "fixture", "artifact": artifact}] * (1 if artifact == "scores" else 2)
     if artifact in {"report", "draft"}:
         assert result["states"][-1]["panels"][view]["focused"]
+
+
+@pytest.mark.parametrize("language,expected_all,expected_some,expected_legacy", [
+    (
+        "English",
+        "2 of 2 patent pages could not be read this time. Applicants and dates may be missing for: P1, P2.",
+        "1 of 3 patent pages could not be read this time. Applicants and dates may be missing for: P3.",
+        "2 of 4 patent pages could not be read this time. Applicants and dates may be missing for: P3, P4.",
+    ),
+    (
+        "Simplified Chinese",
+        "这次有 2 个专利页面没有读到（共 2 个），以下专利可能缺少申请人和日期：P1, P2。",
+        "这次有 1 个专利页面没有读到（共 3 个），以下专利可能缺少申请人和日期：P3。",
+        "这次有 2 个专利页面没有读到（共 4 个），以下专利可能缺少申请人和日期：P3, P4。",
+    ),
+])
+def test_sources_page_reports_unreadable_patent_pages_and_ignores_read_none_and_missing_audit(
+    language, expected_all, expected_some, expected_legacy,
+):
+    audit_query = "[Patent-Applicants] current assignee from each patent's Google Patents page"
+    all_unread = _collection(
+        _source("A1"),
+        patent_sources=[_source("P1"), _source("P2")],
+        unread_patent_pages=["P1", "P2"],
+        audit=[{"domain": "patent", "query": audit_query, "result_count": 2,
+                "accepted_source_ids": [], "rejected_reasons": ["P1: page could not be read", "P2: page not read within 20 s"]}],
+    )
+    assert _render(all_unread, language=language)["states"][0]["warnings"] == [expected_all]
+
+    some_unread = _collection(
+        _source("A1"),
+        patent_sources=[_source("P1"), _source("P2"), _source("P3")],
+        unread_patent_pages=["P3"],
+        audit=[{"domain": "patent", "query": audit_query, "result_count": 3,
+                "accepted_source_ids": ["P1"],
+                "rejected_reasons": ["P2: no applicant found (none)", "P3: no applicant found (unreadable); HTTP 429"]}],
+    )
+    assert _render(some_unread, language=language)["states"][0]["warnings"] == [expected_some]
+
+    legacy_unread = _collection(
+        _source("A1"),
+        patent_sources=[_source("P1"), _source("P2"), _source("P3"), _source("P4")],
+        audit=[{"domain": "patent", "query": audit_query, "result_count": 4,
+                "accepted_source_ids": ["P1"],
+                "rejected_reasons": [
+                    "P2: no applicant found (none)",
+                    "P3: no applicant found (unreadable)",
+                    "P4: page not read within 20 s",
+                ]}],
+    )
+    assert _render(legacy_unread, language=language)["states"][0]["warnings"] == [expected_legacy]
+
+    none_unread = _collection(
+        _source("A1"),
+        patent_sources=[_source("P1"), _source("P2")],
+        unread_patent_pages=[],
+        audit=[{"domain": "patent", "query": audit_query, "result_count": 2,
+                "accepted_source_ids": ["P1"], "rejected_reasons": ["P2: no applicant found (none)"]}],
+    )
+    assert _render(none_unread, language=language)["states"][0]["warnings"] == []
+
+    no_audit = _collection(_source("A1"), patent_sources=[_source("P1")], audit=[])
+    assert _render(no_audit, language=language)["states"][0]["warnings"] == []

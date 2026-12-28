@@ -315,3 +315,106 @@ def test_an_unreadable_page_dates_nothing_and_says_so_once():
     assert rows[0].published_date == date(2017, 1, 1)
     assert audits[0].rejected_reasons == ["P1: no applicant found (unreadable)"]
     assert audits[1].accepted_source_ids == [] and audits[1].rejected_reasons == []
+
+
+def test_unread_patent_pages_reads_every_outcome_written_by_name_patent_applicants(monkeypatch):
+    monkeypatch.setattr(source_pipeline, "_APPLICANT_DEADLINE_SECONDS", 0.2)
+    release = threading.Event()
+    rows = [
+        patent("P1", "https://patents.google.com/patent/US1/en"),
+        patent("P2", "https://patents.google.com/patent/US2/en"),
+        patent("P3", "https://patents.google.com/patent/US3/en"),
+        patent("P4", "https://patents.google.com/patent/US4/en"),
+        patent("P5", "https://patents.google.com/patent/US5/en"),
+        patent("P6", "https://patents.google.com/patent/US6/en"),
+        patent("P7", "https://patents.google.com/patent/US7/en"),
+        patent("P8", "https://patents.google.com/patent/US8/en"),
+    ]
+
+    def lookup(url):
+        if url.endswith("US1/en"):
+            return ["Acme"], "named", {}
+        if url.endswith("US2/en"):
+            return ["Jane Doe"], "individual", {}
+        if url.endswith("US3/en"):
+            return [], "none", {}
+        if url.endswith("US4/en"):
+            return [], "no_number", {}
+        if url.endswith("US5/en"):
+            return [], "unreadable", {}
+        if url.endswith("US6/en"):
+            # Not a refusal, which would keep the pages below from being asked for.
+            return [], "unreadable", {}, "HTTP 500, after 1 redirect"
+        if url.endswith("US7/en"):
+            raise OSError("reset")
+        release.wait(5)
+        return ["Late Inc"], "named", {}
+
+    try:
+        _names, audits = _name_patent_applicants(rows, lookup)
+    finally:
+        release.set()
+
+    record = {"audit": [a.model_dump(mode="json") for a in audits]}
+    ids, total = patent_applicants.unread_patent_pages(record)
+    assert total == 8
+    assert ids == ("P5", "P6", "P7", "P8")
+    assert audits[0].rejected_reasons[2:] == [
+        "P5: no applicant found (unreadable)",
+        "P6: no applicant found (unreadable); HTTP 500, after 1 redirect",
+        "P7: page could not be read",
+        "P8: page not read within 0.2 s",
+    ]
+
+
+def test_collector_saves_unread_patent_pages_for_all_some_and_none():
+    all_unread = _collect(patent_applicant_lookup=lambda url: ([], "unreadable", {}, "HTTP 429"))
+    assert all_unread.unread_patent_pages == ["P1", "P2", "P3"]
+    # A refusal stops the reading; the pages not asked for count as not read.
+    notes = [note for row in all_unread.audit for note in row.rejected_reasons]
+    assert notes.count(f"P3: no applicant found (unreadable); {patent_applicants.NOT_ASKED}") == 1
+    assert patent_applicants.unread_patent_pages(all_unread.model_dump(mode="json")) == (
+        ("P1", "P2", "P3"), 3,
+    )
+
+    def some_lookup(url):
+        if "US10000001" in url:
+            return ["Acme"], "named", {}
+        if "US10000002" in url:
+            return [], "none", {}
+        return [], "unreadable", {}, "timeout"
+
+    some_unread = _collect(patent_applicant_lookup=some_lookup)
+    expected_id = [s.source_id for s in some_unread.patent_sources if "US10000003" in str(s.url)]
+    assert some_unread.unread_patent_pages == expected_id
+    assert patent_applicants.unread_patent_pages(some_unread.model_dump(mode="json")) == (
+        tuple(expected_id), 3,
+    )
+
+    none_unread = _collect(patent_applicant_lookup=lambda url: ([], "none", {}))
+    assert none_unread.unread_patent_pages == []
+    dumped = none_unread.model_dump(mode="json")
+    assert dumped["unread_patent_pages"] == []
+    assert patent_applicants.unread_patent_pages(dumped) == ((), 0)
+
+    without_pages = none_unread.model_copy(update={"unread_patent_pages": None})
+    assert "unread_patent_pages" not in without_pages.model_dump(mode="json")
+
+
+def test_unread_patent_pages_handles_legacy_audit_and_missing_audit_row():
+    legacy = {
+        "audit": [{
+            "domain": "patent",
+            "query": "[Patent-Applicants] current assignee from each patent's Google Patents page",
+            "result_count": 4,
+            "accepted_source_ids": ["P1"],
+            "rejected_reasons": [
+                "P2: no applicant found (none)",
+                "P3: no applicant found (unreadable)",
+                "P4: page not read within 20 s",
+            ],
+        }],
+    }
+    assert patent_applicants.unread_patent_pages(legacy) == (("P3", "P4"), 4)
+    assert patent_applicants.unread_patent_pages({"audit": []}) == ((), 0)
+    assert patent_applicants.unread_patent_pages(None) == ((), 0)

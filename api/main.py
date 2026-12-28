@@ -51,6 +51,7 @@ from academic_agent.checkpoint_runtime import pipeline_revision  # noqa: E402
 from academic_agent import report_feedback as feedback  # noqa: E402
 from academic_agent.decision_verdict import card_text, find_verdict  # noqa: E402
 from academic_agent import report_checks, report_summary  # noqa: E402
+from academic_agent.patent_applicants import unread_patent_pages  # noqa: E402
 from academic_agent.report_display import (  # noqa: E402
     conclusion_for_display, display_parts, report_for_display, without_writer_notes,
 )
@@ -3434,6 +3435,19 @@ def delete_run(
     return {"run_id": run_id, "action": "deleted"}
 
 
+def _run_unread_patent_pages(run_id: str) -> tuple[tuple[str, ...], int] | None:
+    """((unread patent source ids), total pages asked for) from the run's saved sources."""
+    path = runs.artifact_path(run_id, "sources")
+    if path is None:
+        return None
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    ids, total = unread_patent_pages(record)
+    return (ids, total) if ids and total > 0 else None
+
+
 @app.get(
     "/api/runs/{run_id}/report",
     response_class=PlainTextResponse,
@@ -3473,7 +3487,7 @@ def get_report(
         return PlainTextResponse(
             # The run's recorded language names the headings of a report that
             # names its language nowhere itself (report_display._heading_language).
-            report_for_display(text, language),
+            report_for_display(text, language, unread_patent_pages=_run_unread_patent_pages(run_id)),
             media_type="text/markdown; charset=utf-8",
         )
     # The saved view is every byte as saved, less those notes: read the file's
@@ -4076,7 +4090,7 @@ def get_report_pdf(run_id: str) -> FileResponse:
                 # The PDF is read like the page, not like the audit file.
                 text = (without_writer_notes(markdown_path.read_text(encoding="utf-8"), language)
                         if draft is None else draft.text)
-                head, rest = display_parts(text, language)
+                head, rest = display_parts(text, language, unread_patent_pages=_run_unread_patent_pages(run_id))
                 shown = head + rest
                 origin = _public_origin()
                 _generate_pdf(
@@ -4286,7 +4300,11 @@ def get_artifact(run_id: str, artifact: str) -> Response:
                 detail=f"Run has no draft to show; state is '{state['state']}'. Available: {state['artifacts']}",
             )
         return PlainTextResponse(
-            report_for_display(draft.text, state.get("output_language")),
+            report_for_display(
+                draft.text,
+                state.get("output_language"),
+                unread_patent_pages=_run_unread_patent_pages(run_id),
+            ),
             media_type="text/markdown; charset=utf-8",
         )
 
