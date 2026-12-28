@@ -120,7 +120,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: note matches.
 #: v29: when patent pages could not be read, the reference list says how many
 #: failed and names their source ids.
-DISPLAY_MARK = "report-display:v29"
+#: v30: a Traditional Chinese report shows Chinese reference labels,
+#: "個人發明人", and Traditional Chinese credibility notes.
+DISPLAY_MARK = "report-display:v30"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

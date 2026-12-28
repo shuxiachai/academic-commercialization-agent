@@ -947,6 +947,45 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertIsNone(index["M1"]["published"])  # 未注明 is not a date
         self.assertEqual(index["M1"]["credibility"], "medium")
 
+    def test_the_traditional_chinese_reference_list_builds_the_same_citation_card_as_simplified(self):
+        from academic_agent import report_display
+        from academic_agent.report_display import report_for_display
+
+        entries = (
+            "[M1] Old market note. Example Firm. Published: 2023-05-01. Accessed: 2026-10-21. "
+            "Type: market_report. Credibility: medium. Rationale: Commercial market estimate with "
+            "potentially proprietary methodology.. https://e.test/m1\n\n"
+            "[A1] Undated paper. Some Journal. Published: n.d.. Accessed: 2026-10-21. "
+            "Type: academic_paper. Credibility: high. Rationale: DOI, title, and topic matched; "
+            "evidence summary uses Crossref abstract.. https://doi.org/10.1/a1\n"
+        )
+        zh = report_for_display(
+            "# 报告\n\n正文 [M1][A1]。\n\n## References\n\n"
+            + report_display._LEGENDS["Simplified Chinese"]
+            + "\n\n"
+            + entries
+        )
+        tw = report_for_display(
+            "# 報告\n\n正文 [M1][A1]。\n\n## References\n\n"
+            + report_display._LEGENDS["Traditional Chinese"]
+            + "\n\n"
+            + entries
+        )
+        self.assertIn("發布：2023-05-01 · 存取：2026-10-21", tw)
+        self.assertIn("發布：未註明 · 存取：2026-10-21", tw)
+        zh_res = self._run(markdown=zh, card={"ids": ["M1", "A1"], "markdown": zh})
+        tw_res = self._run(markdown=tw, card={"ids": ["M1", "A1"], "markdown": tw})
+        self.assertEqual(tw_res["index"], zh_res["index"])
+        self.assertEqual(tw_res["card_meta"], zh_res["card_meta"])
+        self.assertEqual(
+            (tw_res["index"]["M1"]["published"], tw_res["index"]["M1"]["accessed"],
+             tw_res["index"]["M1"]["age"], tw_res["index"]["M1"]["credibility"]),
+            ("2023-05-01", "2026-10-21", 3, "medium"),
+        )
+        self.assertNotIn("發布", tw_res["index"]["M1"]["label"])
+        self.assertIsNone(tw_res["index"]["A1"]["published"])
+        self.assertEqual(tw_res["index"]["A1"]["credibility"], "high")
+
     _AGED = ("## References\n\n"
              "[M1] Old hire news. Example News. Published: 2023-05-01. Accessed: 2026-10-21. "
              "Type: reputable_news. Credibility: medium. https://e.test/m1\n\n"
