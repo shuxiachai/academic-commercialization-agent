@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { passageAt } from "../../web/static/js/contents.js";
 import { createLimitTracker } from "../../web/static/js/field_limit.js";
 import { createPaidReceipts } from "../../web/static/js/paid_receipts.js";
 import { markTopicLanguage } from "../../web/static/js/topic.js";
@@ -109,6 +110,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     set innerHTML(_value) { this.children = []; }
     append(...nodes) { this.children.push(...nodes); }
     querySelectorAll() { return []; }
+    getBoundingClientRect() { return { top: 0, bottom: 0, height: 0 }; }
     focus() { this.focused = (this.focused ?? 0) + 1; }
     click() { this.clicked = (this.clicked ?? 0) + 1; }
     remove() {} reset() {} select() {} removeAttribute(name) { delete this.attributes?.[name]; } scrollIntoView() {}
@@ -207,7 +209,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
       if (scores?.cannot_be_drawn) throw new TypeError("fixture: the scorecard could not be drawn");
       return typeof scores?.overall_score === "number" ? { className: "scorecard scorecard--summary", scores } : null;
     } },
-    needsScopeWarning: () => false, markTopicLanguage, modelKind, createLimitTracker,
+    needsScopeWarning: () => false, markTopicLanguage, modelKind, createLimitTracker, passageAt,
     i18n: { t: (key) => key === "compare_title"
               ? (speech.brand === "学术成果商业化评估" ? "对比两次评估" : "Compare two runs")
               : speech.prefix + key,

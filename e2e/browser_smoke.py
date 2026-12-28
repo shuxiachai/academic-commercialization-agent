@@ -3789,6 +3789,209 @@ def _exercise_run_reading_position(browser, base_url: str, run_id: str, other_ru
     return {"run_reading_positions": 3, "run_reading_position_modes": 3}
 
 
+# The passage at the top of the window, as a reader sees it: which one of the
+# list it is, its words and how far from the top it stands. `scroller` is null
+# where the page itself scrolls.
+_PASSAGE_AT_TOP = """([scroller, list]) => {
+    const top = scroller ? document.querySelector(scroller).getBoundingClientRect().top : 0;
+    const nodes = [...document.querySelectorAll(list)];
+    const index = nodes.findIndex((node) => {
+        const box = node.getBoundingClientRect();
+        return box.height > 0 && box.bottom > top + 1;
+    });
+    if (index < 0) return null;
+    return { index, text: nodes[index].textContent, top: nodes[index].getBoundingClientRect().top - top };
+}"""
+
+
+def _exercise_language_position(browser, base_url: str, run_id: str) -> dict[str, int]:
+    """A change of the interface language leaves the reader at the passage they were at (#1456).
+
+    The page was drawn again from its top. The run has a conclusion, a
+    scorecard and sources, so all that stands above its report, and is in the
+    interface's language, is there; the brief is also let in a second late. The
+    browser's own scroll anchoring is off, so that what holds the place is the
+    page. A sample report is read the same way.
+    """
+    refused: list[str] = []
+    errors: list[str] = []
+    held: list[Route] = []
+    late: dict[str, set[str]] = {"reads": set()}
+    moves: list[int] = []
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1440, "height": 900})
+    context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+
+    def guard(route: Route) -> None:
+        request = route.request
+        parsed = urlsplit(request.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(f"{request.method} {request.url}")
+            route.abort("blockedbyclient")
+        elif parsed.path.startswith("/api/runs/") and parsed.path.rsplit("/", 1)[1] in late["reads"]:
+            held.append(route)
+        else:
+            route.continue_()
+
+    def answer() -> None:
+        late["reads"] = set()
+        while held:
+            held.pop().continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    prose = "article.prose p, article.prose li, article.prose h2, article.prose h3"
+    sources = '.panel[data-view="sources"] .sources__results > *'
+    menu = page.locator("#mobile-menu")
+
+    def switch(language: str) -> None:
+        """Change the language as a reader does; the focus stays on the control, and no entry is added."""
+        entries = page.evaluate("history.length")
+        phone = menu.count() > 0 and menu.is_visible()
+        if phone:
+            menu.click()
+            page.wait_for_function("() => document.querySelector('#sidebar').getBoundingClientRect().left >= 0")
+        page.locator("#ui-lang").focus()
+        page.locator("#ui-lang").select_option(language)
+        expect(page.locator("html")).to_have_attribute("lang", "en" if language == "English" else "zh-CN")
+        expect(page.locator("#ui-lang")).to_be_focused()
+        assert page.evaluate("history.length") == entries, "A change of language added an entry to the history."
+        if phone:
+            page.keyboard.press("Escape")
+
+    def still_at(before: dict, scroller: str | None, passages: str, what: str, *, words: bool = True) -> None:
+        page.evaluate(_READER_PAUSE)
+        after = page.evaluate("""([scroller, list, index]) => {
+            const node = document.querySelectorAll(list)[index];
+            const top = scroller ? document.querySelector(scroller).getBoundingClientRect().top : 0;
+            return node ? { text: node.textContent, top: node.getBoundingClientRect().top - top } : null;
+        }""", [scroller, passages, before["index"]])
+        assert after is not None, f"{what}: the passage is gone."
+        if words:
+            assert after["text"] == before["text"], f"{what}: another passage, {after['text']!r}."
+        moves.append(round(abs(after["top"] - before["top"])))
+        assert moves[-1] <= 60, f"{what} moved the passage being read by {moves[-1]} px."
+
+    def read_to(scroller: str | None, passages: str, share: float) -> dict:
+        page.evaluate("""([scroller, share]) => {
+            const pane = scroller ? document.querySelector(scroller) : document.scrollingElement;
+            for (const node of document.querySelectorAll("html, #pane-run, #run-body")) node.style.overflowAnchor = "none";
+            pane.scrollTo({ top: (pane.scrollHeight - pane.clientHeight) * share, behavior: "instant" });
+        }""", [scroller, share])
+        page.evaluate(_READER_PAUSE)
+        return page.evaluate(_PASSAGE_AT_TOP, [scroller, passages])
+
+    def brief_drawn() -> None:
+        expect(page.locator(".brief-slot")).to_have_count(0)
+        expect(page.locator(".brief")).to_have_count(1)
+        expect(page.locator("article.prose")).to_be_visible()
+
+    try:
+        for width, height, scroller in ((1440, 900, "#run-body"), (390, 844, "#pane-run")):
+            _refill_request_budget()
+            page.set_viewport_size({"width": width, "height": height})
+            pane = page.locator(scroller)
+            # A new entry each time, after the composer's.
+            page.goto(base_url, wait_until="domcontentloaded")
+            expect(page.locator("#pane-compose")).to_be_visible()
+            page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+            page.locator('button.tab[data-view="report"]').click()
+            brief_drawn()
+
+            pane.evaluate("node => { node.scrollTop = 0; }")
+            page.evaluate(_READER_PAUSE)
+            switch("Simplified Chinese")
+            brief_drawn()
+            page.evaluate(_READER_PAUSE)
+            assert pane.evaluate("node => node.scrollTop") == 0, f"A reader at the top was moved at {width} px."
+            switch("English")
+            brief_drawn()
+
+            for share in (0.5, 0.93):
+                for language in ("Simplified Chinese", "English"):
+                    where = f"The change to {language} at {share:.0%} of a run, {width} px,"
+                    before = read_to(scroller, prose, share)
+                    switch(language)
+                    brief_drawn()
+                    still_at(before, scroller, prose, where)
+                    # What the entry keeps is the position in the new language.
+                    page.reload(wait_until="domcontentloaded")
+                    brief_drawn()
+                    still_at(before, scroller, prose, f"A reload after: {where}")
+                    page.go_back()
+                    expect(page.locator("#pane-compose")).to_be_visible()
+                    page.go_forward()
+                    expect(page).to_have_url(f"{base_url}/run/{run_id}")
+                    brief_drawn()
+                    still_at(before, scroller, prose, f"Back and Forward after: {where}")
+
+            # The brief waits for the sources and the report doesn't: a second late, and the language changed back before it is there.
+            for languages in (("Simplified Chinese",), ("English",), ("Simplified Chinese", "English")):
+                where = f"The change to {' and '.join(languages)} with the brief late, {width} px,"
+                before = read_to(scroller, prose, 0.5)
+                late["reads"] = {"sources"}
+                for language in languages:
+                    switch(language)
+                wait_for_count(page, held, len(languages), "held source reads")
+                expect(page.locator("article.prose")).to_be_visible()
+                still_at(before, scroller, prose, f"{where} before it came,")
+                page.wait_for_timeout(1000)
+                answer()
+                brief_drawn()
+                still_at(before, scroller, prose, where)
+
+            # A reader who scrolls on while the run is drawn again is not brought back.
+            read_to(scroller, prose, 0.5)
+            late["reads"] = {"sources"}
+            switch("Simplified Chinese")
+            wait_for_count(page, held, 1, "held source reads")
+            expect(page.locator("article.prose")).to_be_visible()
+            page.evaluate(_READER_PAUSE)
+            before = read_to(scroller, prose, 0.7)
+            answer()
+            brief_drawn()
+            still_at(before, scroller, prose, f"The late brief, for a reader who had scrolled on, {width} px,")
+
+            # Another tab, and the position in it. Its labels are in the interface's language.
+            page.locator('button.tab[data-view="sources"]').click()
+            expect(page.locator(sources).first).to_be_visible()
+            for language in ("English", "Simplified Chinese", "English"):
+                before = read_to(scroller, sources, 0.6)
+                switch(language)
+                expect(page.locator('button.tab[data-view="sources"]')).to_have_attribute("aria-selected", "true")
+                expect(page.locator(sources).first).to_be_visible()
+                still_at(before, scroller, sources, f"The change to {language} on Sources, {width} px,", words=False)
+
+            slug = page.request.get(f"{base_url}/api/samples").json()[0]["slug"]
+            page.goto(f"{base_url}/samples/{slug}", wait_until="domcontentloaded")
+            expect(page.locator("article.prose")).to_be_visible()
+            for share in (0.5, 0.93):
+                for language in ("Simplified Chinese", "English"):
+                    where = f"The change to {language} at {share:.0%} of a sample, {width} px,"
+                    before = read_to(None, prose, share)
+                    switch(language)
+                    expect(page.locator("article.prose")).to_be_visible()
+                    still_at(before, None, prose, where)
+                    page.reload(wait_until="domcontentloaded")
+                    expect(page.locator("article.prose")).to_be_visible()
+                    still_at(before, None, prose, f"A reload after: {where}")
+            page.evaluate("window.scrollTo({ top: 0, behavior: 'instant' })")
+            switch("Simplified Chinese")
+            expect(page.locator("article.prose")).to_be_visible()
+            page.evaluate(_READER_PAUSE)
+            assert page.evaluate("window.scrollY") == 0, f"A reader at the top of a sample was moved at {width} px."
+            switch("English")
+            expect(page.locator("article.prose")).to_be_visible()
+        assert not refused, "The language-position journey attempted an external or mutating request: " + ", ".join(refused)
+        assert not errors, "Uncaught page errors in the language-position journey: " + "; ".join(errors)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"refused": refused, "page_errors": errors, "passage_moves": moves})
+        raise
+    finally:
+        context.close()
+    return {"language_positions": len(moves), "language_largest_passage_move_px": max(moves)}
+
+
 def _exercise_run_read_error_words(browser, base_url: str, report_id: str, draft_id: str) -> dict[str, int]:
     """Proxy bodies and run capabilities never become a tab's error sentence."""
     def journey(view: str, run_id: str, language: str) -> int:
@@ -6171,6 +6374,8 @@ def main() -> None:
                 output_root, access.owner_id("another-visitors-code"),
             )
             late_brief_ids = _write_late_brief_runs(output_root, access.owner_id("another-visitors-code"))
+            # The same report as the code holder's own run, who has the language control on a phone too.
+            language_position_id, _ = _write_late_brief_runs(output_root, access.owner_id(ACCESS_CODE))
             language_run_ids = {
                 language: _write_completed_run(
                     output_root, access.owner_id(ACCESS_CODE), output_language=language,
@@ -6240,6 +6445,7 @@ def main() -> None:
                     late(_exercise_result_print, sample_decision_id, retry_run_id)
                     late(_exercise_run_history, history_saved)
                     late(_exercise_run_reading_position, contents_run_id, reading_run_id)
+                    late(_exercise_language_position, language_position_id)
                     late(_exercise_sources_return, sources_return_run_id, reading_run_id)
                     late(_exercise_resume_before_scoring, time_limit_id, access.owner_id(ACCESS_CODE))
                 finally:

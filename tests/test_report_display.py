@@ -526,6 +526,40 @@ def test_every_note_source_pipeline_writes_has_a_chinese_entry():
     notes = _notes_source_pipeline_writes()
     assert len(set(notes)) > 40, "the walk no longer finds the notes"
     assert [note for note in notes if note_in_chinese(note) is None] == []
+    assert [note for note in notes if note_in_chinese(note, "Traditional Chinese") is None] == []
+
+
+def test_every_simplified_credibility_part_has_a_traditional_translation():
+    """Every entry in credibility_notes_zh._PARTS carries a non-empty Traditional translation."""
+    from academic_agent import credibility_notes_zh
+
+    assert len(credibility_notes_zh._PARTS) > 40
+    for english, simplified, traditional in credibility_notes_zh._PARTS:
+        assert simplified.strip() and traditional.strip(), english
+        if english != r"\.":
+            assert "信息" not in traditional, traditional
+            assert "数据" not in traditional, traditional
+            assert "网站" not in traditional, traditional
+    # Verify Taiwan terminology on representative notes.
+    patent_tw = note_in_chinese(
+        "Secondary patent aggregator record; verify bibliographic and legal status against the issuing office; "
+        "publication year: 2024; legal scope still requires claim review.",
+        "Traditional Chinese",
+    )
+    assert patent_tw is not None and "資訊" in patent_tw
+    stale_tw = note_in_chinese(
+        "Stale market data (published 2020): commercial market estimates >3 years old have low reliability.",
+        "Traditional Chinese",
+    )
+    assert stale_tw is not None and "資料" in stale_tw
+    site_tw = note_in_chinese(
+        "News-style page inferred from URL shape; the site is on none of the approved news lists, "
+        "and its publisher and ownership are unverified. Corroborate claims at the original source.",
+        "Traditional Chinese",
+    )
+    assert site_tw is not None and "網站" in site_tw
+    # An unknown part still falls back to None in Traditional Chinese too.
+    assert note_in_chinese("An unknown future rationale.", "Traditional Chinese") is None
 
 
 def test_paper_age_notes_translate_new_and_legacy_forms_in_chinese():
@@ -641,7 +675,7 @@ def _dated_entry(source_id: str, published: str, note: str, kind: str = "patent"
 @pytest.mark.parametrize(("legend", "shown_date"), [
     (EN_LEGEND, "Published: 2017. Accessed: 2026-10-21."),
     (ZH_LEGEND, "发布：2017 · 访问：2026-10-21"),
-    (report_display._LEGENDS["Traditional Chinese"], "Published: 2017. Accessed: 2026-10-21."),
+    (report_display._LEGENDS["Traditional Chinese"], "發布：2017 · 存取：2026-10-21"),
 ])
 def test_a_patent_known_only_by_year_shows_only_the_year(legend, shown_date):
     saved = "# Report\n\nText [P2].\n\n## References\n\n" + legend + "\n\n" + _dated_entry("P2", "2017-01-01", _PATENT_NOTE)
@@ -690,14 +724,78 @@ def test_individual_inventor_is_chinese_in_a_chinese_report_and_as_saved_in_an_e
     named = _reference_entry("P5", "WO2018104965A1 - Something", "Individual inventor: A; B")
     zh = _shown_reference_line(named, ZH_LEGEND)
     assert "个人发明人：A; B. 发布：" in zh and "Individual inventor" not in zh, zh
+    tw = _shown_reference_line(named, report_display._LEGENDS["Traditional Chinese"])
+    assert "個人發明人：A; B. 發布：" in tw and "Individual inventor" not in tw, tw
     en = _shown_reference_line(named, EN_LEGEND)
     assert "Individual inventor: A; B. Published:" in en, en
 
     alone = _reference_entry("P5", "WO2018104965A1 - Something", "Individual inventor")
     zh = _shown_reference_line(alone, ZH_LEGEND)
     assert "个人发明人. 发布：" in zh and "个人发明人：" not in zh, zh
+    tw = _shown_reference_line(alone, report_display._LEGENDS["Traditional Chinese"])
+    assert "個人發明人. 發布：" in tw and "個人發明人：" not in tw, tw
     en = _shown_reference_line(alone, EN_LEGEND)
     assert "Individual inventor. Published:" in en, en
+
+
+def test_a_traditional_chinese_report_shows_chinese_reference_labels_throughout():
+    """#1487: paper, patent and market entries (dated and undated) carry no English labels."""
+    entries = (
+        "[A1] Solid-state electrolyte study. Nature Energy. Published: 2024-05-02. Accessed: 2026-12-01. "
+        "Type: academic_paper. Credibility: high. Rationale: DOI, title, and topic matched; "
+        "evidence summary uses Crossref abstract.. https://doi.org/10.1/a1\n\n"
+        "[A2] Undated preprint. arXiv. Published: n.d.. Accessed: 2026-12-01. "
+        "Type: academic_paper. Credibility: low. Rationale: Unknown future note.. https://arxiv.org/abs/2401.00001\n\n"
+        "[P1] US20240050623A1 - Solid separator - Google Patents. Individual inventor: Lin Mei. "
+        "Published: 2024-05-02. Accessed: 2026-12-01. Type: patent. Credibility: medium. "
+        "Rationale: Secondary patent aggregator record; verify bibliographic and legal status against "
+        "the issuing office; publication year: 2024; legal scope still requires claim review.. "
+        "https://patents.google.com/patent/US20240050623A1/en\n\n"
+        "[P2] WO2020111222A1 - Separator - Google Patents. Individual inventor. "
+        "Published: n.d.. Accessed: 2026-12-01. Type: patent. Credibility: medium. "
+        "Rationale: Official WIPO or EPO patent database record.. https://patents.google.com/patent/WO2020111222A1/en\n\n"
+        "[M1] Battery forecast. Example Firm. Published: 2022-03-10. Accessed: 2026-12-01. "
+        "Type: market_report. Credibility: low. Rationale: Stale market data (published 2022): "
+        "commercial market estimates >3 years old have low reliability.. https://e.test/m1\n\n"
+        "[M2] Market note. Example Firm. Published: n.d.. Accessed: 2026-12-01. "
+        "Type: company_disclosure. Credibility: medium. Rationale: Press release wire service; "
+        "primary for attributed company announcements.. https://e.test/m2\n"
+    )
+    saved = (
+        "# 報告\n\n正文 [A1][A2][P1][P2][M1][M2]。\n\n## References\n\n"
+        + report_display._LEGENDS["Traditional Chinese"]
+        + "\n\n"
+        + entries
+    )
+    shown = report_for_display(saved)
+    refs = shown.split("## 參考文獻", 1)[1]
+    for english_label in ("Published:", "Accessed:", "Type:", "Credibility:", "Rationale:",
+                          "Individual inventor", "n.d."):
+        assert english_label not in refs, (english_label, refs)
+    assert ("發布：2024-05-02 · 存取：2026-12-01 · 類型：學術論文 · 可信度：高 · "
+            "依據：DOI、標題與主題皆相符；證據摘要取自 Crossref 摘要。") in refs
+    assert ("發布：未註明 · 存取：2026-12-01 · 類型：學術論文 · 可信度：低 · "
+            "依據：Unknown future note.") in refs
+    assert ("個人發明人：Lin Mei. 發布：2024-05-02 · 存取：2026-12-01 · 類型：專利 · 可信度：中 · "
+            "依據：二手專利彙整平台紀錄；請向核發機構核實書目資訊與法律狀態；公開年份：2024；"
+            "法律保護範圍須經" in refs or "法律保護範圍仍須經請求項審查。" in refs)
+    assert ("個人發明人. 發布：未註明 · 存取：2026-12-01 · 類型：專利 · 可信度：中 · "
+            "依據：WIPO 或 EPO 官方專利資料庫紀錄。") in refs
+    assert ("發布：2022-03-10 · 存取：2026-12-01 · 類型：市場報告 · 可信度：低 · "
+            "依據：市場資料陳舊（發布於 2022 年）：超過 3 年的商業市場估算可靠性較低。") in refs
+    assert ("發布：未註明 · 存取：2026-12-01 · 類型：公司揭露資訊 · 可信度：中 · "
+            "依據：新聞稿發布平台；對具名的公司公告而言屬一手來源。") in refs
+
+    # Simplified, English and Japanese keep their own existing formats.
+    zh_shown = report_for_display(saved.replace(report_display._LEGENDS["Traditional Chinese"], ZH_LEGEND))
+    assert "发布：2024-05-02 · 访问：2026-12-01 · 类型：学术论文 · 可信度：高 · 依据：" in zh_shown
+    assert "个人发明人：Lin Mei." in zh_shown
+    en_shown = report_for_display(saved.replace(report_display._LEGENDS["Traditional Chinese"], EN_LEGEND))
+    assert "Published: 2024-05-02. Accessed: 2026-12-01. Type: Academic paper. Credibility: high. Rationale:" in en_shown
+    ja_shown = report_for_display(
+        saved.replace(report_display._LEGENDS["Traditional Chinese"], report_display._LEGENDS["Japanese"])
+    )
+    assert "Published: 2024-05-02. Accessed: 2026-12-01. Type: Academic paper. Credibility: high. Rationale:" in ja_shown
 
 
 def test_uploaded_paper_placeholder_doi_is_shown_as_a_phrase_without_link():
@@ -997,15 +1095,15 @@ def test_url_shape_source_types_match_source_pipeline_constants():
     (
         report_display._LEGENDS["Traditional Chinese"],
         {
-            "reputable_news": "Type: 新聞類網頁（未核實）. Credibility: medium.",
-            "company_disclosure": "Type: 公司類網頁（未核實）. Credibility: medium.",
-            "other": "Type: 機構網站（未核實）. Credibility: medium.",
+            "reputable_news": "類型：新聞類網頁（未核實） · 可信度：中",
+            "company_disclosure": "類型：公司類網頁（未核實） · 可信度：中",
+            "other": "類型：機構網站（未核實） · 可信度：中",
         },
         {
-            "reputable_news": "Type: 新聞報導. Credibility: medium.",
-            "company_disclosure": "Type: 公司揭露資訊. Credibility: medium.",
-            "market_report": "Type: 市場報告. Credibility: medium.",
-            "other": "Type: 其他. Credibility: medium.",
+            "reputable_news": "類型：新聞報導 · 可信度：中",
+            "company_disclosure": "類型：公司揭露資訊 · 可信度：中",
+            "market_report": "類型：市場報告 · 可信度：中",
+            "other": "類型：其他 · 可信度：中",
         },
     ),
     (
@@ -1101,7 +1199,11 @@ def test_url_shape_source_types_keep_citation_index_fields():
         )
         for source_id, label in zip(("M1", "M2", "M3"), expected_labels[key], strict=True):
             line = next(line for line in shown.splitlines() if line.startswith(f"[{source_id}]"))
-            expected = f"类型：{label} ·" if key == "zh" else f"Type: {label}."
+            expected = (
+                f"类型：{label} ·" if key == "zh"
+                else f"類型：{label} ·" if key == "tw"
+                else f"Type: {label}."
+            )
             assert expected in line, (key, source_id, line)
         docs[key] = shown
     result_js = ROOT / "web" / "static" / "js" / "result.js"

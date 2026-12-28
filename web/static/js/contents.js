@@ -84,3 +84,41 @@ export function watchHeadings(headings, links, { root = null } = {}) {
   headings.forEach((heading) => observer.observe(heading));
   return observer;
 }
+
+/* ── The passage being read ────────────────────────────────────────────
+ * A change of the interface language draws a report again. Its own text is the
+ * same, but the notices, the labels and the brief above it have other lengths,
+ * so a scroll position in pixels comes back some lines off (#1456). What is
+ * kept is the passage at the top of the window and how far from the top it
+ * stood. */
+const PASSAGES = "p, li, tr, h1, h2, h3, h4, h5, h6, summary";
+// The parts that have the same passages in either language, the inner one first.
+const PARTS = ["prose", "brief", "scorecard", "panel"];
+
+const isDrawn = (node) => node.getBoundingClientRect().height > 0;
+// Not a contents list: beside the report it stays in the window as the reader goes on.
+const passagesOf = (part) => [...part.querySelectorAll(PASSAGES)].filter((node) => !node.closest("nav"));
+
+/** The first passage in the window between `top` and `bottom`, or null when
+ * nothing there can be found again. */
+export function passageAt(root, top, bottom) {
+  for (const node of root.querySelectorAll(PASSAGES)) {
+    const box = node.getBoundingClientRect();
+    if (!(box.height > 0) || box.bottom <= top + 1 || box.top >= bottom || node.closest("nav")) continue;
+    const name = PARTS.find((part) => node.closest(`.${part}`));
+    if (!name) continue;
+    const passages = passagesOf(node.closest(`.${name}`));
+    return { name, index: passages.indexOf(node), count: passages.length, text: node.textContent, offset: box.top - top };
+  }
+  return null;
+}
+
+/** The same passage in what is drawn now, or null while it is not there. */
+export function findPassage(root, { name, index, count, text }) {
+  const part = [...root.querySelectorAll(`.${name}`)].find(isDrawn);
+  if (!part) return null;
+  const passages = passagesOf(part);
+  const node = passages[index];
+  // The words are the interface's in some parts, so the number of passages speaks for it too.
+  return node && isDrawn(node) && (passages.length === count || node.textContent === text) ? node : null;
+}

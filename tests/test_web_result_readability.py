@@ -516,7 +516,11 @@ if (input.checks) {
   const texts = (node, cls) => flat(node).filter(n => n.className === cls).map(n => n.textContent);
   out.checks = {};
   if (c.consistency) out.checks.consistency = texts(mod.renderConsistency(c.consistency), "consistency__detail");
-  if (c.grounding) out.checks.grounding = texts(mod.renderGrounding(c.grounding), "grounding__why");
+  if (c.grounding) {
+    const node = mod.renderGrounding(c.grounding);
+    out.checks.grounding = texts(node, "grounding__why");
+    out.checks.grounding_lede = texts(node, "grounding__lede");
+  }
   if (c.retrieval) {
     const nodes = flat(mod.renderRetrievalDiagnostics(c.retrieval));
     out.checks.retrieval = {
@@ -942,6 +946,45 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual((a1["published"], a1["credibility"]), ("2021-11-01", "high"))
         self.assertIsNone(index["M1"]["published"])  # 未注明 is not a date
         self.assertEqual(index["M1"]["credibility"], "medium")
+
+    def test_the_traditional_chinese_reference_list_builds_the_same_citation_card_as_simplified(self):
+        from academic_agent import report_display
+        from academic_agent.report_display import report_for_display
+
+        entries = (
+            "[M1] Old market note. Example Firm. Published: 2023-05-01. Accessed: 2026-10-21. "
+            "Type: market_report. Credibility: medium. Rationale: Commercial market estimate with "
+            "potentially proprietary methodology.. https://e.test/m1\n\n"
+            "[A1] Undated paper. Some Journal. Published: n.d.. Accessed: 2026-10-21. "
+            "Type: academic_paper. Credibility: high. Rationale: DOI, title, and topic matched; "
+            "evidence summary uses Crossref abstract.. https://doi.org/10.1/a1\n"
+        )
+        zh = report_for_display(
+            "# 报告\n\n正文 [M1][A1]。\n\n## References\n\n"
+            + report_display._LEGENDS["Simplified Chinese"]
+            + "\n\n"
+            + entries
+        )
+        tw = report_for_display(
+            "# 報告\n\n正文 [M1][A1]。\n\n## References\n\n"
+            + report_display._LEGENDS["Traditional Chinese"]
+            + "\n\n"
+            + entries
+        )
+        self.assertIn("發布：2023-05-01 · 存取：2026-10-21", tw)
+        self.assertIn("發布：未註明 · 存取：2026-10-21", tw)
+        zh_res = self._run(markdown=zh, card={"ids": ["M1", "A1"], "markdown": zh})
+        tw_res = self._run(markdown=tw, card={"ids": ["M1", "A1"], "markdown": tw})
+        self.assertEqual(tw_res["index"], zh_res["index"])
+        self.assertEqual(tw_res["card_meta"], zh_res["card_meta"])
+        self.assertEqual(
+            (tw_res["index"]["M1"]["published"], tw_res["index"]["M1"]["accessed"],
+             tw_res["index"]["M1"]["age"], tw_res["index"]["M1"]["credibility"]),
+            ("2023-05-01", "2026-10-21", 3, "medium"),
+        )
+        self.assertNotIn("發布", tw_res["index"]["M1"]["label"])
+        self.assertIsNone(tw_res["index"]["A1"]["published"])
+        self.assertEqual(tw_res["index"]["A1"]["credibility"], "high")
 
     _AGED = ("## References\n\n"
              "[M1] Old hire news. Example News. Published: 2023-05-01. Accessed: 2026-10-21. "
@@ -3705,6 +3748,19 @@ class CheckWordingTests(unittest.TestCase):
 
     def test_grounding_reasons_are_unchanged_in_english(self):
         self.assertEqual(self._checks(grounding=self._grounding())["grounding"], self._REASONS)
+
+    def test_grounding_lede_explains_search_excerpts_in_both_languages(self):
+        en = self._checks(grounding=self._grounding())["grounding_lede"][0]
+        zh = self._checks("Simplified Chinese", grounding=self._grounding())["grounding_lede"][0]
+        self.assertIn(
+            "For a source saved only as a search excerpt, a figure found in it counts; "
+            "one not found there is left open.",
+            en,
+        )
+        self.assertIn(
+            "如果来源只保存了搜索摘录，在摘录里找到的数字算作核对过；没有找到的不下结论。",
+            zh,
+        )
 
     _NOTES = [
         "score=2 (min=4) — removed 'Solid electrolytes: a review'",

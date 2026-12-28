@@ -56,6 +56,9 @@ COPY = {
         "tech_fold": "Technical details",
         "nothing_found": "Nothing found.",
         "edit": "Correct this reading",
+        "flag_corrected": "corrected",
+        "flag_check": "check corrections",
+        "invalid": "Some corrections can't be used yet: Field of application.",
         "restore": "Restore model reading",
         "some_pages": "Read from 7 of 120 pages: 1–3, 100, 101, 119 and 120. Some of them only in part.",
         "all_pages": "All 4 pages were read.",
@@ -76,6 +79,9 @@ COPY = {
         "tech_fold": "技术信息",
         "nothing_found": "没有找到。",
         "edit": "修正这些内容",
+        "flag_corrected": "已修正",
+        "flag_check": "修正需检查",
+        "invalid": "有修正还不能使用：应用领域。",
         "restore": "恢复模型读到的内容",
         "some_pages": "读取了 120 页中的 7 页：第 1–3、100、101、119、120 页，其中有的只读了一部分。",
         "all_pages": "全部 4 页都已读取。",
@@ -422,7 +428,23 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         page.locator("#paper-edit-delta_from_prior").fill("A corrected comparison for this assessment.")
         # An invalid field blocks before a paid POST, then Restore removes it
         # from the sparse request without disturbing the other corrections.
+        flag = page.locator("#paper-correction-flag")
+        status = page.locator("#paper-correction-status")
+        summary = reading_fold.locator("summary")
+        summary.click()  # folded: only the title's line says it (#1489)
+        expect(status).to_be_hidden()
+        expect(flag).to_be_visible()
+        expect(flag).to_have_text(f"· {copy['flag_corrected']}")
+        summary.click()
         page.locator("#paper-edit-application_domain").fill("x")
+        expect(status).to_have_text(copy["invalid"])
+        summary.click()
+        expect(flag).to_have_text(f"· {copy['flag_check']}")
+        page.set_viewport_size({"width": 390, "height": PHONE["height"]})
+        assert summary.evaluate("line => line.scrollWidth <= line.clientWidth")
+        assert page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        page.set_viewport_size(PHONE if phone else WIDE)
+        summary.click()
         run_btn.click()
         assert len(audit["run_posts"]) == 1
         expect(page.locator("#paper-edit-application_domain")).to_be_focused()
@@ -445,6 +467,10 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(run_btn).to_be_enabled()
         expect(page.locator("#paper-edit-core_contribution")).to_have_value(corrected)
         expect(page.locator("#paper-edit-core_contribution")).to_be_enabled()
+        for field in ("core_contribution", "key_metrics", "delta_from_prior"):
+            page.locator(f"#paper-restore-{field}").click()
+        summary.click()
+        expect(flag).to_have_text("")
 
         assert not audit["unexpected"], audit["unexpected"]
         assert not audit["page_errors"], audit["page_errors"]
