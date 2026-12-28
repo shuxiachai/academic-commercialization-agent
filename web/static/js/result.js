@@ -489,17 +489,17 @@ export function citationIndex(md) {
                    || (url.endsWith(")") && url.split(")").length > url.split("(").length))) {
       url = url.slice(0, -1);
     }
-    // English as saved, or the Chinese labels report_display.py shows.
+    // English as saved, or the Simplified / Traditional Chinese labels report_display.py shows.
     const published = text.match(/Published:\s*([^\s.][^.]*?)\.(?:\s|$)/)?.[1]
-      ?? text.match(/发布：\s*([^\s·]+)/)?.[1] ?? null;
+      ?? text.match(/(?:发布|發布)：\s*([^\s·]+)/)?.[1] ?? null;
     const accessed = text.match(/Accessed:\s*(\d{4}-\d{2}-\d{2})/)?.[1]
-      ?? text.match(/访问：\s*(\d{4}-\d{2}-\d{2})/)?.[1] ?? null;
+      ?? text.match(/(?:访问|存取)：\s*(\d{4}-\d{2}-\d{2})/)?.[1] ?? null;
     const credibility = text.match(/Credibility:\s*(high|medium|low)\b/i)?.[1].toLowerCase()
       ?? { 高: "high", 中: "medium", 低: "low" }[text.match(/可信度：\s*([高中低])/)?.[1]] ?? null;
-    const cut = text.search(/\s(?:Published|Accessed|Type|Credibility):|\s(?:发布|访问|类型|可信度)：/);
+    const cut = text.search(/\s(?:Published|Accessed|Type|Credibility):|\s(?:发布|發布|访问|存取|类型|類型|可信度)：/);
     const label = (cut > 0 ? text.slice(0, cut) : text.replace(/https?:\/\/\S+\s*$/, ""))
       .trim().replace(/[.\s]+$/, "");
-    const dated = ["n.d", "未注明"].includes(published) ? null : published;
+    const dated = ["n.d", "未注明", "未註明"].includes(published) ? null : published;
     index.set(match[1], { label, published: dated, accessed, credibility,
                           age: marketSourceAge(match[1], dated?.slice(0, 10), accessed),
                           url: url ? savedSourceUrl(url) : null });

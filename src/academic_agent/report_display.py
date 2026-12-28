@@ -949,17 +949,19 @@ def _notes_heading(report: str, language: str) -> str:
 
 # source_pipeline.py writes this publisher for a patent whose page lists no
 # company, followed by the inventors' names when it has any. Shown in Chinese
-# as "个人发明人", with a full-width colon only when names follow; the saved
-# record stays in English.
+# as "个人发明人" / "個人發明人", with a full-width colon only when names
+# follow; the saved record stays in English.
 _INDIVIDUAL_INVENTOR = re.compile(r"(?<![A-Za-z])Individual inventor(?![A-Za-z])(?::[ \t]*)?")
 
 
-def _individual_inventor_zh(head: str) -> str:
+def _individual_inventor_zh(head: str, language: str = "Simplified Chinese") -> str:
+    label = "個人發明人" if language == "Traditional Chinese" else "个人发明人"
+
     def shown(match: re.Match[str]) -> str:
         rest = match.string[match.end():]
         if ":" in match.group(0) and rest.strip() and not rest.lstrip().startswith("."):
-            return "个人发明人："
-        return "个人发明人"
+            return f"{label}："
+        return label
 
     return _INDIVIDUAL_INVENTOR.sub(shown, head)
 
@@ -1011,8 +1013,8 @@ def _references(report: str, language: str, heading_language: str = "English") -
         )
         if entry["id"].startswith("A"):
             head = without_database_publisher(head)
-        if language == "Simplified Chinese":
-            head = _individual_inventor_zh(head)
+        if language in ("Simplified Chinese", "Traditional Chinese"):
+            head = _individual_inventor_zh(head, language)
         why = entry["why"].rstrip(". ")
         published = _published_for_display(entry["id"], entry["published"], why)
         url = entry["url"]
@@ -1032,6 +1034,13 @@ def _references(report: str, language: str, heading_language: str = "English") -
                 f"[{entry['id']}] {head}. 发布：{'未注明' if published == 'n.d.' else published} · "
                 f"访问：{entry['accessed']} · 类型：{kind} · "
                 f"可信度：{_TIERS_ZH[entry['credibility']]} · 依据：{note_in_chinese(rationale) or rationale} "
+                f"{url}"
+            )
+        elif language == "Traditional Chinese":
+            lines.append(
+                f"[{entry['id']}] {head}. 發布：{'未註明' if published == 'n.d.' else published} · "
+                f"存取：{entry['accessed']} · 類型：{kind} · "
+                f"可信度：{_TIERS_ZH[entry['credibility']]} · 依據：{note_in_chinese(rationale, language) or rationale} "
                 f"{url}"
             )
         else:

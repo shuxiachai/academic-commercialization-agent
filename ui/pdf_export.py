@@ -118,7 +118,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: shows the year alone ("Published: 2017." / "发布：2017").
 #: v28: source types guessed from URL shape show unverified wording when their
 #: note matches.
-DISPLAY_MARK = "report-display:v28"
+#: v29: a Traditional Chinese report shows Chinese reference labels,
+#: "個人發明人", and Traditional Chinese credibility notes.
+DISPLAY_MARK = "report-display:v29"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
