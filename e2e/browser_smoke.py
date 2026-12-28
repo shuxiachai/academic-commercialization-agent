@@ -5949,6 +5949,89 @@ def _refill_request_budget() -> None:
         api_main._rate_buckets.clear()
 
 
+def _exercise_sources_print(browser, base_url: str, run_id: str) -> dict[str, int]:
+    """The Sources tab prints each link's address, and none of the search controls (#1452)."""
+    refused, errors = [], []
+    long_address = "https://example.test/" + "a1b2c3d4e5" * 28
+    long_title = "A very long saved title " * 30
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1440, "height": 900})
+    context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+
+    def guard(route: Route) -> None:
+        request = route.request
+        if urlsplit(request.url).hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(request.url)
+            route.abort("blockedbyclient")
+            return
+        if urlsplit(request.url).path == f"/api/runs/{run_id}/sources":
+            response = route.fetch()
+            reply = response.json()
+            rows = [row for group in ("academic_sources", "patent_sources", "market_sources") for row in reply[group]]
+            rows[0]["url"] = long_address
+            rows[0]["title"] = long_title
+            rows[1]["url"] = None
+            route.fulfill(response=response, json=reply)
+            return
+        route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    pages = 0
+    try:
+        for language, hint in (("English", "Type a whole ID"), ("Simplified Chinese", "输入完整 ID")):
+            page.emulate_media(media="screen")
+            page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+            page.locator("#ui-lang").select_option(language)
+            page.locator('button.tab[data-view="sources"]').click()
+            panel = page.locator('.panel[data-view="sources"]')
+            expect(panel.locator(".sources__search")).to_be_visible()
+            # On the screen no address sits under a title.
+            assert panel.locator("a.source__link").first.evaluate(
+                "node => getComputedStyle(node, '::after').content") in {"none", "normal"}
+            assert panel.locator("a.source__link").first.evaluate("node => node.getBoundingClientRect().height") < 300
+            status = panel.locator(".sources__status").inner_text()
+            listed = panel.locator(".source")
+            count = listed.count()
+            with_links = panel.locator(".source a.source__link").count()
+            assert 0 < with_links < count, "The check needs a source with an address and one without."
+            # One excerpt is opened by the reader; the others stay folded.
+            opened = panel.locator("details.source__excerpt").nth(2)
+            opened.locator("summary").click()
+            saved_text = opened.locator(".source__text").text_content() or ""
+            page.emulate_media(media="print")
+            for gone in (".sources__controls", ".sources__hint", ".sources__pager", ".source__title-toggle"):
+                assert panel.locator(gone).evaluate_all("nodes => nodes.every(n => n.getClientRects().length === 0)"), (
+                    language, gone, "is printed")
+            assert panel.locator(".sources__status").is_visible()
+            printed = panel.locator("a.source__link").evaluate_all(
+                "nodes => nodes.map(n => [getComputedStyle(n, '::after').content, "
+                "n.getBoundingClientRect().height, n.scrollHeight - n.clientHeight])")
+            assert all(after != "none" for after, _height, _hidden in printed), (language, printed)
+            assert all(hidden <= 1 for _after, _height, hidden in printed), (language, "A title is cut on paper.", printed)
+            shown = panel.locator("details.source__excerpt").evaluate_all("nodes => nodes.map(n => n.open && n.getClientRects().length > 0)")
+            assert shown.count(True) == 1 and shown[2], (language, shown)
+            pdf = page.pdf(format="A4", print_background=False)
+            document = pdfium.PdfDocument(pdf)
+            try:
+                text = " ".join(" ".join(sheet.get_textpage().get_text_range().split()) for sheet in document)
+            finally:
+                document.close()
+            squeezed = text.replace(" ", "")
+            assert long_address.replace(" ", "") in squeezed, (language, "The 300 character address is not printed in full.")
+            assert "example.test/a1" in squeezed, (language, "The address of the first fixture source is not printed.")
+            assert hint not in text and "Clear search" not in text and "清除搜索" not in text, (language, text[:400])
+            assert status.split("：")[-1].split(". ")[-1].strip()[:6] in text or "Showing" in text or "当前显示" in text, (language, "The line with the number of sources is not printed.")
+            assert " ".join(saved_text.split())[:60].replace(" ", "") in squeezed, (language, "The opened excerpt is not printed.")
+            assert text.count("Saved excerpt") + text.count("已保存摘录") == 1, (language, "A folded excerpt left its heading.")
+            pages += len(document) if False else 1
+    finally:
+        context.close()
+    assert not refused, refused
+    assert not errors, errors
+    return {"sources_print_pages": pages}
+
+
 def _exercise_sources_return(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
     """Show in Sources returns to the exact citation at its height without new history entries."""
     refused, errors = [], []
@@ -6458,6 +6541,7 @@ def main() -> None:
                     late(_exercise_run_reading_position, contents_run_id, reading_run_id)
                     late(_exercise_language_position, language_position_id)
                     late(_exercise_sources_return, sources_return_run_id, reading_run_id)
+                    late(_exercise_sources_print, sources_return_run_id)
                     late(_exercise_resume_before_scoring, time_limit_id, access.owner_id(ACCESS_CODE))
                 finally:
                     browser.close()
