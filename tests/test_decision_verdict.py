@@ -162,6 +162,25 @@ def test_a_go_limited_to_part_of_the_decision_reads_as_conditional(verdict, sent
     assert (found["status"], found["verdict"]) == ("stated", verdict), found
 
 
+# French conditions on a GO (#1583), with a comma, a bracket or nothing
+# before them. A plain French GO and a NO_GO with "sauf si" stay as they are.
+@pytest.mark.parametrize("verdict, sentence", [
+    ("conditional_go", "Conclusion : GO, sous réserve de la revue des brevets."),
+    ("conditional_go", "Conclusion : GO (sous réserve de la revue des brevets)."),
+    ("conditional_go", "Conclusion : GO, à condition que le pilote réussisse."),
+    ("conditional_go", "Conclusion : GO, si le pilote réussit."),
+    ("conditional_go", "Conclusion : GO, limité à un pilote."),
+    ("conditional_go", "Conclusion : GO sous réserve de la revue des brevets."),
+    ("conditional_go", "Conclusion : GO si le pilote réussit."),
+    ("go", "Conclusion : GO."),
+    ("go", "Conclusion : GO, car les données sont solides."),
+    ("no_go", "Conclusion : NO_GO, sauf si un partenaire s'engage."),
+])
+def test_a_french_condition_on_a_go_reads_as_conditional(verdict, sentence):
+    found = find_verdict(_report(sentence, section="Résumé exécutif"))
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
 @pytest.mark.parametrize("verdict, sentence", [
     *((verdict, f"{lead}{tail}") for lead in ("决策结论：", "结论为 ") for verdict, tail in [
         # "If" forms after the verdict make the sentence a criterion, not a conclusion.
@@ -388,6 +407,7 @@ def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     "Décision : GO si le pilote réussit [A1].",
     "Décision : NO_GO si la perte dépasse 3 % par an [A1].",
     "Décision : GO (si le pilote réussit) [A1].",
+    "Décision : GO, sous réserve de la revue des brevets.",
     "파일럿이 통과하면 결론은 GO이다 [A1].",
     "결론은 DEFER가 아니다 [A1].",
     "パイロットが合格すれば、結論はGOである[A1]。",

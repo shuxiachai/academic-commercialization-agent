@@ -904,7 +904,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v33`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v34`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -983,6 +983,9 @@ is labelled "An opportunity on the scorecard" (评分卡列出的一个机会), 
 recommended step".
 In v33, the decision card reads a Traditional Chinese conclusion written with 啓,
 絶, 証, 録 or 祇 like one written with 啟, 絕, 證, 錄 or 只.
+In v34, the decision card reads a French condition on a GO ("sous réserve",
+"à condition", "si", "limité à") as a conditional GO, as it already did for
+English and Chinese conditions.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
