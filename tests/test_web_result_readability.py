@@ -2875,6 +2875,11 @@ class DecisionBriefTests(unittest.TestCase):
         one = self._brief(markdown=_REPORT + "\n- The only gap [A1].\n")
         self.assertEqual([c["key"] for c in one["brief"]["changers"]],
                          ["brief_change_report", "brief_change_evidence", "brief_change_grounding", "brief_change_context"])
+        # A Traditional Chinese section, with either character its heading is written with (#1316).
+        for heading in ("證據侷限性", "證據局限性"):
+            gap = _REPORT[:_REPORT.index("## Evidence Limitations")] + f"## {heading}\n\n- 只有八篇論文，且僅讀取摘要 [A1]。\n"
+            self.assertEqual(self._brief(markdown=gap)["brief"]["changers"][0],
+                             {"key": "brief_change_report", "text": "只有八篇論文，且僅讀取摘要。"})
         # No group heads: the first three entries, labels passed over.
         flat = self._brief(markdown=_REPORT + "\n- **Note:**\n- One gap [A1].\n- Two.\n- Three.\n- Four.\n")
         self.assertEqual([c.get("text") for c in flat["brief"]["changers"][:3]], ["One gap.", "Two.", "Three."])

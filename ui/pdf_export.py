@@ -143,6 +143,8 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: the reviewer did not complete and the writer draft was delivered unchanged.
 #: v36: a group of citations goes off the brief in one piece, so that no comma,
 #: semicolon or 、 is left between the codes: "([A1]; [P2])" gives "Costs fell.".
+#: v36: the brief finds the summary sentence, the route and the first gate of a
+#: Traditional Chinese report.
 DISPLAY_MARK = "report-display:v36"
 
 _REPORT_LANGUAGE_TAGS = {

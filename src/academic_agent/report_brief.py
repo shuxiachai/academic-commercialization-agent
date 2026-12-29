@@ -125,7 +125,7 @@ _SUMMARY_HEADINGS = re.compile(
 # Hindi, Russian and Arabic (#1134). re.ASCII does not fold Cyrillic case, which the page's `i` flag
 # does, so the Russian words of the rules below write their first letter in both cases ("[Ээ]тап").
 _RECOMMENDATION_HEADINGS = re.compile(
-    r"commercialization opportunities|商业化机遇|商业化机会|商業化の機会"
+    r"commercialization opportunities|商业化机遇|商业化机会|商業化機遇|商業化機會|商業化の機会"
     r"|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation"
     r"|상업화 기회|kommerzialisierungschancen|व्यावसायीकरण के अवसर|[Вв]озможности коммерциализации|فرص التسويق التجاري",
     _AI,
@@ -141,7 +141,8 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|it is written in (?:orientation|decision[- ]support)\b"
     + r"|assessment mode\b|no actor-specific\b|actor-specific go\s*\/\s*no[_-]go\b"
     + r"|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\b"
-    + r"|本(?:报告|评估|分析|文)|本(?:報告|評価|分析)書?は|需要(?:明确|说明|指出)的是|评估模式|評価モード"
+    + r"|本(?:报告|评估|分析|文)|本(?:報告書?(?![\u3040-\u30ff書])|評估)|本(?:報告|評価|分析)書?は"
+    + r"|需要(?:明确|说明|指出|明確|說明|釐清)的是|评估模式|評估模式|評価モード"
     + r"|본\s*(?:보고서는|평가는|분석은)|dieser\s+bericht\b|der\s+vorliegende\s+bericht\b"
     + r"|die\s+vorliegende\s+(?:bewertung|analyse)\b"
     + r"|cette\s+(?:[éÉ]valuation|analyse)\b|(?:ce|le\s+pr[éÉ]sent)\s+rapport\b"
@@ -149,6 +150,7 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + ")"), _AI)
 _REPORT_MODE = re.compile(_js(
     "本报告" + _DOT + "*(?:决策支持|导向)模式"
+    + "|本報告" + _DOT + "*(?:決策支[援持]|導向|方向性)模式"
     + r"|\bthis\s+report\b" + _DOT + r"*\b(?:decision[- ]support|orientation)[\s-]mode\b"), _AI)
 _TITLE_LIMIT = 60
 # A summary sentence that restates the decision context the reader typed in
@@ -157,9 +159,10 @@ _TITLE_LIMIT = 60
 # approved success criteria, or names two or more context fields.
 _CONTEXT_NOTE = re.compile(
     r"上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified"
-    r"|已批准的成功标准为|\bapproved success criteria (?:are|is)\b"
+    r"|上述決策(?:背景|情境)為委[託托]方提供的未經(?:核實|查證)(?:資料|數據)"
+    r"|已批准的成功标准为|已(?:批准|核准)的成功標準為|\bapproved success criteria (?:are|is)\b"
     r"|\ble contexte d[éÉ]cisionnel (?:pr[éÉ]cise|indique)\b", _AI)
-_CONTEXT_FIELD = re.compile(r"决策(?:方|事项|期限)为", _A)
+_CONTEXT_FIELD = re.compile(r"决策(?:方|事项|期限)为|決策(?:方|者|事項|期限)為", _A)
 
 
 def _restates_context(sentence: str) -> bool:
@@ -256,18 +259,22 @@ def _quoted_at_clause(sentence: str) -> str | None:
 
 
 _RECOMMENDATION_PREAMBLE = re.compile(
-    r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード"
+    r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)"
+    r"|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード"
     r"|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger"
     r"|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable"
     r"|[Рр]ежим оценки|نمط التقييم)", _AI)
 _BARE_LABEL = re.compile(
-    r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z", _AI)
+    r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z"
+    r"|^(?:首選|主要)(?:商業化|商品化|事業化)(?:路線|路徑|途徑)\Z", _AI)
 _LABEL_LIMIT = 80
 _SECTION_NOTE = re.compile(_js(
     r"^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|es|e)|rationale|cost, capital and time"
-    r"|provenance legend|责任决策(?:者|人)|证据基础|推荐理由)\s*[:：.。]"), _AI)
+    r"|provenance legend|责任决策(?:者|人)|证据基础|推荐理由"
+    r"|(?:責任|負責)決策(?:者|人)|證據基礎|(?:推薦|建議)理由)\s*[:：.。]"), _AI)
 _ROUTE_LABEL = (
     r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:唯一)?(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
+    r"|(?:唯一)?(?:首選|首要|主要|主導|主)(?:商業化|商品化|事業化)?(?:路線|路徑|途徑)"
     r"|(?:(?:유일한|단일)\s*)?주요?\s*(?:상업화\s*)?경로|primärer kommerzialisierungsweg"
     r"|主(?:たる)?(?:事業化|商業化)?ルート"
     r"|ruta (?:primaria|principal)(?: de comercialización)?"
@@ -279,7 +286,7 @@ _ROUTE_LABEL = (
 )
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
 _LEADING_LABEL = re.compile(_js(
-    "^(?:" + _ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
+    "^(?:" + _ROUTE_LABEL + "|route|recommendations?|analyst inference|建议|建議)"
     + _LABEL_REMARK + r"\s*(?:[:：.。]|は、)\s*"), _AI)
 _ROUTE_LEAD = re.compile(_js("^(?:" + _ROUTE_LABEL + ")" + _LABEL_REMARK + r"\s*(?:[:：.。]|は、)"), _AI)
 _ROUTE_HEADING = re.compile(_js(
@@ -287,7 +294,8 @@ _ROUTE_HEADING = re.compile(_js(
     + r"\s*(?:[:：]\s*(" + _DOT + r"*))?\Z"), _AI)
 _BOLD_ONLY = re.compile(r"^\*\*[^*]+\*\*\Z", _A)
 _LIST_ENTRY = re.compile(_js(r"^(?:[-*]\s|\d+[.)]\s|\*[^*\s])"), _A)
-_NUMBERED_OPPORTUNITY = re.compile(_js(r"^(?:opportunity|机遇|机会|路径)\s*[\d一二三四五六七八九十]+\s*[:：.]"), _AI)
+_NUMBERED_OPPORTUNITY = re.compile(_js(
+    r"^(?:opportunity|机遇|机会|路径|機遇|機會|路徑|途徑)\s*[\d一二三四五六七八九十]+\s*[:：.]"), _AI)
 _H2 = re.compile(_js(r"^##\s"), _A)
 _H1 = re.compile(_js(r"^#\s"), _A)
 _SUMMARY_ITEM = re.compile(_js(r"^(?:[-*]|\d+[.)])\s+(" + _DOT + r"+)\Z"), _A)
@@ -413,17 +421,19 @@ def _first_recommendation(markdown: str) -> tuple[str | None, str]:
     return (item, "step") if item else (None, "step")
 
 
-_GATE_COLUMN = re.compile(r"^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|段階|단계)\Z", _AI)
+_GATE_COLUMN = re.compile(
+    r"^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|단계)\Z", _AI)
 _EVIDENCE_COLUMN = re.compile(
-    r"^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|필요한 증거|benötigte evidenz"
-    r"|[Нн]еобходимые доказательства)|所需证据|必要な証拠", _AI)
+    r"^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz"
+    r"|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な証拠", _AI)
 _LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
 _LISTED_GATE_NAME = re.compile(_js(
-    r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|段階|ゲート)\s*[\d一二三四五六七八九十]+"
-    r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|ゲート))"
+    r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|門控|關口|關卡|階段|段階|ゲート)"
+    r"\s*[\d一二三四五六七八九十]+"
+    r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|階段|關[口卡]?|ゲート))"
     + _LABEL_REMARK + r"\s*(?:[:：.。\-–—]|\Z)"), _AI)
 _LISTED_EVIDENCE = re.compile(_js(
-    r"(?:^|[\s.。])(?:evidence\s+(?:needed|required)|所需证据|证据需求|必要な証拠"
+    r"(?:^|[\s.。])(?:evidence\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な証拠"
     r"|evidencia\s+(?:requerida|necesaria)|preuves\s+(?:requises|n[éÉ]cessaires))"
     r"[^:：\n]{0,20}[:：]\s*(" + _DOT + r"+)\Z"), _AI)
 _LIST_MARKER = re.compile(_js(r"^\s*(?:[-*]|\d+[.)])\s+"), _A)
@@ -521,7 +531,7 @@ def _first_gate(markdown: str) -> str | None:
 
 # A route that opens by declining already tells the reader what to do.
 _DECLINING_ROUTE = re.compile(
-    r"^(?:暂不|暂缓|不(?![仅只但单])|放弃|停止|终止|拒绝"
+    r"^(?:暂不|暂缓|不(?![仅只但单僅單])|放弃|停止|终止|拒绝|暫不|暫緩|切勿|放棄|終止|拒絕"
     r"|(?:do not|don't|decline|halt|stop|no investment|no entry|not (?:to )?(?:invest|proceed|enter|pursue))\b)", _AI)
 
 

@@ -881,8 +881,8 @@ than defaulting missing data to zero or agreement. This neither rewrites stored
 artifacts nor changes scoring/heuristics. Healthy report tabs remain usable.
 Normalized dimensions accept fractions in 1..maximum, not just rubric integers.
 
-The report-versus-scorecard check reads English and Simplified Chinese
-conclusions. It finds the two conclusion sections by built-in heading stems and
+The report-versus-scorecard check reads English, Simplified Chinese and
+Traditional Chinese conclusions. It finds the two conclusion sections by built-in heading stems and
 by the run's own translated headings, so a Chinese run gets a verdict; a report
 in a language without a phrase table is left unchecked, which the reliability
 panel shows as "not run", never as consistent. See the
@@ -1007,6 +1007,8 @@ comma, semicolon or 、 stays between two codes: `([A1]; [P2])`, `[A1] and [P2]`
 `[A1], [P2]` and `（[A1]、[A2]）` leave the sentence as if it had no citation.
 A mark that ends up right after an opening bracket or right before a closing one
 goes with them. The report keeps its citations.
+In v36, the brief finds the summary sentence, the route and the first gate of a
+Traditional Chinese report, as it does in Simplified Chinese.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
