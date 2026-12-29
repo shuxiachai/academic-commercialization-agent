@@ -336,10 +336,22 @@ def _log_unusable(stage: str, outcome: str, limit: object, usage: object) -> Non
           f"of them thinking {shown[2]})", flush=True)
 
 
-def _failure_cause(exc: BaseException, status: int | None) -> str:
-    """Classify a failed _llm_call without keeping any provider text (#1562)."""
+_CONTENT_BLOCKED_400_MARKERS = ("data_inspection_failed", "datainspectionfailed")
+_BALANCE_EMPTY_400_MARKERS = ("credit balance is too low", "insufficient balance")
+
+
+def _failure_cause(exc: BaseException, status: int | None, body: str = "") -> str:
+    """Classify a failed _llm_call without keeping any provider text (#1562, #1636)."""
     if status == 401:
         return "key_refused"
+    if status == 402:
+        return "balance_empty"
+    if status == 400 and body:
+        lowered = body.lower()
+        if any(marker in lowered for marker in _CONTENT_BLOCKED_400_MARKERS):
+            return "content_blocked"
+        if any(marker in lowered for marker in _BALANCE_EMPTY_400_MARKERS):
+            return "balance_empty"
     if status in (408, 429) or (status is not None and status >= 500):
         return "provider_fault"
     if isinstance(exc, TimeoutError) or (
@@ -400,6 +412,9 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
                 usage = parse_usage(data.get("usage"), model) if isinstance(data, dict) else None
             outcome = "response_invalid"
             result, outcome = _answer(data, provider)
+            if outcome == "answer_refused":
+                _LAST_CALL_FAILED.set(True)
+                _LAST_CALL_FAILURE.set("content_blocked")
             if outcome != "returned":
                 _log_unusable(stage, outcome, json.loads(req.data).get("max_tokens"), data.get("usage"))
             return result
@@ -407,7 +422,10 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
             # The number of an HTTP answer, never its message: the body can
             # echo the prompt, and the reason can carry the endpoint or key.
             status = exc.code if isinstance(exc, HTTPError) and type(exc.code) is int else None
-            change = parameter_fallback.adjustment(_refusal_message(exc), sent) if identity else None
+            # Read the 400 body once so both parameter fallback and failure
+            # classification see it without re-reading an exhausted stream.
+            refusal_body = _refusal_message(exc)
+            change = parameter_fallback.adjustment(refusal_body, sent) if identity else None
             # >=, not ==: the bound moves with the request, 3 with thinking off
             # and 4 with it on, so a provider refusing each in turn steps past it.
             if adapted >= len(parameter_fallback.PARAMETERS) + ("max_tokens" in sent):
@@ -420,7 +438,7 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
                     stacklevel=2,
                 )
                 _LAST_CALL_FAILED.set(True)
-                _LAST_CALL_FAILURE.set(_failure_cause(exc, status))
+                _LAST_CALL_FAILURE.set(_failure_cause(exc, status, refusal_body))
                 return ""
             # The class of the socket/TLS failure only; its text is not logged.
             cause = type(getattr(exc, "reason", exc)).__name__
