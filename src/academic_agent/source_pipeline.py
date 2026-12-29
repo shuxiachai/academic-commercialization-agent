@@ -5195,7 +5195,7 @@ def collect_source_collection(
             query_map["market"],
             market_searcher, resolved_crossref, url_checker,
             resolved_date, normalized_topic,
-            minimum_sources=max(2, minimum_sources - 1),
+            minimum_sources=0,
             maximum_sources=maximum_sources,
             blocked_dois={src.doi for src in academic if src.doi is not None},
             blocked_titles=academic_titles,
@@ -5214,6 +5214,11 @@ def collect_source_collection(
         # typically TRL 2-5"). An empty market domain caused by an outage
         # would therefore produce a confident, low, and wrong score. The
         # difference has to travel with the data, not be inferred from it.
+        #
+        # minimum_sources=0 means finding one market source, or none, is a
+        # result rather than a failure: reaching here means a search backend
+        # raised, so failed_domains only ever names a domain that was not
+        # searched (#1629).
         failed_domains["market"] = str(exc)
         market, market_audits = [], []
     all_audits.extend(market_audits)

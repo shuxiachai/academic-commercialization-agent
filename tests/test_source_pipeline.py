@@ -8,6 +8,7 @@ from academic_agent.credibility_notes_zh import note_in_chinese
 from academic_agent.language import TopicSearchPlan
 
 from academic_agent.source_pipeline import (
+    SourceCollection,
     SourceCollectionError,
     _academic_source,
     _detect_weight_profile,
@@ -1209,6 +1210,72 @@ class SourcePipelineTests(TestCase):
         self.assertTrue(
             all("reuters.com" in str(source.url) for source in collection.market_sources)
         )
+
+    def _markets(self, searcher) -> "SourceCollection":
+        """A full collection from the fake academic answers, with only the market domain varying."""
+        return collect_source_collection(
+            "Test commercialization topic",
+            searcher=searcher,
+            crossref=MatchingCrossref(),
+            openalex=_NullOpenAlex(),
+            s2=_NullS2(),
+            pubmed=_NullPubMed(),
+            arxiv=_NullArXiv(),
+            lens=_NullLens(),
+            url_checker=lambda url: (True, ""),
+            minimum_sources=3,
+            maximum_sources=3,
+            accessed_date=date(2026, 7, 2),
+        )
+
+    def test_one_usable_market_source_is_kept_and_nothing_is_recorded_as_failed(self) -> None:
+        def search_with_one_market_result(query: str) -> dict:
+            if "site:patents" in query or "patent applicant" in query:
+                return fake_search(query)
+            if " DOI" in query or "review journal" in query or "efficiency stability" in query:
+                return fake_search(query)
+            return {
+                "organic": [
+                    {
+                        "title": "Independent market evidence 1",
+                        "link": "https://www.reuters.com/technology/market-1",
+                        "snippet": _LONG_MARKET_SNIPPET,
+                    }
+                ]
+            }
+
+        collection = self._markets(search_with_one_market_result)
+
+        self.assertEqual(len(collection.market_sources), 1)
+        self.assertEqual(collection.failed_domains, {})
+        self.assertTrue(any(audit.domain == "market" for audit in collection.audit))
+
+    def test_no_market_source_is_a_result_not_a_failed_domain(self) -> None:
+        def search_without_market_results(query: str) -> dict:
+            if "site:patents" in query or "patent applicant" in query:
+                return fake_search(query)
+            if " DOI" in query or "review journal" in query or "efficiency stability" in query:
+                return fake_search(query)
+            return {"organic": []}
+
+        collection = self._markets(search_without_market_results)
+
+        self.assertEqual(collection.market_sources, [])
+        self.assertEqual(collection.failed_domains, {})
+
+    def test_a_market_search_backend_that_raises_still_names_the_market(self) -> None:
+        def search_failing_on_market(query: str) -> dict:
+            if "site:patents" in query or "patent applicant" in query:
+                return fake_search(query)
+            if " DOI" in query or "review journal" in query or "efficiency stability" in query:
+                return fake_search(query)
+            raise SourceCollectionError("Tavily search failed: HTTP 432")
+
+        collection = self._markets(search_failing_on_market)
+
+        self.assertEqual(collection.market_sources, [])
+        self.assertIn("market", collection.failed_domains)
+
     def test_truncated_doi_snippet_is_rejected_without_crossref_abstract(self) -> None:
         item = {
             "DOI": "10.1021/es502887y",
