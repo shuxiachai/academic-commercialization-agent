@@ -286,6 +286,26 @@ def test_citations_leave_no_empty_brackets_or_extra_spaces_in_the_brief():
         assert brief_lines(scores, case["markdown"])["summary"] == page["summary"] == expected
 
 
+def test_a_group_of_citations_goes_off_in_one_piece():
+    """Two codes in a sentence left their separator behind: "([A1]; [P2])" gave
+    "(; )", "[A1], [P2]" gave ",", and "（[A1]、[A2]）" gave "（、）". The whole
+    group goes at once now, in both the PDF's brief and the page's (#1626)."""
+    cases = [
+        ("Costs fell ([A1]; [P2]).", "Costs fell."),
+        ("Costs fell ([A1] and [P2]).", "Costs fell."),
+        ("Costs fell [A1], [P2].", "Costs fell."),
+        ("Yields rose [A1], [P2], and costs fell.", "Yields rose, and costs fell."),
+        ("Costs fell (10%; [A1]).", "Costs fell (10%)."),
+        ("成本下降（[A1]、[A2]）。", "成本下降。"),
+        ("成本下降[A1]、[A2]。", "成本下降。"),
+        ("Costs fell [A1] and rose [P2] later.", "Costs fell and rose later."),
+    ]
+    scores = {"overall_score": 61.0}
+    inputs = [{"scores": scores, "markdown": _report(summary)} for summary, _ in cases]
+    for case, page, (_, expected) in zip(inputs, _page(inputs), cases, strict=True):
+        assert brief_lines(scores, case["markdown"])["summary"] == page["summary"] == expected
+
+
 def test_a_first_step_cut_from_behind_its_label_starts_with_a_capital():
     """The public sample perovskite-silicon-tandem (2026-11-21) showed its first
     step as "out-license to an established crystalline-silicon module

@@ -1517,6 +1517,23 @@ export function passageIn(blocks, needle, section) {
 const CITATION_RUN = /[[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]/g;
 const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
 
+// A whole group of codes goes at once, so that no sign is left between them:
+// one bracket pair around the group ("([A1]; [P2])", "（[A1]、[A2]）"), the codes
+// tied together in the open ("[A1] and [P2]", "[A1], [P2]"), or — as CITATION_RUN
+// has it — a single code or a plain list inside one bracket pair (#1626).
+const CITATION_CODE_SOURCE = String.raw`[\[(（]\s*[APM]\d+\s*[\])）]`;
+const CITATION_JOIN_SOURCE = String.raw`(?:\s*[,;，；、\/]\s*|\s+(?:and|和|与|及)\s*)`;
+const CITATION_GROUP = new RegExp(
+  String.raw`(?:[\(（]\s*${CITATION_CODE_SOURCE}(?:${CITATION_JOIN_SOURCE}${CITATION_CODE_SOURCE})*\s*[\)）]`
+    + `|${CITATION_CODE_SOURCE}(?:${CITATION_JOIN_SOURCE}${CITATION_CODE_SOURCE})+`
+    + String.raw`|[\[(（]\s*[APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*\s*[\])）])`,
+  "gu",
+);
+
+// A mark left alone between the bracket and nothing: "(; )", "（、）", "(10%; )" (#1626).
+const MARK_AFTER_OPEN = /([\[(（])\s*[,;，；、]\s*/gu;
+const MARK_BEFORE_CLOSE = /\s*[,;，；、]\s*([\])）])/gu;
+
 /** Report text with every run of three or more consecutive ids written as the
  * chips write it, "[P1–P8]", for a place that quotes the report without chips.
  * Any other citation stays as the report has it. */
@@ -1642,7 +1659,9 @@ function fullStopEnds(before, after) {
 
 /** Text without its citations, bold marks and spare spaces. */
 function cleaned(text) {
-  return text.replace(CITATION_RUN, "").replace(/\*\*/g, "").replace(/\(\s*\)|（\s*）/g, "")
+  return text.replace(CITATION_GROUP, "").replace(/\*\*/g, "")
+    .replace(MARK_AFTER_OPEN, "$1").replace(MARK_BEFORE_CLOSE, "$1")
+    .replace(/\(\s*\)|（\s*）/g, "")
     .replace(/\s+/g, " ").replace(/\s+([,.;:!?，。；：！？、])/gu, "$1").trim();
 }
 

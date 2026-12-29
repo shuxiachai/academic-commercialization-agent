@@ -904,7 +904,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v35`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v36`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -988,6 +988,11 @@ In v34, the decision card reads a French condition on a GO ("sous réserve",
 English and Chinese conditions.
 In v35, the brief removes empty brackets, including （）, and extra spaces left
 by citations such as `([A1])`. The report keeps its citations.
+In v36, the brief takes a whole group of citations off in one piece, so that no
+comma, semicolon or 、 stays between two codes: `([A1]; [P2])`, `[A1] and [P2]`,
+`[A1], [P2]` and `（[A1]、[A2]）` leave the sentence as if it had no citation.
+A mark that ends up right after an opening bracket or right before a closing one
+goes with them. The report keeps its citations.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
