@@ -185,8 +185,12 @@ def urlopen(request, *, timeout):
 #   65 tokens a second could use more in that time.
 # A ceiling is not a spend: tokens are billed as written. The worst call, one
 # that thinks to the end of it, is 7,900 output tokens: $0.06 at the dearest
-# Qwen row of token_usage ($7.92 per million). A preview makes at most two such
-# calls. glm-5.4 has no row there, so its own worst case is not known.
+# Qwen row of token_usage ($7.92 per million), about $0.16 at $20 per million
+# (Opus 5.6), and about $0.40 at $50 per million (Fable 5.1). A preview makes
+# at most two such calls. glm-5.4 has no row there, so its own worst case is
+# not known. Current Claude models count thinking inside max_tokens and cannot
+# disable it on the newest models, so every Anthropic helper call gets this
+# room as well.
 THINKING_ROOM_TOKENS = 7_500
 
 
@@ -227,11 +231,16 @@ def _provider_request(prompt: str, system: str, max_tokens: int, credentials: di
     changes = parameter_fallback.learned(*identity)
     parameter_fallback.apply_to_payload(payload, changes)
     sent = {name: payload[name] for name in parameter_fallback.PARAMETERS if name in payload}
-    # The model refused thinking-off: it was told to think, or the parameter
-    # was dropped and the provider's default decides, which may be to think.
-    # Every other request keeps the bytes it had. Whether another provider's
-    # model thinks is not visible here, so those are left as they are.
-    if config.provider == "qwen" and payload.get("enable_thinking") is not False:
+    # Give extra output room when the model may spend max_tokens on thinking:
+    # - Anthropic: current Claude models count thinking inside max_tokens, and
+    #   on the newest models thinking cannot be turned off.
+    # - Qwen: the model refused thinking-off, so it was told to think or the
+    #   parameter was dropped and the provider's default decides.
+    # Every other request keeps the bytes it had: whether DeepSeek or OpenAI
+    # models think is not visible here, so those are left as they are.
+    if config.provider == "anthropic" or (
+        config.provider == "qwen" and payload.get("enable_thinking") is not False
+    ):
         roomy = max_tokens + THINKING_ROOM_TOKENS
         payload["max_tokens"] = min(roomy, changes.get("max_tokens", roomy))
         # Large enough now for a small model to refuse, so it can be adapted.

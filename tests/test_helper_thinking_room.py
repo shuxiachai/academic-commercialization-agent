@@ -65,6 +65,51 @@ class Provider:
         yield SimpleNamespace(read=lambda: json.dumps(reply).encode())
 
 
+class AnthropicProvider:
+    """A Claude model behind Anthropic's /v1/messages whose thinking shares max_tokens."""
+
+    def __init__(self, thinking: int, ceiling: int | None = None, plan: str = PLAN):
+        self.thinking, self.ceiling, self.plan = thinking, ceiling, plan
+        self.bodies: list[dict] = []
+        self.timeouts: list[int] = []
+
+    @contextmanager
+    def urlopen(self, request, *, timeout):
+        body = json.loads(request.data)
+        self.bodies.append(body)
+        self.timeouts.append(timeout)
+        limit = body["max_tokens"]
+        if self.ceiling and limit > self.ceiling:
+            message = (
+                f"max_tokens: {limit} > {self.ceiling}, which is the maximum allowed "
+                f"number of output tokens for {body['model']}"
+            )
+            raise HTTPError(request.full_url, 400, "Bad Request", {},
+                            io.BytesIO(json.dumps({"error": {"type": "invalid_request_error",
+                                                             "message": message}}).encode()))
+        whole = self.plan if "SEARCH_TOPIC" in body["messages"][-1]["content"] else ENGLISH
+        text = whole[:max(0, limit - self.thinking)]
+        written = min(limit, self.thinking + len(whole))
+        content = []
+        if self.thinking:
+            content.append({"type": "thinking", "thinking": "x" * min(limit, self.thinking)})
+        if text:
+            content.append({"type": "text", "text": text})
+        reply = {
+            "content": content,
+            "stop_reason": "max_tokens" if len(text) < len(whole) else "end_turn",
+            "usage": {"input_tokens": 10, "output_tokens": written},
+        }
+        yield SimpleNamespace(read=lambda: json.dumps(reply).encode())
+
+
+def serve_anthropic(monkeypatch, provider, model="claude-sonnet-5"):
+    monkeypatch.setattr(llm_config, "resolve_provider_config", lambda **_: llm_config.ProviderConfig(
+        "anthropic", model, "https://provider.invalid", "offline-key"))
+    monkeypatch.setattr(language, "urlopen", provider.urlopen)
+    return provider
+
+
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     fallback.reset()
@@ -151,14 +196,43 @@ def test_a_request_that_is_not_known_to_think_keeps_its_bytes(monkeypatch, vendo
         vendor, "some-model", BASE, "offline-key"))
     request, _, _, sent = language._provider_request("prompt", "system", 260)
     if vendor == "anthropic":
-        expected = {"model": "some-model", "max_tokens": 260, "temperature": 0,
+        expected = {"model": "some-model", "max_tokens": 260 + language.THINKING_ROOM_TOKENS, "temperature": 0,
                     "messages": [{"role": "user", "content": "prompt"}], "system": "system"}
+        assert request.data == json.dumps(expected).encode("utf-8")
+        assert sent["max_tokens"] == 260 + language.THINKING_ROOM_TOKENS
     else:
         expected = {"model": "some-model", "max_tokens": 260, "temperature": 0,
                     "messages": [{"role": "system", "content": "system"}, {"role": "user", "content": "prompt"}],
                     **extra}
-    assert request.data == json.dumps(expected).encode("utf-8")
-    assert "max_tokens" not in sent
+        assert request.data == json.dumps(expected).encode("utf-8")
+        assert "max_tokens" not in sent
+
+
+@pytest.mark.allow_llm
+@pytest.mark.parametrize("thinking", [0, 300, 1_000])
+def test_claude_helper_calls_have_room_for_thinking(monkeypatch, thinking):
+    """#1575: Claude counts thinking inside max_tokens, so 260/200 tokens left no room for text."""
+    provider = serve_anthropic(monkeypatch, AnthropicProvider(thinking=thinking))
+    reading = plan_preview.preview(TOPIC)
+    assert (reading["planned"], reading["no_plan_reason"]) == (True, None)
+    assert reading["search_topic"] == "hard carbon anodes for sodium-ion batteries"
+    assert reading["aliases"] == ["non-graphitizable carbon negative electrodes for sodium storage"]
+    assert language.translate_to_english(TOPIC) == ENGLISH
+    assert [b["max_tokens"] for b in provider.bodies] == [
+        260 + language.THINKING_ROOM_TOKENS,
+        200 + language.THINKING_ROOM_TOKENS,
+    ]
+    assert provider.timeouts == [120, 120]
+
+
+@pytest.mark.allow_llm
+def test_claude_model_with_smaller_output_limit_is_adapted(monkeypatch):
+    """When Anthropic refuses the higher limit, the helper learns the ceiling and retries."""
+    provider = serve_anthropic(monkeypatch, AnthropicProvider(thinking=1_000, ceiling=4_096))
+    assert language.plan_topic_search(TOPIC).planned is True
+    assert language.translate_to_english(TOPIC) == ENGLISH
+    assert [b["max_tokens"] for b in provider.bodies] == [7_760, 4_096, 4_096]
+    assert provider.timeouts == [120, 120, 120]
 
 
 @pytest.mark.allow_llm
