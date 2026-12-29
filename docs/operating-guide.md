@@ -161,7 +161,7 @@ A thinking-only model reasons before every answer, so it gets more time:
 - auxiliary calls get 120 seconds instead of 60, and 7,500 more output tokens
   than their answer needs, because some models count their reasoning in the
   same limit (this also applies when the model refused the thinking parameter
-  and it is no longer sent);
+  and it is no longer sent, and for every Claude model);
 - each agent call gets 300 seconds instead of 150 (the report writer, whose
   ordinary answer already needs 300 on any model, gets 600), and the wait
   for one chunk of a streamed answer grows from 60 seconds to 120.
@@ -1520,7 +1520,8 @@ These are example policy values, not a cost/SLO guarantee.
   While the reading is awaited the panel counts the seconds against the
   usual 60 s at most (`run.js` `PLAN_WAIT_USUAL_SECONDS`; nothing records a
   preview's time, so the bound is from previews seen on production, 2 s to
-  60 s, and the planner call's own 60 s wait for a non-thinking answer).
+  60 s, and the planner call's own wait of 60 s for a non-thinking model or
+  120 s for a Claude model or one that may think).
   Past it, the panel says
   the topic is still being read and offers Cancel, which aborts the browser's
   request and leaves "Start without a preview". It does not stop the

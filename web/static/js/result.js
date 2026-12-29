@@ -4513,9 +4513,10 @@ export function reliabilityRows(progress) {
       : base;
     rows.push({ id: "review", tone: "warn", label: t("rel_review"), detail });
   } else if (review?.status === "partial") {
+    const count = review.unapplied_corrections ?? 0;
     rows.push({ id: "review", tone: "warn", label: t("rel_review"),
-                detail: t("rel_review_partial")
-                  .replace("{count}", review.unapplied_corrections ?? 0) });
+                detail: t(count === 1 ? "rel_review_partial_one" : "rel_review_partial")
+                  .replace("{count}", count) });
   } else if (review?.status === "passed") {
     rows.push({ id: "review", tone: "ok", label: t("rel_review"),
                 detail: t("rel_review_passed") });
@@ -4581,20 +4582,24 @@ export function reliabilityRows(progress) {
     rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
                 detail: t(englishOnly ? "rel_report_audit_english_only" : "rel_report_audit_unavailable") });
   } else if ((reportAudit?.findings ?? 0) > 0) {
+    const count = reportAudit.findings;
     rows.push({ id: "report-audit", tone: "warn", label: t("rel_report_audit"),
-                detail: t("rel_report_audit_flagged").replace("{count}", reportAudit.findings) });
+                detail: t(count === 1 ? "rel_report_audit_flagged_one" : "rel_report_audit_flagged")
+                  .replace("{count}", count) });
   } else if (reportAudit?.status === "partial") {
+    const checked = reportAudit.citation_scope_checked ?? 0;
     rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
-                detail: t("rel_report_audit_partial")
-                  .replace("{checked}", reportAudit.citation_scope_checked ?? 0)
+                detail: t(checked === 1 ? "rel_report_audit_partial_one" : "rel_report_audit_partial")
+                  .replace("{checked}", checked)
                   .replace("{unverifiable}", reportAudit.citation_scope_unverifiable ?? 0) });
   } else if (reportAudit?.status === "not_applicable") {
     rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
                 detail: t("rel_report_audit_not_applicable") });
   } else if (reportAudit?.status === "completed") {
+    const count = reportAudit.citation_scope_checked ?? 0;
     rows.push({ id: "report-audit", tone: "ok", label: t("rel_report_audit"),
-                detail: t("rel_report_audit_clear")
-                  .replace("{count}", reportAudit.citation_scope_checked ?? 0) });
+                detail: t(count === 1 ? "rel_report_audit_clear_one" : "rel_report_audit_clear")
+                  .replace("{count}", count) });
   }
 
   if (failed.length) {
