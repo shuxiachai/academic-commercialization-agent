@@ -3,7 +3,8 @@
 The files in ``outputs/<run_id>/`` remain the run's source of truth. Traces are
 an optional projection for diagnosis: losing the collector must never lose a
 paid report, and a trace must never contain the capability-bearing run id,
-paper text, prompt, or model output.
+topic, paper text, prompt, or model output. ``export_filter.py`` enforces that for
+every span, whoever wrote it.
 """
 
 from __future__ import annotations
@@ -12,7 +13,6 @@ import hashlib
 import os
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from importlib.util import find_spec
 from typing import Any, Literal, TypedDict
 
 
@@ -74,18 +74,23 @@ def _run_fingerprint(run_id: str) -> str:
 
 def _create_provider(project_name: str) -> Any:
     """Create a Phoenix-aware provider without replacing CrewAI's provider."""
-    from phoenix.otel import register
+    from phoenix.otel import BatchSpanProcessor, register
+
+    from academic_agent.observability.export_filter import ExportFilter
 
     # CrewAI 1.14.7 installs its own global provider. Overwriting it emits a
     # warning and can redirect framework telemetry unexpectedly, so both our
     # manual spans and the instrumentors below receive this provider directly.
-    return register(
+    provider = register(
         project_name=project_name,
-        batch=True,
         auto_instrument=False,
         set_global_tracer_provider=False,
         verbose=False,
     )
+    # Phoenix removes its own default processor when one is added, which leaves
+    # this as the only way out: no span reaches the collector as it was written.
+    provider.add_span_processor(ExportFilter(BatchSpanProcessor()))
+    return provider
 
 
 def _activate_instrumentor(instrumentor: Any, provider: Any, config: Any) -> None:
@@ -101,7 +106,11 @@ def _activate_instrumentor(instrumentor: Any, provider: Any, config: Any) -> Non
 
 
 def _instrument_provider(provider: Any) -> None:
-    """Attach framework and provider-SDK spans with content capture disabled."""
+    """Attach framework and provider-SDK spans with content capture disabled.
+
+    The settings below keep content out of the spans in the first place. They do
+    not cover span names, roles or exceptions; the export filter does.
+    """
     from openinference.instrumentation import TraceConfig
     from openinference.instrumentation.crewai import CrewAIInstrumentor
     from openinference.instrumentation.openai import OpenAIInstrumentor
@@ -124,14 +133,12 @@ def _instrument_provider(provider: Any) -> None:
     # classes instead of a historical framework dependency.
     _activate_instrumentor(OpenAIInstrumentor(), provider, config)
 
-    # Anthropic is an optional CrewAI extra and is not installed in a default
-    # DeepSeek/OpenAI deployment. Calling its instrumentor without the target
-    # SDK only logs a dependency conflict and leaves tracing inactive, which is
-    # indistinguishable from a successful check unless we gate it explicitly.
-    if find_spec("anthropic") is not None:
-        from openinference.instrumentation.anthropic import AnthropicInstrumentor
-
-        _activate_instrumentor(AnthropicInstrumentor(), provider, config)
+    # The Anthropic plugin is left out on purpose. Version 0.1.20 replaces the
+    # SDK's message stream with one that has no get_final_message(), which
+    # CrewAI 1.14.7 calls once the answer has arrived. Every streamed Anthropic
+    # call then failed after the model had been paid for, so turning tracing on
+    # turned the assessment off. Such a run still has its pipeline and agent
+    # spans, and its token totals on the root span.
 
 
 def _span_kind(value: str) -> Any:
