@@ -33,6 +33,56 @@ def _run(plan: str, *, bounded: bool = True):
     return ok, (result.raw if ok else result)
 
 
+class WrappedPlanTests(unittest.TestCase):
+
+    def test_one_plan_with_or_without_a_fence_applies_the_same_change(self):
+        plan = _plan({"find": EXACT_FIND, "replace": EXACT_REPLACE, "reason": "Clarify {the source}."})
+        for raw in (plan, f"```json\n{plan}\n```", f"Here is the plan: {plan}"):
+            with self.subTest(raw=raw[:15]):
+                ok, report = _run(raw)
+                self.assertTrue(ok, report)
+                self.assertIn(EXACT_REPLACE, report)
+                self.assertNotIn(EXACT_FIND, report)
+
+    def test_empty_fenced_plan_preserves_the_report(self):
+        ok, report = _run(f"```\n{_plan()}\n```")
+        self.assertTrue(ok, report)
+        self.assertEqual(report, _run(_plan())[1])
+
+    def test_fenced_oversized_correction_keeps_the_skip_note(self):
+        plan = _plan(
+            {"find": "x" * 2001, "replace": "y", "reason": "Too long."},
+            {"find": EXACT_FIND, "replace": EXACT_REPLACE, "reason": "Qualify the estimate."},
+        )
+        ok, report = _run(f"```json\n{plan}\n```")
+        self.assertTrue(ok, report)
+        self.assertIn(EXACT_REPLACE, report)
+        self.assertIn(f"{OVERSIZED_NOTE_PREFIX} Correction 1: Too long.", report)
+
+    def test_a_report_can_contain_an_example_plan(self):
+        example = _plan({"find": EXACT_FIND, "replace": EXACT_REPLACE, "reason": "Example only."})
+        raw = _complete_report().replace("## References", f"```json\n{example}\n```\n\n## References")
+        ok, report = _run(raw)
+        self.assertTrue(ok, report)
+        self.assertIn(EXACT_FIND, report.split("```json", 1)[0])
+        self.assertIn(example, report)
+
+    def test_ambiguous_or_broken_answers_ask_for_a_plan(self):
+        for raw in (
+            f"Two options: {_plan()} or {_plan()}",
+            'Here is the plan: {"corrections": [}',
+            'Here is the plan: {"corrections": [{"find": "missing fields"}]}',
+            f"[{_plan()}]",
+            'An unrelated object: {"version": 1}',
+            "The draft looks fine.",
+        ):
+            with self.subTest(raw=raw):
+                ok, message = _run(raw)
+                self.assertFalse(ok)
+                self.assertIn("Return only a JSON object with a corrections array", message)
+                self.assertNotIn("Return the complete corrected report", message)
+
+
 class OversizedCorrectionTests(unittest.TestCase):
 
     def test_long_find_is_skipped_and_the_other_corrections_still_apply(self):
