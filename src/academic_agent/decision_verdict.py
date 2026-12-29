@@ -89,6 +89,13 @@ _CONDITIONAL_AFTER = (
     r"|for\s+a\s+(?:limited|small)\s+pilot\b"
     r"|附条件|有条件"
     r"|(?:but\s+)?(?:limited|restricted)\s+to\b"
+    # French conditions (#1583): "Conclusion : GO, sous réserve de ...",
+    # "GO si le pilote réussit", "GO, limité à un pilote". They count with a
+    # comma, with a bracket and with nothing before them, like the English
+    # ones above; "GO, car ..." (because) and a NO_GO with "sauf si" stay
+    # what they are, since only a GO takes this lookahead.
+    r"|sous\s+(?:réserve|condition)\b|à\s+condition\b|si\b"
+    r"|limit(?:é|ée|és|ées)\s+à\b"
     r"|(?:for\s+a\s+)?(?:[\w-]+\s+){0,2}pilot\s+only\b"
     r"|但?仅限|限于|限(?![制期额]))"
     rf"|\s*(?:{_SHORT_GLOSS}\s*)?{_AFTER_SEP}?\s*"
@@ -160,9 +167,9 @@ _CHINESE_LABEL = re.compile(
 # DEFER.", Korean "최종 판단: DEFER." and "본 보고서의 결론은 DEFER이다.",
 # Japanese "結論はDEFERである。" (#1160). The verdict must come right after the
 # label and end the sentence, with at most a bracketed gloss: the words that
-# make a line a gate's or deny it ("si", "se", "경우", "아니다", "すれば", ...)
-# are known only in English and Chinese, so "Décision : GO si le pilote
-# réussit" and "결론은 DEFER가 아니다" stay unread rather than read as said.
+# make a line a gate's or deny it ("se", "경우", "아니다", "すれば", ...)
+# are known only in English, Chinese and (for a GO's conditions, #1583)
+# French, so "결론은 DEFER가 아니다" stays unread rather than read as said.
 _OTHER_VERDICT = (
     r"(?P<rest>(?:CONDITIONAL[ _-]GO|NO[ _-]GO|GO|DEFER(?:\s*[（(][^（）()]{1,20}[）)])?))"
 )
