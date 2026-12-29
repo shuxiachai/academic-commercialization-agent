@@ -392,6 +392,16 @@ _BOUND_QUALIFIERS = re.compile(
 )
 
 
+def _ends_with_bound_qualifier(text: str) -> bool:
+    """Whether the last words of `text` are one of `_BOUND_QUALIFIERS`.
+
+    Only the end can match, so only the end is searched. The longest of these
+    words has 13 characters; searching the whole text for every figure made
+    the time grow with the square of its length.
+    """
+    return _BOUND_QUALIFIERS.search(text.rstrip()[-40:]) is not None
+
+
 @dataclass(frozen=True)
 class ClaimCheck:
     """One finding's grounding result."""
@@ -495,7 +505,7 @@ def _is_bounded_power(raw: str, before: str) -> bool:
     It is a round number even when a negative exponent makes it a decimal.
     """
     return _power_of_ten(raw) is not None and bool(
-        before.rstrip().endswith("≈") or _BOUND_QUALIFIERS.search(before)
+        before.rstrip().endswith("≈") or _ends_with_bound_qualifier(before)
     )
 
 
@@ -658,7 +668,7 @@ def _extract_figures(text: str) -> list[tuple[str, str]]:
         # sound sentences. A check that reports correct reasoning as
         # fabrication is one people stop reading.
         before = text[: match.start()]
-        if ("." not in number and _BOUND_QUALIFIERS.search(before)) or _is_bounded_power(raw, before):
+        if ("." not in number and _ends_with_bound_qualifier(before)) or _is_bounded_power(raw, before):
             continue
 
         # A recognised base with an unsupported suffix (1 cm², 2 kg/foo) is
@@ -953,7 +963,7 @@ def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
             observed = _normalize_number(match.group("num"))
         except (ValueError, InvalidOperation):
             continue
-        if "." in observed or not _BOUND_QUALIFIERS.search(haystack[: match.start()]):
+        if "." in observed or not _ends_with_bound_qualifier(haystack[: match.start()]):
             continue
         if _same_numeric_value(number, observed):
             return True

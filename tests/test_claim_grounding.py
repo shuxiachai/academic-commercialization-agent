@@ -22,6 +22,7 @@ from unittest import TestCase
 
 import pytest
 
+from academic_agent import claim_grounding
 from academic_agent.claim_grounding import (
     GroundingReport,
     _source_figures,
@@ -1957,3 +1958,42 @@ def test_power_of_ten_unit_scale_matches_ranges():
         sources=[_Source("A1", _abstract("Measured output spanned 1000–2000 kW."))],
     )).checks[0]
     assert mismatch.status != "grounded"
+
+
+class _SearchLengths:
+    """Stands in for `_BOUND_QUALIFIERS` and notes how much text it is given."""
+
+    def __init__(self, pattern):
+        self.pattern = pattern
+        self.lengths = []
+
+    def search(self, text):
+        self.lengths.append(len(text))
+        return self.pattern.search(text)
+
+
+@pytest.mark.parametrize("run", [
+    pytest.param(lambda text: checkable_figures(text + "120 GPa"), id="round-number"),
+    pytest.param(lambda text: checkable_figures(text + "10^5 cells"), id="power-of-ten"),
+    pytest.param(
+        lambda text: claim_grounding._stated_as_bounded_figure("120", "gpa", text + "120 GPa"),
+        id="source-figure",
+    ),
+])
+def test_bound_word_search_reads_only_the_end_of_the_text(monkeypatch, run):
+    spy = _SearchLengths(claim_grounding._BOUND_QUALIFIERS)
+    monkeypatch.setattr(claim_grounding, "_BOUND_QUALIFIERS", spy)
+
+    run("Samples were kept dry. " * 500)
+
+    assert spy.lengths
+    assert max(spy.lengths) <= 40
+
+
+@pytest.mark.parametrize("gap", [" ", " " * 60, "\n", " \n  "])
+@pytest.mark.parametrize("word", ["above", "up to", "approximately", "≥"])
+def test_bound_word_is_found_at_the_end_of_a_long_text(word, gap):
+    before = "Samples were kept dry. " * 500
+
+    assert checkable_figures(f"{before}{word}{gap}120 GPa") == []
+    assert checkable_figures(f"{before}exactly{gap}120 GPa") != []
