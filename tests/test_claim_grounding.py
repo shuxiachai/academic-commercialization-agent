@@ -1885,3 +1885,41 @@ def test_shared_unit_list_does_not_cross_source_field_break():
 ])
 def test_checkable_figures_for_findings_is_unchanged(finding, expected):
     assert checkable_figures(finding) == expected
+
+
+@pytest.mark.parametrize(("claim", "source", "expected_status"), [
+    ("Resistivity was 5.2 \u00b5\u03a9\u00b7cm.", "Resistivity was 5.2 \u00b5\u03a9 cm.", "grounded"),
+    ("Resistivity was 5.2 \u00b5\u03a9\u00b7cm.", "Resistivity was 5.4 \u00b5\u03a9\u00b7cm.", "ungrounded"),
+    ("Resistivity was 5.2 \u00b5\u03a9\u00b7cm.", "Resistivity was 5.2 m\u03a9\u00b7cm.", "ungrounded"),
+    ("Sheet resistance was 0.12 \u03a9/sq.", "Sheet resistance was 0.12 ohm/sq.", "grounded"),
+    ("Contact resistance was 1.8 m\u03a9\u00b7cm\u00b2.", "Contact resistance was 1.8 m\u03a9 cm2.", "grounded"),
+    ("Resistivity was 5.2 \u00b5\u03a9\u00b7cm at 250 \u00b0C.", "Resistivity was 5.2 \u00b5\u03a9\u00b7cm at 250 \u00b0C.", "grounded"),
+    # Separators, plural ohm, exponent forms, square symbol, and lookalike Unicode codepoints.
+    ("Resistivity was 5.2 \u00b5\u03a9*cm.", "Resistivity was 5.2 \u03bc\u2126-cm.", "grounded"),
+    ("Resistivity was 5.2 \u00b5\u03a9.cm.", "Resistivity was 5.2 \u00b5ohms\u00b7cm.", "grounded"),
+    ("Contact resistance was 1.8 m\u03a9\u00b7cm^2.", "Contact resistance was 1.8 mohm\u00b7cm\u00b2.", "grounded"),
+    ("Sheet resistance was 0.12 \u03a9/\u25a1.", "Sheet resistance was 0.12 ohms / sq.", "grounded"),
+    # MΩ and mΩ remain distinct units.
+    ("Resistivity was 1.8 M\u03a9\u00b7cm.", "Resistivity was 1.8 m\u03a9\u00b7cm.", "ungrounded"),
+    # Bare resistance and longer units keep their existing unverifiable behaviour.
+    ("Resistance was 25 k\u03a9.", "Temperature was 25 K.", "unverifiable"),
+    ("Value was 1.8 m\u03a9\u00b7cm\u00b3.", "Value was 1.8 m\u03a9\u00b7cm\u00b3.", "unverifiable"),
+    # Hyphen between number and unit before a noun (both Ω and Ω, and µ/μ).
+    ("Resistivity was 10 \u03a9\u00b7cm.", "Used 10-\u03a9\u00b7cm silicon wafers.", "grounded"),
+    ("Resistivity was 10 \u03a9\u00b7cm.", "Used 10-\u2126\u00b7cm silicon wafers.", "grounded"),
+    ("Sheet resistance was 15 \u03a9/sq.", "Used 15-\u03a9/sq glass.", "grounded"),
+    ("Resistivity was 10 k\u03a9\u00b7cm.", "Used 10-k\u03a9\u00b7cm silicon.", "grounded"),
+    ("Resistivity was 5 \u00b5\u03a9\u00b7cm.", "Used 5-\u00b5\u03a9\u00b7cm film.", "grounded"),
+    ("Resistivity was 5 \u03bc\u03a9\u00b7cm.", "Used 5-\u03bc\u03a9\u00b7cm film.", "grounded"),
+    ("Sheet resistance was 20 \u03a9/sq.", "Used 15-\u03a9/sq glass.", "ungrounded"),
+    # Minus sign and digit after the unit must not truncate to ohm·cm / ohm·m.
+    ("Contact resistance was 1.8 m\u03a9\u00b7cm\u00b2.", "Contact resistance was 1.8 m\u03a9\u00b7cm-2.", "unverifiable"),
+    ("Contact resistance was 1.8 m\u03a9\u00b7cm\u00b2.", "Contact resistance was 1.8 m\u03a9\u00b7cm\u22122.", "unverifiable"),
+    ("Value was 1.8 m\u03a9\u00b7m\u00b2.", "Value was 1.8 m\u03a9\u00b7m-2.", "unverifiable"),
+])
+def test_resistivity_contact_and_sheet_resistance_units(claim, source, expected_status):
+    check = check_report(_Report(
+        findings=[_Finding("F1", claim, ["A1"])],
+        sources=[_Source("A1", _abstract(source))],
+    )).checks[0]
+    assert check.status == expected_status
