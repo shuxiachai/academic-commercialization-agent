@@ -1305,7 +1305,8 @@ def _legacy_academic_title_gate(title: str, topic: str, user_topic: str = "") ->
     return _title_matches_topic(title, topic)
 
 
-def _published_date(item: dict[str, Any]) -> date | None:
+def _published_date(item: dict[str, Any], *, as_of: date | None = None) -> date | None:
+    first_future: date | None = None
     for key in ("published-print", "published-online", "published", "issued"):
         container = item.get(key)
         if not isinstance(container, dict):
@@ -1320,10 +1321,14 @@ def _published_date(item: dict[str, Any]) -> date | None:
             year = int(values[0])
             month = int(values[1]) if len(values) > 1 else 1
             day = int(values[2]) if len(values) > 2 else 1
-            return date(year, month, day)
+            parsed = date(year, month, day)
         except (TypeError, ValueError):
             continue
-    return None
+        if as_of is None or parsed <= as_of:
+            return parsed
+        if first_future is None:
+            first_future = parsed
+    return first_future
 
 
 def _resolve_crossref_item(
@@ -1408,7 +1413,7 @@ def _academic_source(
         evidence_summary = _safe_summary(snippet, title)
         summary_basis = "DOI-consistent search snippet"
         summary_source = "search_snippet"
-    published = _published_date(item)
+    published = _published_date(item, as_of=accessed_date)
     if published and published > accessed_date:
         return None, "Crossref publication date is in the future"
     cited = int(item.get("is-referenced-by-count") or 0)

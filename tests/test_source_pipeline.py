@@ -3914,3 +3914,84 @@ class PatentTitleGateWordsTests(TestCase):
             ),
             2,
         )
+
+
+class CrossrefPublishedDateFallbackTests(TestCase):
+    """Accept Crossref records already published online when print is in the future (#1633)."""
+
+    def _build_source(self, doi: str, item: dict, accessed_date: date):
+        from academic_agent.source_pipeline import _academic_source
+
+        class _FakeCrossref:
+            def lookup_doi(self, _doi):
+                return item
+
+        return _academic_source(
+            {
+                "title": item["title"][0],
+                "link": f"https://doi.org/{doi}",
+                "snippet": _LONG_ACADEMIC_ABSTRACT,
+            },
+            "A1",
+            _FakeCrossref(),
+            accessed_date,
+            "solid-state battery electrolyte",
+        )
+
+    def test_future_print_falls_back_to_past_online_date(self) -> None:
+        from academic_agent.source_pipeline import _published_date
+
+        doi = "10.1000/online-first"
+        item = {
+            "DOI": doi,
+            "title": ["Solid-state battery electrolyte conductivity study"],
+            "publisher": "Elsevier",
+            "abstract": _LONG_ACADEMIC_ABSTRACT + " Solid-state battery electrolyte study.",
+            "published-print": {"date-parts": [[2027, 2]]},
+            "published-online": {"date-parts": [[2026, 10, 3]]},
+            "is-referenced-by-count": 4,
+        }
+        as_of = date(2026, 12, 1)
+        self.assertEqual(_published_date(item, as_of=as_of), date(2026, 10, 3))
+        source, reason = self._build_source(doi, item, as_of)
+        self.assertIsNotNone(source, reason)
+        self.assertEqual(source.published_date, date(2026, 10, 3))
+
+    def test_all_future_dates_are_still_refused(self) -> None:
+        from academic_agent.source_pipeline import _published_date
+
+        doi = "10.1000/all-future"
+        item = {
+            "DOI": doi,
+            "title": ["Solid-state battery electrolyte conductivity study"],
+            "publisher": "Elsevier",
+            "abstract": _LONG_ACADEMIC_ABSTRACT + " Solid-state battery electrolyte study.",
+            "published-print": {"date-parts": [[2027, 2]]},
+            "published-online": {"date-parts": [[2027, 1, 15]]},
+            "is-referenced-by-count": 1,
+        }
+        as_of = date(2026, 12, 1)
+        self.assertEqual(_published_date(item, as_of=as_of), date(2027, 2, 1))
+        source, reason = self._build_source(doi, item, as_of)
+        self.assertIsNone(source)
+        self.assertEqual(reason, "Crossref publication date is in the future")
+
+    def test_two_past_dates_keep_print_date(self) -> None:
+        from academic_agent.source_pipeline import _published_date
+
+        doi = "10.1000/two-past"
+        item = {
+            "DOI": doi,
+            "title": ["Solid-state battery electrolyte conductivity study"],
+            "publisher": "Elsevier",
+            "abstract": _LONG_ACADEMIC_ABSTRACT + " Solid-state battery electrolyte study.",
+            "published-print": {"date-parts": [[2026, 8, 1]]},
+            "published-online": {"date-parts": [[2026, 6, 10]]},
+            "is-referenced-by-count": 2,
+        }
+        as_of = date(2026, 12, 1)
+        self.assertEqual(_published_date(item, as_of=as_of), date(2026, 8, 1))
+        self.assertEqual(_published_date(item), date(2026, 8, 1))
+        source, reason = self._build_source(doi, item, as_of)
+        self.assertIsNotNone(source, reason)
+        self.assertEqual(source.published_date, date(2026, 8, 1))
