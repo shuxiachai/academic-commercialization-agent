@@ -112,6 +112,43 @@ class FigureExtractionTests(TestCase):
         self.assertEqual(checkable_figures("1,250.0 Wh/kg"), [("1250", "wh/kg")])
 
 
+@pytest.mark.parametrize("space", [" ", "\u00a0", "\u202f", "\u2009"])
+def test_thousands_groups_in_measurements_and_amounts(space):
+    assert checkable_figures(f"1{space}234{space}567 cycles") == [("1234567", "cycles")]
+    assert checkable_figures(f"1{space}600.5 mm") == [("1600.5", "mm")]
+    assert checkable_figures(f"$1{space}600 million") == [("1600", "million")]
+    assert checkable_figures(f"150{space}200 mm") == [("200" if space == " " else "150200", "mm")]
+    assert checkable_figures(f"1{space}600%") == [("600" if space == " " else "1600", "%")]
+    assert ("1600", "cycles") in _source_figures(f"1{space}600 and 2{space}600 cycles")
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("12 600 cycles", [("12600", "cycles")]),
+    ("300 000 mm", [("300000", "mm")]),
+    ("100 200 030 mm", [("100200030", "mm")]),
+    ("2024 600 cycles", [("600", "cycles")]),
+    ("in 2024 100 mm", [("100", "mm")]),
+    ("Table 3 600 mm", [("600", "mm")]),
+    ("trial 5 200 mg", [("200", "mg")]),
+    ("| 1 | 600 cycles", [("600", "cycles")]),
+    ("150 200 250 mm", [("250", "mm")]),
+    ("1, 600 cycles", [("600", "cycles")]),
+    ("0 600 mm", [("600", "mm")]),
+    ("A1 600 mm", [("600", "mm")]),
+    ("IL-6 200 mg", [("200", "mg")]),
+    ("GPT-4 600 mm", [("600", "mm")]),
+    ("IL‑6 200 mg", [("200", "mg")]),
+    ("10^3 600 mm", [("1000", ""), ("600", "mm")]),
+    ("4 809 811 2010", []),
+    ("step 3 100% inspected", [("100", "%")]),
+    ("1\n600 cycles", [("600", "cycles")]),
+    ("1 600,5 mm", [("600.5", "mm")]),
+    ("2.1 600 mm", [("2.1", ""), ("600", "mm")]),
+])
+def test_space_grouping_distinguishes_quantities_from_adjacent_numbers(text, expected):
+    assert checkable_figures(text) == expected
+
+
 class DetectionTests(TestCase):
 
     def _report(self, claim, summary, **source_kw):
@@ -119,6 +156,23 @@ class DetectionTests(TestCase):
             findings=[_Finding("F1", claim, ["A1"])],
             sources=[_Source("A1", _abstract(summary), **source_kw)],
         )
+
+    def test_space_grouping_in_claim_and_source(self):
+        for claim, source, expected in [
+            ("1,600 cycles", "1 600 cycles", "grounded"),
+            ("1 600 cycles", "1,600 cycles", "grounded"),
+            ("25,000 km", "25 000 km", "grounded"),
+            ("600 cycles", "1 600 cycles", "ungrounded"),
+            ("1 600 cycles", "2 600 cycles", "ungrounded"),
+            ("600 cycles", "between 1 600 and 2 000 cycles", "ungrounded"),
+            ("between 1,600 and 2,000 cycles", "between 1 600 and 2 000 cycles", "grounded"),
+            ("1,600 cycles", "1 600 ppm", "unverifiable"),
+            ("600 cycles", "1 600 ppm", "ungrounded"),
+        ]:
+            with self.subTest(claim=claim, source=source):
+                result = check_report(self._report("The coating lasts " + claim,
+                                                   "The coating lasts " + source))
+                self.assertEqual(result.checks[0].status, expected)
 
     def test_figure_absent_from_the_cited_source_is_flagged(self):
         """The whole point: a specific number attached to a citation that

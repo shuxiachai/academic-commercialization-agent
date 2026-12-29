@@ -545,6 +545,37 @@ def _parse_range(raw: str) -> tuple[str, str] | None:
     return lo, hi
 
 
+# Match a whole run. Taking just the first three groups of a reference
+# like "4 809 811 2010" would turn the volume and pages into a quantity.
+_GROUP_SPACE = r"[ \u00a0\u202f\u2009]"
+_GROUPED_NUMBER = re.compile(
+    r"(?<![.,^@])(?<![^\W" + _CJK_LETTERS + r"])(?<!\d" + _GROUP_SPACE + r")"
+    r"(?<![A-Za-z]" + _UNIT_HYPHEN + r")"  # The 6 in "IL-6 200 mg" belongs to the name.
+    r"(?P<first>[1-9]\d{0,2})(?P<groups>(?:" + _GROUP_SPACE + r"\d{3})+)"
+    r"(?:\.\d+)?(?!\d|[.,]\d|" + _GROUP_SPACE + r"\d)"
+)
+_PERCENT_AFTER = re.compile(r"[ \t]*%")
+
+
+def _join_thousands(text: str) -> str:
+    """Keep ordinary spaces between plausible separate numbers, e.g. 'Table 3 600 mm'."""
+    def join(match: re.Match[str]) -> str:
+        groups = match.group("groups")
+        if " " in groups:
+            before = text[max(0, match.start() - 24):match.start()]
+            ambiguous = len(match.group("first")) == 3 and not any(
+                group.startswith("0") for group in groups.split()
+            )
+            # "Between" blocks list inference but introduces a quantity here.
+            named = _NAMES_A_NUMBER.search(before)
+            names_number = named is not None and named.group().rstrip().lower() != "between"
+            if ambiguous or names_number or _PERCENT_AFTER.match(text, match.end()):
+                return match.group()
+        return "".join(match.group().split())
+
+    return _GROUPED_NUMBER.sub(join, text)
+
+
 def checkable_figures(text: str) -> list[tuple[str, str]]:
     """Distinctive (number, unit) pairs stated in `text`, normalised.
 
@@ -556,9 +587,13 @@ def checkable_figures(text: str) -> list[tuple[str, str]]:
     rather than signal, and a check people learn to ignore is worse than no
     check.
     """
+    return _extract_figures(_join_thousands(text or ""))
+
+
+def _extract_figures(text: str) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     seen: set[str] = set()
-    for match in _FIGURE_RE.finditer(text or ""):
+    for match in _FIGURE_RE.finditer(text):
         raw = match.group("num")
         unit_raw = (match.group("unit") or "").strip()
         unit = _figure_unit(match, text)
@@ -656,7 +691,9 @@ def _source_text(source: Any) -> str:
         value = getattr(source, attr, None)
         if value is not None:
             parts.append(str(value))
-    return _TEXT_BREAK.join(parts)
+    # The unknown-unit and bound checks read this text directly, even for
+    # numbers the extractor discards. Give them the same digits as the claim.
+    return _join_thousands(_TEXT_BREAK.join(parts))
 
 
 def _render(number: str, unit: str) -> str:
@@ -807,7 +844,8 @@ def _source_figures(text: str) -> list[tuple[str, str]]:
     a wrong guess would become a false accusation. A source's "with 3 and 14%"
     gives 3%, which can make a finding of 3% look supported. That does less harm.
     """
-    figures = checkable_figures(text)
+    text = _join_thousands(text)
+    figures = _extract_figures(text)
     for listed in _NUMBER_LIST.finditer(text):
         last = _FIGURE_RE.match(text, listed.start("last"))
         # The last number may go on: "5 and 10–15%", "5 and 10^6 cycles".
