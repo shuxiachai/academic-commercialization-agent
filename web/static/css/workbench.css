@@ -1758,6 +1758,20 @@
   font-weight: 600;
   color: var(--text-primary);
 }
+/* What came of a verification link: a problem must not look like a success. */
+.gate__note[data-tone="success"],
+.gate__note[data-tone="error"] {
+  padding: var(--space-3);
+  border: 1px solid var(--success-border);
+  border-radius: var(--radius-md);
+  background: var(--success-subtle);
+  line-height: var(--leading-normal);
+}
+.gate__note[data-tone="error"] {
+  border-color: var(--danger-border);
+  background: var(--danger-subtle);
+  color: var(--danger);
+}
 .gate__hint {
   font-size: var(--text-xs);
   color: var(--text-tertiary);
