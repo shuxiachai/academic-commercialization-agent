@@ -10,6 +10,8 @@ import json
 import unittest
 from types import SimpleNamespace
 
+from academic_agent.check_rejections import CheckRejectionRecorder
+from academic_agent.checkpoint_runtime import TASK_NODES
 from academic_agent.evidence import ReviewerCorrection, make_reviewer_guardrail
 from academic_agent.pipeline_worker import _review_quality_from_outputs
 from academic_agent.reviewer_plan_bounds import (
@@ -32,6 +34,30 @@ def _run(plan: str, *, bounded: bool = True, draft: str | None = None):
         guardrail = bound_reviewer_guardrail(guardrail, report_task)
     ok, result = guardrail(_Output(plan))
     return ok, (result.raw if ok else result)
+
+
+def _long_broken_lists() -> dict[str, str]:
+    plan = _plan(*(
+        {"find": f"Claim {i} in the draft.", "replace": f"Qualified claim {i}.", "reason": "Qualify it."}
+        for i in range(12)
+    ))
+    return {
+        "comma missing in a fence": f"```json\n{plan.replace(', ', ' ', 1)}\n```",
+        "broken off after a sentence": f"Here is the plan: {plan[:-20]}",
+        "no braces around it": plan[1:-1],
+    }
+
+
+def _recorded_check(raw: str, *, draft: str | None = None) -> str:
+    report_task = _Task(draft if draft is not None else _complete_report())
+    guardrail = make_reviewer_guardrail(report_task, context_tasks=_EVIDENCE_TASKS)
+    recorder = CheckRejectionRecorder()
+    tasks = [SimpleNamespace() for _ in TASK_NODES]
+    reviewer = tasks[TASK_NODES.index("reviewer")]
+    reviewer.guardrail = bound_reviewer_guardrail(guardrail, report_task)
+    recorder.instrument(tasks)
+    reviewer.guardrail(_Output(raw))
+    return recorder.failure["check"]
 
 
 class WrappedPlanTests(unittest.TestCase):
@@ -82,6 +108,28 @@ class WrappedPlanTests(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertIn("Return only a JSON object with a corrections array", message)
                 self.assertNotIn("Return the complete corrected report", message)
+
+    def test_long_broken_lists_ask_for_a_plan_and_are_recorded_as_such(self):
+        for name, raw in _long_broken_lists().items():
+            with self.subTest(name):
+                self.assertGreater(len(raw), 500)
+                ok, message = _run(raw)
+                self.assertFalse(ok)
+                self.assertIn("Return only a JSON object with a corrections array", message)
+                self.assertEqual(_recorded_check(raw), "correction_plan")
+
+    def test_broken_reports_with_headings_keep_their_messages(self):
+        draft = _complete_report() + "\n" + "More detail on the market. " * 200
+        for raw, expected in (
+            ("# Report\n\nA short summary.", "Report is too short ("),
+            (_complete_report(), "Report shrank too much ("),
+        ):
+            with self.subTest(expected):
+                ok, message = _run(raw, draft=draft)
+                self.assertFalse(ok)
+                self.assertTrue(message.startswith("Reviewer output has blocking issues:"), message)
+                self.assertIn(expected, message)
+                self.assertEqual(_recorded_check(raw, draft=draft), "report_shortened")
 
 
 class OversizedCorrectionTests(unittest.TestCase):
