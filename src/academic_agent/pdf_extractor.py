@@ -208,6 +208,10 @@ _UNREADABLE = "\N{REPLACEMENT CHARACTER}"
 _SIGNS = "+\N{MINUS SIGN}\N{HYPHEN}\N{NON-BREAKING HYPHEN}\N{EN DASH}-"
 _EXPONENT_RE = re.compile(f"([{_SIGNS}]?)([0-9]+)")
 _UNCLEAR_EXPONENT_RE = re.compile(f"(?=.*[0-9])(?=.*{_UNREADABLE})[0-9{_UNREADABLE}{_SIGNS}]+")
+_DIGITS = "0123456789"
+_TWO_DIGITS_RE = re.compile(r"[0-9]\s*[0-9]")
+#: "7", "4,5" or "3-6". A space can follow the comma, and ends the raised part.
+_REFERENCES_RE = re.compile(f"[0-9]+(?:[,{_SIGNS[1:]}][0-9]+)*,?")
 
 
 class _Glyph(NamedTuple):
@@ -339,8 +343,19 @@ class _PageCharacters:
         return glyph.size > 0.9 * largest.size or abs(glyph.up - largest.up) < 0.1 * largest.size
 
 
+def _number_start(page: _PageCharacters, last: int) -> int:
+    """Where the number that ends at last begins, "26.1" and "1,500" included."""
+    codes = page.codes
+    start = last
+    while start and (
+        codes[start - 1] in _DIGITS or (codes[start - 1] in ".," and start > 1 and codes[start - 2] in _DIGITS)
+    ):
+        start -= 1
+    return start
+
+
 def _stands_alone(page: _PageCharacters, i: int) -> bool:
-    """Whether the "10" at i is a number of its own, not the end of another."""
+    """Whether the number at i is one of its own, not the end of a word."""
     if i == 0 or page.generated(i - 1):
         return True
     before = page.codes[i - 1]
@@ -351,18 +366,25 @@ def _stands_alone(page: _PageCharacters, i: int) -> bool:
     return not before.isalnum()
 
 
-def _exponent_after(page: _PageCharacters, zero: int) -> tuple[str, int] | None:
-    """The mark for a raised number after the "10" that ends at zero.
+def _raised_after(page: _PageCharacters, last: int) -> tuple[str, int] | None:
+    """The mark for a raised number after the number whose last digit is at last.
 
-    Returns it with the index of the first character after the number, or None
-    if there is no such number.
+    Returns it with the index of the first character after the raised number,
+    or None if there is no such number. After a "10" it is a power, and can
+    have a sign. After another number it can be a power or a reference.
     """
-    base = page.glyph(zero)
+    following = page.next_drawn(last + 1)
+    # Most digits end here, before anything is measured.
+    if following >= len(page) or not (
+        page.codes[following] in _DIGITS or page.codes.endswith("10", 0, last + 1)
+    ):
+        return None
+    base = page.glyph(last)
     if base is None:
         return None
     run: list[int] = []
     edge = base.right
-    end = zero + 1
+    end = last + 1
     while (i := page.next_drawn(end)) < len(page):
         glyph = page.glyph(i)
         if (
@@ -380,34 +402,52 @@ def _exponent_after(page: _PageCharacters, zero: int) -> tuple[str, int] | None:
     first = page.glyph(run[0]) if run else None
     if first is None:
         return None
+    start = _number_start(page, last)
+    if not _stands_alone(page, start):
+        return None
+    ten = page.codes[start:last + 1] == "10"
 
     raised = "".join(_UNREADABLE if page.unnamed(i) or page.guessed(i) else page.codes[i] for i in run)
     after = page.next_drawn(end)
     follower = page.glyph(after) if after < len(page) else None
+    if (
+        follower and follower.size < 0.9 * base.size
+        and base.right - 0.2 * base.size < follower.left < edge
+        and 0 < first.up - follower.up < 1.5 * base.size
+    ):
+        return None  # a fraction, with its line drawn between the two numbers
     if follower and not (abs(follower.up - base.up) < 0.5 * base.size and follower.along > base.along):
         follower = None  # it is on another line
     if follower and page.codes[after] in "/\N{FRACTION SLASH}" and follower.size < 0.9 * base.size:
-        return None  # "10" and a fraction
+        return None  # a number and a fraction
 
-    if match := _EXPONENT_RE.fullmatch(raised):
+    close = first.left - base.right < 0.45 * first.size
+    joined = follower and page.codes[after].isalpha() and follower.left - edge < 0.15 * base.size
+    if ten and (match := _EXPONENT_RE.fullmatch(raised)):
         sign, digits = match.groups()
         # A minus drawn as a line is no character. It leaves a gap.
-        if sign or first.left - base.right < 0.45 * first.size:
-            mark = f"10^{'-' if sign and sign != '+' else sign}{digits}"
-        elif follower and page.codes[after].isalpha() and follower.left - edge < 0.15 * base.size:
+        if sign or close:
+            mark = f"^{'-' if sign and sign != '+' else sign}{digits}"
+        elif joined:
             return None  # the raised number belongs to what follows, as in "10 ⁴⁰Ca"
         else:
-            mark = f"10^(?{digits})"
-    elif _UNCLEAR_EXPONENT_RE.fullmatch(raised):
-        mark = f"10^(?{raised.removeprefix(_UNREADABLE)})"
+            mark = f"^(?{digits})"
+    elif ten and _UNCLEAR_EXPONENT_RE.fullmatch(raised):
+        mark = f"^(?{raised.removeprefix(_UNREADABLE)})"
+    elif close and not joined and _REFERENCES_RE.fullmatch(raised):
+        mark = f"^{raised}"
     else:
         return None
 
+    # In "3³5" the 5 is not part of the raised number.
+    digit = follower and not ten and page.codes[after] in _DIGITS
     # PDFium takes the step back down for a new line.
     if follower and "\n" in page.codes[end:after]:
-        apart = follower.left - edge > 0.15 * base.size
+        apart = digit or follower.left - edge > 0.15 * base.size
         mark += " " if apart and not page.codes[after].isspace() else ""
         end = after
+    elif digit and after == end:
+        mark += " "
     return mark, end
 
 
@@ -419,6 +459,7 @@ def _page_text(textpage: Any) -> str:
 
     - ``10^-8``: the raised number was read.
     - ``10^(?8)``: part of it was not, or there is a gap where a sign can be.
+    - ``150^7``: a raised number after another number, a power or a reference.
     - ``\N{REPLACEMENT CHARACTER}``: a character on the line that PDFium can't name.
     """
     text = textpage.get_text_range()
@@ -426,8 +467,9 @@ def _page_text(textpage: Any) -> str:
     units = "".join(map(chr, memoryview(text.encode("utf-16-le")).cast("H")))
     count = textpage.count_chars()
     # Reading each character costs more than reading the page, so skip a page
-    # that has neither a "10" nor a character without a name.
-    if count == len(units) and "10" not in units and not _UNNAMED_RE.search(units):
+    # that has neither two digits in a row, a "10" among them, nor a character
+    # without a name. PDFium can break the line before a raised number.
+    if count == len(units) and not _TWO_DIGITS_RE.search(units) and not _UNNAMED_RE.search(units):
         return text
     # A page of which nothing can be read must not look like one with text.
     if not any(char.isalnum() for char in units):
@@ -453,10 +495,10 @@ def _page_text(textpage: Any) -> str:
     i = 0
     marked = -2
     while i < len(page):
-        if page.codes.startswith("10", i) and _stands_alone(page, i):
-            if found := _exponent_after(page, i + 1):
+        if page.codes[i] in _DIGITS:
+            if found := _raised_after(page, i):
                 mark, end = found
-                replace(page.text_index(i), page.text_index(end), mark)
+                replace(page.text_index(i), page.text_index(end), page.codes[i] + mark)
                 i = end
                 continue
         elif page.unnamed(i) and (marked == i - 1 or page.on_the_line(i)):
@@ -713,6 +755,7 @@ Rules:
 - commercialization_topic must be specific enough to distinguish related work.
 - search_keywords must target patents and market applications, not general academic terms.
 - In paper_text, ^ marks an exponent: 10^-8 is ten to the power of minus eight.
+  After any other number, as in 150^7, ^ can mark a power or a reference mark.
 - (?...) and \N{REPLACEMENT CHARACTER} stand for something that could not be read. In 10^(?8) the sign
   of the exponent is unknown. Never guess it, and never write such a figure as
   if it were complete: leave it out, or say that the exponent is unclear.
