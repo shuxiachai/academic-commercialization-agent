@@ -315,6 +315,25 @@ class UnitTests(TestCase):
             "a 100 MW plant", "They commissioned a 100 MW installation."))
         self.assertEqual(result.ungrounded_count, 0)
 
+    def test_rate_numerator_case_in_claim_and_source(self):
+        for left, right, expected in (
+            ("5.1 MV/cm", "5.1 mV/cm", "ungrounded"),
+            ("2.4 MW/kg", "2.4 mW/kg", "ungrounded"),
+            ("2.5 Gb/s", "2.5 GB/s", "ungrounded"),
+            ("3.5 M/s", "3.5 m/s", "ungrounded"),
+            ("2.5 mL/min", "2.5 ML/min", "unverifiable"),
+            ("0.8 Mt/yr", "0.8 mt/yr", "unverifiable"),
+            ("2.4 kW/kg", "2.4 KW/kg", "unverifiable"),
+            ("3 L/h", "3 l/h", "grounded"),
+            ("5 mL/min", "5 ml/min", "grounded"),
+            ("2.4 kW/kg", "2.4 kW/kg", "grounded"),
+            ("40 USD/m³", "40 usd/m³", "grounded"),
+            ("50 mV/s", "50 mV s⁻¹", "grounded"),
+        ):
+            for claim, source in ((left, right), (right, left)):
+                with self.subTest(claim=claim, source=source):
+                    self.assertEqual(check_report(self._report(claim, source)).checks[0].status, expected)
+
     def test_spellings_of_one_unit_are_the_same_unit(self):
         """A claim writing % against a source writing percent is quoting it."""
         result = check_report(self._report(
