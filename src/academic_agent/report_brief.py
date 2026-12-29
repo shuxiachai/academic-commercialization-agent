@@ -103,7 +103,8 @@ def band(score: float) -> str:
 # One code, bracketed: "[A1]", "(A2)" or "（P4）".
 _CITATION_CODE = r"[\[(（]\s*[APM]\d+\s*[\])）]"
 # What ties the codes of a group together: ",", ";", "/", "、", "and", "和", "与" or "及".
-_CITATION_JOIN = r"(?:\s*[,;，；、/]\s*|\s+(?:and|和|与|及)\s*)"
+# Chinese writes no space there ("[A1]和[A2]"), and a list may run "[A1], [A2], and [P3]".
+_CITATION_JOIN = r"(?:\s*[,;，；、/]\s*|[,，]?\s*(?:and|和|与|及)\s*)"
 # A whole group of codes goes at once, so that no sign is left between them: one
 # bracket pair around the group ("([A1]; [P2])", "（[A1]、[A2]）"), codes tied
 # together in the open ("[A1] and [P2]", "[A1], [P2]"), or — as before — a single

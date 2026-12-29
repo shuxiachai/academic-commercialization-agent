@@ -1522,7 +1522,8 @@ const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
 // tied together in the open ("[A1] and [P2]", "[A1], [P2]"), or — as CITATION_RUN
 // has it — a single code or a plain list inside one bracket pair (#1626).
 const CITATION_CODE_SOURCE = String.raw`[\[(（]\s*[APM]\d+\s*[\])）]`;
-const CITATION_JOIN_SOURCE = String.raw`(?:\s*[,;，；、\/]\s*|\s+(?:and|和|与|及)\s*)`;
+// Chinese writes no space there ("[A1]和[A2]"), and a list may run "[A1], [A2], and [P3]".
+const CITATION_JOIN_SOURCE = String.raw`(?:\s*[,;，；、\/]\s*|[,，]?\s*(?:and|和|与|及)\s*)`;
 const CITATION_GROUP = new RegExp(
   String.raw`(?:[\(（]\s*${CITATION_CODE_SOURCE}(?:${CITATION_JOIN_SOURCE}${CITATION_CODE_SOURCE})*\s*[\)）]`
     + `|${CITATION_CODE_SOURCE}(?:${CITATION_JOIN_SOURCE}${CITATION_CODE_SOURCE})+`

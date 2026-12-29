@@ -299,6 +299,17 @@ def test_a_group_of_citations_goes_off_in_one_piece():
         ("成本下降（[A1]、[A2]）。", "成本下降。"),
         ("成本下降[A1]、[A2]。", "成本下降。"),
         ("Costs fell [A1] and rose [P2] later.", "Costs fell and rose later."),
+        # Chinese writes no space before 和 / 与 / 及, and an English list may run
+        # "[A1], [A2], and [P3]": both joins are still only between two codes.
+        ("成本下降[A1]和[A2]。", "成本下降。"),
+        ("成本下降（[A1]和[A2]）。", "成本下降。"),
+        ("成本下降[A1]与[A2]。", "成本下降。"),
+        ("成本下降[A1]及[A2]。", "成本下降。"),
+        ("Costs fell [A1], [A2], and [P3].", "Costs fell."),
+        ("Costs fell ([A1], [A2], and [P3]).", "Costs fell."),
+        # A word that belongs to the sentence stays.
+        ("Yields rose [A1], [P2], and costs fell.", "Yields rose, and costs fell."),
+        ("成本下降[A1]和产量上升[A2]。", "成本下降和产量上升。"),
     ]
     scores = {"overall_score": 61.0}
     inputs = [{"scores": scores, "markdown": _report(summary)} for summary, _ in cases]
