@@ -450,7 +450,7 @@ function paintHeader(progress) {
   // your provider's console", stage times, a paragraph about resuming) and
   // said "3:57" of an assessment that took 29 minutes over two runs. A
   // reader is told when it was assessed, on which model, and how long it
-  // took in all (run.js readerHeader); the owner's header is unchanged.
+  // took in all (run.js readerHeader); the owner's screen keeps its own clock.
   // What the reads return is not changed either: only what is drawn.
   const reader = viewerMode || !mayModify(progress);
   const header = runView.readerHeader(progress);
@@ -468,6 +468,13 @@ function paintHeader(progress) {
   const model = $("#run-model");
   model.textContent = view?.model ? `${view.assessed ? "· " : ""}${view.model}` : "";
   model.hidden = !model.textContent;
+
+  // The owner's paper has the assessment date, so it needs the same wording
+  // and complete duration as the reader's header, even for a resumed run.
+  const elapsed = $("#run-elapsed");
+  elapsed.classList?.toggle("run-elapsed--screen-only", !reader);
+  $("#run-print-elapsed").textContent = !reader && header.seconds !== null
+    ? `${header.assessed ? "· " : ""}${runView.readerTime(header.timeKey, header.seconds)}` : "";
 
   // The reader's time is the whole assessment's, and nothing where it is not known for certain.
   const lead = view && (view.assessed || view.model) ? "· " : "";
@@ -488,7 +495,7 @@ function paintHeader(progress) {
     startClock(view ? view.seconds : elapsed_seconds ?? 0, elapsedText, live ? paintDeadline : null);
   } else {
     stopClock();
-    $("#run-elapsed").textContent = elapsedText(view ? view.seconds : elapsed_seconds);
+    elapsed.textContent = elapsedText(view ? view.seconds : elapsed_seconds);
   }
 
   // What recent runs on this model took from this step on, for a run still going.
