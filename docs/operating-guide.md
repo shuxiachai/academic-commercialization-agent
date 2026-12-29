@@ -993,6 +993,10 @@ In v36, the decision card reads more conditions on a GO as a conditional GO: in
 English "on the condition that", "provided", "dependent on", "as long as", "in
 principle" and "with three conditions", in French "s'il", "à la condition",
 "pourvu que" and "dès que", and any of them after "but" or "mais".
+In v36, the decision card reads a Spanish, Portuguese, Italian, German, French or
+Russian conclusion that goes on with a condition, a reason or an "until", such as
+"Decisión: DEFER, hasta que haya datos", or that is a plain sentence, such as "La
+conclusión es DEFER". An "if" after the verdict still gives no conclusion.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

@@ -136,6 +136,8 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v35: removing citations from the brief leaves no empty brackets or extra spaces.
 #: v36: the decision card reads more English and French conditions on a GO, such
 #: as "on the condition that", "provided" and "à la condition que", as conditional.
+#: v36: the decision card reads a Spanish, Portuguese, Italian, German, French or
+#: Russian conclusion that goes on with a condition or a reason.
 DISPLAY_MARK = "report-display:v36"
 
 _REPORT_LANGUAGE_TAGS = {
