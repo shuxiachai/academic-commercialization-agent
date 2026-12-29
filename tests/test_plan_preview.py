@@ -288,7 +288,7 @@ class EndpointTests(unittest.TestCase):
             ("timeout", TimeoutError("sk-SECRET timed out"), "provider_fault"),
             ("urlerror-timeout", URLError(TimeoutError("sk-SECRET connect timeout")), "provider_fault"),
             ("http-400", http_err(400), "call_failed"),
-            ("http-402", http_err(402), "call_failed"),
+            ("http-402", http_err(402), "balance_empty"),
             ("http-403", http_err(403), "call_failed"),
             ("http-404", http_err(404), "call_failed"),
             ("urlerror-unreachable", URLError(OSError("sk-SECRET dns failed")), "call_failed"),
@@ -307,6 +307,164 @@ class EndpointTests(unittest.TestCase):
                     body = self._preview(topic="hyperloop for freight").json()
                     self.assertEqual((body["planned"], body["no_plan_reason"]), (False, expected))
                     self.assertNotIn("sk-SECRET", json.dumps(body))
+
+    @pytest.mark.allow_llm
+    def test_a_preview_reports_content_blocked_and_balance_empty_without_provider_text(self):
+        """#1636: stop_reason refusal and 400 data_inspection_failed -> content_blocked;
+        402 and 400 empty-balance -> balance_empty; parameter-refusal 400 still retries."""
+        import io
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from urllib.error import HTTPError
+        from urllib.request import Request
+        from academic_agent import language, llm_parameter_fallback as fallback
+
+        secret = "PROVIDER-RAW-SECRET-TEXT"
+        fake_req = Request("https://provider.test/v1/chat/completions", data=b'{"model":"m","max_tokens":260}', method="POST")
+        anthropic_req = Request("https://provider.test/v1/messages", data=b'{"model":"claude-sonnet-5","max_tokens":7760}', method="POST")
+
+        def make_http_error(code: int, body_text: str) -> HTTPError:
+            return HTTPError(
+                "https://provider.test/v1/chat/completions",
+                code,
+                f"Bad {secret}",
+                hdrs={},
+                fp=io.BytesIO(body_text.encode("utf-8")),
+            )
+
+        # Row 1: HTTP 200 Anthropic refusal with no text -> content_blocked.
+        @contextmanager
+        def refused_urlopen(_req, *, timeout):
+            payload = {"content": [], "stop_reason": "refusal", "explanation": secret,
+                       "usage": {"input_tokens": 10, "output_tokens": 0}}
+            yield SimpleNamespace(read=lambda: json.dumps(payload).encode("utf-8"))
+
+        with patch.object(plan_preview, "DAILY_LIMIT", 50), \
+                patch.object(plan_preview, "plan_topic_search", language.plan_topic_search), \
+                patch.object(language, "_provider_request", return_value=(anthropic_req, "anthropic", None, {})), \
+                patch.object(language, "urlopen", refused_urlopen), \
+                patch("sys.stdout", new=io.StringIO()) as stdout, \
+                warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            body = self._preview(topic="bioengineered pathogen defense").json()
+        self.assertEqual((body["planned"], body["no_plan_reason"]), (False, "content_blocked"))
+        for text in (json.dumps(body), stdout.getvalue(), " ".join(str(w.message) for w in caught)):
+            self.assertNotIn(secret, text)
+
+        # Rows 2-4 + controls: 400 data_inspection_failed / DataInspectionFailed,
+        # 402 Insufficient Balance, 400 credit balance is too low / insufficient balance,
+        # and other 400 / 401 / 429 / 500 controls.
+        http_cases = [
+            ("400-data-inspection-snake", 400, f'{{"error":{{"code":"data_inspection_failed","message":"{secret}"}}}}', "content_blocked"),
+            ("400-data-inspection-camel", 400, f'{{"error":{{"code":"DataInspectionFailed","message":"{secret}"}}}}', "content_blocked"),
+            ("402-insufficient-balance", 402, f'{{"error":{{"message":"Insufficient Balance {secret}"}}}}', "balance_empty"),
+            ("400-credit-balance-low", 400, f'{{"error":{{"message":"Your credit balance is too low to access the API {secret}"}}}}', "balance_empty"),
+            ("400-insufficient-balance", 400, f'{{"error":{{"message":"Insufficient Balance {secret}"}}}}', "balance_empty"),
+            ("400-other", 400, f'{{"error":{{"message":"unknown model foo {secret}"}}}}', "call_failed"),
+            ("401-auth", 401, f'{{"error":{{"message":"invalid api key {secret}"}}}}', "key_refused"),
+            ("429-rate", 429, f'{{"error":{{"message":"rate limit {secret}"}}}}', "provider_fault"),
+            ("500-server", 500, f'{{"error":{{"message":"internal error {secret}"}}}}', "provider_fault"),
+        ]
+        for label, code, err_body, expected in http_cases:
+            with self.subTest(case=label), \
+                    patch.object(plan_preview, "DAILY_LIMIT", 50), \
+                    patch.object(plan_preview, "plan_topic_search", language.plan_topic_search), \
+                    patch.object(language, "_provider_request", return_value=(fake_req, "openai", ("https://provider.test/v1", "m"), {})), \
+                    patch.object(language, "urlopen", side_effect=lambda *_a, _c=code, _b=err_body, **_kw: (_ for _ in ()).throw(make_http_error(_c, _b))), \
+                    patch("sys.stdout", new=io.StringIO()) as stdout, \
+                    warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                body = self._preview(topic="hyperloop for freight").json()
+                self.assertEqual((body["planned"], body["no_plan_reason"]), (False, expected))
+                for text in (json.dumps(body), stdout.getvalue(), " ".join(str(w.message) for w in caught)):
+                    self.assertNotIn(secret, text)
+
+        # Control: a 400 naming a refused parameter still adapts and succeeds on the second request.
+        fallback.reset()
+        self.addCleanup(fallback.reset)
+        sent_bodies: list[dict] = []
+
+        @contextmanager
+        def adapt_urlopen(req, *, timeout):
+            payload = json.loads(req.data)
+            sent_bodies.append(payload)
+            if "temperature" in payload:
+                raise make_http_error(400, '{"error":{"message":"temperature is not supported for this model"}}')
+            ok = {"choices": [{"message": {"content": "SEARCH_TOPIC: hyperloop freight transport"}, "finish_reason": "stop"}]}
+            yield SimpleNamespace(read=lambda: json.dumps(ok).encode("utf-8"))
+
+        with patch.object(plan_preview, "DAILY_LIMIT", 50), \
+                patch.object(plan_preview, "plan_topic_search", language.plan_topic_search), \
+                patch("academic_agent.llm_config.resolve_provider_config",
+                      return_value=SimpleNamespace(provider="openai", model="o3-test", base_url="https://provider.test/v1", api_key="k")), \
+                patch.object(language, "urlopen", adapt_urlopen):
+            body = self._preview(topic="hyperloop for freight").json()
+        self.assertEqual(len(sent_bodies), 2)
+        self.assertIn("temperature", sent_bodies[0])
+        self.assertNotIn("temperature", sent_bodies[1])
+        self.assertEqual((body["planned"], body["no_plan_reason"]), (True, None))
+
+    def test_preview_page_wording_for_content_blocked_and_balance_empty(self):
+        """#1636: site key and own key sentences in English and Chinese, also for Chinese topics, never saying start anyway."""
+        import subprocess
+        import textwrap
+
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node is required to test run.js")
+        js_dir = Path(__file__).resolve().parents[1] / "web" / "static" / "js"
+        run_js = (js_dir / "run.js").read_text(encoding="utf-8")
+        with TemporaryDirectory() as raw:
+            work = Path(raw)
+            (work / "run.mjs").write_text(
+                run_js.replace('import * as api from "./api.js";', "const api = {};"),
+                encoding="utf-8",
+            )
+            shutil.copy2(js_dir / "i18n.js", work / "i18n.js")
+            (work / "check.mjs").write_text(textwrap.dedent("""
+                globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+                globalThis.document = { querySelectorAll: () => [], documentElement: {} };
+                const run = await import("./run.mjs");
+                const i18n = await import("./i18n.js");
+                const out = {};
+                for (const lang of ["English", "Simplified Chinese"]) {
+                  i18n.setLanguage(lang);
+                  out[lang] = {};
+                  for (const reason of ["content_blocked", "balance_empty"]) {
+                    for (const own of [false, true]) {
+                      for (const topic of ["solid-state batteries", "固态电池"]) {
+                        const key = run.planFailure({ planned: false, no_plan_reason: reason }, topic, own);
+                        out[lang][`${reason}:${own}:${topic}`] = { key, text: run.planLabel(key) };
+                      }
+                    }
+                  }
+                }
+                console.log(JSON.stringify(out));
+            """), encoding="utf-8")
+            done = subprocess.run([node, "check.mjs"], capture_output=True, text=True, encoding="utf-8", cwd=work, check=False)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            data = json.loads(done.stdout)
+
+        expected = {
+            "English": {
+                ("content_blocked", False): "The model declined this topic, so the search could not be previewed. A run started now would probably stop for the same reason. Reword the topic, then try again.",
+                ("content_blocked", True): "Your model declined this topic, so the search could not be previewed. A run started now would probably stop for the same reason. Reword the topic, or name another model under API keys, then try again.",
+                ("balance_empty", False): "This site's account with the model provider has no balance left, so the search could not be previewed. A run started now would fail too. Try again later, or use your own keys under API keys.",
+                ("balance_empty", True): "Your account with the model provider has no balance left, so the search could not be previewed. A run started now would fail too. Top up the account, then try again.",
+            },
+            "Simplified Chinese": {
+                ("content_blocked", False): "模型拒绝处理这个课题，无法预览检索方向。现在开始的运行很可能因同样的原因停止。请换一种说法描述课题后再试。",
+                ("content_blocked", True): "你的模型拒绝处理这个课题，无法预览检索方向。现在开始的运行很可能因同样的原因停止。请换一种说法描述课题，或在 API Key 里换一个模型后再试。",
+                ("balance_empty", False): "本站在模型服务商的账户余额不足，无法预览检索方向。现在开始的运行也会失败。请稍后再试，或在 API Key 里使用你自己的 Key。",
+                ("balance_empty", True): "你在模型服务商的账户余额不足，无法预览检索方向。现在开始的运行也会失败。请充值后再试。",
+            },
+        }
+        for lang, table in expected.items():
+            for (reason, own), sentence in table.items():
+                for topic in ("solid-state batteries", "固态电池"):
+                    got = data[lang][f"{reason}:{str(own).lower()}:{topic}"]["text"]
+                    self.assertEqual(got, sentence, (lang, reason, own, topic))
+                    self.assertNotIn("start anyway", got.lower())
+                    self.assertNotIn("直接开始", got)
 
     def test_whoever_sends_a_key_set_previews_on_it_and_nobody_else_does(self):
         used = []

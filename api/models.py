@@ -221,10 +221,14 @@ class PlanPreview(BaseModel):
     planned: bool = Field(default=True, description="False when the model gave no usable reading: "
                                                     "search_topic is then the topic as typed (or its "
                                                     "plain translation), not a reading of it.")
-    no_plan_reason: Literal["call_failed", "key_refused", "provider_fault", "no_search_phrase"] | None = Field(
+    no_plan_reason: Literal[
+        "call_failed", "key_refused", "provider_fault", "content_blocked", "balance_empty", "no_search_phrase",
+    ] | None = Field(
         default=None,
         description="Why there is no reading when planned is false: key_refused when the provider "
-                    "answered HTTP 401, provider_fault on HTTP 408/429/5xx or timeout, call_failed "
+                    "answered HTTP 401, content_blocked when the model declined the topic (stop reason "
+                    "refusal or HTTP 400 data_inspection_failed), balance_empty on HTTP 402 or HTTP 400 "
+                    "empty-balance refusal, provider_fault on HTTP 408/429/5xx or timeout, call_failed "
                     "for any other failed request, no_search_phrase when it answered without a "
                     "usable search phrase. null when planned is true.")
     resolved: bool = Field(description="False when no technology or research subject could be identified.")

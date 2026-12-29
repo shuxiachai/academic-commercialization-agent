@@ -63,10 +63,12 @@ def preview(topic: str, credentials: dict | None = None) -> dict:
     `planned` is False when the model gave no answer, or none with a usable
     search topic: what comes back is then the topic as typed (or its plain
     translation), and the caller is told so instead of being shown its own
-    words as a reading. `no_plan_reason` says why (#974, #1562): the provider
-    refused the key (`key_refused`), had a fault/rate-limit/timeout
-    (`provider_fault`), failed otherwise (`call_failed`), or answered with no
-    usable search phrase (`no_search_phrase`). No provider text goes into it.
+    words as a reading. `no_plan_reason` says why (#974, #1562, #1636): the
+    provider refused the key (`key_refused`), declined the topic
+    (`content_blocked`), had an empty account balance (`balance_empty`), had a
+    fault/rate-limit/timeout (`provider_fault`), failed otherwise
+    (`call_failed`), or answered with no usable search phrase
+    (`no_search_phrase`). No provider text goes into it.
     """
     plan = plan_topic_search(topic, n=2, credentials=credentials)
     no_plan_reason = (
