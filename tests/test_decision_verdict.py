@@ -181,6 +181,66 @@ def test_a_french_condition_on_a_go_reads_as_conditional(verdict, sentence):
     assert (found["status"], found["verdict"]) == ("stated", verdict), found
 
 
+# More conditions on a GO (#1618), after a label and in a sentence.
+@pytest.mark.parametrize("lead", ["Decision: ", "The conclusion is "])
+@pytest.mark.parametrize("verdict, tail", [
+    ("conditional_go", "GO, on the condition that the pilot is completed."),
+    ("conditional_go", "GO on condition that the pilot is completed."),
+    ("conditional_go", "GO, under the condition that the pilot is completed."),
+    ("conditional_go", "GO under certain conditions."),
+    ("conditional_go", "GO, provided the pilot passes."),
+    ("conditional_go", "GO, provided that the pilot passes."),
+    ("conditional_go", "GO, providing the pilot passes."),
+    ("conditional_go", "GO, dependent on the pilot."),
+    ("conditional_go", "GO, depending on the pilot."),
+    ("conditional_go", "GO, conditioned on the pilot."),
+    ("conditional_go", "GO, as long as the pilot passes."),
+    ("conditional_go", "GO, so long as the pilot passes."),
+    ("conditional_go", "GO in principle."),
+    ("conditional_go", "GO, with the proviso that the pilot passes."),
+    ("conditional_go", "GO, with three conditions."),
+    ("conditional_go", "GO, with the following conditions."),
+    ("conditional_go", "GO, but subject to approval."),
+    ("conditional_go", "GO, strictly subject to approval."),
+    ("conditional_go", "GO, but only on the condition that the pilot passes."),
+    ("go", "GO, provided by the review team."),
+    ("go", "GO, provided in the review."),
+    ("go", "GO, because the pilot passed."),
+    ("go", "GO, but the pilot is small."),
+    ("go", "GO, on the evidence of two trials."),
+    ("go", "GO, with no conditions."),
+    ("go", "GO, with favourable market conditions."),
+    ("no_go", "NO-GO, on the condition that nothing changes."),
+    # The words of a gate: no conclusion.
+    (None, "GO, only if the pilot passes."),
+    (None, "GO, but only if the pilot passes."),
+])
+def test_more_ways_to_put_a_condition_on_a_go(lead, verdict, tail):
+    found = _one(lead + tail)
+    assert (found["status"], found["verdict"]) == ("stated" if verdict else "not_stated", verdict), found
+
+
+@pytest.mark.parametrize("verdict, sentence", [
+    ("conditional_go", "Conclusion : GO, s'il réussit."),
+    ("conditional_go", "Conclusion : GO, s’ils réussissent."),
+    ("conditional_go", "Conclusion : GO, s'elle réussit."),
+    ("conditional_go", "Conclusion : GO, s’elles réussissent."),
+    ("conditional_go", "Conclusion : GO, à la condition que le pilote réussisse."),
+    ("conditional_go", "Conclusion : GO sous certaines conditions."),
+    ("conditional_go", "Conclusion : GO, pourvu que le pilote réussisse."),
+    ("conditional_go", "Conclusion : GO, pourvu qu’il réussisse."),
+    ("conditional_go", "Conclusion : GO, dès que le pilote réussit."),
+    ("conditional_go", "Conclusion : GO, mais sous réserve d'un pilote."),
+    ("conditional_go", "Conclusion : GO, uniquement si le pilote réussit."),
+    ("conditional_go", "Conclusion : GO, seulement sous réserve d'un pilote."),
+    ("go", "Conclusion : GO, car le pilote a réussi."),
+    ("go", "Conclusion : GO, mais le pilote est petit."),
+])
+def test_more_french_conditions_on_a_go(verdict, sentence):
+    found = find_verdict(_report(sentence, section="Résumé exécutif"))
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
 @pytest.mark.parametrize("verdict, sentence", [
     *((verdict, f"{lead}{tail}") for lead in ("决策结论：", "结论为 ") for verdict, tail in [
         # "If" forms after the verdict make the sentence a criterion, not a conclusion.
