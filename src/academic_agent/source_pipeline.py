@@ -1116,6 +1116,126 @@ def _crossref_title(item: dict[str, Any]) -> str:
     return ""
 
 
+_NUMBER_WORD_MAP = {
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+    "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13",
+    "fourteen": "14", "fifteen": "15", "sixteen": "16", "seventeen": "17",
+    "eighteen": "18", "nineteen": "19", "twenty": "20",
+}
+_UK_US_EXACT = {
+    "ageing": "aging",
+    "aluminium": "aluminum",
+    "behaviour": "behavior",
+    "behaviours": "behaviors",
+    "cancelled": "canceled",
+    "cancelling": "canceling",
+    "catalogue": "catalog",
+    "centre": "center",
+    "centres": "centers",
+    "colour": "color",
+    "colours": "colors",
+    "defence": "defense",
+    "dialogue": "dialog",
+    "favour": "favor",
+    "fibre": "fiber",
+    "fibres": "fibers",
+    "flavour": "flavor",
+    "grey": "gray",
+    "honour": "honor",
+    "labelled": "labeled",
+    "labelling": "labeling",
+    "labour": "labor",
+    "licence": "license",
+    "litre": "liter",
+    "litres": "liters",
+    "metre": "meter",
+    "metres": "meters",
+    "modelled": "modeled",
+    "modelling": "modeling",
+    "multicentre": "multicenter",
+    "odour": "odor",
+    "offence": "offense",
+    "programme": "program",
+    "programmes": "programs",
+    "signalled": "signaled",
+    "signalling": "signaling",
+    "sulphur": "sulfur",
+    "travelled": "traveled",
+    "travelling": "traveling",
+    "tumour": "tumor",
+    "tumours": "tumors",
+    "vapour": "vapor",
+}
+_UK_US_SUFFIXES = (
+    ("isations", "izations"),
+    ("isation", "ization"),
+    ("ising", "izing"),
+    ("ised", "ized"),
+    ("ises", "izes"),
+    ("ise", "ize"),
+    ("ysing", "yzing"),
+    ("ysed", "yzed"),
+    ("yses", "yzes"),
+    ("yse", "yze"),
+    ("centres", "centers"),
+    ("centre", "center"),
+    ("metres", "meters"),
+    ("metre", "meter"),
+)
+_SUBTITLE_DELIMITER_RE = re.compile(r"[:(\u2013\u2014]| - ")
+
+
+def _normalize_title_token(token: str) -> str:
+    if token in _NUMBER_WORD_MAP:
+        return _NUMBER_WORD_MAP[token]
+    if token in _UK_US_EXACT:
+        return _UK_US_EXACT[token]
+    if len(token) >= 6:
+        for uk_suffix, us_suffix in _UK_US_SUFFIXES:
+            if token.endswith(uk_suffix):
+                stem = token[: -len(uk_suffix)]
+                if stem:
+                    return stem + us_suffix
+    return token
+
+
+def _normalized_title_spans(title: str) -> list[tuple[str, int, int]]:
+    lowered = title.lower()
+    return [
+        (_normalize_title_token(match.group(0)), match.start(), match.end())
+        for match in _WORD_PATTERN.finditer(lowered)
+    ]
+
+
+def _is_subtitle_match(shorter_tokens: list[str], longer_title: str, longer_spans: list[tuple[str, int, int]]) -> bool:
+    if len(shorter_tokens) < 4 or len(longer_spans) <= len(shorter_tokens):
+        return False
+    if [tok for tok, _, _ in longer_spans[: len(shorter_tokens)]] != shorter_tokens:
+        return False
+    prefix_end = longer_spans[len(shorter_tokens) - 1][2]
+    next_start = longer_spans[len(shorter_tokens)][1]
+    return _SUBTITLE_DELIMITER_RE.search(longer_title[prefix_end:next_start]) is not None
+
+
+def _is_same_paper_title(left: str, right: str) -> bool:
+    left_spans = _normalized_title_spans(left)
+    right_spans = _normalized_title_spans(right)
+    if not left_spans or not right_spans:
+        return False
+    left_tokens = [tok for tok, _, _ in left_spans]
+    right_tokens = [tok for tok, _, _ in right_spans]
+    if left_tokens == right_tokens:
+        return True
+    if len(left_tokens) < len(right_tokens):
+        if _is_subtitle_match(left_tokens, right, right_spans):
+            return True
+    elif len(right_tokens) < len(left_tokens):
+        if _is_subtitle_match(right_tokens, left, left_spans):
+            return True
+    return False
+
+
 def _title_similarity(left: str, right: str) -> float:
     normalized_left = " ".join(_WORD_PATTERN.findall(left.lower()))
     normalized_right = " ".join(_WORD_PATTERN.findall(right.lower()))
@@ -4202,7 +4322,7 @@ def _collect_academic_primary(
                 n = min(len(new_tokens), len(ex_tokens))
                 if len(new_tokens & ex_tokens) / n < _TITLE_PREFILTER_OVERLAP:
                     continue
-            if _title_similarity(source.title, existing.title) >= _TITLE_NEAR_DUP_THRESHOLD:
+            if _is_same_paper_title(source.title, existing.title):
                 audit.rejected_reasons.append(
                     f"near-duplicate of '{existing.title}': {source.title}"
                 )
@@ -4498,7 +4618,7 @@ def _relaxed_top_up_factory(
                 )
                 if source is None or any(
                     _document_keys(source) & _document_keys(other)
-                    or _title_similarity(source.title, other.title) >= _TITLE_NEAR_DUP_THRESHOLD
+                    or _is_same_paper_title(source.title, other.title)
                     for other in (*kept, *added)
                 ):
                     continue
