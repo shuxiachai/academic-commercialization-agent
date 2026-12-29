@@ -431,7 +431,7 @@ const scenarios = {
       row(compare.comparison({ ...run(A, state, SCORES_A, REPORT, extra), decision }, run(B, "completed", SCORES_B)), "compare_verdict").cells;
     const none = { ...stated, conclusion: { status: "not_stated", verdict: null, statement: null, section: null,
       follows: [], needle: null, statements: [] } };
-    assert.deepEqual(cell(none), [["The report states no clear conclusion", "muted"], ["—", null]],
+    assert.deepEqual(cell(none), [["No clear conclusion was found in the report", "muted"], ["—", null]],
       "said, not left as a dash; the run from before the gate has nothing to say");
     // The read failed, or was never made: said as that, never as "no conclusion".
     assert.deepEqual(cell(undefined)[0], ["The report's conclusion could not be read", "muted"]);

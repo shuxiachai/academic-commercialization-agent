@@ -997,6 +997,8 @@ In v36, the decision card reads a Spanish, Portuguese, Italian, German, French o
 Russian conclusion that goes on with a condition, a reason or an "until", such as
 "Decisión: DEFER, hasta que haya datos", or that is a plain sentence, such as "La
 conclusión es DEFER". An "if" after the verdict still gives no conclusion.
+In v36, when the decision card finds no conclusion it can read, it says no
+clear conclusion was found rather than that the report has none.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

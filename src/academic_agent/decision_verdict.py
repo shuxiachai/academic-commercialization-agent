@@ -799,11 +799,12 @@ _CARD_COPY: dict[str, dict[str, str]] = {
         "no_go": "NO-GO",
         "says": "The report says:",
         "where": "Stated in the report's section “{section}”.",
-        "not_stated": "The report states no clear conclusion",
+        "not_stated": "No clear conclusion was found in the report",
         "not_stated_detail": (
-            "No sentence of the report gives GO, NO-GO or DEFER as its conclusion for this "
-            "decision. This card only quotes the report and infers nothing; read its "
-            "recommendations section."
+            "This card looks for a sentence that gives GO, NO-GO or DEFER as the conclusion "
+            "and found none it could read. The report may still state one in other words, "
+            "above all in a language other than English or Chinese. Read its recommendations "
+            "section."
         ),
         "conflicting": "The report states conclusions that disagree",
         "conflicting_detail": "Each is quoted below as written; this card does not choose between them.",
@@ -823,10 +824,10 @@ _CARD_COPY: dict[str, dict[str, str]] = {
         "no_go": "NO-GO",
         "says": "报告原文：",
         "where": "出自报告“{section}”一节。",
-        "not_stated": "报告没有给出明确结论",
+        "not_stated": "没有在报告中找到明确结论",
         "not_stated_detail": (
-            "报告中没有一句话把 GO、NO-GO 或暂缓作为这项决策的结论写出来。"
-            "这张卡只引用报告原文，不作推断；请阅读报告的建议部分。"
+            "这张卡会查找把 GO、NO-GO 或暂缓写成结论的句子，但没有找到能识别的。"
+            "报告里仍可能用别的说法给出了结论，尤其是中英文以外的报告。请阅读报告的建议部分。"
         ),
         "conflicting": "报告在不同位置给出了不一致的结论",
         "conflicting_detail": "下面按原文逐条引用，这张卡不替报告取舍。",
@@ -847,10 +848,10 @@ _CARD_COPY: dict[str, dict[str, str]] = {
         "no_go": "NO-GO",
         "says": "報告原文：",
         "where": "出自報告「{section}」一節。",
-        "not_stated": "報告沒有提出明確結論",
+        "not_stated": "沒有在報告中找到明確結論",
         "not_stated_detail": (
-            "報告中沒有任何一句話把 GO、NO-GO 或暫緩寫成這項決策的結論。"
-            "這張卡片只引用報告原文，不作推論；請閱讀報告的建議部分。"
+            "這張卡片會尋找把 GO、NO-GO 或暫緩寫成結論的句子，但沒有找到能辨識的。"
+            "報告仍可能以其他說法提出結論，尤其是中英文以外的報告。請閱讀報告的建議部分。"
         ),
         "conflicting": "報告在不同位置提出了不一致的結論",
         "conflicting_detail": "以下逐條引用原文，這張卡片不代替報告取捨。",

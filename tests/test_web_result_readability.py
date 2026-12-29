@@ -4019,8 +4019,8 @@ class DecisionConclusionTests(unittest.TestCase):
         """Not an empty space and not a guess: the reader is told the report did not say."""
         card = self._card(_reply(status="not_stated", verdict=None, statement=None, section=None, follows=[], needle=None))["card"]
         self.assertEqual((card["state"], card["tone"], card["verdict"]), ("not_stated", "muted", None))
-        self.assertEqual(card["headline"], "The report states no clear conclusion")
-        self.assertIn("infers nothing", card["detail"])
+        self.assertEqual(card["headline"], "No clear conclusion was found in the report")
+        self.assertIn("found none it could read", card["detail"])
         self.assertIsNone(card["says"])
         self.assertEqual(card["asked"], "Decision owner: Technology transfer office · Decision to make: License the technology")
         self.assertEqual(card["buttons"], [["verdict-card__open", "Open the report", "button"]])
@@ -4113,7 +4113,7 @@ class DecisionConclusionTests(unittest.TestCase):
         self.assertTrue(card["says"].startswith("报告原文：In sum, the actor-specific conclusion is DEFER"))
         self.assertEqual(card["where"], "出自报告“Executive Summary”一节。 在报告中查看")
         none = self._card(_reply(status="not_stated", verdict=None, statement=None), "Simplified Chinese")["card"]
-        self.assertEqual(none["headline"], "报告没有给出明确结论")
+        self.assertEqual(none["headline"], "没有在报告中找到明确结论")
         # Chinese sentences follow one another without a space.
         chinese = self._card(_reply(statement="决策结论为暂缓许可 [A2]。", follows=["待取得户外数据后重新评估 [A3]。", "第三句。"]),
                              "Simplified Chinese")["card"]

@@ -138,6 +138,7 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: as "on the condition that", "provided" and "à la condition que", as conditional.
 #: v36: the decision card reads a Spanish, Portuguese, Italian, German, French or
 #: Russian conclusion that goes on with a condition or a reason.
+#: v36: the decision card says no clear conclusion was found, not that the report has none.
 DISPLAY_MARK = "report-display:v36"
 
 _REPORT_LANGUAGE_TAGS = {
