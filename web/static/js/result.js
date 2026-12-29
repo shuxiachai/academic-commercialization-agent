@@ -1635,8 +1635,8 @@ function fullStopEnds(before, after) {
 
 /** Text without its citations, bold marks and spare spaces. */
 function cleaned(text) {
-  return text.replace(CITATION_RUN, "").replace(/\*\*/g, "").replace(/\s+/g, " ")
-    .replace(/\s+([,.;:!?，。；：！？、])/gu, "$1").replace(/\(\s*\)/g, "").trim();
+  return text.replace(CITATION_RUN, "").replace(/\*\*/g, "").replace(/\(\s*\)|（\s*）/g, "")
+    .replace(/\s+/g, " ").replace(/\s+([,.;:!?，。；：！？、])/gu, "$1").trim();
 }
 
 function sentencesOf(text) {
