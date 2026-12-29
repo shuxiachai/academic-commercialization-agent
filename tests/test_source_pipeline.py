@@ -4110,3 +4110,107 @@ class CrossrefPublishedDateFallbackTests(TestCase):
         source, reason = self._build_source(doi, item, as_of)
         self.assertIsNotNone(source, reason)
         self.assertEqual(source.published_date, date(2026, 8, 1))
+
+
+class CrossrefWebTitleMatchingTests(TestCase):
+    def _client(self, *, by_doi=None, by_title=None):
+        class _FakeCR:
+            last_error = None
+
+            def lookup_doi(self, doi: str):
+                return (by_doi or {}).get(doi)
+
+            def search_title(self, title: str):
+                return list(by_title or [])
+
+        return _FakeCR()
+
+    def test_picks_exact_paper_over_earlier_subset_book(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        book = {"DOI": "10.1000/book", "title": ["Solid-state battery separators"], "is-referenced-by-count": 412}
+        paper = {
+            "DOI": "10.1000/paper",
+            "title": ["Stack pressure and dendrite growth in ceramic solid-state battery separators"],
+            "is-referenced-by-count": 2,
+        }
+        item, reason = _resolve_crossref_item(
+            {"title": "Stack pressure and dendrite growth in ceramic solid-state battery separators"},
+            self._client(by_title=[book, paper]),
+        )
+        self.assertEqual(reason, "")
+        self.assertIs(item, paper)
+
+    def test_refuses_subset_book_and_different_casting_method(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        book = {"DOI": "10.1000/book", "title": ["Solid-state battery separators"]}
+        item, reason = _resolve_crossref_item(
+            {"title": "Stack pressure and dendrite growth in ceramic solid-state battery separators"},
+            self._client(by_title=[book]),
+        )
+        self.assertIsNone(item)
+        self.assertIn("no Crossref metadata matched title", reason)
+
+        tape = {"DOI": "10.1000/tape", "title": ["Ceramic solid-state battery separators made by tape casting"]}
+        item, reason = _resolve_crossref_item(
+            {"title": "Ceramic solid-state battery separators made by freeze casting"},
+            self._client(by_title=[tape]),
+        )
+        self.assertIsNone(item)
+        self.assertIn("no Crossref metadata matched title", reason)
+
+    def test_strips_pdf_and_site_affixes_and_matches_truncated_title(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        paper = {
+            "DOI": "10.1000/paper",
+            "title": ["Stack pressure and dendrite growth in ceramic solid-state battery separators"],
+        }
+        for web_title in [
+            "Stack pressure and dendrite growth in ceramic solid-state battery separators",
+            "[PDF] Stack pressure and dendrite growth in ceramic solid-state battery separators",
+            "Stack pressure and dendrite growth in ceramic solid-state battery separators - ScienceDirect",
+            "[PDF] Stack pressure and dendrite growth in ceramic solid-state battery separators | Nature",
+            "Stack pressure and dendrite growth in ceramic solid-sta ...",
+        ]:
+            with self.subTest(web_title=web_title):
+                item, reason = _resolve_crossref_item(
+                    {"title": web_title},
+                    self._client(by_title=[paper]),
+                )
+                self.assertEqual(reason, "")
+                self.assertIs(item, paper)
+
+    def test_picks_closest_truncated_candidate_not_first(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        longer = {
+            "DOI": "10.1000/longer",
+            "title": ["Stack pressure and dendrite growth in ceramic solid-state battery separators for grid storage"],
+        }
+        closer = {
+            "DOI": "10.1000/closer",
+            "title": ["Stack pressure and dendrite growth in ceramic solid-state battery separators"],
+        }
+        item, reason = _resolve_crossref_item(
+            {"title": "Stack pressure and dendrite growth in ceramic solid-sta ..."},
+            self._client(by_title=[longer, closer]),
+        )
+        self.assertEqual(reason, "")
+        self.assertIs(item, closer)
+
+    def test_rejects_unrelated_doi_from_snippet(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        cited_other = {"DOI": "10.1000/cited", "title": ["Completely unrelated review of polymer electrolytes"]}
+        item, reason = _resolve_crossref_item(
+            {
+                "title": "Stack pressure and dendrite growth in ceramic solid-state battery separators",
+                "link": "https://example.org/paper",
+                "snippet": "Building on earlier work (https://doi.org/10.1000/cited).",
+            },
+            self._client(by_doi={"10.1000/cited": cited_other}, by_title=[]),
+        )
+        self.assertIsNone(item)
+        self.assertIn("no Crossref metadata matched title", reason)

@@ -1348,6 +1348,40 @@ def _published_date(item: dict[str, Any], *, as_of: date | None = None) -> date 
     return first_future
 
 
+_WEB_TITLE_PREFIX_RE = re.compile(r"^\s*\[pdf\]\s*", re.IGNORECASE)
+_WEB_TITLE_SUFFIX_RE = re.compile(r"\s+(?:-|–|—|\|)\s+[^-|–—|]{2,40}\s*$")
+_WEB_TITLE_ELLIPSIS_RE = re.compile(r"(?:\.{3}|…)\s*$")
+_WEB_TITLE_LAST_CHUNK_RE = re.compile(r"\s+\S+\s*$")
+
+
+def _strip_web_title_affixes(title: str) -> str:
+    cleaned = _WEB_TITLE_PREFIX_RE.sub("", title.strip())
+    return _WEB_TITLE_SUFFIX_RE.sub("", cleaned).strip()
+
+
+def _crossref_web_title_score(web_title: str, candidate_title: str) -> float | None:
+    stripped = _strip_web_title_affixes(web_title)
+    cand_tokens = _WORD_PATTERN.findall(candidate_title.lower())
+    if not stripped or not cand_tokens:
+        return None
+    ellipsis = _WEB_TITLE_ELLIPSIS_RE.search(stripped)
+    if ellipsis:
+        before_cut = stripped[: ellipsis.start()].rstrip()
+        without_last = _WEB_TITLE_LAST_CHUNK_RE.sub("", before_cut).strip()
+        prefix_tokens = _WORD_PATTERN.findall(without_last.lower())
+        if len(prefix_tokens) >= 4 and cand_tokens[: len(prefix_tokens)] == prefix_tokens:
+            return SequenceMatcher(
+                None,
+                " ".join(prefix_tokens),
+                " ".join(cand_tokens),
+            ).ratio()
+        return None
+    web_tokens = _WORD_PATTERN.findall(stripped.lower())
+    if not web_tokens or web_tokens != cand_tokens:
+        return None
+    return SequenceMatcher(None, stripped.lower(), candidate_title.lower()).ratio()
+
+
 def _resolve_crossref_item(
     result: dict[str, Any],
     crossref: CrossrefClient,
@@ -1359,12 +1393,18 @@ def _resolve_crossref_item(
     doi = _extract_doi(link, snippet)
     if doi:
         item = crossref.lookup_doi(doi)
-        if item and _title_similarity(title, _crossref_title(item)) >= 0.65:
+        if item and _crossref_web_title_score(title, _crossref_title(item)) is not None:
             return item, ""
 
+    best_item: dict[str, Any] | None = None
+    best_score = -1.0
     for item in crossref.search_title(title):
-        if _title_similarity(title, _crossref_title(item)) >= 0.72:
-            return item, ""
+        score = _crossref_web_title_score(title, _crossref_title(item))
+        if score is not None and score > best_score:
+            best_item = item
+            best_score = score
+    if best_item is not None:
+        return best_item, ""
     last_error = getattr(crossref, "last_error", None)
     detail = f"; last Crossref error: {last_error}" if last_error else ""
     return None, f"no Crossref metadata matched title {title!r}{detail}"
