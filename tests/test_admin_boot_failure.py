@@ -50,6 +50,7 @@ SCENARIOS = (
     "page_error_rethrown",
     "dialogs_clear_on_close",
     "helper_failure_empty",
+    "helper_failure_refused",
 )
 LANGUAGES = ("English", "Simplified Chinese")
 _SHARED_KEYS = ("boot_failure_rate_limited", "msg_network", "boot_failure_server")

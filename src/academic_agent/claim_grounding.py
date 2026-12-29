@@ -281,6 +281,16 @@ _UNKNOWN_UNIT = "?unknown:"
 
 _CHEMICAL_FORMULAS = ("CO2", "H2", "H2O", "O2", "N2", "CH4", "NH3")
 
+# Keep mV/s equivalent to mV s⁻¹, but distinct from MV/s.
+_RATE_NUMS = {
+    **_COMPOUND_NUMS,
+    "MW": "MW", "GW": "GW", "MV": "MV", "MJ": "MJ", "mJ": "mJ", "MA": "MA",
+    "M": "M", "m": "m", "t": "t", "kt": "kt", "Mt": "Mt", "Gt": "Gt",
+    "b": "b", "kb": "kb", "Mb": "Mb", "Gb": "Gb", "Tb": "Tb",
+    "B": "B", "kB": "kB", "MB": "MB", "GB": "GB", "TB": "TB",
+    "L": "l", "l": "l", "mL": "ml", "ml": "ml",
+}
+_RATE_NUMS_LOWER = {symbol.lower() for symbol in _RATE_NUMS}
 _RATE_DENOMS = {
     "s", "min", "h", "hr", "hour", "d", "day", "yr", "year",
     "m", "cm", "mm", "km", "L", "l", "mL", "ml",
@@ -301,7 +311,10 @@ def _parse_rate_unit(candidate: str) -> str | None:
     if den not in _RATE_DENOMS:
         return None
     num = match.group("num").replace("μ", "µ")
-    num_norm = _COMPOUND_NUMS.get(num, num.lower())
+    folded = num.lower()
+    if folded in _RATE_NUMS_LOWER and num not in _RATE_NUMS:
+        return _UNKNOWN_UNIT + match.group()
+    num_norm = _RATE_NUMS.get(num, folded)
     if den in {"hr", "hour"}:
         den_norm = "h"
     else:

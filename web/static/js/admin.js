@@ -56,6 +56,7 @@ const TEXT = {
     h_last_answer_empty: (when) => `last failure was an answer with no text at ${when}`,
     h_last_answer_empty_at_limit: (when) => `last failure reached the output limit with no text at ${when}`,
     h_last_answer_cut: (when) => `last failure was an answer cut at the output limit at ${when}`,
+    h_last_answer_refused: (when) => `last failure was a request the model declined at ${when}`,
     health_unavailable: "could not be read",
     funnel: "Funnel", funnel_note: "Accounts created in the window, administrators apart. Each step is a subset of the one before. Counts come from what is kept: a run that was deleted, by its owner or by retention, is in no number here.",
     col_step: "Step", col_count: "Accounts", col_share: "Of the step before",
@@ -119,6 +120,7 @@ const TEXT = {
     h_last_answer_empty: (when) => `最近一次失败：回答里没有正文，${when}`,
     h_last_answer_empty_at_limit: (when) => `最近一次失败：到了输出上限仍没有正文，${when}`,
     h_last_answer_cut: (when) => `最近一次失败：回答到输出上限被截断，${when}`,
+    h_last_answer_refused: (when) => `最近一次失败：模型拒绝回答，${when}`,
     health_unavailable: "无法读取",
     funnel: "转化漏斗", funnel_note: "统计窗口内注册的账号，不含管理员。每一步都是上一步的子集。数字来自仍保留的数据：被用户删除或被保留策略清理的运行不计入任何一项。",
     col_step: "步骤", col_count: "账号数", col_share: "占上一步",
@@ -222,7 +224,7 @@ function paintService() {
 }
 
 // Failures whose answer did arrive (auxiliary_usage.Outcome); the rest got an error answer or none.
-const ANSWERED_FAILURES = new Set(["response_invalid", "answer_empty", "answer_empty_at_limit", "answer_cut"]);
+const ANSWERED_FAILURES = new Set(["response_invalid", "answer_empty", "answer_empty_at_limit", "answer_cut", "answer_refused"]);
 
 function paintHelperCalls(add) {
   if (!helperCalls) {

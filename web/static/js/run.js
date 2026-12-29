@@ -1809,6 +1809,8 @@ export function runtimeMetadataSummary(fields = []) {
 const FAILURE_STRINGS = {
   "Simplified Chinese": {
     cancelled: "已按请求取消。",
+    provider_content_blocked: "模型服务商的内容检查拦下了这次请求。请换一种说法描述课题，再重新开始。",
+    "provider_content_blocked:own_keys": "你的模型服务商的内容检查拦下了这次请求。请换一种说法描述课题，或在 API Key 里换一个模型，再重新开始。",
     provider_empty_answer: "模型在某一步连续三次没有返回任何文字，评估无法完成。请重试，或换一个模型。",
     "provider_empty_answer:own_keys": "你填写的模型在某一步连续三次没有返回任何文字。请重新开始，或在“API Key”里换一个模型。",
     provider_output_limit: "模型没写完回答就到了输出上限，评估无法完成。请换用输出上限更大的模型后重试。",
@@ -1976,6 +1978,7 @@ export function helperCallsFailed(auxiliary) {
 export const FAILURE_NEXT = {
   quality_checks: ["resume", "resume"],
   provider_response_format: ["resume", "resume"],
+  provider_content_blocked: ["keys", "again"],
   provider_empty_answer: ["resume", "resume"],
   provider_auth: ["keys", null],
   provider_billing: ["keys", null],
