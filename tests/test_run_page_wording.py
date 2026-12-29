@@ -135,6 +135,21 @@ def test_a_partial_sum_is_a_floor_and_small_sums_are_not_rounded_to_nothing(head
     ]
 
 
+def test_a_finished_run_with_a_lost_attempt_says_at_least(headline):
+    """Every model has a price, but a request that timed out was sent again, so
+    the worker marks the cost as incomplete. The run itself is complete."""
+    lost, whole = _usage(cost_complete=False, unpriced_models=[]), _usage(unpriced_models=[])
+    complete = {"state": "complete"}
+    shown = headline(*({"usage": usage, "accounting": complete, "language": language}
+                       for usage in (lost, whole) for language in ("English", "Simplified Chinese")))
+    assert shown == [
+        "About 105.5k tokens · estimated cost at least $0.04 at the price on record for deepseek-v4.1-flash-1017",
+        "约 10.6 万 token · 估算费用至少 $0.04（按 deepseek-v4.1-flash-1017 的记录价格）",
+        "About 105.5k tokens · estimated cost $0.04 at the price on record for deepseek-v4.1-flash-1017",
+        "约 10.6 万 token · 估算费用 $0.04（按 deepseek-v4.1-flash-1017 的记录价格）",
+    ]
+
+
 def test_where_nothing_was_counted_the_fold_keeps_its_plain_heading(headline):
     """No tokens on record, or a collector that says its record is not
     available: there is nothing to head the fold with, and the accounting

@@ -1204,7 +1204,11 @@ The worker writes every provider attempt to `steps.jsonl` as an `llm_attempt`
 row with the agent, attempt number, outcome, duration and whether a retry
 followed; `/api/runs/{run_id}/progress` returns them with the other steps.
 Usage counts successful requests only, so a stage that lasts twice as long as
-its answer is read from these rows, not from the request count. Retry notices
+its answer is read from these rows, not from the request count. The provider
+may still charge for a request that timed out or broke and was sent again, so
+the cost of a run with such an attempt is a lower limit (`cost_complete` is
+`false`, and the page says "at least"). An attempt the provider refused, for a
+rate limit or a parameter, doesn't change that. Retry notices
 go to stderr, which the API keeps as `process.log` in the run directory.
 Each row's `call` counts the calls on that node; a guardrail retry is a new
 call whose attempts start at 1 again.
