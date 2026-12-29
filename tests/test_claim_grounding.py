@@ -174,6 +174,34 @@ class DetectionTests(TestCase):
                                                    "The coating lasts " + source))
                 self.assertEqual(result.checks[0].status, expected)
 
+    def test_raised_decimal_point_in_the_claim_or_the_source(self):
+        for claim, source in (
+            ("26.1%", "26·1%"),
+            ("48.2%", "48·2%"),
+            ("2.5 mg", "2·5 mg"),
+            ("1 600·5 mg", "1600.5 mg"),
+            ("1600.5 mg", "1 600·5 mg"),
+            ("48·2%", "48.2%"),
+            ("效率 26·1%", "26.1%"),
+            ("效率为26·1%", "26.1%"),
+        ):
+            with self.subTest(claim=claim, source=source):
+                result = check_report(self._report(claim, source))
+                self.assertEqual([check.status for check in result.checks], ["grounded"])
+
+    def test_hydrate_formulas_do_not_introduce_an_unknown_quantity(self):
+        for claim, source, status in (
+            ("Ca(NO3)2·4H2O gave a yield of 81.3%", "Calcium nitrate gave a yield of 81.3%", "grounded"),
+            ("The loading is 2.6%", "Ni(NO3)2·6H2O was used", "ungrounded"),
+        ):
+            with self.subTest(claim=claim):
+                result = check_report(self._report(claim, source))
+                self.assertEqual([check.status for check in result.checks], [status])
+
+    def test_fractional_tail_is_not_separate_evidence(self):
+        result = check_report(self._report("1%", "The measured value was 26·1%."))
+        self.assertEqual(result.checks[0].ungrounded, ("1%",))
+
     def test_figure_absent_from_the_cited_source_is_flagged(self):
         """The whole point: a specific number attached to a citation that
         never mentions it."""
@@ -889,6 +917,29 @@ class FigureNotationBoundaryTests(TestCase):
 class ScreenEdgeTests(TestCase):
     """Paths the coverage run showed untested: notation limits, date ranges,
     the unit on each side of a comparison, and how an unknown unit is reported."""
+
+    def test_middle_dot_in_products_formulas_and_units_keeps_its_reading(self):
+        for text, expected in (
+            ("3·10^5 Pa", [("100000", "?unknown:Pa")]),
+            ("2·10⁵", [("100000", "")]),
+            ("2·103", []),
+            ("CuSO4·5H2O", []),
+            ("Ni(NO3)2·6H2O", []),
+            ("[NO3]2·5H2O", []),
+            ("3·10-5 M", []),
+            ("3·10–5 M", []),
+            ("3·10–5·20%", [("3.1–5.2", "%")]),
+            ("3·10-5·20%", [("3.1–5.2", "%")]),
+            ("160 mAh·g⁻¹", [("160", "mah/g")]),
+            ("1.5 mA·cm⁻²", [("1.5", "ma/cm^2")]),
+            ("1·10.5%", [("10.5", "%")]),
+            ("1.5·23%", [("1.5", ""), ("23", "%")]),
+            ("4,2·3%", [("4.2", ""), ("3", "%")]),
+            ("4^2·5%", [("5", "%")]),
+            ("A12·5%", [("5", "%")]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(checkable_figures(text), expected)
 
     def test_milli_and_mega_prefixes_never_become_the_same_unit(self):
         self.assertEqual(checkable_figures("1.5 mWh"), [("1.5", "milliwatt-hour")])
