@@ -576,6 +576,23 @@ def _join_thousands(text: str) -> str:
     return _GROUPED_NUMBER.sub(join, text)
 
 
+# Some journals print 26.1% as 26·1%. Do not start inside a formula
+# (CuSO4·5H2O) or another number, or join a product such as 3·10⁵.
+_RAISED_DECIMAL = re.compile(
+    r"(?<![.,^·)\]])(?<![^\W" + _CJK_LETTERS + r"])(\d+)·(?=\d)"
+    # Keep 3·10-5 as a product, but allow a range with a decimal upper end (3·10–5·20%).
+    r"(?!10(?:\d|[ \t]*\^|[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]|−\d|[-–]\d+(?!\d|[.·]\d)))"
+    r"(?!\d+[.·]\d)"
+)
+
+
+def _normalize_number_separators(text: str) -> str:
+    """Read the raised point first so the thousands matcher sees 1 600.5 mg."""
+    if "·" in text:
+        text = _RAISED_DECIMAL.sub(r"\1.", text)
+    return _join_thousands(text)
+
+
 def checkable_figures(text: str) -> list[tuple[str, str]]:
     """Distinctive (number, unit) pairs stated in `text`, normalised.
 
@@ -587,7 +604,7 @@ def checkable_figures(text: str) -> list[tuple[str, str]]:
     rather than signal, and a check people learn to ignore is worse than no
     check.
     """
-    return _extract_figures(_join_thousands(text or ""))
+    return _extract_figures(_normalize_number_separators(text or ""))
 
 
 def _extract_figures(text: str) -> list[tuple[str, str]]:
@@ -693,7 +710,7 @@ def _source_text(source: Any) -> str:
             parts.append(str(value))
     # The unknown-unit and bound checks read this text directly, even for
     # numbers the extractor discards. Give them the same digits as the claim.
-    return _join_thousands(_TEXT_BREAK.join(parts))
+    return _normalize_number_separators(_TEXT_BREAK.join(parts))
 
 
 def _render(number: str, unit: str) -> str:
@@ -844,7 +861,7 @@ def _source_figures(text: str) -> list[tuple[str, str]]:
     a wrong guess would become a false accusation. A source's "with 3 and 14%"
     gives 3%, which can make a finding of 3% look supported. That does less harm.
     """
-    text = _join_thousands(text)
+    text = _normalize_number_separators(text)
     figures = _extract_figures(text)
     for listed in _NUMBER_LIST.finditer(text):
         last = _FIGURE_RE.match(text, listed.start("last"))
