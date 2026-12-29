@@ -843,3 +843,62 @@ def test_a_preview_without_a_search_phrase_says_so_and_warns_for_a_topic_it_cann
                           ("Write the topic in English", english), ("很可能在检索前就停止", chinese),
                           ("仍会占用一次今日额度", chinese), ("用英文填写课题", chinese)):
         assert (warning in text) == (not searched), warning
+
+
+def test_a_preview_distinguishes_key_refused_and_provider_fault_for_own_and_site_keys(page):
+    """#1562: key_refused tells the user to fix the key without suggesting to start;
+    provider_fault tells them their key is not blamed and warns for non-English topics."""
+    refused = {"planned": False, "no_plan_reason": "key_refused"}
+    fault = {"planned": False, "no_plan_reason": "provider_fault"}
+    future = {"planned": False, "no_plan_reason": "future_reason"}
+    cases = [
+        (refused, "hyperloop for freight", False, "key_refused"),
+        (refused, "钠离子电池硬碳负极", False, "key_refused"),
+        (refused, "hyperloop for freight", True, "key_refused_own"),
+        (refused, "钠离子电池硬碳负极", True, "key_refused_own"),
+        (fault, "hyperloop for freight", False, "provider_fault"),
+        (fault, "钠离子电池硬碳负极", False, "provider_fault_unsearched"),
+        (fault, "hyperloop for freight", True, "provider_fault_own"),
+        (fault, "钠离子电池硬碳负极", True, "provider_fault_own_unsearched"),
+        (future, "hyperloop for freight", False, "no_answer"),
+        (future, "hyperloop for freight", True, "no_answer_own"),
+    ]
+    keys = page(*([EN, "planFailure", [plan, topic, own]] for plan, topic, own, _ in cases))
+    assert keys == [key for *_, key in cases]
+
+    expected = {
+        "key_refused": (
+            "The model provider did not accept this site's key, so the search could not be previewed. "
+            "A run started now would fail too. Try again later, or use your own keys under API keys.",
+            "模型服务商不接受本站的 Key，无法预览检索方向。现在开始的运行也会失败。请稍后再试，或在 API Key 里使用你自己的 Key。",
+        ),
+        "key_refused_own": (
+            "Your model provider did not accept your key, so the search could not be previewed. "
+            "A run started now would fail too. Correct the key under API keys, then try again.",
+            "你的模型服务商不接受这个 Key，无法预览检索方向。现在开始的运行也会失败。请在 API Key 里改正后再试。",
+        ),
+        "provider_fault": (
+            "The model provider had a fault, was too busy or did not answer in time, so the search could not be previewed. "
+            "Try again in a few minutes, or start anyway.",
+            "模型服务商出错、繁忙或没有及时应答，无法预览检索方向。请过几分钟再试，也可以直接开始。",
+        ),
+        "provider_fault_own": (
+            "Your model provider had a fault, was too busy or did not answer in time, so the search could not be previewed. "
+            "That does not mean your key is wrong. Try again in a few minutes, or start anyway.",
+            "你的模型服务商出错、繁忙或没有及时应答，无法预览检索方向。这不代表你的 Key 有问题。请过几分钟再试，也可以直接开始。",
+        ),
+    }
+    for key, (en_text, zh_text) in expected.items():
+        got_en, got_zh = page([EN, "planLabel", [key]], [ZH, "planLabel", [key]])
+        assert got_en == en_text, key
+        assert got_zh == zh_text, key
+
+    for key, is_own in (("provider_fault_unsearched", False), ("provider_fault_own_unsearched", True)):
+        got_en, got_zh = page([EN, "planLabel", [key]], [ZH, "planLabel", [key]])
+        assert ("That does not mean your key is wrong." in got_en) == is_own
+        assert ("这不代表你的 Key 有问题。" in got_zh) == is_own
+        assert "A run started now would most likely stop before searching" in got_en
+        assert "write the topic in English" in got_en
+        assert "现在开始的运行很可能在检索前就停止" in got_zh
+        assert "用英文填写课题" in got_zh
+        assert "API keys" not in got_en and "API Key" not in got_zh
