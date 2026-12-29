@@ -2298,9 +2298,19 @@ _GOV_PAPER_PATHS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def _is_digital_commons_thesis(host: str, path: str) -> bool:
+def _is_digital_commons_thesis(host: str, path: str, query: str = "") -> bool:
     """A thesis in a university's Digital Commons repository."""
-    return host.removeprefix("www.").startswith("digitalcommons.") and "/etd/" in path.lower()
+    if not host.lower().removeprefix("www.").startswith("digitalcommons."):
+        return False
+    lower_path = path.lower()
+    if "/etd/" in lower_path:
+        return True
+    if not lower_path.endswith("/cgi/viewcontent.cgi"):
+        return False
+    return any(
+        name.lower() == "context" and value.lower() == "etd"
+        for name, value in parse_qsl(query, keep_blank_values=False)
+    )
 
 
 def _market_source_profile(
@@ -2374,7 +2384,9 @@ def _market_source_profile(
         )
     # Checked after the lists above, so a listed institution's report page
     # under /en/publications/ (such as OECD's) is still accepted.
-    if _REPOSITORY_PAPER_PATH.match(parts.path) or _is_digital_commons_thesis(host, parts.path):
+    if _REPOSITORY_PAPER_PATH.match(parts.path) or _is_digital_commons_thesis(
+        host, parts.path, parts.query
+    ):
         return None
     if host.endswith(".edu") or re.search(r"\.edu\.[a-z]{2}$", host):
         return (
