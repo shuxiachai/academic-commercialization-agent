@@ -48,10 +48,10 @@ _LARGE_ENOUGH = 1000
 # Alphabetic units must end at the token boundary. Without this, ``eur`` at
 # the start of "European" turns an ordinary publication year into a currency
 # figure; the optional unit group then bypasses the bare-year exclusion below.
-# Weight, atomic and volume percent come first so that "4.53 wt.%" is read as
+# Weight, atomic, volume and mole percent come first so that "4.53 wt.%" is read as
 # one unit instead of leaving "wt.%" behind as an unknown suffix.
 _UNIT_PATTERN = (
-    r"(?:(?:wt|at|vol)[ \t]*\.?[ \t]*%|weight[ \t]+percent|"
+    r"(?:(?:wt|at|vol|mol)[ \t]*\.?[ \t]*%|weight[ \t]+percent|"
     r"%|percent|wh\s*/\s*kg|wh\s*/\s*l|[mµun]mol\s*/\s*l|mah|kwh|mwh|gwh|kwp|mwp|gwp|kw|mw|gw|mpa|gpa|kpa|"
     r"mv|hv|v(?![0-9])|"
     # Upper-case T after a space is tesla; "t" is a tonne and "2T" a cell type.
@@ -121,11 +121,19 @@ _SUPERSCRIPT_EXPONENTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "012
 # "m^2 g^-1", and area alone ("m2", "m²"). Case-sensitive: MA is not mA.
 _PER_GRAM = r"(?:\s*[·/]\s*g|\s*·?\s*g(?:\^[\-−]1|[\-−]1|⁻¹))"
 _SQUARE_METRE = r"m(?:2|²|\^2)"
+# Standalone scientific units must not consume the prefix of a compound unit.
+_STANDALONE_END = r"(?![ \t]*[-−/·])"
 _SPECIFIC_UNITS = (
     (re.compile(r"mAh" + _PER_GRAM), "mah/g"),
     (re.compile(r"mA" + _PER_GRAM), "ma/g"),
     (re.compile(_SQUARE_METRE + _PER_GRAM), "m²/g"),
     (re.compile(r"m(?:2|²)"), "m²"),
+    (re.compile(r"cm(?:2|²)" + _STANDALONE_END), "cm²"),
+    (re.compile(r"mm(?:2|²)" + _STANDALONE_END), "mm²"),
+    (re.compile(r"eV" + _STANDALONE_END), "ev"),
+    (re.compile(r"h" + _STANDALONE_END), "h"),
+    # W h (watt-hour) and other products are not a standalone watt.
+    (re.compile(r"W(?![ \t]+(?:h|s|min|m|cm|mm|kg|g|J|K|V|A|Ω|mol)(?!\w))" + _STANDALONE_END), "w"),
 )
 _SPECIFIC_UNIT_PATTERN = (
     r"(?-i:(?:" + "|".join(pattern.pattern for pattern, _unit in _SPECIFIC_UNITS) + r")"
@@ -185,9 +193,9 @@ def _normalize_unit(unit: str) -> str:
     if raw in milli:
         return milli[raw]
     cleaned = raw.lower().replace("μ", "µ")
-    # Weight, atomic and volume percent are units of their own, not "%":
+    # Weight, atomic, volume and mole percent are units of their own, not "%":
     # 26 wt% of lithium is not 26% of anything else the source measures.
-    fraction = re.fullmatch(r"(wt|at|vol)\s*\.?\s*%|(weight)\s+percent", cleaned)
+    fraction = re.fullmatch(r"(wt|at|vol|mol)\s*\.?\s*%|(weight)\s+percent", cleaned)
     if fraction:
         return ("wt" if fraction.group(2) else fraction.group(1)) + "%"
     if cleaned in {symbol.lower() for symbol in _SI_UNITS}:
