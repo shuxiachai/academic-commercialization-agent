@@ -2338,7 +2338,7 @@ class DecisionBriefTests(unittest.TestCase):
                 with self.subTest(report=report, concluded=bool(decision)):
                     shown = self._run_brief(report, decision=decision)
                     self.assertTrue(shown["next"].startswith(opportunity), shown["next"])
-                    self.assertEqual(shown["next_label"], "First recommended step")
+                    self.assertEqual(shown["next_label"], "An opportunity on the scorecard")
                     self.assertNotIn("could not be read", shown["whole"])
 
     def _next(self, section):
