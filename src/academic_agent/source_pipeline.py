@@ -1305,6 +1305,23 @@ def _legacy_academic_title_gate(title: str, topic: str, user_topic: str = "") ->
     return _title_matches_topic(title, topic)
 
 
+def _openalex_published_date(work: dict[str, Any]) -> date | None:
+    pub_date_str = str(work.get("publication_date") or "")
+    if not pub_date_str:
+        return None
+    try:
+        return date.fromisoformat(pub_date_str[:10])
+    except ValueError:
+        return None
+
+
+def _years_ago(today: date, years: int) -> date:
+    try:
+        return today.replace(year=today.year - years)
+    except ValueError:
+        return today.replace(year=today.year - years, day=28)
+
+
 def _published_date(item: dict[str, Any]) -> date | None:
     for key in ("published-print", "published-online", "published", "issued"):
         container = item.get(key)
@@ -4280,9 +4297,10 @@ def _collect_academic_primary(
     # Recent-slots first, then age-split cited track
     _fill_oa(recent_works, recent_audit, limit=recent_slots)
 
-    _cited_cutoff = date.today().replace(year=date.today().year - 7)
-    cited_preferred = [w for w in cited_works if (p := _published_date(w)) is None or p >= _cited_cutoff]
-    cited_fallback  = [w for w in cited_works if (p := _published_date(w)) is not None and p < _cited_cutoff]
+    _today = date.today()
+    _cited_cutoff = _years_ago(_today, 7)
+    cited_preferred = [w for w in cited_works if (p := _openalex_published_date(w)) is None or p >= _cited_cutoff]
+    cited_fallback  = [w for w in cited_works if (p := _openalex_published_date(w)) is not None and p < _cited_cutoff]
     _fill_oa(cited_preferred + cited_fallback, cited_audit, limit=maximum_sources)
 
     # Synonym expansion (each synonym adds a separate audit row)
