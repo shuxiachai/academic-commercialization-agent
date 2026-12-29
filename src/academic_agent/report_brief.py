@@ -100,7 +100,21 @@ def band(score: float) -> str:
     return "nascent"
 
 
-_CITATION_RUN = re.compile(_js(r"[\[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]"), _A)
+# One code, bracketed: "[A1]", "(A2)" or "（P4）".
+_CITATION_CODE = r"[\[(（]\s*[APM]\d+\s*[\])）]"
+# What ties the codes of a group together: ",", ";", "/", "、", "and", "和", "与" or "及".
+# Chinese writes no space there ("[A1]和[A2]"), and a list may run "[A1], [A2], and [P3]".
+_CITATION_JOIN = r"(?:\s*[,;，；、/]\s*|[,，]?\s*(?:and|和|与|及)\s*)"
+# A whole group of codes goes at once, so that no sign is left between them: one
+# bracket pair around the group ("([A1]; [P2])", "（[A1]、[A2]）"), codes tied
+# together in the open ("[A1] and [P2]", "[A1], [P2]"), or — as before — a single
+# code or a plain list inside one bracket pair ("[A1]", "[A1, A2]") (#1626).
+_CITATION_RUN = re.compile(
+    _js(r"(?:[\(（]\s*" + _CITATION_CODE + r"(?:" + _CITATION_JOIN + _CITATION_CODE + r")*\s*[\)）]"
+        + r"|" + _CITATION_CODE + r"(?:" + _CITATION_JOIN + _CITATION_CODE + r")+"
+        + r"|[\[(（]\s*[APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*\s*[\])）])"),
+    _A,
+)
 # The summary heading in English and in every language of report_display.HEADING_TRANSLATIONS.
 _SUMMARY_HEADINGS = re.compile(
     r"executive summary|执行摘要|執行摘要|エグゼクティブサマリー|요약|zusammenfassung|résumé exécutif"
@@ -157,6 +171,9 @@ _LEADING_ENUMERATOR = re.compile(r"^\(?(?:\d{1,2}|[A-Za-z])\Z", _A)
 _SENTENCE_CLOSERS = re.compile(r"^[)\]\"'”’」』）]+", _A)
 _STOPS = re.compile(r"[.!?。！？]+", _A)
 _SPACE_BEFORE_MARK = re.compile(_js(r"\s+([,.;:!?，。；：！？、])"), _A)
+# A mark left between the bracket and nothing: "(; )", "（、）", "(10%; )" (#1626).
+_MARK_AFTER_OPEN = re.compile(_js(r"([\[(（])\s*[,;，；、]\s*"), _A)
+_MARK_BEFORE_CLOSE = re.compile(_js(r"\s*[,;，；、]\s*([\])）])"), _A)
 _EMPTY_BRACKETS = re.compile(_js(r"\(\s*\)|（\s*）"), _A)
 _RUN_OF_SPACE = re.compile(_js(r"\s+"), _A)
 
@@ -184,6 +201,8 @@ def _full_stop_ends(before: str, after: str) -> bool:
 def _cleaned(text: str) -> str:
     """result.js cleaned(): citations, bold marks and spare spaces taken out."""
     clean = _CITATION_RUN.sub("", text).replace("**", "")
+    clean = _MARK_AFTER_OPEN.sub(r"\1", clean)
+    clean = _MARK_BEFORE_CLOSE.sub(r"\1", clean)
     clean = _EMPTY_BRACKETS.sub("", clean)
     clean = _RUN_OF_SPACE.sub(" ", clean)
     clean = _SPACE_BEFORE_MARK.sub(r"\1", clean)

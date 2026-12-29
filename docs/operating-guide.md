@@ -1002,6 +1002,11 @@ clear conclusion was found rather than that the report has none.
 In v36, when `quality_review.status` is `fallback`, the PDF's automated-checks
 line appends the page's sentence stating that the reviewer did not complete and
 the validated writer draft was delivered unchanged.
+In v36, the brief takes a whole group of citations off in one piece, so that no
+comma, semicolon or 、 stays between two codes: `([A1]; [P2])`, `[A1] and [P2]`,
+`[A1], [P2]` and `（[A1]、[A2]）` leave the sentence as if it had no citation.
+A mark that ends up right after an opening bracket or right before a closing one
+goes with them. The report keeps its citations.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

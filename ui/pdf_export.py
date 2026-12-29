@@ -141,6 +141,8 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v36: the decision card says no clear conclusion was found, not that the report has none.
 #: v36: when the quality review falls back, the PDF's automated-checks line says
 #: the reviewer did not complete and the writer draft was delivered unchanged.
+#: v36: a group of citations goes off the brief in one piece, so that no comma,
+#: semicolon or 、 is left between the codes: "([A1]; [P2])" gives "Costs fell.".
 DISPLAY_MARK = "report-display:v36"
 
 _REPORT_LANGUAGE_TAGS = {
