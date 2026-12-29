@@ -400,9 +400,14 @@ def _figure_unit(match: re.Match, text: str) -> str:
 #: in a source reports a sound inference as a fabrication. A *precise* figure
 #: survives these: "approximately 26.1%" is still quoting 26.1.
 _BOUND_QUALIFIERS = re.compile(
-    r"(?:above|over|under|below|beyond|exceed(?:s|ing)?|more than|less than|"
+    r"(?:\b(?:above|over|under|below|beyond|exceed(?:s|ing)?|more than|less than|"
     r"fewer than|greater than|at least|at most|up to|within|nearly|almost|"
-    r"around|about|approximately|roughly|~|>=|<=|>|<|≥|≤)\s*$",
+    r"around|about|approximately|approx\.|roughly|circa|close to|"
+    r"as many as|as much as|as high as|as low as|a maximum of|a minimum of)|"
+    r"~|>=|<=|>|<|≥|≤)"
+    r"(?:\s+(?:the|a|an))?"
+    r"(?:\s*(?:[$€£¥₹]|\b(?:US\$|A\$|USD|EUR|GBP|JPY|CNY|RMB|INR)))?"
+    r"\s*$",
     re.IGNORECASE,
 )
 

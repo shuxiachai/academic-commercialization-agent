@@ -2202,3 +2202,90 @@ def test_dash_range_with_thousands_comma_does_not_split_upper_end():
     assert checkable_figures("800–950 kg") == [("800–950", "kg")]
     assert checkable_figures("10–15,20 kg") == [("20", "kg")]
     assert checkable_figures("1,000–2,50 kg") == [("50", "kg")]
+
+
+# Regression tests for #1635: currency symbols/codes, articles, and extra
+# bound qualifiers between a bound word and a round number.
+@pytest.mark.parametrize(("claim", "source"), [
+    ("over 500 million USD", "520 million USD"),
+    ("over $500 million", "$520 million"),
+    ("above USD 500 million", "USD 520 million"),
+    ("at least £40 million", "£43 million"),
+    ("at least a 20% gain", "a 22% gain"),
+    ("above the 100 GPa", "120 GPa"),
+    ("close to 500 cycles", "480 cycles"),
+])
+def test_bound_qualifier_with_currency_article_or_phrase_is_not_checked(claim, source):
+    assert checkable_figures(claim) == []
+    report = check_report(_Report(
+        findings=[_Finding("F1", f"The study reports {claim}.", ["A1"])],
+        sources=[_Source("A1", _abstract(f"Measurements gave {source}."))],
+    ))
+    assert report.checks == ()
+    assert report.ungrounded_count == 0
+
+
+@pytest.mark.parametrize(("claim", "source"), [
+    ("$500 million", "up to $500 million"),
+    ("€40 million", "at least €40 million"),
+])
+def test_source_currency_limit_is_unverifiable(claim, source):
+    check = _single_check(claim, source)
+    assert check.status == "unverifiable"
+    assert check.ungrounded == ()
+    assert "only as a limit or an estimate" in (check.unverifiable_reason or "")
+
+
+@pytest.mark.parametrize("claim", [
+    "over US$500 million",
+    "over A$500 million",
+    "more than € 500 million",
+    "above the $500 million",
+    "at least a USD 20 million",
+    "under ¥500 million",
+    "below ₹500 million",
+    "within EUR 500 million",
+    "nearly GBP 500 million",
+    "almost JPY 500 million",
+    "around CNY 500 million",
+    "about RMB 500 million",
+    "roughly INR 500 million",
+    "a maximum of 500 cycles",
+    "a minimum of $500 million",
+    "approx. 500 cycles",
+    "circa 500 cycles",
+    "as many as 500 cycles",
+    "as much as $500 million",
+    "as high as 500 cycles",
+    "as low as 500 cycles",
+    "over an €500 million",
+])
+def test_extra_bound_qualifiers_and_currencies_skip_round_figures(claim):
+    assert checkable_figures(claim) == []
+
+
+@pytest.mark.parametrize(("claim", "source"), [
+    ("$500 million", "$520 million"),
+    ("over $526.4 million", "$520 million"),
+    ("the $500 million", "$520 million"),
+    ("and a 20% gain", "a 22% gain"),
+])
+def test_plain_article_only_and_precise_currency_figures_stay_ungrounded(claim, source):
+    check = _single_check(claim, source)
+    assert check.status == "ungrounded"
+
+
+def test_bound_qualifier_word_and_currency_boundaries():
+    assert claim_grounding._ends_with_bound_qualifier("overthe ") is False
+    assert claim_grounding._ends_with_bound_qualifier("overUSD ") is False
+    assert claim_grounding._ends_with_bound_qualifier("moreover ") is False
+    assert claim_grounding._ends_with_bound_qualifier("the $") is False
+    assert claim_grounding._ends_with_bound_qualifier("and a ") is False
+    assert claim_grounding._ends_with_bound_qualifier("over USD") is True
+    assert claim_grounding._ends_with_bound_qualifier("over US$") is True
+    assert claim_grounding._ends_with_bound_qualifier("over A$") is True
+    assert claim_grounding._ends_with_bound_qualifier("approx. $") is True
+    assert claim_grounding._ends_with_bound_qualifier("over the $") is True
+    assert claim_grounding._ends_with_bound_qualifier("over an ") is True
+    assert claim_grounding._ends_with_bound_qualifier("≥$ ") is True
+    assert claim_grounding._ends_with_bound_qualifier("≥US$") is True
