@@ -1625,10 +1625,11 @@ function planSay(key, values = {}) {
  * Until 2026-11-30 the page said "usually 10-60 s", and a 2 s answer showed
  * that for a second or two, below its own low end; only the top is said now.
  * It is also how long the server waits for one planner answer from a
- * model with thinking off (60 s, language._llm_call). Past it the server is
- * on a second request (a resend after a refused parameter, or the plain
- * translation a Chinese topic falls back to) or a thinking model's longer
- * wait, so the page says the wait is longer than usual and offers Cancel.
+ * model that doesn't think (60 s, language._llm_call); a Claude model or one
+ * that thinks gets 120 s. Past it the server is on a second request (a
+ * resend after a refused parameter, or the plain translation a Chinese topic
+ * falls back to) or that longer wait, so the page says the wait is longer
+ * than usual and offers Cancel.
  * Not by model, as the run's estimate is not (api/eta.py). */
 export const PLAN_WAIT_USUAL_SECONDS = 60;
 
