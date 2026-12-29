@@ -720,6 +720,58 @@ def _render(number: str, unit: str) -> str:
     return f"{number}{unit}" if unit in {"%", ""} else f"{number} {unit}"
 
 
+#: Exact power-of-ten unit scales, grouped by physical quantity. Used only by
+#: `_supported()` to move a source figure into the report's unit before exact
+#: comparison; pairs outside this table are never guessed from prefixes.
+_UNIT_SCALES: dict[str, tuple[str, int]] = {
+    unit: (quantity, exponent)
+    for quantity, scales in (
+        ("amount", (("million", 6), ("billion", 9), ("trillion", 12))),
+        ("power", (("milliwatt", -3), ("kw", 3), ("mw", 6), ("gw", 9))),
+        ("peak_power", (("kwp", 3), ("mwp", 6), ("gwp", 9))),
+        ("energy", (("milliwatt-hour", -3), ("kwh", 3), ("mwh", 6), ("gwh", 9))),
+        ("voltage", (("mv", -3), ("v", 0))),
+        ("pressure", (("millipascal", -3), ("kpa", 3), ("mpa", 6), ("gpa", 9))),
+        ("frequency", (("millihertz", -3), ("hz", 0), ("khz", 3), ("mhz", 6), ("ghz", 9))),
+        ("length", (("nm", -9), ("µm", -6), ("mm", -3), ("cm", -2), ("km", 3))),
+        ("mass", (("µg", -6), ("mg", -3), ("kg", 3))),
+        ("concentration", (("nmol/l", -9), ("µmol/l", -6), ("mmol/l", -3))),
+        ("current_density", (("µa/cm^2", -6), ("ma/cm^2", -3), ("a/cm^2", 0))),
+    )
+    for unit, exponent in scales
+}
+
+
+def _scale_decimal(raw: str, shift: int) -> str | None:
+    """Shift a decimal string by 10**shift using Decimal, never float."""
+    from decimal import localcontext
+
+    try:
+        with localcontext() as context:
+            context.prec = max(28, len(raw) + abs(shift) + 2)
+            value = Decimal(raw)
+            if not value.is_finite():
+                return None
+            return format(value.scaleb(shift), "f")
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _convert_source_figure(source_number: str, source_unit: str, target_unit: str) -> str | None:
+    """Move `source_number` from `source_unit` to `target_unit` when both share a scale group."""
+    src = _UNIT_SCALES.get(source_unit)
+    dst = _UNIT_SCALES.get(target_unit)
+    if src is None or dst is None or src[0] != dst[0]:
+        return None
+    shift = src[1] - dst[1]
+    if "–" in source_number:
+        lo, hi = source_number.split("–", 1)
+        scaled_lo = _scale_decimal(lo, shift)
+        scaled_hi = _scale_decimal(hi, shift)
+        return f"{scaled_lo}–{scaled_hi}" if scaled_lo is not None and scaled_hi is not None else None
+    return _scale_decimal(source_number, shift)
+
+
 def _same_numeric_value(claim: str, source: str) -> bool:
     """Accept exact values or explicit decimal precision, never digit prefixes.
 
@@ -727,6 +779,8 @@ def _same_numeric_value(claim: str, source: str) -> bool:
     advisory screen prioritizes avoiding accusations over stylistic rounding.
     A 26.15 -> 26.1 quotation survives; 100 -> 10 does not. No arbitrary
     relative tolerance or implicit unit conversion can hide an order of magnitude.
+    The one explicit exception is `_UNIT_SCALES`, which `_supported()` applies
+    beforehand to shift exact power-of-ten units within the same quantity.
     """
     from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP, localcontext
 
@@ -775,9 +829,12 @@ def _supported(number: str, unit: str, present: list[tuple[str, str]],
     for source_number, source_unit in present:
         if unit.startswith(_UNKNOWN_UNIT) or source_unit.startswith(_UNKNOWN_UNIT):
             continue
+        candidate = source_number
         if source_unit and unit and source_unit != unit:
-            continue
-        if _same_figure_value(number, source_number):
+            candidate = _convert_source_figure(source_number, source_unit, unit)
+            if candidate is None:
+                continue
+        if _same_figure_value(number, candidate):
             return True
     # Last resort for a figure the extractor did not pick up as distinctive on
     # the source side — but only for unitless claims, since a bare substring

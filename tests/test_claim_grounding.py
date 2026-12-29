@@ -1885,3 +1885,75 @@ def test_shared_unit_list_does_not_cross_source_field_break():
 ])
 def test_checkable_figures_for_findings_is_unchanged(finding, expected):
     assert checkable_figures(finding) == expected
+
+
+@pytest.mark.parametrize(("claim", "source", "reverse_grounded"), [
+    ("USD 4.2 billion", "4,200 million USD", True),
+    ("0.42 billion", "420 million", True),
+    ("0.5 V", "500 mV", True),
+    ("1.5 MW", "1500 kW", True),
+    ("1.2 GW", "1,150 MW", False),
+    ("1.5 GWh", "1,500 MWh", True),
+    ("1.5 A/cm²", "1500 mA/cm²", True),
+    ("5 µm", "5000 nm", True),
+    ("0.5 mg", "500 µg", True),
+    # Additional groups from the power-of-ten scale table.
+    ("1.5 trillion", "1,500 billion", True),
+    ("1.5 MWp", "1500 kWp", True),
+    ("1.5 GPa", "1,500 MPa", True),
+    ("2.4 GHz", "2,400 MHz", True),
+    ("0.5 mmol/L", "500 µM", True),
+    ("5 µM", "5000 nM", True),
+    ("2.5 cm", "25 mm", True),
+    ("0.5 kg", "500,000 mg", True),
+    ("1.5 mA/cm²", "1,500 µA/cm²", True),
+])
+def test_power_of_ten_unit_scale_matches_source(claim, source, reverse_grounded):
+    forward = check_report(_Report(
+        findings=[_Finding("F1", f"The study reached {claim}.", ["A1"])],
+        sources=[_Source("A1", _abstract(f"Measurements gave {source}."))],
+    )).checks[0]
+    assert forward.status == "grounded"
+
+    reverse = check_report(_Report(
+        findings=[_Finding("F1", f"The study reached {source}.", ["A1"])],
+        sources=[_Source("A1", _abstract(f"Measurements gave {claim}."))],
+    )).checks[0]
+    assert reverse.status == ("grounded" if reverse_grounded else "ungrounded")
+
+
+@pytest.mark.parametrize(("claim", "source"), [
+    ("4.2 billion", "4,200 billion"),
+    ("0.5 V", "0.5 mV"),
+    ("1.5 mW", "1500 kW"),
+    ("5 µm", "5000 mm"),
+    ("100 MW", "100 kg"),
+    ("1.5 MWp", "1500 kW"),
+    ("5 mM", "5 mm"),
+])
+def test_mismatched_scale_or_quantity_remains_ungrounded(claim, source):
+    check = check_report(_Report(
+        findings=[_Finding("F1", f"The study reached {claim}.", ["A1"])],
+        sources=[_Source("A1", _abstract(f"Measurements gave {source}."))],
+    )).checks[0]
+    assert check.status == "ungrounded"
+
+
+def test_power_of_ten_unit_scale_matches_ranges():
+    forward = check_report(_Report(
+        findings=[_Finding("F1", "Output spanned 1–2 MW.", ["A1"])],
+        sources=[_Source("A1", _abstract("Measured output spanned 1000–2000 kW."))],
+    )).checks[0]
+    assert forward.status == "grounded"
+
+    reverse = check_report(_Report(
+        findings=[_Finding("F1", "Output spanned 1000–2000 kW.", ["A1"])],
+        sources=[_Source("A1", _abstract("Measured output spanned 1–2 MW."))],
+    )).checks[0]
+    assert reverse.status == "grounded"
+
+    mismatch = check_report(_Report(
+        findings=[_Finding("F1", "Output spanned 1–3 MW.", ["A1"])],
+        sources=[_Source("A1", _abstract("Measured output spanned 1000–2000 kW."))],
+    )).checks[0]
+    assert mismatch.status != "grounded"
