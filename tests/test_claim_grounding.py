@@ -25,6 +25,7 @@ import pytest
 from academic_agent.claim_grounding import (
     GroundingReport,
     _source_figures,
+    _word_ranges,
     check_report,
     checkable_figures,
 )
@@ -1976,3 +1977,112 @@ def test_power_of_ten_unit_scale_matches_ranges():
         sources=[_Source("A1", _abstract("Measured output spanned 1000–2000 kW."))],
     )).checks[0]
     assert mismatch.status != "grounded"
+
+
+def _single_check(claim, source):
+    return check_report(_Report(
+        findings=[_Finding("F1", f"The study reports {claim}.", ["A1"])],
+        sources=[_Source("A1", _abstract(f"Measurements gave {source}."))],
+    )).checks[0]
+
+
+@pytest.mark.parametrize(("claim", "source", "status", "grounded"), [
+    ("110 to 250 °C", "values from 150 to 250 °C", "unverifiable", ("250 °c",)),
+    ("between 110 and 250 °C", "between 150 and 250 °C", "unverifiable", ("250 °c",)),
+    ("150 °C", "values from 150 to 250 °C", "grounded", ("150 °c",)),
+    ("150-250 °C", "values from 150 to 250 °C", "grounded", ("150–250 °c",)),
+    ("150-250 °C", "between 150 and 250 °C", "grounded", ("150–250 °c",)),
+    ("150-250 °C", "150 °C to 250 °C", "grounded", ("150–250 °c",)),
+    ("150-250 °C", "between 150 °C and 250 °C", "grounded", ("150–250 °c",)),
+    ("150-250 °C", "150~250 °C", "grounded", ("150–250 °c",)),
+    ("150-250 °C", "150～250 °C", "grounded", ("150–250 °c",)),
+    ("150-250 °C", "150〜250 °C", "grounded", ("150–250 °c",)),
+    ("150-250 °C", "150至250 °C", "grounded", ("150–250 °c",)),
+    ("150-250 °C", "温度从150到250 °C", "grounded", ("150–250 °c",)),
+    ("5-8%", "5% to 8%", "grounded", ("5–8%",)),
+    ("USD 1.2 to 1.5 billion", "USD 1.2-1.5 billion", "grounded", ("1.2–1.5 billion",)),
+    ("$1.2 billion to $1.5 billion", "$1.2-1.5 billion", "grounded", ("1.2–1.5 billion",)),
+    ("-20 to 60 °C", "between -20 and 60 °C", "grounded", ("-20–60 °c",)),
+    # The source gives both ends, but not as a range.
+    ("from 18.2 to 21.5%", "18.2% at first and 21.5% later", "grounded", ("18.2", "21.5%")),
+])
+def test_ranges_written_in_words_are_compared(claim, source, status, grounded):
+    check = _single_check(claim, source)
+    assert (check.status, check.grounded) == (status, grounded)
+
+
+@pytest.mark.parametrize(("claim", "source", "missing"), [
+    ("from 17.2 to 21.5%", "18.2% at first and 21.5% later", ("17.2",)),
+    ("300 °C", "values from 150 to 250 °C", ("300 °c",)),
+    ("200 °C", "values from 150 to 250 °C", ("200 °c",)),
+    ("150 to 250 °C and 400 °C", "values from 150 to 250 °C", ("400 °c",)),
+])
+def test_figures_missing_beside_a_word_range_are_reported(claim, source, missing):
+    assert _single_check(claim, source).ungrounded == missing
+
+
+@pytest.mark.parametrize("text", [
+    "between 2027 and 2030",
+    "from 2019 to 2023",
+    "3 to 5 companies",
+    "97 and 95%",
+    "Table 3 to 14%",
+    "claim 3 to 14%",
+    "from 250 to 150 °C",
+    "150 to 150 °C",
+    "5 mm to 2 cm",
+    "5 to 10–15%",
+    "5–10 to 20%",
+    "5 ± 1 to 10%",
+    "5 to 10 ± 1%",
+    "5 to 10 ppm",
+    "10^5 to 10^6 cycles",
+    "H2 to 45%",
+])
+def test_other_number_pairs_are_not_word_ranges(text):
+    assert _word_ranges(text) == []
+
+
+@pytest.mark.parametrize("claim", ["between 2027 and 2030", "3 to 5 companies"])
+def test_years_and_small_counts_stay_unchecked(claim):
+    report = check_report(_Report(
+        findings=[_Finding("F1", f"The market grows with {claim}.", ["A1"])],
+        sources=[_Source("A1", _abstract("Unrelated text."))],
+    ))
+    assert (report.error, report.checks) == (None, ())
+
+
+@pytest.mark.parametrize(("source", "status"), [
+    ("150–250 °C", "grounded"),
+    ("110–250 °C", "unverifiable"),
+])
+def test_dash_ranges_are_compared_as_before(source, status):
+    assert _single_check("150–250 °C", source).status == status
+
+
+@pytest.mark.parametrize(("claim", "source"), [
+    ("growth from 500 MW in 2020 to 4,500 MW in 2023", "500 MW in 2020 and 4,500 MW in 2023"),
+    ("growth from 1,000 cycles in 2019 to 5,000 cycles", "1,000 cycles in 2019 and 5,000 cycles later"),
+    ("that capacity rose by 2030 to 4,500 MW", "4,500 MW by 2030"),
+])
+def test_a_year_before_to_does_not_open_a_range(claim, source):
+    assert _single_check(claim, source).status == "grounded"
+
+
+@pytest.mark.parametrize("text", [
+    "from 2000 to 4500 MW",
+    "between 2000 and 4500 MW",
+    "a range of 2000 to 4500 MW",
+    "2000 MW to 4500 MW",
+    "2000~4500 MW",
+    "2000至4500 MW",
+    "$2000 to $4500",
+    "USD 2000 to 4500",
+])
+def test_a_lower_end_that_looks_like_a_year_stays_a_range(text):
+    assert [stated.figure[0] for stated in _word_ranges(text)] == ["2000–4500"]
+
+
+def test_a_lower_end_with_a_thousands_separator_stays_a_range():
+    check = _single_check("2,000 to 4,500 MW", "values of 2000-4500 MW")
+    assert (check.status, check.grounded) == ("grounded", ("2000–4500 mw",))
