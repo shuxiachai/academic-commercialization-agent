@@ -322,11 +322,19 @@ def _switches(browser, base: str, log: dict) -> dict:
     return seen
 
 
-def _expect_verify_notice(page: Page, email: str) -> str:
-    expect(page.locator("#verify-notice")).to_be_visible()
+def _expect_verify_notice(page: Page, email: str, *, where: str = "sidebar") -> str:
+    active, inactive = (
+        ("#verify-notice", "#compose-verify-notice")
+        if where == "sidebar"
+        else ("#compose-verify-notice", "#verify-notice")
+    )
+    text_sel = "#verify-text" if where == "sidebar" else "#compose-verify-text"
+    resend_sel = "#verify-resend" if where == "sidebar" else "#compose-verify-resend"
+    expect(page.locator(active)).to_be_visible()
+    expect(page.locator(inactive)).to_be_hidden()
     expected = page.evaluate(_SAID, "verify_notice").replace("{email}", email)
-    expect(page.locator("#verify-text")).to_have_text(expected)
-    expect(page.locator("#verify-resend")).to_have_text(page.evaluate(_SAID, "verify_resend"))
+    expect(page.locator(text_sel)).to_have_text(expected)
+    expect(page.locator(resend_sel)).to_have_text(page.evaluate(_SAID, "verify_resend"))
     assert expected.count(email) == 1
     return expected
 
@@ -342,20 +350,31 @@ def _verification_notice(browser, base: str, log: dict) -> dict:
             page.goto(base + "/")
             expect(page.locator("#workbench")).to_be_visible()
             notice = page.locator("#verify-notice")
+            compose_notice = page.locator("#compose-verify-notice")
             if verified:
                 expect(notice).to_be_hidden()
+                expect(compose_notice).to_be_hidden()
                 page.locator("#ui-lang").select_option("Simplified Chinese")
                 expect(notice).to_be_hidden()
+                expect(compose_notice).to_be_hidden()
                 seen["verified"] = "hidden in English and Chinese"
                 continue
 
-            seen["English first"] = _expect_verify_notice(page, email)
+            seen["English first"] = _expect_verify_notice(page, email, where="sidebar")
             page.locator("#ui-lang").select_option("Simplified Chinese")
-            seen["Simplified Chinese"] = _expect_verify_notice(page, email)
+            seen["Simplified Chinese"] = _expect_verify_notice(page, email, where="sidebar")
             page.locator("#ui-lang").select_option("English")
-            seen["English again"] = _expect_verify_notice(page, email)
+            seen["English again"] = _expect_verify_notice(page, email, where="sidebar")
             assert seen["English first"] == seen["English again"]
             assert seen["English first"] != seen["Simplified Chinese"]
+
+            # Collapsed desktop sidebar moves the notice to the start page and keeps its language in sync.
+            page.locator("#collapse-btn").click()
+            assert _expect_verify_notice(page, email, where="compose") == seen["English first"]
+            page.locator("#collapse-btn").click()
+            page.locator("#ui-lang").select_option("Simplified Chinese")
+            page.locator("#collapse-btn").click()
+            assert _expect_verify_notice(page, email, where="compose") == seen["Simplified Chinese"]
         except Exception:
             capture_failure(page, {"journey": f"verification notice verified={verified}"})
             raise

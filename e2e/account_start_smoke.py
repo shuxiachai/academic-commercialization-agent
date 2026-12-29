@@ -51,10 +51,12 @@ REPORT = f"# {TOPIC}\n\n## Summary\n\n{REPORT_SENTENCE}\n"
 
 COPY = {
     "en-US": {
-        "unverified": "Verify your email address first: open the link we sent, or send it again from the sidebar.",
+        "unverified": "Verify your email address first: open the link we sent, or press Send again.",
         "keys_title": "Use your own API keys",
         "keys_required": "Add your API keys before starting: accounts run on their own keys.",
         "notice": f"Verify your email: a link was sent to {EMAIL}. Assessments start once it is opened.",
+        "resend": "Send again",
+        "correct": "Wrong address? Change it",
         "verified_sign_in": "Email verified. Sign in to continue.",
         "expired": "This verification link has expired. Sign in and send a new one.",
         "invalid": "This verification link is not valid. Sign in and send a new one.",
@@ -76,10 +78,12 @@ COPY = {
         "delete": "Delete",
     },
     "zh-CN": {
-        "unverified": "请先验证邮箱：打开我们发给你的链接，或在侧栏重新发送。",
+        "unverified": "请先验证邮箱：打开我们发给你的链接，或点“重新发送”。",
         "keys_title": "使用自己的 API Key",
         "keys_required": "开始前请先添加你的 API Key：账号运行需使用自己的 Key。",
         "notice": f"请验证邮箱：验证链接已发到 {EMAIL}，打开后即可开始评估。",
+        "resend": "重新发送",
+        "correct": "邮箱写错了？修改",
         "verified_sign_in": "邮箱已验证，请登录后继续。",
         "expired": "这个验证链接已过期。请登录后重新发送。",
         "invalid": "这个验证链接无效。请登录后重新发送。",
@@ -126,10 +130,22 @@ def _account(state: dict) -> dict:
 
 
 def _accounts(state: dict) -> dict:
-    return {**ACCOUNTS, "trial_runs": 1 if state["trial_runs_left"] else 0}
+    return {
+        **ACCOUNTS,
+        "notices": state.get("notices", True),
+        "trial_runs": 1 if state["trial_runs_left"] else 0,
+    }
 
 
 def _access(state: dict) -> dict:
+    if state.get("no_accounts"):
+        return {
+            "ok": True,
+            "plan_preview": False,
+            "daily_quota": False,
+            "accounts": None,
+            "account": None,
+        }
     return {
         "ok": True,
         "plan_preview": False,
@@ -179,7 +195,7 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 audit["unexpected"].append(f"External request: {request.method} {request.url}")
                 route.abort()
             elif request.method == "GET" and path == "/api/access/check":
-                if request.headers.get("authorization") == f"Bearer {SESSION_TOKEN}":
+                if state.get("no_accounts") or request.headers.get("authorization") == f"Bearer {SESSION_TOKEN}":
                     _json(route, _access(state))
                 else:
                     _json(route, {
@@ -196,7 +212,7 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 if require_session(route):
                     _json(route, _saved_keys(state))
             elif request.method == "GET" and path == "/api/runs":
-                if require_session(route):
+                if state.get("no_accounts") or require_session(route):
                     _json(route, {
                         "runs": [], "total": 0, "active_runs": [], "at_capacity": False,
                     })
@@ -264,6 +280,16 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 else:
                     audit["unexpected"].append(f"Unexpected resend outcome: {outcome!r}")
                     _json(route, {"detail": "Fixture resend outcome did not match."}, status=500)
+            elif request.method == "POST" and path == "/api/auth/email/correct":
+                if not require_session(route):
+                    return
+                body = _body(request, audit)
+                audit["requests"].append({"method": request.method, "path": path, "body": body})
+                if body and isinstance(body.get("new_email"), str):
+                    state["email"] = body["new_email"]
+                    _json(route, _account(state), status=202)
+                else:
+                    _json(route, {"detail": "Fixture correction body did not match."}, status=422)
             elif request.method == "PUT" and path == "/api/auth/keys":
                 if not require_session(route):
                     return
@@ -914,6 +940,159 @@ def _ended_case(browser, base: str, locale: str, viewport: dict, name: str) -> d
     return audit
 
 
+def _verify_notice_case(browser, base: str, locale: str) -> dict:
+    """Issue #1384: start-page verify notice on phone and collapsed desktop."""
+    copy = COPY[locale]
+    corrected = "fixed@example.test"
+    audit = {"requests": [], "me": 0, "unexpected": [], "page_errors": []}
+    state = {"verified": False, "keys_saved": True, "trial_runs_left": 0, "resend": "sent", "notices": True}
+
+    def expect_single_notice(page: Page, where: str, email: str, *, can_correct: bool = True) -> None:
+        sidebar_notice = page.locator("#verify-notice")
+        compose_notice = page.locator("#compose-verify-notice")
+        expected_text = copy["notice"].replace(EMAIL, email)
+        if where == "compose":
+            expect(compose_notice).to_be_visible()
+            expect(compose_notice).to_be_in_viewport()
+            expect(sidebar_notice).to_be_hidden()
+            expect(page.locator("#compose-verify-text")).to_have_text(expected_text)
+            expect(page.locator("#compose-verify-resend")).to_have_text(copy["resend"])
+            if can_correct:
+                expect(page.locator("#compose-verify-correct")).to_be_visible()
+                expect(page.locator("#compose-verify-correct")).to_have_text(copy["correct"])
+            else:
+                expect(page.locator("#compose-verify-correct")).to_be_hidden()
+        elif where == "sidebar":
+            expect(sidebar_notice).to_be_visible()
+            expect(sidebar_notice).to_be_in_viewport()
+            expect(compose_notice).to_be_hidden()
+            expect(page.locator("#verify-text")).to_have_text(expected_text)
+            expect(page.locator("#verify-resend")).to_have_text(copy["resend"])
+            if can_correct:
+                expect(page.locator("#verify-correct")).to_be_visible()
+                expect(page.locator("#verify-correct")).to_have_text(copy["correct"])
+            else:
+                expect(page.locator("#verify-correct")).to_be_hidden()
+        else:
+            expect(sidebar_notice).to_be_hidden()
+            expect(compose_notice).to_be_hidden()
+        expect(page.get_by_role("status").filter(has_text=email)).to_have_count(0 if where == "none" else 1)
+
+    # 1. Phone (390x844): visible on start page without opening the menu, fits first screen,
+    #    Send again sends one request, Wrong address? Change it opens the correction form,
+    #    and opening/closing the menu keeps strictly one notice in the a11y tree.
+    context = _context(browser, base, locale, signed_in=True)
+    _routes(context, base, audit, state)
+    page = context.new_page()
+    page.set_viewport_size(PHONE)
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    try:
+        _open(page, base)
+        expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+        expect_single_notice(page, "compose", EMAIL)
+
+        topic_box = page.locator("#topic").bounding_box()
+        run_box = page.locator("#run-btn").bounding_box()
+        assert topic_box is not None and run_box is not None
+        assert topic_box["y"] + topic_box["height"] <= PHONE["height"], (locale, topic_box)
+        assert run_box["y"] + run_box["height"] <= PHONE["height"], (locale, run_box)
+        overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        assert overflow <= 1, (locale, overflow)
+
+        page.locator("#compose-verify-resend").click()
+        _toast(page, copy["sent"])
+        assert audit["requests"] == [{"method": "POST", "path": "/api/auth/verify/resend", "body": None}]
+
+        page.locator("#compose-verify-correct").click()
+        expect(page.locator("#account-settings")).to_be_visible()
+        expect(page.locator("#settings-email")).to_have_value(EMAIL)
+        expect(page.locator("#settings-email")).to_be_focused()
+        page.locator("#settings-email").fill(corrected)
+        page.locator("#settings-email-password").fill("secret-pass-123")
+        page.locator("#settings-email-submit").click()
+        wait_for_count(page, audit["requests"], 2, "resend and email correction")
+        page.locator("#settings-close").click()
+        expect(page.locator("#gate")).to_be_hidden()
+        expect_single_notice(page, "compose", corrected)
+
+        _open_phone_sidebar(page)
+        expect_single_notice(page, "sidebar", corrected)
+        page.keyboard.press("Escape")
+        expect_single_notice(page, "compose", corrected)
+
+        _set_hidden(page, True)
+        state["verified"] = True
+        _set_hidden(page, False)
+        expect_single_notice(page, "none", corrected)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "case": "verify_notice_phone", "state": state, **audit})
+        raise
+    finally:
+        context.close()
+
+    # 2. Phone with mail notices disabled: Wrong address? Change it stays hidden.
+    no_mail_state = {"verified": False, "keys_saved": True, "trial_runs_left": 0, "resend": "sent", "notices": False}
+    context = _context(browser, base, locale, signed_in=True)
+    _routes(context, base, audit, no_mail_state)
+    page = context.new_page()
+    page.set_viewport_size(PHONE)
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    try:
+        _open(page, base)
+        expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+        expect_single_notice(page, "compose", EMAIL, can_correct=False)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "case": "verify_notice_no_mail", **audit})
+        raise
+    finally:
+        context.close()
+
+    # 3. Desktop (1440x900): sidebar open -> sidebar notice; collapsed -> start-page notice.
+    desktop_state = {"verified": False, "keys_saved": True, "trial_runs_left": 0, "resend": "sent", "notices": True}
+    context = _context(browser, base, locale, signed_in=True)
+    _routes(context, base, audit, desktop_state)
+    page = context.new_page()
+    page.set_viewport_size(DESKTOP)
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    try:
+        _open(page, base)
+        expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+        expect_single_notice(page, "sidebar", EMAIL)
+        page.locator("#collapse-btn").click()
+        expect_single_notice(page, "compose", EMAIL)
+        page.locator("#collapse-btn").click()
+        expect_single_notice(page, "sidebar", EMAIL)
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "case": "verify_notice_desktop", **audit})
+        raise
+    finally:
+        context.close()
+
+    # 4. Verified account and no-account deployment show neither notice at phone or desktop width.
+    for variant, extra in (("verified", {"verified": True}), ("no_accounts", {"verified": True, "no_accounts": True})):
+        for viewport in (PHONE, DESKTOP):
+            vstate = {"verified": True, "keys_saved": True, "trial_runs_left": 0, "resend": "sent", **extra}
+            context = _context(browser, base, locale, signed_in=not vstate.get("no_accounts"))
+            _routes(context, base, audit, vstate)
+            page = context.new_page()
+            page.set_viewport_size(viewport)
+            page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+            try:
+                _open(page, base)
+                expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+                expect(page.locator("#verify-notice")).to_be_hidden()
+                expect(page.locator("#compose-verify-notice")).to_be_hidden()
+            except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+                capture_failure(page, {"locale": locale, "case": f"verify_notice_{variant}", "viewport": viewport})
+                raise
+            finally:
+                context.close()
+
+    assert not audit["unexpected"], audit["unexpected"]
+    assert not audit["page_errors"], audit["page_errors"]
+    return audit
+
+
 def main() -> None:
     app = FastAPI()
     reached_server: list[str] = []
@@ -948,6 +1127,9 @@ def main() -> None:
                 _case(browser, base, locale, name)
                 for locale in ("en-US", "zh-CN")
                 for name in cases
+            ] + [
+                _verify_notice_case(browser, base, locale)
+                for locale in ("en-US", "zh-CN")
             ] + [
                 _ended_case(browser, base, locale, viewport, name)
                 for locale in ("en-US", "zh-CN")
