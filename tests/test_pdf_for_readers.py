@@ -340,7 +340,8 @@ def test_the_first_page_of_a_traditional_chinese_pdf_is_in_traditional_chinese(r
     for said in ("評估範圍：決策支援：", "決策結論", "暫緩", "報告原文：", "評估摘要", "較強·商業化就緒度",
                  "技術就緒度·TRL", "來源：共24筆·學術8·專利8·市場8",
                  "自動檢查：5項檢查中有1項提出提醒，使用本報告前建議先閱讀（引用查核）",
-                 "決策情境：已提供：決策支援", "報告本身的摘要：", "最大風險：耐久性尚未證實。", "建議的第一步："):
+                 "決策情境：已提供：決策支援", "報告本身的摘要：", "最大風險：耐久性尚未證實。",
+                     "評分卡列出的一個機會："):
         assert said in first, said
     for page in pages:
         flat = _flat(page).replace("GO / NO-GO", "").replace("made-up", "").replace("DEFER", "")

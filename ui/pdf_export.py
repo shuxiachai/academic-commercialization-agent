@@ -129,7 +129,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: followed by once as no conclusion.
 #: v31, too: the brief names the route from a line such as "Preferred route: license
 #: it. Reasons:", not the first reason below it.
-DISPLAY_MARK = "report-display:v31"
+#: v32: the brief labels the scorecard's first opportunity, when the report
+#: names no step, "An opportunity on the scorecard", not "First recommended step".
+DISPLAY_MARK = "report-display:v32"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
