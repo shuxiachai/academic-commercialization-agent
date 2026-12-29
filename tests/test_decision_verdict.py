@@ -181,6 +181,89 @@ def test_a_french_condition_on_a_go_reads_as_conditional(verdict, sentence):
     assert (found["status"], found["verdict"]) == ("stated", verdict), found
 
 
+# A conclusion in another language whose line goes on, or that is a sentence
+# (#1617): the condition of a GO, a reason, an "until", a fixed name.
+@pytest.mark.parametrize("verdict, sentence", [
+    ("conditional_go", "Decisión: GO, condicionada a que el piloto termine."),
+    ("conditional_go", "Decisión: GO, siempre que el piloto termine [A1]."),
+    ("conditional_go", "Decisión: GO (sujeto a la revisión de patentes)."),
+    ("conditional_go", "Decisión: GO condicional."),
+    ("conditional_go", "La conclusión es GO condicionado."),
+    ("conditional_go", "La conclusión es GO, a condición de que el piloto termine."),
+    ("defer", "Decisión: DEFER, hasta que haya datos."),
+    ("defer", "**Recomendación:** DEFER, debido a la falta de datos [A1]."),
+    ("no_go", "Decisión: NO-GO, porque el coste es alto."),
+    ("go", "Decisión: GO, porque el piloto terminó."),
+    ("go", "La conclusión es GO."),
+    ("conditional_go", "Decisão: GO, desde que o piloto termine."),
+    ("conditional_go", "Decisão: GO condicionado à revisão das patentes."),
+    ("conditional_go", "Conclusão: GO condicionado."),
+    ("no_go", "Decisão: NO-GO, porque o custo é alto."),
+    ("defer", "Recomendação: DEFER até que haja dados."),
+    ("defer", "A conclusão é DEFER."),
+    ("conditional_go", "Decisione: GO, a condizione che il pilota riesca."),
+    ("conditional_go", "Decisione: GO, purché il pilota riesca."),
+    ("conditional_go", "Raccomandazione: GO condizionato."),
+    ("defer", "Decisione: DEFER, finché mancano i dati."),
+    ("no_go", "Decisione: NO-GO, perché il costo è alto."),
+    ("defer", "La conclusione è DEFER."),
+    ("conditional_go", "Entscheidung: GO, sofern der Pilot gelingt."),
+    ("conditional_go", "Entscheidung: GO unter der Bedingung, dass der Pilot gelingt."),
+    ("conditional_go", "Empfehlung: bedingtes GO."),
+    ("defer", "Entscheidung: DEFER, bis Daten vorliegen."),
+    ("no_go", "Entscheidung: NO-GO, da die Kosten hoch sind."),
+    ("defer", "Die Schlussfolgerung lautet DEFER."),
+    ("conditional_go", "Décision : GO, sous réserve de la revue des brevets."),
+    ("conditional_go", "Décision : GO conditionnel."),
+    ("defer", "Décision : DEFER, faute de données."),
+    ("defer", "Décision : DEFER, jusqu'à la fin du pilote."),
+    ("go", "Décision : GO, car le pilote a réussi."),
+    ("defer", "La conclusion est DEFER."),
+    ("conditional_go", "Решение: GO, при условии успешного пилота."),
+    ("no_go", "Решение: NO-GO, так как затраты высоки."),
+    ("defer", "Рекомендация: DEFER, пока нет данных."),
+    ("defer", "Вывод — DEFER."),
+    ("conditional_go", "結論：条件付きGO。"),
+    ("conditional_go", "結論は条件付きGOである。"),
+    ("conditional_go", "최종 판단: 조건부 GO."),
+])
+def test_a_conclusion_that_goes_on_in_another_language_is_read(verdict, sentence):
+    found = _one(sentence)
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
+# An "if" after the verdict, a condition before it, a denial, and a word that
+# means something else in this language than in another one.
+@pytest.mark.parametrize("sentence", [
+    "Decisión: GO si el piloto termina.",
+    "Decisión: GO, si el piloto termina.",
+    "La conclusión no es GO.",
+    "Si el piloto falla, la conclusión es NO-GO.",
+    "Decisión: GO, hasta que haya datos.",
+    "Decisión: GO/NO-GO, porque falta el dato.",
+    "Decisión: GO, desde que terminó el piloto.",
+    "Decisão: GO se o piloto passar.",
+    "A conclusão não é GO.",
+    "Decisione: GO, da confermare.",
+    "Decisione: GO, se il pilota riesce.",
+    "Entscheidung: NO-GO, wenn der Pilot scheitert.",
+    "Entscheidung: GO, falls der Pilot gelingt.",
+    "Die Schlussfolgerung lautet nicht GO.",
+    "Décision : GO, si le pilote réussit.",
+    "La conclusion n'est pas GO.",
+    "Решение: GO, если пилот успешен.",
+    "Вывод — не GO.",
+])
+def test_a_gate_or_a_denial_in_another_language_stays_unread(sentence):
+    assert _one(sentence)["status"] == "not_stated"
+
+
+def test_a_conditional_go_by_name_takes_its_reason_from_the_next_sentence():
+    assert decision_verdict._says_only_the_verdict("La conclusión es GO condicionado.")
+    assert decision_verdict._says_only_the_verdict("結論：条件付きGO。")
+    assert not decision_verdict._says_only_the_verdict("Decisión: DEFER, hasta que haya datos.")
+
+
 @pytest.mark.parametrize("verdict, sentence", [
     *((verdict, f"{lead}{tail}") for lead in ("决策结论：", "结论为 ") for verdict, tail in [
         # "If" forms after the verdict make the sentence a criterion, not a conclusion.
@@ -407,7 +490,6 @@ def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     "Décision : GO si le pilote réussit [A1].",
     "Décision : NO_GO si la perte dépasse 3 % par an [A1].",
     "Décision : GO (si le pilote réussit) [A1].",
-    "Décision : GO, sous réserve de la revue des brevets.",
     "파일럿이 통과하면 결론은 GO이다 [A1].",
     "결론은 DEFER가 아니다 [A1].",
     "パイロットが合格すれば、結論はGOである[A1]。",

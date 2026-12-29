@@ -170,8 +170,16 @@ _CHINESE_LABEL = re.compile(
 # make a line a gate's or deny it ("se", "경우", "아니다", "すれば", ...)
 # are known only in English, Chinese and (for a GO's conditions, #1583)
 # French, so "결론은 DEFER가 아니다" stays unread rather than read as said.
+# What may follow the verdict in some of these languages is in
+# _LANGUAGE_CONCLUSIONS below.
 _OTHER_VERDICT = (
-    r"(?P<rest>(?:CONDITIONAL[ _-]GO|NO[ _-]GO|GO|DEFER(?:\s*[（(][^（）()]{1,20}[）)])?))"
+    r"(?P<rest>(?:CONDITIONAL[ _-]GO|条件付き\s*GO|조건부\s*GO|NO[ _-]GO|GO"
+    r"|DEFER(?:\s*[（(][^（）()]{1,20}[）)])?))"
+)
+# A conditional GO by its name in the report's language (#1617).
+_OTHER_CONDITIONAL_NAME = re.compile(
+    r"(?:条件付き|조건부)\s*GO|bedingtes\s+GO|GO\s+(?:condicionad[oa]|condicional|condizionat[oa]|conditionnel)|условное\s+GO",
+    re.IGNORECASE,
 )
 _OTHER_LABEL = re.compile(
     r"^(?:conclusão|decisão"
@@ -193,6 +201,83 @@ _OTHER_STATEMENT = re.compile(
     r"^(?:(?:(?:따라서|그러므로)\s+)?(?:본\s*(?:보고서|평가)의\s+)?(?:최종\s*)?(?:결론|판단)은"
     r"|(?:(?:したがって|よって)、?)?(?:本(?:報告書?|評価)の)?(?:最終)?(?:結論|判断)は)"
     rf"\s*{_OTHER_VERDICT}\s*(?:이다|입니다|である|です)\s*[.。]?$",
+)
+
+
+def _language_conclusion(
+    *, labels: str, statement: str, conditions: str, reasons: str, until: str, name: str,
+) -> re.Pattern[str]:
+    """A conclusion line in one language, after a label or as a plain sentence:
+    the verdict alone, a GO with a condition, or a verdict with its reason.
+    DEFER and NO-GO may also go on with an "until". The words that open what
+    follows are fixed lists, so an "if" after the verdict, a denial and any
+    other word leave the line unread."""
+    lead = r"\s*[,，;(（—–-]?\s*"
+    end = r"(?!\w)"
+    return re.compile(
+        rf"^(?:(?:{labels})\s*[:：]|{statement})\s*(?P<rest>"
+        rf"(?P<conditional>CONDITIONAL[ _-]GO|{name}|GO(?={lead}(?:{conditions}){end}))(?:{lead}(?:{conditions}|{reasons}){end}.*)?"
+        rf"|(?P<no_go>NO[ _-]GO)(?:{lead}(?:{reasons}|{until}){end}.*)?"
+        rf"|(?P<defer>DEFER)(?:{lead}(?:{reasons}|{until}){end}.*)?"
+        rf"|(?P<go>GO)(?:{lead}(?:{reasons}){end}.*)?"
+        r")\s*[.。]?$",
+        re.IGNORECASE,
+    )
+
+
+# One entry per language (#1617), because a word can mean different things in
+# two of them: German "da" gives a reason, Italian "da confermare" says that
+# the GO is still to be confirmed. Spanish "desde que" is "since", Portuguese
+# "desde que" a condition.
+_LANGUAGE_CONCLUSIONS = (
+    _language_conclusion(  # Spanish
+        labels=r"conclusión|decisión|recomendación",
+        statement=r"la\s+conclusión\s+es",
+        conditions=r"condicionad[oa]\s+a|siempre\s+(?:que|y\s+cuando)|sujet[oa]\s+a|a\s+condición\s+de",
+        reasons=r"porque|debido\s+a|ya\s+que|dado\s+que|puesto\s+que",
+        until=r"hasta(?:\s+que)?",
+        name=r"GO\s+(?:condicionad[oa]|condicional)(?!\s+a\b)",
+    ),
+    _language_conclusion(  # Portuguese
+        labels=r"conclusão|decisão|recomendação",
+        statement=r"a\s+conclusão\s+é",
+        conditions=r"desde\s+que|condicionad[oa]\s+[aà]|sujeit[oa]\s+[aà]|com\s+a\s+condição\s+de",
+        reasons=r"porque|devido\s+[aà]|dado\s+que|já\s+que|uma\s+vez\s+que|pois",
+        until=r"até(?:\s+que)?",
+        name=r"GO\s+(?:condicionad[oa]|condicional)(?!\s+[aà]\b)",
+    ),
+    _language_conclusion(  # Italian
+        labels=r"conclusione|decisione|raccomandazione",
+        statement=r"la\s+conclusione\s+è",
+        conditions=r"a\s+condizione|purché|condizionat[oa]\s+a|subordinat[oa]\s+a",
+        reasons=r"perché|poiché|dato\s+che|a\s+causa\s+di",
+        until=r"finché|fino\s+a",
+        name=r"GO\s+condizionat[oa](?!\s+a\b)",
+    ),
+    _language_conclusion(  # German
+        labels=r"entscheidung|schlussfolgerung|fazit|empfehlung",
+        statement=r"die\s+schlussfolgerung\s+lautet",
+        conditions=r"sofern|unter\s+der\s+bedingung|vorbehaltlich|vorausgesetzt",
+        reasons=r"weil|da|denn|wegen|aufgrund|mangels",
+        until=r"bis",
+        name=r"bedingtes\s+GO",
+    ),
+    _language_conclusion(  # French
+        labels=r"(?:conclusion|décision|recommandation)(?:\s+(?:décisionnelle|finale))?",
+        statement=r"la\s+conclusion\s+est",
+        conditions=r"sous\s+(?:réserve|condition)|à\s+(?:la\s+)?condition|pourvu\s+que",
+        reasons=r"car|parce\s+que|faute\s+de|en\s+raison\s+de|puisque",
+        until=r"jusqu['’]\s?(?:à|au|aux|en)",
+        name=r"GO\s+conditionnel",
+    ),
+    _language_conclusion(  # Russian
+        labels=r"итог(?:\s+решения)?|решение|вывод|рекомендация",
+        statement=r"вывод\s*[—–-]",
+        conditions=r"при\s+условии",
+        reasons=r"так\s+как|потому\s+что|поскольку|из-за",
+        until=r"пока|до",
+        name=r"условное\s+GO",
+    ),
 )
 _STATEMENT = re.compile(
     rf"\b{_CONCLUSION_NOUN}\b(?P<between>[^.;:!?。；：]{{0,80}}?)"
@@ -434,9 +519,17 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
     for label, text in ((_LABEL, zh), (_CHINESE_LABEL, zh), (_OTHER_LABEL, plain), (_OTHER_STATEMENT, plain)):
         match = label.match(text)
         if match and not _CONDITIONED_LABEL.search(zh[:match.start("rest")]):
+            if _OTHER_CONDITIONAL_NAME.fullmatch(match["rest"]):
+                return "conditional_go", True
             code = _bound_verdict(zh[match.start("rest"):match.end("rest")], labelled=True)
             if code:
                 return code, True
+    # Tried after the rules above, which read an English or a French
+    # "Conclusion :" with its own conditions.
+    for pattern in _LANGUAGE_CONCLUSIONS:
+        match = pattern.match(plain)
+        if match:
+            return next(code for name, code in _CODES.items() if match[name]), True
     # Every tie in the sentence is tried, not only the first. "In
     # decision-support mode the preferred route is a licence; however, the
     # conclusion is DEFER because..." has two such nouns before an "is", and
@@ -507,6 +600,14 @@ def _says_only_the_verdict(statement: str) -> bool:
         if match:
             zh = zh[match.start("rest"):match.end("rest")]
             break
+    else:
+        for language in _LANGUAGE_CONCLUSIONS:
+            match = language.match(plain)
+            if match:
+                zh = zh[match.start("rest"):match.end("rest")]
+                break
+    if _OTHER_CONDITIONAL_NAME.fullmatch(zh):
+        return True
     for pattern in (_LABELLED_TOKEN, _CHINESE_TOKEN):
         token = pattern.search(zh)
         if not token:
