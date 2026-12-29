@@ -1503,7 +1503,14 @@ def _exercise_run_print(page: Page, base_url: str, run_id: str) -> int:
         page_counts.append(len(pages))
 
         page.emulate_media(media="screen", color_scheme=theme)
-        citation.click()
+        if theme == "light":
+            # Printing can dispatch a resize, which closes the citation card.
+            # Force this path in one theme; leave the other unforced.
+            page.evaluate("() => window.dispatchEvent(new Event('resize'))")
+            expect(page.locator("body > .cite-card")).to_have_count(0)
+        # Escape is idempotent even if a late resize has just closed the card.
+        # Clicking the chip would toggle a closed card back open.
+        page.keyboard.press("Escape")
         expect(page.locator("body > .cite-card")).to_have_count(0)
         after = screen_state()
         assert after == before, f"Run print changed the {theme} screen layout: {before!r} -> {after!r}"
