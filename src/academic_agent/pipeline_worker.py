@@ -182,7 +182,8 @@ def _recover_from_reviewer_failure(
     *,
     task_complete: Callable[[Any], None] | None = None,
     checkpoint_complete: Callable[[int, Any], None] | None = None,
-) -> tuple[list[Any], dict[str, str]] | None:
+    check_rejections: Any | None = None,
+) -> tuple[list[Any], dict[str, Any]] | None:
     """Deliver Task 4's validated draft when only Task 5 failed.
 
     Review is defense in depth, not the sole validator: Task 4 has already
@@ -214,6 +215,14 @@ def _recover_from_reviewer_failure(
         or getattr(scoring_task, "output", None) is not None
     ):
         return None
+
+    # Take any recorded reviewer rejection before scoring runs, so a later
+    # scorer guardrail failure is recorded as the scorer's own.
+    reviewer_failure = (
+        check_rejections.take_failure("reviewer")
+        if check_rejections is not None
+        else None
+    )
 
     review_output = copy.copy(report_output)
     review_task.output = review_output
@@ -251,7 +260,7 @@ def _recover_from_reviewer_failure(
         file=sys.stderr,
         flush=True,
     )
-    return outputs, {
+    quality_review: dict[str, Any] = {
         "status": "fallback",
         "reason": (
             "Quality review did not complete; the report is the unchanged "
@@ -259,6 +268,10 @@ def _recover_from_reviewer_failure(
         ),
         "failure_type": type(error).__name__,
     }
+    if reviewer_failure is not None:
+        quality_review["check"] = reviewer_failure["check"]
+        quality_review["attempts"] = reviewer_failure["attempts"]
+    return outputs, quality_review
 
 
 def _configure_node_deadlines(agents: list[Any], runtime_budget: RuntimeBudget) -> None:
@@ -1350,6 +1363,7 @@ def main() -> None:
                 checkpoint_complete=lambda index, output: (
                     checkpoint_runtime.commit_manual_output(task_node(index), output)
                 ),
+                check_rejections=check_rejections,
             )
             if recovered is None:
                 raise

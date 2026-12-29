@@ -16,10 +16,16 @@ _MARKERS: Final[tuple[tuple[str, str], ...]] = (
     ("Return exactly one valid JSON object", "analysis_format"),
     ("has no source_ids", "finding_without_sources"),
     ("references unknown sources", "unknown_source_ids"),
+    ("Report body cites unknown source IDs", "unknown_source_ids"),
     ("duplicate source IDs", "duplicate_ids"),
     ("is duplicated", "duplicate_ids"),
     ("must state its limitations", "estimate_without_limitations"),
+    ("Return only a JSON object with a corrections array", "correction_plan"),
+    ("Report is too short", "report_shortened"),
+    ("Report shrank too much", "report_shortened"),
 )
+
+CHECK_CODES: Final[frozenset[str]] = frozenset({*(code for _, code in _MARKERS), "other"})
 
 
 def check_code(message: str) -> str:
@@ -35,6 +41,15 @@ class CheckRejectionRecorder:
     def __init__(self) -> None:
         self.calls: dict[str, int] = {}
         self.failure: dict[str, Any] | None = None
+
+    def take_failure(self, agent: str) -> dict[str, Any] | None:
+        """Remove and return the recorded failure when it belongs to ``agent``."""
+
+        if self.failure is not None and self.failure.get("agent") == agent:
+            failure = self.failure
+            self.failure = None
+            return failure
+        return None
 
     def _wrap(
         self,
