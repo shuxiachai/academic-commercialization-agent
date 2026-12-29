@@ -407,6 +407,7 @@ def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     "Décision : GO si le pilote réussit [A1].",
     "Décision : NO_GO si la perte dépasse 3 % par an [A1].",
     "Décision : GO (si le pilote réussit) [A1].",
+    "Décision : GO, sous réserve de la revue des brevets.",
     "파일럿이 통과하면 결론은 GO이다 [A1].",
     "결론은 DEFER가 아니다 [A1].",
     "パイロットが合格すれば、結論はGOである[A1]。",
