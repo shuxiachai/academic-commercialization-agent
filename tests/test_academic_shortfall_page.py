@@ -256,6 +256,39 @@ class AcademicShortfallPageTests(unittest.TestCase):
         self.assertEqual(shown["summaries"][2], "学术 · 最终筛选去掉 6 篇")
         self.assertEqual(shown["summaries"][-1], "学术 · 复查其他查询取回的 64 个候选 · 0 个通过")
 
+    def test_singular_and_plural_candidate_counts_in_query_audit_rows(self):
+        """#1563: 1 candidate uses the singular in English, 0 and 2 keep the
+        plural, and Chinese stays unchanged for both 1 and 2."""
+        audit = [
+            {"domain": "patent", "query": "[Patents-1] q", "result_count": 1,
+             "accepted_source_ids": ["P1"], "rejected_reasons": []},
+            {"domain": "patent", "query": "[Patents-2] q", "result_count": 2,
+             "accepted_source_ids": ["P1"], "rejected_reasons": []},
+            {"domain": "patent", "query": "[Patents-0] q", "result_count": 0,
+             "accepted_source_ids": [], "rejected_reasons": []},
+            {"domain": "patent", "query": "[Relaxed-Title-Gate] q1", "result_count": 1,
+             "accepted_source_ids": ["P1"], "rejected_reasons": []},
+            {"domain": "patent", "query": "[Relaxed-Title-Gate] q2", "result_count": 2,
+             "accepted_source_ids": ["P1"], "rejected_reasons": []},
+        ]
+        data = {**_diagnostics(), "audit": audit}
+        english = self._run(panel={"data": data, "shortfall": None})["panel"]["summaries"]
+        self.assertEqual(english, [
+            "Patents · 1 candidate · 1 accepted",
+            "Patents · 2 candidates · 1 accepted",
+            "Patents · 0 candidates · 0 accepted",
+            "Patents · rechecked 1 candidate the other queries fetched · 1 accepted",
+            "Patents · rechecked 2 candidates the other queries fetched · 1 accepted",
+        ])
+        chinese = self._run(language="Simplified Chinese", panel={"data": data, "shortfall": None})["panel"]["summaries"]
+        self.assertEqual(chinese, [
+            "专利 · 1 个候选 · 1 个通过",
+            "专利 · 2 个候选 · 1 个通过",
+            "专利 · 0 个候选 · 0 个通过",
+            "专利 · 复查其他查询取回的 1 个候选 · 1 个通过",
+            "专利 · 复查其他查询取回的 2 个候选 · 1 个通过",
+        ])
+
     def test_an_old_run_without_setting_words_and_counts_that_do_not_add_up(self):
         """Runs saved before this change have no setting words; a tally that does
         not add up is shown as three facts, never as a chain it is not."""

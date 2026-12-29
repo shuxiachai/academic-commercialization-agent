@@ -1580,7 +1580,9 @@ function paintGone() {
   const days = reading?.retention_days;
   const kept = Number.isSafeInteger(days) && days > 0;
   line.hidden = Boolean(reading) && !kept;
-  line.textContent = kept ? t("gone_retention_days").replace("{days}", String(days)) : t("gone_retention");
+  line.textContent = kept
+    ? (days === 1 ? t("gone_retention_days_one") : t("gone_retention_days").replace("{days}", String(days)))
+    : t("gone_retention");
 }
 
 /* The draft a running run offers once its review has begun
@@ -3652,7 +3654,7 @@ function paintCapacityLabel() {
   // rather than as policy. Shown on the capacity line rather than in a
   // dialog because it is a standing fact about the deployment, not an event.
   label.title = retention_days
-    ? t("retention_note").replace("{days}", retention_days)
+    ? (retention_days === 1 ? t("retention_note_one") : t("retention_note").replace("{days}", retention_days))
     : t("retention_forever");
 }
 
@@ -4990,7 +4992,7 @@ function drawLandingRetention() {
   const node = $("#landing-retention");
   if (landingRetention === undefined) node.textContent = "";
   else node.textContent = landingRetention
-    ? t("byok_retention").replace("{days}", landingRetention)
+    ? (landingRetention === 1 ? t("byok_retention_one") : t("byok_retention").replace("{days}", landingRetention))
     : t("byok_retention_forever");
 }
 
