@@ -29,7 +29,11 @@ and the secret that opens them is never part of a backup.
 
 What a restore cannot give back: accounts created, passwords changed and
 accounts deleted after the backup was taken. A deleted account returns, and
-its assessments do not.
+its assessments do not. An account created since is gone, and what it ran
+stays on the volume under its number. The backup also holds an older count of
+the numbers given out, so the count is raised past every number still named
+anywhere (api/account_numbers.py): the next account gets a fresh number, and
+those assessments stay with the old one.
 
 The backup file holds password hashes and session token hashes. Treat it as
 a secret: it is written readable by its owner only, and it belongs somewhere
@@ -159,6 +163,9 @@ class Restored:
     live: Inspection
     set_aside: Path | None
     sessions_ended: int
+    highest_number: int                 # new accounts are numbered after this
+    unread: tuple[Path, ...] = ()       # looked at for used numbers, and not readable
+    nothing_higher: bool = False        # no other place named a number above the backup's own
 
 
 def _match_directory_owner(path: Path) -> None:
@@ -174,14 +181,39 @@ def _match_directory_owner(path: Path) -> None:
             os.chown(path, parent.st_uid, parent.st_gid)
 
 
+def _make_ready(path: Path, highest_number: int) -> int:
+    """Clear what must not come back from a backup, and keep used numbers used. Returns the sessions ended."""
+    with contextlib.closing(sqlite3.connect(str(path), timeout=_LOCK_WAIT_SECONDS)) as db, db:
+        ended = db.execute("DELETE FROM sessions").rowcount
+        db.execute("DELETE FROM login_throttle")
+        # A backup must not resurrect proof for a cancelled mailbox change.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_email_changes'").fetchone():
+            db.execute("DELETE FROM pending_email_changes")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'email_tokens'").fetchone():
+            db.execute("DELETE FROM email_tokens WHERE purpose = ?", (accounts._CHANGE,))
+        # Saved API keys go the way of sessions: keys an account removed
+        # or replaced since the backup must not come back into use.
+        # A backup from before the table existed has none to clear.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account_keys'").fetchone():
+            db.execute("DELETE FROM account_keys")
+        accounts.keep_numbers_above(db, highest_number)
+    return ended
+
+
 def restore(source: Path, *, now: float | None = None) -> Restored:
     """Replace the live database with a checked backup.
 
-    The current file is set aside first, whatever state it is in. Then the
-    backup is copied in through SQLite; if the current file is too damaged
-    to be written into, it is removed (its copy is already safe) and the
-    backup is copied into a fresh file. Sessions and lockouts are cleared.
+    The current file is set aside first, whatever state it is in. The backup
+    is then copied to a file beside it, where sessions and lockouts are
+    cleared and the count of account numbers is raised, and only that
+    finished file is copied in through SQLite: the service may be running,
+    and must not register an account in between. If the current file is too
+    damaged to be written into, it is removed (its copy is already safe) and
+    the finished one is copied into a fresh file.
     """
+    # Not at the top: that module reads the runs, and imports this one.
+    from api import account_numbers
+
     checked = examine(source)
     live = _live()
     if live.exists() and source.resolve() == live.resolve():
@@ -204,38 +236,37 @@ def restore(source: Path, *, now: float | None = None) -> Restored:
             _owner_only(set_aside)
         except OSError as exc:
             raise BackupError(f"Could not set the current database aside, so nothing was changed: {exc}") from None
+    ready = live.with_name(live.name + ".restoring")
     try:
+        ready.unlink(missing_ok=True)
+        _copy(source, ready)
+        _owner_only(ready)
+        own = account_numbers.in_database(source)
+        others = account_numbers.everywhere(live)
+        used = own | others
+        ended = _make_ready(ready, used.highest)
         try:
-            _copy(source, live)
+            _copy(ready, live)
         except sqlite3.DatabaseError:
             for stale in (live, live.with_name(live.name + "-journal"), live.with_name(live.name + "-wal"),
                           live.with_name(live.name + "-shm")):
                 stale.unlink(missing_ok=True)
             created = True
-            _copy(source, live)
-        with contextlib.closing(sqlite3.connect(str(live), timeout=_LOCK_WAIT_SECONDS)) as db, db:
-            ended = db.execute("DELETE FROM sessions").rowcount
-            db.execute("DELETE FROM login_throttle")
-            # A backup must not resurrect proof for a cancelled mailbox change.
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_email_changes'").fetchone():
-                db.execute("DELETE FROM pending_email_changes")
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'email_tokens'").fetchone():
-                db.execute("DELETE FROM email_tokens WHERE purpose = ?", (accounts._CHANGE,))
-            # Saved API keys go the way of sessions: keys an account removed
-            # or replaced since the backup must not come back into use.
-            # A backup from before the table existed has none to clear.
-            if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account_keys'").fetchone():
-                db.execute("DELETE FROM account_keys")
+            _copy(ready, live)
     except (sqlite3.Error, OSError) as exc:
         kept = f" The previous file is at {set_aside}." if set_aside else ""
         raise BackupError(f"Restore failed part-way: {exc}.{kept}") from None
+    finally:
+        for leftover in (ready, ready.with_name(ready.name + "-journal")):
+            with contextlib.suppress(OSError):
+                leftover.unlink(missing_ok=True)
     if created:
         _match_directory_owner(live)
     after = examine(live)
     if after.accounts != checked.accounts:
         raise BackupError(f"Restored {after.accounts} account(s) where the backup holds {checked.accounts}. "
                           f"The previous file is at {set_aside}.")
-    return Restored(after, set_aside, ended)
+    return Restored(after, set_aside, ended, used.highest, used.unread, nothing_higher=others.highest <= own.highest)
 
 
 # ── Scheduled backups ───────────────────────────────────────────────────────
@@ -393,6 +424,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"The previous database was set aside at {done.set_aside}. Delete it once the restore is confirmed.")
             print(f"Sessions ended: {done.sessions_ended}. Everyone signs in again with the password they had "
                   "when the backup was made.")
+            print(f"New accounts are numbered from {done.highest_number + 1}, after every number found in use.")
+            if done.unread:
+                shown = ", ".join(map(str, done.unread[:3])) + (", ..." if len(done.unread) > 3 else "")
+                print(f"Note: {len(done.unread)} file(s) could not be read while looking for used numbers: {shown}. "
+                      "A number named only there is not counted."
+                      + (" Nothing else names a number above the backup's own." if done.nothing_higher else "")
+                      + " If a file can be repaired, repair it and restart the service, which looks again.")
     except BackupError as exc:
         print(f"{exc}", file=sys.stderr)
         return 2

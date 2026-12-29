@@ -75,7 +75,7 @@ from academic_agent.pdf_extractor import (  # noqa: E402
     read_paper_text,
 )
 from api import access, accounts, identity, papers, receipts, runs  # noqa: E402  — must follow load_dotenv
-from api import account_backup, account_export, account_keys, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, samples
+from api import account_backup, account_export, account_keys, account_numbers, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, samples
 from api.cleanup import CleanupAudit  # noqa: E402
 from api.maintenance import MaintenanceDeferred  # noqa: E402
 from api.upload_boundary import MAX_UPLOAD_PARSERS, PaperUploadBoundary, release_upload_slot  # noqa: E402
@@ -516,6 +516,8 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
         # Said once, and without the value: it may be most of a real address.
         _LOGGER.warning("The alert robot setting is not usable, so no alerts will be sent. Set exactly one of "
                         "ALERT_FEISHU_WEBHOOK and ALERT_WECOM_WEBHOOK, to the webhook address its robot shows.")
+    # Before the first registration, which must not be given a number already used.
+    await asyncio.to_thread(account_numbers.settle_at_start)
     # Before the first request, so that a run's page and the day's count agree.
     await asyncio.to_thread(runs.refund_restarted_runs)
     task = asyncio.create_task(_reaper())
