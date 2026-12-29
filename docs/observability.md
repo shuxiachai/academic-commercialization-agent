@@ -38,14 +38,19 @@ OTLP/OpenInference semantics rather than to Phoenix storage or UI APIs.
 Tracing is off by default. Start a local Phoenix collector, for example:
 
 ```bash
-docker run --rm -p 6006:6006 arizephoenix/phoenix
+docker run --rm -e PHOENIX_ENABLE_AUTH=false -p 127.0.0.1:6006:6006 -p 127.0.0.1:4317:4317 arizephoenix/phoenix
 ```
+
+Port 6006 is the page you open in the browser, and port 4317 takes the traces.
+Since Phoenix 21, the image asks for a sign-in and refuses traces without an API
+key. The command turns that off, so it opens both ports to your own computer
+only.
 
 Then add the following to `.env`:
 
 ```bash
 AGENT_OBSERVABILITY_ENABLED=true
-PHOENIX_COLLECTOR_ENDPOINT=http://localhost:6006/v1/traces
+PHOENIX_COLLECTOR_ENDPOINT=http://localhost:4317
 PHOENIX_PROJECT_NAME=academic-commercialization-agent
 ```
 
