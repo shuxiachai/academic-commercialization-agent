@@ -121,11 +121,37 @@ _SUPERSCRIPT_EXPONENTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "012
 # "m^2 g^-1", and area alone ("m2", "m²"). Case-sensitive: MA is not mA.
 _PER_GRAM = r"(?:\s*[·/]\s*g|\s*·?\s*g(?:\^[\-−]1|[\-−]1|⁻¹))"
 _SQUARE_METRE = r"m(?:2|²|\^2)"
+# Resistivity, contact resistance and sheet resistance (#1588): ohm with ·cm,
+# ·m, ·cm² or /sq, with prefixes µ, n, m, k, M or none. Both Ω (U+03A9) and
+# Ω (U+2126), and both µ (U+00B5) and μ (U+03BC), are accepted. MΩ gets its
+# own prefix name ("mega") so it stays distinct from mΩ.
+_OHM = r"(?:[ΩΩ]|ohms?)"
+_OHM_SEP = r"(?:\s*[·*.\-]\s*|\s+)"
+_OHM_PREFIXES = (
+    ("", ""),
+    (r"[µμ]", "µ"),
+    ("n", "n"),
+    ("m", "m"),
+    ("k", "k"),
+    ("M", "mega"),
+)
+_OHM_SUFFIXES = (
+    (_OHM_SEP + r"cm(?:2|²|\^2)", "ohm·cm²"),
+    (_OHM_SEP + r"cm(?![\-−]\d)", "ohm·cm"),
+    (_OHM_SEP + r"m(?![\-−]\d)", "ohm·m"),
+    (r"\s*/\s*(?:sq|□)", "ohm/sq"),
+)
+_RESISTANCE_UNITS = tuple(
+    (re.compile(prefix_re + _OHM + suffix_re), prefix_name + suffix_name)
+    for prefix_re, prefix_name in _OHM_PREFIXES
+    for suffix_re, suffix_name in _OHM_SUFFIXES
+)
 _SPECIFIC_UNITS = (
     (re.compile(r"mAh" + _PER_GRAM), "mah/g"),
     (re.compile(r"mA" + _PER_GRAM), "ma/g"),
     (re.compile(_SQUARE_METRE + _PER_GRAM), "m²/g"),
     (re.compile(r"m(?:2|²)"), "m²"),
+    *_RESISTANCE_UNITS,
 )
 _SPECIFIC_UNIT_PATTERN = (
     r"(?-i:(?:" + "|".join(pattern.pattern for pattern, _unit in _SPECIFIC_UNITS) + r")"
@@ -233,7 +259,7 @@ _FIGURE_UNIT = r"(?:" + _SPECIFIC_UNIT_PATTERN + r"|" + _COMPOUND_PATTERN + r"|"
 # A hyphen requires a complete multi-character unit. A second hyphen
 # may start another word ("300-mm-wide"), but "10-K" is a filing.
 _UNIT_SEPARATOR = (
-    r"(?:" + _UNIT_HYPHEN + r"(?=[a-zµ°][a-zµ²2^])"
+    r"(?:" + _UNIT_HYPHEN + r"(?=[a-zµμ°][a-zµμ²2^Ω\u2126]|[Ω\u2126])"
     r"(?=" + _FIGURE_UNIT + r"(?![\w°℃%/^²³·*⁻]))|\s*)"
 )
 
