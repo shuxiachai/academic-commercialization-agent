@@ -405,6 +405,16 @@ _BOUND_QUALIFIERS = re.compile(
 )
 
 
+def _ends_with_bound_qualifier(text: str) -> bool:
+    """Whether the last words of `text` are one of `_BOUND_QUALIFIERS`.
+
+    Only the end can match, so only the end is searched. The longest of these
+    words has 13 characters; searching the whole text for every figure made
+    the time grow with the square of its length.
+    """
+    return _BOUND_QUALIFIERS.search(text.rstrip()[-40:]) is not None
+
+
 @dataclass(frozen=True)
 class ClaimCheck:
     """One finding's grounding result."""
@@ -508,7 +518,7 @@ def _is_bounded_power(raw: str, before: str) -> bool:
     It is a round number even when a negative exponent makes it a decimal.
     """
     return _power_of_ten(raw) is not None and bool(
-        before.rstrip().endswith("≈") or _BOUND_QUALIFIERS.search(before)
+        before.rstrip().endswith("≈") or _ends_with_bound_qualifier(before)
     )
 
 
@@ -620,10 +630,13 @@ def checkable_figures(text: str) -> list[tuple[str, str]]:
     return _extract_figures(_normalize_number_separators(text or ""))
 
 
-def _extract_figures(text: str) -> list[tuple[str, str]]:
+def _extract_figures(text: str, skip: tuple[tuple[int, int], ...] = ()) -> list[tuple[str, str]]:
+    """The figures of `text`, except those that start inside a span of `skip`."""
     found: list[tuple[str, str]] = []
     seen: set[str] = set()
     for match in _FIGURE_RE.finditer(text):
+        if any(start <= match.start() < end for start, end in skip):
+            continue
         raw = match.group("num")
         unit_raw = (match.group("unit") or "").strip()
         unit = _figure_unit(match, text)
@@ -671,7 +684,7 @@ def _extract_figures(text: str) -> list[tuple[str, str]]:
         # sound sentences. A check that reports correct reasoning as
         # fabrication is one people stop reading.
         before = text[: match.start()]
-        if ("." not in number and _BOUND_QUALIFIERS.search(before)) or _is_bounded_power(raw, before):
+        if ("." not in number and _ends_with_bound_qualifier(before)) or _is_bounded_power(raw, before):
             continue
 
         # A recognised base with an unsupported suffix (1 cm², 2 kg/foo) is
@@ -950,6 +963,78 @@ def _source_figures(text: str) -> list[tuple[str, str]]:
     return figures
 
 
+_RANGE_START = r"(?<![^\W" + _CJK_LETTERS + r"])(?<![.,^±+*/×#\-−–—])"
+_RANGE_NUMBER = r"[+\-−]?" + _LIST_NUMBER
+_RANGE_LOW = rf"(?P<low>{_RANGE_NUMBER})(?:[ \t]*(?P<low_unit>{_FIGURE_UNIT}))?"
+_RANGE_HIGH = rf"(?:[$€£¥₹][ \t]*)?(?P<high>{_RANGE_NUMBER})"
+#: "150 to 250 °C", "150 °C to 250 °C", "150~250 °C", "150至250 °C" and
+#: "between 150 and 250 °C". "And" needs "between": "97 and 95%" is a list.
+_WORD_RANGES = (
+    re.compile(rf"{_RANGE_START}{_RANGE_LOW}(?:{_LIST_SPACE}to{_LIST_SPACE}|[ \t]*[~～〜至到][ \t]*){_RANGE_HIGH}",
+               re.IGNORECASE),
+    re.compile(rf"\bbetween{_LIST_SPACE}(?:[$€£¥₹][ \t]*)?{_RANGE_LOW}{_LIST_SPACE}and{_LIST_SPACE}{_RANGE_HIGH}",
+               re.IGNORECASE),
+)
+
+_OPENS_A_RANGE = re.compile(r"(?:\b(?:from|between|range of|USD|EUR|GBP|JPY|CNY|RMB|INR)|[$€£¥₹])\s*$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class _WordRange:
+    low: str
+    high: str
+    unit: str
+    span: tuple[int, int]
+
+    @property
+    def figure(self) -> tuple[str, str]:
+        """The range as `_extract_figures()` gives one written with a dash."""
+        return f"{self.low}–{self.high}", self.unit
+
+    @property
+    def ends(self) -> tuple[tuple[str, str], tuple[str, str]]:
+        return (self.low, self.unit), (self.high, self.unit)
+
+
+def _word_ranges(text: str) -> list[_WordRange]:
+    """Ranges written without a dash, in text with normalised separators.
+
+    `_extract_figures()` reads their two ends as separate figures and drops a
+    small lower end, because its unit stands only after the upper one.
+    """
+    ranges = []
+    for match in (found for pattern in _WORD_RANGES for found in pattern.finditer(text)):
+        before = text[max(0, match.start("low") - 24): match.start("low")]
+        named = _NAMES_A_NUMBER.search(before)
+        if named is not None and named.group().rstrip().lower() != "between":
+            continue
+        if before.rstrip().endswith(tuple("±×*/^-−–—")):
+            continue
+        # The upper end may go on: "5 to 10–15%", "5 to 10^6 cycles".
+        last = _FIGURE_RE.match(text, match.start("high"))
+        if last is None or last.group("num").rstrip(".,") != match.group("high") or "±" in last.group():
+            continue
+        unit = _figure_unit(last, text)
+        low_unit = match.group("low_unit")
+        if unit.startswith(_UNKNOWN_UNIT) or (low_unit and _normalize_unit(low_unit) != unit):
+            continue
+        # "500 MW in 2020 to 4,500 MW": a year, unless "from" or "between" opens
+        # the range. "$2000 to $4500" and "2000~4500 MW" can't be read that way.
+        joined_by_to = text[match.end("low"): match.start("high")].lstrip().lower().startswith("to")
+        if (joined_by_to and re.fullmatch(r"(?:19|20)\d{2}", match.group("low"))
+                and not _OPENS_A_RANGE.search(before)):
+            continue
+        low, high = _normalize_number(match.group("low")), _normalize_number(match.group("high"))
+        if Decimal(low) >= Decimal(high):
+            continue
+        if not unit and "." not in low + high and (
+            Decimal(high) < _LARGE_ENOUGH or 1900 <= Decimal(low) < Decimal(high) <= 2100
+        ):
+            continue
+        ranges.append(_WordRange(low, high, unit, (match.start("low"), last.end())))
+    return ranges
+
+
 def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
     """Whether a cited source states this round value in the same unit after a bound word.
 
@@ -966,7 +1051,7 @@ def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
             observed = _normalize_number(match.group("num"))
         except (ValueError, InvalidOperation):
             continue
-        if "." in observed or not _BOUND_QUALIFIERS.search(haystack[: match.start()]):
+        if "." in observed or not _ends_with_bound_qualifier(haystack[: match.start()]):
             continue
         if _same_numeric_value(number, observed):
             return True
@@ -1018,9 +1103,11 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
     for finding in getattr(report, "findings", None) or []:
         claim = str(getattr(finding, "claim", "") or "")
         cited_ids = tuple(getattr(finding, "source_ids", None) or ())
-        figures = checkable_figures(claim)
+        claim_text = _normalize_number_separators(claim)
+        figures = _extract_figures(claim_text)
+        word_ranges = _word_ranges(claim_text)
 
-        if not figures:
+        if not figures and not word_ranges:
             # Nothing deterministic to check. Not a pass and not a failure —
             # this screen simply has no opinion about a purely qualitative
             # claim, and saying so beats implying it was verified.
@@ -1052,16 +1139,34 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
 
         haystack = _TEXT_BREAK.join(_source_text(s) for s in cited)
         present = _source_figures(haystack)
+        for stated in _word_ranges(haystack):
+            present.extend((stated.figure, *stated.ends))
         # Something unreadable in a text leaves open whether a figure is missing
         # from it. An excerpt can't show that a figure is missing anyway, so its
         # "25 pages" or "5–10 USD" must not excuse one the other sources lack.
         full_text = _TEXT_BREAK.join(_source_text(s) for s in checkable)
         full_figures = _source_figures(full_text)
+        # A range found as a whole needs no look at its two ends. Of any other,
+        # the ends are figures like the rest. One that `figures` leaves out, such
+        # as the 110 in "110 to 250 °C", can't be compared when it isn't found.
+        found_ranges = [stated for stated in word_ranges if _supported(*stated.figure, present, haystack)]
+        if found_ranges:
+            figures = _extract_figures(claim_text, tuple(stated.span for stated in found_ranges))
+        left_out = [
+            end for stated in word_ranges if stated not in found_ranges for end in stated.ends
+            if end not in figures and (end[0], "") not in figures
+        ]
         readable = [(number, unit) for number, unit in figures if not unit.startswith(_UNKNOWN_UNIT)]
         unreadable = [(number, unit) for number, unit in figures if unit.startswith(_UNKNOWN_UNIT)]
 
-        hit, miss, bounded_in_source = [], [], []
+        hit = [_render(*stated.figure) for stated in found_ranges]
+        miss, bounded_in_source = [], []
         source_unknown_collision = False
+        for number, unit in left_out:
+            if _supported(number, unit, present, haystack):
+                hit.append(_render(number, unit))
+            else:
+                source_unknown_collision = True
         for number, unit in readable:
             if _supported(number, unit, present, haystack):
                 hit.append(_render(number, unit))
