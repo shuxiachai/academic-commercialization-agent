@@ -4459,6 +4459,22 @@ export function draftWording(progress) {
   };
 }
 
+const REVIEW_QUALITY_CHECKS = new Set([
+  "analysis_format", "finding_without_sources", "unknown_source_ids", "duplicate_ids",
+  "estimate_without_limitations", "correction_plan", "report_shortened", "other",
+]);
+
+/* Why the reviewer's answer was rejected, from quality_review; "" without one. */
+function reviewerCheckReason(review) {
+  const { check, attempts } = review ?? {};
+  if (!REVIEW_QUALITY_CHECKS.has(check) || !Number.isSafeInteger(attempts) || attempts < 1) return "";
+  const other = check === "other";
+  return t(other ? "quality_check_failed_other" : "quality_check_failed")
+    .replace("{agent}", () => t("quality_agent_reviewer"))
+    .replace("{n}", attempts)
+    .replace("{check}", () => (other ? "" : t(`quality_check_${check}`)));
+}
+
 export function reliabilityRows(progress) {
   const rows = [];
 
@@ -4479,8 +4495,12 @@ export function reliabilityRows(progress) {
   }
   const review = progress.quality_review;
   if (review?.status === "fallback") {
-    rows.push({ id: "review", tone: "warn", label: t("rel_review"),
-                detail: t("rel_review_fallback") });
+    const base = t("rel_review_fallback");
+    const reason = reviewerCheckReason(review);
+    const detail = reason
+      ? `${base}${language() === "Simplified Chinese" ? "。" : ". "}${reason}`
+      : base;
+    rows.push({ id: "review", tone: "warn", label: t("rel_review"), detail });
   } else if (review?.status === "partial") {
     rows.push({ id: "review", tone: "warn", label: t("rel_review"),
                 detail: t("rel_review_partial")

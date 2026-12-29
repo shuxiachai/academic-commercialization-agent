@@ -251,6 +251,7 @@ def test_nested_audit_fault_is_local_and_reaches_both_http_endpoints(history, fi
      "claim_grounding": {"checked": 2, "ungrounded": 0, "unverifiable": 3}},
     {"quality_review": {"status": "passed"},
      "report_audit": {"status": "completed", "findings": 0}},
+    {"quality_review": {"status": "fallback", "check": "correction_plan", "attempts": 2}},
     {"claim_grounding": {"status": "failed"}, "report_audit": {"status": "unavailable"}},
     {"authority_coverage": {"status": "not_applicable"},
      "component_coverage": {"status": "not_applicable"}},

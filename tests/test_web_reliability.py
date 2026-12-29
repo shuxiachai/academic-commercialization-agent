@@ -219,7 +219,79 @@ class ReliabilityPanelTests(unittest.TestCase):
         panel = self._panel(quality_review={"status": "fallback"})
         row = self._row(panel, "review")
         self.assertEqual(row["tone"], "warn")
+        self.assertEqual(
+            row["detail"],
+            "The reviewer did not complete; the validated writer draft was delivered unchanged",
+        )
         self.assertEqual(panel["verdict"]["tone"], "warn")
+
+        zh = self._panel("Simplified Chinese", quality_review={"status": "fallback"})
+        self.assertEqual(
+            self._row(zh, "review")["detail"],
+            "审查智能体未完成；本次交付的是原样保留的已校验撰写草稿",
+        )
+
+    def test_reviewer_fallback_adds_rejection_reason_when_recorded(self):
+        from academic_agent.check_rejections import CHECK_CODES
+
+        en_base = "The reviewer did not complete; the validated writer draft was delivered unchanged"
+        zh_base = "审查智能体未完成；本次交付的是原样保留的已校验撰写草稿"
+
+        plan = {"status": "fallback", "check": "correction_plan", "attempts": 2}
+        self.assertEqual(
+            self._row(self._panel(quality_review=plan), "review")["detail"],
+            f"{en_base}. The reviewer's answer did not pass the analysis's checks in 2 attempts: "
+            "the list of corrections could not be used.",
+        )
+        self.assertEqual(
+            self._row(self._panel("Simplified Chinese", quality_review=plan), "review")["detail"],
+            f"{zh_base}。审查员的回答 2 次都没有通过评估的检查：更正清单无法使用。",
+        )
+
+        short = {"status": "fallback", "check": "report_shortened", "attempts": 2}
+        self.assertEqual(
+            self._row(self._panel(quality_review=short), "review")["detail"],
+            f"{en_base}. The reviewer's answer did not pass the analysis's checks in 2 attempts: "
+            "the reviewed report was much shorter than the draft.",
+        )
+        self.assertEqual(
+            self._row(self._panel("Simplified Chinese", quality_review=short), "review")["detail"],
+            f"{zh_base}。审查员的回答 2 次都没有通过评估的检查：复核后的报告比草稿短得多。",
+        )
+
+        other = {"status": "fallback", "check": "other", "attempts": 2}
+        self.assertEqual(
+            self._row(self._panel(quality_review=other), "review")["detail"],
+            f"{en_base}. The reviewer's answer did not pass the analysis's checks in 2 attempts.",
+        )
+        self.assertEqual(
+            self._row(self._panel("Simplified Chinese", quality_review=other), "review")["detail"],
+            f"{zh_base}。审查员的回答 2 次都没有通过评估的检查。",
+        )
+
+        for code in sorted(CHECK_CODES):
+            review = {"status": "fallback", "check": code, "attempts": 2}
+            en_detail = self._row(self._panel(quality_review=review), "review")["detail"]
+            zh_detail = self._row(self._panel("Simplified Chinese", quality_review=review), "review")["detail"]
+            self.assertIn("2 attempts", en_detail, code)
+            self.assertNotIn(f"quality_check_{code}", en_detail, code)
+            self.assertIn("2 次", zh_detail, code)
+            self.assertNotIn(f"quality_check_{code}", zh_detail, code)
+
+        # Timeout/older runs and unknown or malformed fields keep the present sentence.
+        for bad in (
+            {"status": "fallback", "failure_type": "TimeoutError"},
+            {"status": "fallback", "check": "invented", "attempts": 2},
+            {"status": "fallback", "check": "failed", "attempts": 2},
+            {"status": "fallback", "check": "correction_plan", "attempts": 0},
+            {"status": "fallback", "check": "correction_plan", "attempts": "2"},
+        ):
+            self.assertEqual(self._row(self._panel(quality_review=bad), "review")["detail"], en_base, bad)
+            self.assertEqual(
+                self._row(self._panel("Simplified Chinese", quality_review=bad), "review")["detail"],
+                zh_base,
+                bad,
+            )
 
     def test_partial_review_is_visible_as_a_warning(self):
         panel = self._panel(

@@ -21,11 +21,12 @@ import shutil
 import subprocess
 import textwrap
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
-from academic_agent import checkpoint_runtime
-from api import runs
+from academic_agent import check_rejections, checkpoint_runtime
+from api import models, runs
 
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / "web" / "static" / "js"
@@ -39,7 +40,7 @@ _HARNESS = """
     const out = JSON.parse(process.argv[2]).map(([language, call, args]) => {
       i18n.setLanguage(language);
       if (call === "table") return run.FAILURE_NEXT;
-      if (call === "constants") return { short: run.SHORT_EVIDENCE_ANSWER, roles: run.EVIDENCE_ROLES, steps: run.RESUME_STEPS };
+      if (call === "constants") return { short: run.SHORT_EVIDENCE_ANSWER, roles: run.EVIDENCE_ROLES, steps: run.RESUME_STEPS, checks: [...run.QUALITY_CHECKS] };
       const value = run[call](...args);
       return value instanceof Set ? [...value] : value;
     });
@@ -424,6 +425,38 @@ def test_a_quality_checks_failure_names_the_agent_and_the_check(page):
         "学术分析员的回答 3 次都没有通过评估的检查：有结论引用了本次来源里没有的编号。"
         "如果再次出现，请在“API Key”里换一个模型。",
         "模型的回答没有按要求的格式返回，因此没有通过评估的检查。",
+    ]
+
+
+def test_every_check_code_is_known_to_api_and_page_in_both_languages(page):
+    """#1586: check_rejections.py, api/models.py and run.js must name the same codes."""
+    api_codes = set(get_args(models.QualityCheckFailure.model_fields["check"].annotation))
+    page_codes = set(page([EN, "constants", []])[0]["checks"])
+    assert check_rejections.CHECK_CODES == api_codes == page_codes
+
+    code, sentence = runs._public_failure(
+        "Task failed guardrail validation after 1 retries. Last error: Reviewer output has blocking issues")
+    base = {"state": "failed", "error": sentence, "error_code": code, "funded_by": "deployment"}
+    for check in sorted(check_rejections.CHECK_CODES):
+        facts = {**base, "quality_check_failure": {"agent": "reviewer", "check": check, "attempts": 2}}
+        en, zh = page([EN, "failureText", [facts]], [ZH, "failureText", [facts]])
+        assert en != sentence and "2 attempts" in en, check
+        assert zh != "模型的回答没有按要求的格式返回，因此没有通过评估的检查。" and "2 次" in zh, check
+        if check != "other":
+            assert ": " in en and f"quality_check_{check}" not in en, check
+            assert "：" in zh and f"quality_check_{check}" not in zh, check
+
+    plan = {**base, "quality_check_failure": {"agent": "reviewer", "check": "correction_plan", "attempts": 2}}
+    short = {**base, "quality_check_failure": {"agent": "reviewer", "check": "report_shortened", "attempts": 2}}
+    assert page([EN, "failureText", [plan]], [ZH, "failureText", [plan]]) == [
+        "The reviewer's answer did not pass the analysis's checks in 2 attempts: "
+        "the list of corrections could not be used.",
+        "审查员的回答 2 次都没有通过评估的检查：更正清单无法使用。",
+    ]
+    assert page([EN, "failureText", [short]], [ZH, "failureText", [short]]) == [
+        "The reviewer's answer did not pass the analysis's checks in 2 attempts: "
+        "the reviewed report was much shorter than the draft.",
+        "审查员的回答 2 次都没有通过评估的检查：复核后的报告比草稿短得多。",
     ]
 
 

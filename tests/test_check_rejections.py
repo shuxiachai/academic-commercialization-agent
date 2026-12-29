@@ -1,12 +1,33 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 
-from academic_agent.check_rejections import CheckRejectionRecorder, check_code
+from academic_agent.check_rejections import CHECK_CODES, CheckRejectionRecorder, check_code
+from api.models import QualityCheckFailure
 
 UNKNOWN_SOURCE = "Evidence validation failed:\n- Finding F2 references unknown sources: A9."
+PLAN_ERROR = (
+    "Reviewer patch plan is invalid JSON: bad. Return only a JSON object with a "
+    "corrections array; each item needs exact find, replace, and reason strings."
+)
+NEITHER_PLAN_NOR_REPORT = (
+    "Reviewer output is neither a correction plan nor a complete report. Return only "
+    "a JSON object with a corrections array; each item needs exact find, replace, and reason strings."
+)
+TOO_SHORT = (
+    "Reviewer output has blocking issues:\n- Report is too short (120 chars). "
+    "Return the complete corrected report, not a summary."
+)
+SHRANK = (
+    "Reviewer output has blocking issues:\n- Report shrank too much (1200 chars vs 3000 in draft, "
+    "40% retained). Apply corrections in place; do not omit sections."
+)
+REPORT_UNKNOWN_SOURCES = (
+    "Reviewer output has blocking validation errors:\n- Report body cites unknown source IDs: [A99]"
+)
 
 
 @pytest.mark.parametrize(
@@ -15,18 +36,58 @@ UNKNOWN_SOURCE = "Evidence validation failed:\n- Finding F2 references unknown s
         ("Return exactly one valid JSON object matching the analysis schema", "analysis_format"),
         ("Evidence validation failed:\n- Finding F1 has no source_ids; cite one", "finding_without_sources"),
         (UNKNOWN_SOURCE, "unknown_source_ids"),
+        (REPORT_UNKNOWN_SOURCES, "unknown_source_ids"),
         ("Evidence validation failed:\n- Finding F1 contains duplicate source IDs.", "duplicate_ids"),
         ("Evidence validation failed:\n- Finding ID 'F1' is duplicated.", "duplicate_ids"),
         (
             "Evidence validation failed:\n- Finding F3 is an estimate or inference and must state its limitations.",
             "estimate_without_limitations",
         ),
+        (PLAN_ERROR, "correction_plan"),
+        (NEITHER_PLAN_NOR_REPORT, "correction_plan"),
+        (TOO_SHORT, "report_shortened"),
+        (SHRANK, "report_shortened"),
+        ("Final report is too short to be usable.", "other"),
         ("Final report validation failed: missing heading", "other"),
         ("", "other"),
     ],
 )
 def test_check_code_reads_each_marker(message: str, code: str) -> None:
     assert check_code(message) == code
+
+
+def test_every_check_code_is_known_to_api_model() -> None:
+    api_codes = set(get_args(QualityCheckFailure.model_fields["check"].annotation))
+    assert CHECK_CODES == api_codes
+
+
+def test_take_failure_removes_only_matching_agent_and_allows_later_record() -> None:
+    def reject(message: str):  # noqa: ANN202
+        return lambda _output: (False, message)
+
+    tasks = [
+        SimpleNamespace(name=f"task_{index}", guardrail=lambda o: (True, o), _guardrail=lambda o: (True, o),
+                        guardrail_max_retries=2)
+        for index in range(6)
+    ]
+    tasks[4].guardrail = tasks[4]._guardrail = reject(PLAN_ERROR)
+    tasks[4].guardrail_max_retries = 1
+    tasks[5].guardrail = tasks[5]._guardrail = reject("Return exactly one valid JSON object")
+    tasks[5].guardrail_max_retries = 2
+
+    recorder = CheckRejectionRecorder()
+    recorder.instrument(tasks)
+    for _ in range(2):
+        tasks[4]._guardrail(SimpleNamespace(raw="{}"))
+
+    assert recorder.take_failure("writer") is None
+    assert recorder.failure == {"agent": "reviewer", "check": "correction_plan", "attempts": 2}
+    assert recorder.take_failure("reviewer") == {"agent": "reviewer", "check": "correction_plan", "attempts": 2}
+    assert recorder.failure is None
+
+    for _ in range(3):
+        tasks[5]._guardrail(SimpleNamespace(raw="{}"))
+    assert recorder.failure == {"agent": "scorer", "check": "analysis_format", "attempts": 3}
 
 
 def test_check_code_takes_the_earliest_marker() -> None:
