@@ -258,6 +258,56 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual((unread["planned"], unread["no_plan_reason"]), (False, "no_search_phrase"))
         self.assertEqual(unread["search_topic"], "hyperloop for freight")
 
+    @pytest.mark.allow_llm
+    def test_a_preview_distinguishes_refused_key_and_provider_fault_without_provider_text(self):
+        """#1562: 401 -> key_refused; 408/429/5xx/timeout -> provider_fault;
+        400/402/403/404 and other errors -> call_failed, with no provider text."""
+        import io
+        from urllib.error import HTTPError, URLError
+        from urllib.request import Request
+        from academic_agent import language
+
+        fake_req = Request("https://provider.test/v1/chat/completions", data=b'{"model":"m"}', method="POST")
+
+        def http_err(code: int) -> HTTPError:
+            return HTTPError(
+                "https://provider.test/v1/chat/completions",
+                code,
+                f"provider detail sk-SECRET-{code}",
+                hdrs={},
+                fp=io.BytesIO(f'{{"error":"sk-SECRET-body-{code}"}}'.encode()),
+            )
+
+        cases: list[tuple[str, Exception, str]] = [
+            ("http-401", http_err(401), "key_refused"),
+            ("http-408", http_err(408), "provider_fault"),
+            ("http-429", http_err(429), "provider_fault"),
+            ("http-500", http_err(500), "provider_fault"),
+            ("http-503", http_err(503), "provider_fault"),
+            ("http-529", http_err(529), "provider_fault"),
+            ("timeout", TimeoutError("sk-SECRET timed out"), "provider_fault"),
+            ("urlerror-timeout", URLError(TimeoutError("sk-SECRET connect timeout")), "provider_fault"),
+            ("http-400", http_err(400), "call_failed"),
+            ("http-402", http_err(402), "call_failed"),
+            ("http-403", http_err(403), "call_failed"),
+            ("http-404", http_err(404), "call_failed"),
+            ("urlerror-unreachable", URLError(OSError("sk-SECRET dns failed")), "call_failed"),
+        ]
+        with patch.object(plan_preview, "DAILY_LIMIT", 50), \
+                patch.object(plan_preview, "plan_topic_search", language.plan_topic_search), \
+                patch.object(language, "_UNSENT_DELAY_SECONDS", 0.0), \
+                patch.object(language, "_provider_request", return_value=(fake_req, "openai", None, {})), \
+                warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for label, exc, expected in cases:
+                with self.subTest(case=label), patch.object(language, "urlopen", side_effect=exc):
+                    plan = language.plan_topic_search("hyperloop for freight", n=2)
+                    self.assertEqual((plan.planned, plan.call_failed, plan.call_failure_reason),
+                                     (False, True, expected))
+                    body = self._preview(topic="hyperloop for freight").json()
+                    self.assertEqual((body["planned"], body["no_plan_reason"]), (False, expected))
+                    self.assertNotIn("sk-SECRET", json.dumps(body))
+
     def test_whoever_sends_a_key_set_previews_on_it_and_nobody_else_does(self):
         used = []
 

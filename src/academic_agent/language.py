@@ -60,13 +60,16 @@ class TopicSearchPlan:
     planned: bool = True
     # With planned=False, whether the planning request itself failed (no
     # answer from the provider), rather than coming back without a usable
-    # SEARCH_TOPIC line. A preview says which (#974).
+    # SEARCH_TOPIC line. A preview says which (#974), and distinguishes a
+    # refused key (401) and a provider fault (408/429/5xx/timeout) (#1562).
     call_failed: bool = False
+    call_failure_reason: str | None = None
 
 
-# Whether this context's last _llm_call failed rather than returned: the call
-# returns "" for both, and a caller that must tell them apart reads this.
+# Whether this context's last _llm_call failed rather than returned, and why:
+# the call returns "" for both, and a caller that must tell them apart reads these.
 _LAST_CALL_FAILED: ContextVar[bool] = ContextVar("language_last_call_failed", default=False)
+_LAST_CALL_FAILURE: ContextVar[str | None] = ContextVar("language_last_call_failure", default=None)
 
 
 _TOPIC_PLAN_LINE = re.compile(
@@ -320,6 +323,19 @@ def _log_unusable(stage: str, outcome: str, limit: object, usage: object) -> Non
           f"of them thinking {shown[2]})", flush=True)
 
 
+def _failure_cause(exc: BaseException, status: int | None) -> str:
+    """Classify a failed _llm_call without keeping any provider text (#1562)."""
+    if status == 401:
+        return "key_refused"
+    if status in (408, 429) or (status is not None and status >= 500):
+        return "provider_fault"
+    if isinstance(exc, TimeoutError) or (
+        isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError)
+    ):
+        return "provider_fault"
+    return "call_failed"
+
+
 def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "language_helper",
               credentials: dict | None = None) -> str:
     """One bounded call, same resolved identity as the pipeline.
@@ -344,6 +360,7 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
     adapted = 0
     unsent = 0
     _LAST_CALL_FAILED.set(False)
+    _LAST_CALL_FAILURE.set(None)
     while True:
         sequence = None
         usage = None
@@ -390,6 +407,7 @@ def _llm_call(prompt: str, *, system: str, max_tokens: int = 400, stage: str = "
                     stacklevel=2,
                 )
                 _LAST_CALL_FAILED.set(True)
+                _LAST_CALL_FAILURE.set(_failure_cause(exc, status))
                 return ""
             # The class of the socket/TLS failure only; its text is not logged.
             cause = type(getattr(exc, "reason", exc)).__name__
@@ -509,6 +527,7 @@ def plan_topic_search(topic: str, n: int = 2, *, credentials: dict | None = None
         return TopicSearchPlan(search_topic="", resolved=False)
 
     _LAST_CALL_FAILED.set(False)
+    _LAST_CALL_FAILURE.set(None)
     result = _llm_call(
         "Convert the user input below into a faithful academic literature-search plan.\n"
         "Remove conversational/request framing (for example, 'we are building', "
@@ -546,6 +565,7 @@ def plan_topic_search(topic: str, n: int = 2, *, credentials: dict | None = None
         max_tokens=260, stage="search_planning", credentials=credentials,
     )
     call_failed = _LAST_CALL_FAILED.get()
+    call_failure = _LAST_CALL_FAILURE.get()
 
     search_topic = ""
     aliases: list[str] = []
@@ -644,6 +664,7 @@ def plan_topic_search(topic: str, n: int = 2, *, credentials: dict | None = None
         components=tuple(unique_components),
         planned=planned,
         call_failed=call_failed and not planned,
+        call_failure_reason=(call_failure or "call_failed") if (call_failed and not planned) else None,
     )
 
 
