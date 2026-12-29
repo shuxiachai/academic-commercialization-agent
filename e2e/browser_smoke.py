@@ -5961,6 +5961,10 @@ def _exercise_sources_print(browser, base_url: str, run_id: str) -> dict[str, in
     refused, errors = [], []
     long_address = "https://example.test/" + "a1b2c3d4e5" * 28
     long_title = "A very long saved title " * 30
+    long_excerpt = "\n".join(
+        f"Saved line {index:03d}: " + "synthetic evidence text " * 3
+        for index in range(100)
+    )
     context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1440, "height": 900})
     context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
 
@@ -5974,9 +5978,13 @@ def _exercise_sources_print(browser, base_url: str, run_id: str) -> dict[str, in
             response = route.fetch()
             reply = response.json()
             rows = [row for group in ("academic_sources", "patent_sources", "market_sources") for row in reply[group]]
+            for index, row in enumerate(rows):
+                row["title"] = "Synthetic source title " * (1 + index % 7) + f"TitleEnd{index:03d}"
+                row["url"] = f"https://example.test/print-{index:03d}"
             rows[0]["url"] = long_address
-            rows[0]["title"] = long_title
+            rows[0]["title"] = long_title + "TitleEnd000"
             rows[1]["url"] = None
+            rows[2]["evidence_summary"] = long_excerpt
             route.fulfill(response=response, json=reply)
             return
         route.continue_()
@@ -6001,11 +6009,10 @@ def _exercise_sources_print(browser, base_url: str, run_id: str) -> dict[str, in
             listed = panel.locator(".source")
             count = listed.count()
             with_links = panel.locator(".source a.source__link").count()
+            assert count == 50, "The pagination check needs a full page of sources."
             assert 0 < with_links < count, "The check needs a source with an address and one without."
-            # One excerpt is opened by the reader; the others stay folded.
-            opened = panel.locator("details.source__excerpt").nth(2)
-            opened.locator("summary").click()
-            saved_text = opened.locator(".source__text").text_content() or ""
+            links = panel.locator("a.source__link").evaluate_all(
+                "nodes => nodes.map(n => [n.textContent.trim().split(/\\s+/).pop(), n.href])")
             page.emulate_media(media="print")
             for gone in (".sources__controls", ".sources__hint", ".sources__pager", ".source__title-toggle"):
                 assert panel.locator(gone).evaluate_all("nodes => nodes.every(n => n.getClientRects().length === 0)"), (
@@ -6016,20 +6023,41 @@ def _exercise_sources_print(browser, base_url: str, run_id: str) -> dict[str, in
                 "n.getBoundingClientRect().height, n.scrollHeight - n.clientHeight])")
             assert all(after != "none" for after, _height, _hidden in printed), (language, printed)
             assert all(hidden <= 1 for _after, _height, hidden in printed), (language, "A title is cut on paper.", printed)
+            document = pdfium.PdfDocument(page.pdf(format="A4", print_background=False))
+            try:
+                sheets = ["".join(sheet.get_textpage().get_text_range().split()) for sheet in document]
+            finally:
+                document.close()
+            for title_end, address in links:
+                address_start = address if address != long_address else address[:40]
+                title_pages = [i for i, sheet in enumerate(sheets) if title_end in sheet]
+                address_pages = [i for i, sheet in enumerate(sheets) if address_start in sheet]
+                assert len(title_pages) == 1 and title_pages == address_pages, (
+                    language, title_end, address_start, title_pages, address_pages)
+
+            # One excerpt is opened by the reader; the others stay folded.
+            page.emulate_media(media="screen")
+            opened = panel.locator("details.source__excerpt").nth(2)
+            opened.locator("summary").click()
+            saved_text = opened.locator(".source__text").text_content() or ""
+            assert saved_text == long_excerpt
+            page.emulate_media(media="print")
             shown = panel.locator("details.source__excerpt").evaluate_all("nodes => nodes.map(n => n.open && n.getClientRects().length > 0)")
             assert shown.count(True) == 1 and shown[2], (language, shown)
             pdf = page.pdf(format="A4", print_background=False)
             document = pdfium.PdfDocument(pdf)
             try:
-                text = " ".join(" ".join(sheet.get_textpage().get_text_range().split()) for sheet in document)
+                pages = [" ".join(sheet.get_textpage().get_text_range().split()) for sheet in document]
             finally:
                 document.close()
+            text = " ".join(pages)
             squeezed = text.replace(" ", "")
             assert long_address.replace(" ", "") in squeezed, (language, "The 300 character address is not printed in full.")
             assert "example.test/a1" in squeezed, (language, "The address of the first fixture source is not printed.")
             assert hint.replace(" ", "") not in squeezed and "Clearsearch" not in squeezed and "清除搜索" not in squeezed, (language, text[:400])
             assert "".join(status.split()) in squeezed, (language, "The line with the number of sources is not printed.")
-            assert " ".join(saved_text.split())[:60].replace(" ", "") in squeezed, (language, "The opened excerpt is not printed.")
+            assert "".join(saved_text.split()) in squeezed, (language, "The opened excerpt is not printed in full.")
+            assert sum("Saved line" in sheet for sheet in pages) > 1, (language, "The excerpt must span pages.")
             assert squeezed.count("Savedexcerpt") + squeezed.count("已保存摘录") == 1, (language, "A folded excerpt left its heading.")
             languages += 1
     finally:

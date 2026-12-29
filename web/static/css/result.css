@@ -1895,6 +1895,10 @@
     line-clamp: unset;
   }
 
+  .sources--browser a.source__link {
+    break-inside: avoid;
+  }
+
   .sources--browser a.source__link::after {
     content: attr(href);
     display: block;
