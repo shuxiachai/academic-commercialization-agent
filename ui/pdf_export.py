@@ -133,7 +133,8 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: names no step, "An opportunity on the scorecard", not "First recommended step".
 #: v33: the decision card reads Traditional Chinese conclusions written with
 #: 啓, 絶, 証, 録 or 祇 the same as with 啟, 絕, 證, 錄 or 只.
-DISPLAY_MARK = "report-display:v34"
+#: v35: removing citations from the brief leaves no empty brackets or extra spaces.
+DISPLAY_MARK = "report-display:v35"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
