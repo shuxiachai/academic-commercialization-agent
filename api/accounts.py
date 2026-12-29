@@ -311,6 +311,29 @@ def _migrate(connection) -> None:
         connection.execute("ALTER TABLE users ADD COLUMN trial_used INTEGER NOT NULL DEFAULT 0")
 
 
+def keep_numbers_above(db, highest: int) -> bool:
+    """Make the next account's id higher than `highest`. Never lowers it; says whether it changed.
+
+    An id is what an account's records are kept under (`User.owner`), so one
+    that was ever used must not be given out again. See api/account_numbers.py.
+    """
+    row = db.execute("SELECT MAX(seq) FROM sqlite_sequence WHERE name = 'users'").fetchone()
+    if row[0] is not None and row[0] >= highest:
+        return False
+    if row[0] is None:
+        db.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('users', ?)", (highest,))
+    else:
+        db.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'users'", (highest,))
+    return True
+
+
+def reserve_numbers(highest: int) -> bool:
+    """`keep_numbers_above` on the live database, in one step against a registration."""
+    with _database() as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        return keep_numbers_above(db, highest)
+
+
 # ── Normalisation and hashing ──────────────────────────────────────────────
 
 def normalize_email(value: object) -> str:

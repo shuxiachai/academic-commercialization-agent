@@ -2458,13 +2458,37 @@ Run them in the service's own shell, where `ACCOUNTS_DB` is set.
 - **Restore** refuses without `--replace-live`. It first sets the current
   file aside as `<name>.before-restore-<UTC time>`, damaged or not, so a
   restore from the wrong backup can itself be undone by restoring that file.
-  It then copies the backup in and clears every session and sign-in lockout.
-  The service does not need to stop.
+  It then copies the backup in and clears every session, every sign-in lockout
+  and every saved API key. The service does not need to stop.
 
 What a restore does to people: everyone signs in again, with the password
-they had when the backup was made. Accounts created after the backup are
-gone. A password changed after it reverts. An account deleted after it comes
+they had when the backup was made. An account that had saved its API keys
+adds them once more, because saved keys are cleared as sessions are. A
+password changed after the backup reverts. An account deleted after it comes
 back, without its assessments.
+
+Accounts created after the backup are gone, but the assessments they ran are
+still under `outputs/` and are not given to anyone else. Records are kept
+under an account's number, so a restore first finds the highest number used
+in the database being replaced, in the files earlier restores set aside, in
+the scheduled backups and in the records under `outputs/`, and numbers new
+accounts after it. It prints that number. A person who registers again with
+the same address gets a new number and does not see the earlier assessments;
+an administrator still does.
+
+If one of those files cannot be read, which is likely when the database was
+replaced because it was damaged, the number comes from the others and the
+command names the file. An account known only from an unreadable file may then
+have its number given out again. Where the unreadable file is the database,
+nothing on the volume is recorded under such a number. Where it is an owner
+marker or a receipt file, repair it and restart the service before people
+register.
+
+The service makes the same check once each time it starts. That covers a
+database restored before this check existed, copied into place by hand or
+removed. It writes only when the number is too low, and it cannot separate
+records that two accounts already share. Prefer the command to copying a file
+by hand; after copying one by hand, restart the service.
 
 The backup holds password hashes and session-token hashes. It is written
 readable by its owner only; keep it that way, and keep a copy somewhere other
