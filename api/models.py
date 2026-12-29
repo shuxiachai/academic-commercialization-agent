@@ -680,6 +680,8 @@ class QualityCheckFailure(BaseModel):
         "unknown_source_ids",
         "duplicate_ids",
         "estimate_without_limitations",
+        "correction_plan",
+        "report_shortened",
         "other",
     ]
     attempts: int = Field(strict=True, ge=1, le=10)

@@ -284,6 +284,100 @@ class ReviewerFallbackTests(unittest.TestCase):
         self.assertIs(scoring.callback, original_scoring_callback)
         self.assertIs(crew.task_callback, crew_callback)
 
+    @patch(
+        "crewai.utilities.formatter.aggregate_raw_outputs_from_tasks",
+        return_value="evidence context",
+    )
+    def test_reviewer_rejection_is_saved_in_quality_review_and_cleared(self, _aggregate):
+        from academic_agent.check_rejections import CheckRejectionRecorder
+
+        crew, _scoring, _crew_callback = self._crew()
+        message = (
+            "Reviewer patch plan is invalid JSON: secret-draft-quote. "
+            "Return only a JSON object with a corrections array; each item needs exact find, replace, and reason strings."
+        )
+        crew.tasks[_IDX_REVIEW].guardrail = crew.tasks[_IDX_REVIEW]._guardrail = lambda _o: (False, message)
+        crew.tasks[_IDX_REVIEW].guardrail_max_retries = 1
+        recorder = CheckRejectionRecorder()
+        recorder.instrument(crew.tasks)
+        for _ in range(2):
+            crew.tasks[_IDX_REVIEW]._guardrail(SimpleNamespace(raw="{}"))
+
+        recovered = _recover_from_reviewer_failure(
+            crew, RuntimeError("guardrail exhausted"), check_rejections=recorder
+        )
+
+        self.assertIsNotNone(recovered)
+        _outputs, quality = recovered
+        self.assertEqual(quality["status"], "fallback")
+        self.assertEqual(quality["check"], "correction_plan")
+        self.assertEqual(quality["attempts"], 2)
+        self.assertNotIn("secret-draft-quote", json.dumps(quality))
+        self.assertIsNone(recorder.failure)
+
+    @patch(
+        "crewai.utilities.formatter.aggregate_raw_outputs_from_tasks",
+        return_value="evidence context",
+    )
+    def test_scorer_failure_after_reviewer_recovery_records_scorer_not_reviewer(self, _aggregate):
+        from academic_agent.check_rejections import CheckRejectionRecorder
+
+        crew, scoring, _crew_callback = self._crew()
+        plan_error = (
+            "Reviewer patch plan could not be applied. "
+            "Return only a JSON object with a corrections array; each item needs exact find, replace, and reason strings."
+        )
+        scorer_error = "Return exactly one valid JSON object matching the score schema"
+        crew.tasks[_IDX_REVIEW].guardrail = crew.tasks[_IDX_REVIEW]._guardrail = lambda _o: (False, plan_error)
+        crew.tasks[_IDX_REVIEW].guardrail_max_retries = 1
+        scoring.guardrail = scoring._guardrail = lambda _o: (False, scorer_error)
+        scoring.guardrail_max_retries = 2
+
+        recorder = CheckRejectionRecorder()
+        recorder.instrument(crew.tasks)
+        for _ in range(2):
+            crew.tasks[_IDX_REVIEW]._guardrail(SimpleNamespace(raw="{}"))
+
+        def fail_scoring(*, context):
+            for _ in range(3):
+                scoring._guardrail(SimpleNamespace(raw="{}"))
+            raise RuntimeError("Task failed guardrail validation after 2 retries")
+
+        scoring.execute_sync = fail_scoring
+        with self.assertRaisesRegex(RuntimeError, "guardrail validation"):
+            _recover_from_reviewer_failure(
+                crew, RuntimeError("reviewer guardrail exhausted"), check_rejections=recorder
+            )
+
+        self.assertEqual(
+            recorder.failure,
+            {"agent": "scorer", "check": "analysis_format", "attempts": 3},
+        )
+
+    @patch(
+        "crewai.utilities.formatter.aggregate_raw_outputs_from_tasks",
+        return_value="evidence context",
+    )
+    def test_reviewer_failure_without_rejected_answer_saves_no_check(self, _aggregate):
+        from academic_agent.check_rejections import CheckRejectionRecorder
+
+        crew, _scoring, _crew_callback = self._crew()
+        crew.tasks[_IDX_REVIEW].guardrail = crew.tasks[_IDX_REVIEW]._guardrail = lambda o: (True, o)
+        crew.tasks[_IDX_REVIEW].guardrail_max_retries = 1
+        recorder = CheckRejectionRecorder()
+        recorder.instrument(crew.tasks)
+
+        recovered = _recover_from_reviewer_failure(
+            crew, TimeoutError("stage deadline reached"), check_rejections=recorder
+        )
+
+        self.assertIsNotNone(recovered)
+        _outputs, quality = recovered
+        self.assertEqual(quality["status"], "fallback")
+        self.assertNotIn("check", quality)
+        self.assertNotIn("attempts", quality)
+        self.assertIsNone(recorder.failure)
+
 
 
 
@@ -1193,6 +1287,97 @@ class MainEndToEndTests(unittest.TestCase):
         self.assertEqual(
             status["quality_check_failure"],
             {"agent": "academic", "check": "unknown_source_ids", "attempts": 3},
+        )
+
+    @patch(
+        "crewai.utilities.formatter.aggregate_raw_outputs_from_tasks",
+        return_value="evidence context",
+    )
+    def test_recovered_reviewer_rejection_saves_check_in_quality_review_only(self, _aggregate):
+        plan_error = (
+            "Reviewer patch plan is invalid JSON: private-answer. "
+            "Return only a JSON object with a corrections array; each item needs exact find, replace, and reason strings."
+        )
+        agent = SimpleNamespace(llm=SimpleNamespace(model="test-model"))
+        tasks = [SimpleNamespace(output=_task(f"t{i}"), agent=agent, callback=None) for i in range(4)]
+        review = SimpleNamespace(output=None, agent=agent, callback=None, guardrail_max_retries=1)
+        review.guardrail = review._guardrail = lambda _o: (False, plan_error)
+        scoring = SimpleNamespace(output=None, agent=agent, context=tasks[:3], callback=None, guardrail_max_retries=2)
+        scoring.guardrail = scoring._guardrail = lambda o: (True, o)
+
+        def score_ok(*, context):
+            scoring.output = _task("{}")
+            return scoring.output
+
+        scoring.execute_sync = score_ok
+        tasks.extend([review, scoring])
+        crew = MagicMock()
+        crew.agents = []
+        crew.tasks = tasks
+        crew.task_callback = None
+
+        def kickoff(*_args, **_kwargs):
+            for _ in range(2):
+                review._guardrail(SimpleNamespace(raw="{}"))
+            raise RuntimeError(f"Task failed guardrail validation after 1 retries. Last error: {plan_error}")
+
+        crew.kickoff.side_effect = kickoff
+        with patch("academic_agent.crew.AcademicAgent") as agent_cls:
+            agent_cls.return_value.crew.return_value = crew
+            run_dir = self._run()
+
+        status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["stage"], "Done")
+        self.assertEqual(status["quality_review"]["status"], "fallback")
+        self.assertEqual(status["quality_review"]["check"], "correction_plan")
+        self.assertEqual(status["quality_review"]["attempts"], 2)
+        self.assertNotIn("quality_check_failure", status)
+        self.assertNotIn("private-answer", json.dumps(status))
+
+    @patch(
+        "crewai.utilities.formatter.aggregate_raw_outputs_from_tasks",
+        return_value="evidence context",
+    )
+    def test_scorer_failure_after_reviewer_recovery_saves_scorer_in_status(self, _aggregate):
+        plan_error = (
+            "Reviewer patch plan could not be applied. "
+            "Return only a JSON object with a corrections array; each item needs exact find, replace, and reason strings."
+        )
+        scorer_error = "Evidence validation failed:\n- Finding F1 has no source_ids; cite one"
+        agent = SimpleNamespace(llm=SimpleNamespace(model="test-model"))
+        tasks = [SimpleNamespace(output=_task(f"t{i}"), agent=agent, callback=None) for i in range(4)]
+        review = SimpleNamespace(output=None, agent=agent, callback=None, guardrail_max_retries=1)
+        review.guardrail = review._guardrail = lambda _o: (False, plan_error)
+        scoring = SimpleNamespace(output=None, agent=agent, context=tasks[:3], callback=None, guardrail_max_retries=2)
+        scoring.guardrail = scoring._guardrail = lambda _o: (False, scorer_error)
+
+        def score_fail(*, context):
+            for _ in range(3):
+                scoring._guardrail(SimpleNamespace(raw="{}"))
+            raise RuntimeError(f"Task failed guardrail validation after 2 retries. Last error: {scorer_error}")
+
+        scoring.execute_sync = score_fail
+        tasks.extend([review, scoring])
+        crew = MagicMock()
+        crew.agents = []
+        crew.tasks = tasks
+        crew.task_callback = None
+
+        def kickoff(*_args, **_kwargs):
+            for _ in range(2):
+                review._guardrail(SimpleNamespace(raw="{}"))
+            raise RuntimeError(f"Task failed guardrail validation after 1 retries. Last error: {plan_error}")
+
+        crew.kickoff.side_effect = kickoff
+        with patch("academic_agent.crew.AcademicAgent") as agent_cls:
+            agent_cls.return_value.crew.return_value = crew
+            run_dir = self._run()
+
+        status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
+        self.assertEqual(status["stage"], "Error")
+        self.assertEqual(
+            status["quality_check_failure"],
+            {"agent": "scorer", "check": "finding_without_sources", "attempts": 3},
         )
 
     def test_partial_completion_still_saves_the_report(self):
