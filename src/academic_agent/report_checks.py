@@ -28,6 +28,7 @@ COPY: dict[str, dict[str, str]] = {
         "rel_title": "Automated checks",
         "rel_consistency": "Report vs score",
         "rel_review": "Independent quality review",
+        "rel_review_fallback": "The reviewer did not complete; the validated writer draft was delivered unchanged",
         "rel_grounding": "Citation check",
         "rel_report_audit": "Report audit",
         "rel_sources": "Source coverage",
@@ -46,6 +47,7 @@ COPY: dict[str, dict[str, str]] = {
         "rel_title": "自动检查",
         "rel_consistency": "报告与评分",
         "rel_review": "独立质量审查",
+        "rel_review_fallback": "审查智能体未完成；本次交付的是原样保留的已校验撰写草稿",
         "rel_grounding": "引用核查",
         "rel_report_audit": "报告审计",
         "rel_sources": "来源覆盖",
@@ -65,6 +67,7 @@ COPY: dict[str, dict[str, str]] = {
         "rel_title": "自動檢查",
         "rel_consistency": "報告與評分",
         "rel_review": "獨立品質審查",
+        "rel_review_fallback": "審查智能體未完成；本次交付的是原樣保留的已校驗撰寫草稿",
         "rel_grounding": "引用查核",
         "rel_report_audit": "報告稽核",
         "rel_sources": "來源涵蓋範圍",
@@ -197,4 +200,7 @@ def checks_line(record: Mapping[str, Any], language: str | None) -> tuple[str, s
             line += ("；" if chinese else "; ") + named(flagged, "warn")
     elif "warn" in tones:
         line = named(line, "warn")
+    if (record.get("quality_review") or {}).get("status") == "fallback":
+        note = copy["rel_review_fallback"]
+        line += f"。{note}。" if chinese else f". {note}."
     return copy["rel_title"], line

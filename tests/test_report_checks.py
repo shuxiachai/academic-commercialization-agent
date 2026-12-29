@@ -116,8 +116,10 @@ def test_the_words_are_the_page_s():
      "7 项检查中有 1 项提出了提醒，使用本报告前建议先看一下（引用核查）"),
     ({"quality_review": {"status": "fallback"}, "failed_domains": ["patents"]},
      "2 of 7 checks flagged something to read before relying on this report "
-     "(Independent quality review, Source coverage)",
-     "7 项检查中有 2 项提出了提醒，使用本报告前建议先看一下（独立质量审查、来源覆盖）"),
+     "(Independent quality review, Source coverage). "
+     "The reviewer did not complete; the validated writer draft was delivered unchanged.",
+     "7 项检查中有 2 项提出了提醒，使用本报告前建议先看一下（独立质量审查、来源覆盖）。"
+     "审查智能体未完成；本次交付的是原样保留的已校验撰写草稿。"),
     ({"consistency": {"blockers": 1}},
      "1 of 7 checks found a conflict in this report (Report vs score)",
      "7 项检查中有 1 项发现报告存在冲突（报告与评分）"),
@@ -170,3 +172,27 @@ def test_no_checks_at_all_is_said_as_the_page_says_it(tmp_path):
 def test_a_report_in_another_language_gets_the_english_line():
     assert checks_line(_read(_CLEAR), "Japanese") == checks_line(_read(_CLEAR), None) == (
         "Automated checks", "All 7 checks found no problem")
+
+
+def test_review_fallback_note_in_all_languages_and_beside_conflict():
+    fallback = _read({**_CLEAR, "quality_review": {"status": "fallback"}})
+    for language in ("English", "Simplified Chinese", "Traditional Chinese"):
+        _, line = checks_line(fallback, language)
+        sentence = COPY[language]["rel_review_fallback"]
+        ending = f"。{sentence}。" if language != "English" else f". {sentence}."
+        assert line.endswith(ending), (language, line)
+
+    for status in ("partial", "passed", "unavailable"):
+        record = _read({**_CLEAR, "quality_review": {"status": status}})
+        for language in ("English", "Simplified Chinese", "Traditional Chinese"):
+            _, line = checks_line(record, language)
+            assert COPY[language]["rel_review_fallback"] not in line, (status, language, line)
+
+    both = _read({**_CLEAR, "consistency": {"blockers": 1}, "quality_review": {"status": "fallback"}})
+    _, en_line = checks_line(both, "English")
+    assert "found a conflict in this report" in en_line
+    assert "flagged something to read before relying on this report" in en_line
+    assert en_line.endswith(f". {COPY['English']['rel_review_fallback']}.")
+    _, zh_line = checks_line(both, "Simplified Chinese")
+    assert "发现报告存在冲突" in zh_line
+    assert zh_line.endswith(f"。{COPY['Simplified Chinese']['rel_review_fallback']}。")

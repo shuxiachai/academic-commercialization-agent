@@ -134,7 +134,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v33: the decision card reads Traditional Chinese conclusions written with
 #: 啓, 絶, 証, 録 or 祇 the same as with 啟, 絕, 證, 錄 or 只.
 #: v35: removing citations from the brief leaves no empty brackets or extra spaces.
-DISPLAY_MARK = "report-display:v35"
+#: v36: when the quality review falls back, the PDF's automated-checks line says
+#: the reviewer did not complete and the writer draft was delivered unchanged.
+DISPLAY_MARK = "report-display:v36"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
