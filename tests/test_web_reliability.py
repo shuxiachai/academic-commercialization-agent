@@ -302,6 +302,70 @@ class ReliabilityPanelTests(unittest.TestCase):
         self.assertIn("1", row["detail"])
         self.assertEqual(panel["verdict"]["tone"], "warn")
 
+    def test_reliability_counts_use_singular_for_one_and_plural_otherwise(self):
+        """#1627: the four remaining '(s)' lines in the check list use the
+        singular for 1 and the plural for 0 and 2 in English, and stay natural
+        in Chinese. Only the first count in rel_report_audit_partial varies."""
+        cases = (
+            (
+                "review",
+                lambda n: {"quality_review": {"status": "partial", "unapplied_corrections": n}},
+                (
+                    ("English", 0, "0 proposed corrections could not be applied exactly; those validated draft passages were preserved"),
+                    ("English", 1, "1 proposed correction could not be applied exactly; that validated draft passage was preserved"),
+                    ("English", 2, "2 proposed corrections could not be applied exactly; those validated draft passages were preserved"),
+                    ("Simplified Chinese", 0, "有 0 条建议修订无法精确定位；对应段落保留了已校验的撰写草稿"),
+                    ("Simplified Chinese", 1, "有 1 条建议修订无法精确定位；对应段落保留了已校验的撰写草稿"),
+                    ("Simplified Chinese", 2, "有 2 条建议修订无法精确定位；对应段落保留了已校验的撰写草稿"),
+                ),
+            ),
+            (
+                "report-audit",
+                lambda n: {"report_audit": {"status": "completed", "findings": n}},
+                (
+                    ("English", 1, "1 narrow threshold or citation-scope issue needs review"),
+                    ("English", 2, "2 narrow threshold or citation-scope issues need review"),
+                    ("Simplified Chinese", 1, "有 1 项窄范围阈值或引用问题需要复核"),
+                    ("Simplified Chinese", 2, "有 2 项窄范围阈值或引用问题需要复核"),
+                ),
+            ),
+            (
+                "report-audit",
+                lambda pair: {"report_audit": {
+                    "status": "partial",
+                    "findings": 0,
+                    "citation_scope_checked": pair[0],
+                    "citation_scope_unverifiable": pair[1],
+                }},
+                (
+                    ("English", (0, 2), "0 citation segments checked; 2 could not be decided"),
+                    ("English", (1, 2), "1 citation segment checked; 2 could not be decided"),
+                    ("English", (2, 1), "2 citation segments checked; 1 could not be decided"),
+                    ("Simplified Chinese", (0, 2), "已检查 0 个引用片段；另有 2 个无法判断"),
+                    ("Simplified Chinese", (1, 2), "已检查 1 个引用片段；另有 2 个无法判断"),
+                    ("Simplified Chinese", (2, 1), "已检查 2 个引用片段；另有 1 个无法判断"),
+                ),
+            ),
+            (
+                "report-audit",
+                lambda n: {"report_audit": {"status": "completed", "findings": 0, "citation_scope_checked": n}},
+                (
+                    ("English", 0, "No issue in 0 checkable citation segments"),
+                    ("English", 1, "No issue in 1 checkable citation segment"),
+                    ("English", 2, "No issue in 2 checkable citation segments"),
+                    ("Simplified Chinese", 0, "0 个可检查引用片段中未发现问题"),
+                    ("Simplified Chinese", 1, "1 个可检查引用片段中未发现问题"),
+                    ("Simplified Chinese", 2, "2 个可检查引用片段中未发现问题"),
+                ),
+            ),
+        )
+        for row_id, make_progress, expected in cases:
+            for language, value, detail in expected:
+                with self.subTest(row=row_id, language=language, value=value):
+                    lang = "" if language == "English" else language
+                    row = self._row(self._panel(lang, **make_progress(value)), row_id)
+                    self.assertEqual(row["detail"], detail)
+
     def test_unavailable_review_is_visible_without_source_counts(self):
         panel = self._panel(quality_review={"status": "unavailable"})
         self.assertEqual(self._row(panel, "review")["tone"], "muted")
@@ -730,6 +794,17 @@ class InterfaceStringParityTests(unittest.TestCase):
                 continue
             with self.subTest(language=name):
                 self.assertEqual(sorted(keys - english), [])
+
+    def test_no_reliability_string_uses_parenthetical_plural(self):
+        """#1627: automated-check strings give 1 its own singular key instead of '(s)'."""
+        source = _I18N_JS.read_text(encoding="utf-8")
+        english = source[source.index("  English: {"):source.index('  "Simplified Chinese": {')]
+        hits = [
+            line.strip()
+            for line in english.splitlines()
+            if line.lstrip().startswith("rel_") and "(s)" in line
+        ]
+        self.assertEqual(hits, [])
 
 
 if __name__ == "__main__":
