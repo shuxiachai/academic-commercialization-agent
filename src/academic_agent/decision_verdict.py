@@ -254,7 +254,7 @@ _CONDITIONED_CLAUSE = re.compile(
 # verdict standing. One that goes on with the verdict ("GO，若阶段 2 通过则推进")
 # is a criterion. 除非 stays out, as "unless" does above.
 _OTHER_OUTCOME = (
-    r"[^。！？；;，,]{0,80}(?:[，,]\s*[则就便]?|[则就即便])\s*(?:该|本)?(?:项目)?"
+    r"[^。！？；;，,]{0,80}(?:[，,]\s*[则就便]?|[则就即便])\s*(?:该|本)?(?:项目|专案)?"
     r"(?:立即|直接|应|须|需|必须|将|会|转而|先)?"
     r"(?:停止|终止|中止|叫停|暂停|暂缓|推迟|延后|退出|撤回|撤销|取消|放弃"
     r"|不再|不予|不[应宜得]?(?:推进|继续|投入|投资|启动)"
@@ -266,7 +266,7 @@ _OTHER_OUTCOME = (
 _AS_ZH = (
     r"(?:此|何|今|期(?![权限间])|同(?!意)|实(?![验际施测现])|约(?![定束])|图(?![像形])"
     r"|[前上下](?=[所文述图表：:。！？；;，,]|$)|附[件录图表]|表\s*\d"
-    r"|[^。！？；;，,]{0,20}(?:所[示述列载]|报道|记载)\s*(?:[。！？；;，,）)]|$))"
+    r"|[^。！？；;，,]{0,20}(?:所[示述列载]|报[道导]|记载)\s*(?:[。！？；;，,）)]|$))"
 )
 _IF_ZH = (
     rf"(?:如果|假如|倘若|若(?!干)|一旦|只要|如(?!{_AS_ZH}))"
@@ -287,8 +287,42 @@ _NOT_A_CONCLUSION = re.compile(
 )
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-_SKIPPED_SECTIONS = re.compile(r"^(?:references|参考文献|reviewer notes|自动校对记录|evidence limitations|证据局限)", re.IGNORECASE)
+_SKIPPED_SECTIONS = re.compile(
+    r"^(?:references|参考文献|reviewer notes|自动校对[记纪]录|evidence limitations|证据局限)",
+    re.IGNORECASE,
+)
 _LIST_ITEM = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
+
+# Traditional Chinese characters used by the Chinese rules above, mapped one
+# for one to their Simplified forms so every rule — labels, statements,
+# conditions, negations, criteria and skipped section headings — stays in one
+# copy and cannot drift between scripts (#1475). Each replacement is one
+# character for one character, so match spans align with the original text;
+# quoted statements, needles and section names stay in the report's own
+# characters. Text containing Hiragana or Katakana is left untouched so
+# Japanese Kanji sentences are never handed to the Chinese rules.
+_KANA = re.compile(r"[\u3040-\u30ff]")
+_TRADITIONAL_TO_SIMPLIFIED = str.maketrans({
+    "個": "个", "為": "为", "爲": "为", "於": "于", "僅": "仅", "們": "们",
+    "決": "决", "況": "况", "準": "准", "動": "动", "參": "参", "後": "后",
+    "對": "对", "侷": "局", "並": "并", "當": "当", "錄": "录", "報": "报",
+    "據": "据", "無": "无", "暫": "暂", "條": "条", "標": "标", "檻": "槛",
+    "獻": "献", "確": "确", "終": "终", "結": "结", "給": "给", "絕": "绝",
+    "緩": "缓", "議": "议", "記": "记", "紀": "纪", "許": "许", "論": "论",
+    "證": "证", "評": "评", "資": "资", "過": "过", "這": "这", "進": "进",
+    "遲": "迟", "適": "适", "針": "针", "門": "门", "項": "项", "額": "额",
+    "會": "会", "則": "则", "辦": "办", "啟": "启", "圖": "图", "實": "实",
+    "將": "将", "應": "应", "棄": "弃", "損": "损", "換": "换", "權": "权",
+    "測": "测", "現": "现", "約": "约", "級": "级", "繼": "继", "續": "续",
+    "該": "该", "調": "调", "轉": "转", "載": "载", "銷": "销", "間": "间",
+    "際": "际", "須": "须", "驗": "验", "臺": "台", "導": "导", "專": "专",
+})
+
+
+def _for_chinese_rules(text: str) -> str:
+    """`text` with the Traditional characters the Chinese rules inspect turned
+    into Simplified ones, one for one; unchanged when Japanese kana appear."""
+    return text if _KANA.search(text) else text.translate(_TRADITIONAL_TO_SIMPLIFIED)
 
 # Sentences. The page's own rule (result.js fullStopEnds), for the same reason:
 # a line cut inside "e.g." or "52.8%" reads as a claim the report never made.
@@ -386,12 +420,13 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
     report's own conclusion line (a label, or the word alone), or None."""
     plain = _plain(_CITATION.sub("", sentence))
     plain = _LIST_ITEM.sub("", plain)
-    if _NOT_A_CONCLUSION.search(plain):
+    zh = _for_chinese_rules(plain)
+    if _NOT_A_CONCLUSION.search(zh):
         return None
-    for label in (_LABEL, _CHINESE_LABEL, _OTHER_LABEL, _OTHER_STATEMENT):
-        match = label.match(plain)
-        if match and not _CONDITIONED_LABEL.search(plain[:match.start("rest")]):
-            code = _bound_verdict(match["rest"], labelled=True)
+    for label, text in ((_LABEL, zh), (_CHINESE_LABEL, zh), (_OTHER_LABEL, plain), (_OTHER_STATEMENT, plain)):
+        match = label.match(text)
+        if match and not _CONDITIONED_LABEL.search(zh[:match.start("rest")]):
+            code = _bound_verdict(zh[match.start("rest"):match.end("rest")], labelled=True)
             if code:
                 return code, True
     # Every tie in the sentence is tried, not only the first. "In
@@ -399,30 +434,30 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
     # conclusion is DEFER because..." has two such nouns before an "is", and
     # the first leads nowhere. The production report that shaped this wrote
     # "decision_support", which is one word, and so hid the miss.
-    for noun in _TIE_NOUN.finditer(plain):
-        statement = _STATEMENT.match(plain, noun.start())
+    for noun in _TIE_NOUN.finditer(zh):
+        statement = _STATEMENT.match(zh, noun.start())
         # "The conclusion is that GO inks are closer to market" goes on to a clause.
         if (statement and not _UNSAID.search(_unquoted(statement["between"]))
-                and not _conditioned(plain[:noun.start()])
+                and not _conditioned(zh[:noun.start()])
                 and not re.match(r"that\b", statement["rest"], re.IGNORECASE)):
             code = _bound_verdict(statement["rest"], labelled=False)
             if code:
                 return code, False
     for tie in (_VERB, _CHINESE_STATEMENT, _CHINESE_GIVES):
-        for match in tie.finditer(plain):
+        for match in tie.finditer(zh):
             # The decision's quoted name is mentioned, not said (_QUOTED).
-            if _UNSAID.search(_unquoted(match.group())) or _conditioned(plain[:match.start()]):
+            if _UNSAID.search(_unquoted(match.group())) or _conditioned(zh[:match.start()]):
                 continue
-            code = _bound_verdict(plain[match.end():], labelled=False)
+            code = _bound_verdict(zh[match.end():], labelled=False)
             if code:
                 return code, False
     if heads_block:
         # "**DEFER.** Module-scale validation is not yet..." at the head of a
         # paragraph or a list item: the word alone, then its punctuation.
         # Not a bare GO: "GO: graphene oxide" heads a glossary line.
-        found = _first_token(plain, _TOKEN)
+        found = _first_token(zh, _TOKEN)
         if (found and found[0] != "go" and found[1].start() == 0
-                and re.match(r"\s*(?:[.。:：—–]|-\s|$)", plain[found[1].end():])):
+                and re.match(r"\s*(?:[.。:：—–]|-\s|$)", zh[found[1].end():])):
             return found[0], True
     return None
 
@@ -458,23 +493,24 @@ def _says_only_the_verdict(statement: str) -> bool:
     DEFER until module data exist" or "决策结论：DEFER（待模块数据）。",
     which carry a condition or reason."""
     plain = _plain(_CITATION.sub("", statement))
-    for label in (_LABEL, _CHINESE_LABEL, _OTHER_LABEL, _OTHER_STATEMENT):
-        match = label.match(plain)
+    zh = _for_chinese_rules(plain)
+    for label, text in ((_LABEL, zh), (_CHINESE_LABEL, zh), (_OTHER_LABEL, plain), (_OTHER_STATEMENT, plain)):
+        match = label.match(text)
         if match:
-            plain = match["rest"]
+            zh = zh[match.start("rest"):match.end("rest")]
             break
     for pattern in (_LABELLED_TOKEN, _CHINESE_TOKEN):
-        token = pattern.search(plain)
+        token = pattern.search(zh)
         if not token:
             continue
         code = _CODES[token.lastgroup or ""]
-        after = plain[token.end():]
+        after = zh[token.end():]
         gloss = _BRACKETED_GLOSS.match(after)
         if gloss:
             text = gloss.group(1) or gloss.group(2) or ""
             if _gloss_key(text) in _verdict_names(code, token.group()):
                 after = after[gloss.end():]
-        if not re.search(r"\w", plain[:token.start()] + after):
+        if not re.search(r"\w", zh[:token.start()] + after):
             return True
     return False
 
@@ -531,7 +567,7 @@ def _blocks(report: str):
             if len(heading[1]) <= 2:
                 yield None
                 section = _plain(heading[2])
-                skipped = bool(_SKIPPED_SECTIONS.match(section))
+                skipped = bool(_SKIPPED_SECTIONS.match(_for_chinese_rules(section)))
             elif not skipped:
                 # "### Decision: DEFER" states it as well as a paragraph does.
                 yield section, SUBHEADING, heading[2], 0
