@@ -957,6 +957,47 @@ def test_traditional_chinese_condition_after_the_verdict(verdict, simplified, tr
             assert (found["status"], found["verdict"]) == ("stated", verdict), (sentence, found)
 
 
+@pytest.mark.parametrize(("expected", "sentence"), [
+    ("conditional_go", "決策結論：GO，完成中試後啓動。"),
+    ("conditional_go", "決策結論：GO，在取得許可後啓動。"),
+    (None, "決策結論：GO，祇要階段 2 通過。"),
+    (None, "決策結論：絶非 DEFER。"),
+])
+def test_traditional_chinese_variant_characters_follow_the_same_rules(expected, sentence):
+    """#1569: alternate Traditional forms 啓, 祇 and 絶 reach the Chinese rules,
+    and the quoted statement stays in the report's own characters."""
+    found = _one(sentence)
+    if expected is None:
+        assert found["status"] == "not_stated", found
+        assert found["statement"] is None
+    else:
+        assert (found["status"], found["verdict"]) == ("stated", expected), found
+        assert found["statement"] == sentence
+        assert found["needle"] == sentence
+
+
+@pytest.mark.parametrize("heading", ["証據侷限性", "自動校對記録"])
+def test_traditional_chinese_variant_characters_in_skipped_sections(heading):
+    """#1569: 証 and 録 in skipped headings keep those sections out of the conclusion."""
+    report = (
+        "# 評估\n\n## 執行摘要\n\n早期階段，尚待驗證 [A1]。\n\n"
+        f"## {heading}\n\n決策結論：GO。\n"
+    )
+    found = find_verdict(report)
+    assert found["status"] == "not_stated", found
+    assert found["section"] is None
+
+
+def test_traditional_chinese_variant_characters_keep_final_defer_and_japanese_lines():
+    """#1569: 最終結論：DEFER。 still reads as DEFER, and kana lines with 証拠
+    stay out of the Chinese rules."""
+    final = _one("最終結論：DEFER。")
+    assert (final["status"], final["verdict"]) == ("stated", "defer")
+    assert final["statement"] == "最終結論：DEFER。"
+    japanese = _one("結論：GO、証拠が不足すれば。")
+    assert japanese["status"] == "not_stated"
+
+
 def test_a_plain_traditional_conclusion_beside_a_criterion_is_shown():
     """#1475 + #1498: a Traditional criterion leaves room for the plain
     Traditional conclusion elsewhere in the report."""

@@ -131,7 +131,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: it. Reasons:", not the first reason below it.
 #: v32: the brief labels the scorecard's first opportunity, when the report
 #: names no step, "An opportunity on the scorecard", not "First recommended step".
-DISPLAY_MARK = "report-display:v32"
+#: v33: the decision card reads Traditional Chinese conclusions written with
+#: 啓, 絶, 証, 録 or 祇 the same as with 啟, 絕, 證, 錄 or 只.
+DISPLAY_MARK = "report-display:v33"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
