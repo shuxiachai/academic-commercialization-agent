@@ -200,6 +200,17 @@ def test_an_unreadable_dimension_or_registry_costs_only_itself():
     assert shown["sources"] is None
 
 
+def test_the_scorecard_opportunity_has_its_own_label_in_each_language():
+    """With no step in the report, the first opportunity stands in under its own label (#1521)."""
+    scores = {**_SCORES, "key_opportunities": ["Premium roofs are an early market."]}
+    for language, label in (("English", "An opportunity on the scorecard"),
+                            ("Simplified Chinese", "评分卡列出的一个机会"),
+                            ("Traditional Chinese", "評分卡列出的一個機會")):
+        for verdict in (None, "defer", "no_go"):
+            shown = _summary(markdown="", scores=scores, language=language, verdict=verdict)
+            assert shown["brief"][-1] == (label, "Premium roofs are an early market.", False)
+
+
 def test_a_report_without_a_summary_sentence_still_gives_risk_and_step():
     shown = _summary(markdown="", scores={**_SCORES, "key_risks": [], "key_opportunities": []})
     assert shown["brief"] == [("Biggest risk", "The scorecard lists no risk.", False),

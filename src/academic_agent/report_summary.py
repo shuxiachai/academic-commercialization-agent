@@ -64,6 +64,7 @@ COPY: dict[str, dict[str, str]] = {
         "brief_next": "First recommended step",
         "brief_next_gate": "First thing to settle",
         "brief_next_route": "Preferred route",
+        "brief_next_opportunity": "An opportunity on the scorecard",
         "brief_next_none": "The report gives no numbered recommendation.",
         "brief_next_if_proceeding": PROCEED["English"],
         "score_asset_note_shared": "This score rates the technology in the topic, not the asset described for this run.",
@@ -122,6 +123,7 @@ COPY: dict[str, dict[str, str]] = {
         "brief_next": "建议的第一步",
         "brief_next_gate": "先要确认的事",
         "brief_next_route": "首选路线",
+        "brief_next_opportunity": "评分卡列出的一个机会",
         "brief_next_none": "报告没有给出编号的建议。",
         "brief_next_if_proceeding": PROCEED["Simplified Chinese"],
         "score_asset_note_shared": "评分针对课题所指的整个技术方向，不是这次运行所填的资产。",
@@ -173,6 +175,7 @@ COPY: dict[str, dict[str, str]] = {
         "brief_next": "建議的第一步",
         "brief_next_gate": "須先確認的事項",
         "brief_next_route": "首選路線",
+        "brief_next_opportunity": "評分卡列出的一個機會",
         "brief_next_none": "報告沒有提出編號的建議。",
         "brief_next_if_proceeding": PROCEED["Traditional Chinese"],
         "score_asset_note_shared": "評分針對主題所指的整體技術，不是這次執行所填的資產。",
@@ -374,7 +377,8 @@ def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[
     # Each line is (label, text, whether the text is a quotation of the report).
     brief = [(copy["brief_report_says"], lines["summary_whole"] or lines["summary"], True)] if lines["summary"] else []
     brief.append((copy["brief_risk"], lines["risk"] or copy["brief_risk_none"], False))
-    next_label = {"gate": "brief_next_gate", "route": "brief_next_route", "step": "brief_next"}.get(
+    next_label = {"gate": "brief_next_gate", "route": "brief_next_route",
+                  "opportunity": "brief_next_opportunity", "step": "brief_next"}.get(
         lines["next_kind"], "brief_next"
     )
     brief.append((copy[next_label], lines["next_whole"] or lines["next"] or copy["brief_next_none"], False))

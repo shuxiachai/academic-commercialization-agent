@@ -408,6 +408,28 @@ def test_a_deferred_conclusion_without_a_step_keeps_the_fallback():
         "If the decision is to proceed, the preferred route is: Out-license to a module maker.")
 
 
+def test_the_scorecard_opportunity_that_stands_in_is_not_called_a_step():
+    """With no step in the report, the first opportunity of the scorecard is
+    shown under its own kind, on the page and in Python, under any conclusion
+    (#1521). A report with a step or a route keeps its kind."""
+    scores = {"overall_score": 61.0, "key_opportunities": ["Premium roofs are an early market."]}
+    nothing = _report("Pilot lines exist [A1].", "")
+    with_step = _report("Pilot lines exist [A1].", "1. **Build a pilot line.** Semi-solid cells first.")
+    with_route = _report("Pilot lines exist [A1].", _ROUTE)
+    cases = [{"scores": scores, "markdown": nothing, "verdict": verdict}
+             for verdict in (None, "go", "defer", "no_go")]
+    cases += [{"scores": scores, "markdown": nothing, "verdict": "defer", "lang": "Simplified Chinese"},
+              {"scores": scores, "markdown": with_step},
+              {"scores": scores, "markdown": with_route, "verdict": "defer"},
+              {"scores": {"overall_score": 61.0}, "markdown": nothing}]
+    _same(cases)
+    kinds = [brief_lines(c["scores"], c["markdown"], verdict=c.get("verdict"), language=c.get("lang"))
+             for c in cases]
+    assert [k["next_kind"] for k in kinds] == ["opportunity"] * 5 + ["step", "step", "step"]
+    assert kinds[0]["next"] == "Premium roofs are an early market."
+    assert kinds[-1]["next"] is None
+
+
 def test_a_deferred_conclusion_reads_a_listed_first_gate():
     """When the gated plan is a list rather than a table, DEFER and NO_GO still
     give the first gate and its evidence, matching on the page and in Python (#1094)."""

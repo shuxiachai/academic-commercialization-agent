@@ -481,6 +481,8 @@ const scenarios = {
       gate: { ...run(A, "completed", SCORES_A, gate), decision: stated },
       route: run(A, "completed", SCORES_A, route),
       step: run(A, "completed", SCORES_A, step),
+      // No step in the report: the scorecard's first opportunity stands in.
+      opportunity: run(A, "completed", { ...SCORES_A, key_opportunities: ["Premium roofs are an early market."] }, under("")),
     };
     const flat = (node) => [node, ...(node.children ?? []).flatMap(flat)];
     const onItsPage = (loaded) => {
@@ -499,8 +501,10 @@ const scenarios = {
     const kind = (text) => ["compare__brief-kind", text];
     try {
       for (const [language, name, labels] of [
-        ["English", "Next", { gate: "First thing to settle", route: "Preferred route", step: "First recommended step" }],
-        ["Simplified Chinese", "下一步", { gate: "先要确认的事", route: "首选路线", step: "建议的第一步" }],
+        ["English", "Next", { gate: "First thing to settle", route: "Preferred route", step: "First recommended step",
+          opportunity: "An opportunity on the scorecard" }],
+        ["Simplified Chinese", "下一步", { gate: "先要确认的事", route: "首选路线", step: "建议的第一步",
+          opportunity: "评分卡列出的一个机会" }],
       ]) {
         i18n.setLanguage(language);
         for (const [left, one] of Object.entries(kinds)) {

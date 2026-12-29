@@ -558,5 +558,5 @@ def brief_lines(scores: dict[str, Any], markdown: str, *, verdict: str | None = 
         "risk": risk,
         "next": _quoted(step) if step else opportunity,
         "next_whole": step if step and _length(step) > BRIEF_SENTENCE_LIMIT else None,
-        "next_kind": next_kind if step else "step",
+        "next_kind": next_kind if step else ("opportunity" if opportunity else "step"),
     }

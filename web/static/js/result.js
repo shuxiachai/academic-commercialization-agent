@@ -2258,7 +2258,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     // way to read on (2026-11-18).
     next: step.text ? quoted(step.text) : markdown !== null ? opportunity : null,
     nextWhole: step.text && step.text.length > BRIEF_SENTENCE_LIMIT ? step.text : null,
-    nextKind: step.text ? step.kind : "step",
+    nextKind: step.text ? step.kind : markdown !== null && opportunity ? "opportunity" : "step",
     changers: whatWouldChange(scores, progress, text),
     assetGiven: givenAsset ?? assetGiven(progress?.decision_gate),
     // A run asked for a conclusion has a verdict to change; any other has an assessment.
@@ -2349,7 +2349,7 @@ export function samplesInOrder(samples) {
 
 /** The key of the label of a brief's first step, by what the step is: a gate to settle,
  * the route the report prefers, or a plain step. Compare says it too. */
-const NEXT_LABELS = { gate: "brief_next_gate", route: "brief_next_route", step: "brief_next" };
+const NEXT_LABELS = { gate: "brief_next_gate", route: "brief_next_route", opportunity: "brief_next_opportunity", step: "brief_next" };
 export const nextStepLabel = (kind) => NEXT_LABELS[kind] ?? "brief_next";
 
 /** "Show the whole sentence": one press puts the uncut text in `node`. */
