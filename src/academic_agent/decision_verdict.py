@@ -80,9 +80,19 @@ _AFTER_SEP = r"(?:[,，(（]|—{1,2}|–|-)"
 # conditions, which may follow a gloss: 待办 and 待定 begin like 待…后 but
 # name things still to do, and 在…后 / 完成…后 need an action verb to rule
 # out narrative sentences.
+# More ways to write one (#1618): "on the condition that", "provided the
+# pilot passes", "with three conditions", each also after "but", "only" or
+# "strictly". "Provided by the team" sets none. Only words that count or
+# describe conditions may stand before them: "with favourable market
+# conditions" is a reason, and "with no conditions" a plain GO.
 _CONDITIONAL_AFTER = (
-    r"\s*[,，(（—–-]?\s*(?:with conditions?|conditional(?:ly)?\b|subject to\b|contingent (?:up)?on\b"
-    r"|provided that\b"
+    r"\s*[,，(（—–-]?\s*(?:(?:but|mais)\s+)?(?:(?:only|strictly|seulement|uniquement)\s+)?"
+    r"(?:with conditions?|conditional(?:ly)?\b|subject to\b|contingent (?:up)?on\b"
+    r"|with\s+(?:(?:the|a|an|some|few|several|certain|following|specific|strict|clear|explicit|key|additional"
+    r"|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+){1,2}conditions?\b"
+    r"|on\s+(?:the\s+)?condition\b|under\s+(?:the\s+condition|certain\s+conditions)\b"
+    r"|provid(?:ed|ing)\b(?!\s+(?:by|in|with|for)\b)|with\s+the\s+proviso\b"
+    r"|(?:dependent|depending|conditioned)\s+(?:up)?on\b|(?:as|so)\s+long\s+as\b|in\s+principle\b"
     r"|pending\b(?!\s+(?:items|issues|questions|tasks|matters|points|work)"
     r"\s+(?:are|is|were|was|will|remain|remains|follow|follows|appear|appears)\b)"
     r"|assuming\b|(?:but\s+)?only\s+after\b"
@@ -94,7 +104,8 @@ _CONDITIONAL_AFTER = (
     # comma, with a bracket and with nothing before them, like the English
     # ones above; "GO, car ..." (because) and a NO_GO with "sauf si" stay
     # what they are, since only a GO takes this lookahead.
-    r"|sous\s+(?:réserve|condition)\b|à\s+condition\b|si\b"
+    r"|sous\s+(?:réserve|condition|certaines\s+conditions)\b|à\s+(?:la\s+)?condition\b"
+    r"|si\b|s['’](?:ils?|elles?)\b|(?:pourvu|dès)\s+qu(?:e\b|['’])"
     r"|limit(?:é|ée|és|ées)\s+à\b"
     r"|(?:for\s+a\s+)?(?:[\w-]+\s+){0,2}pilot\s+only\b"
     r"|但?仅限|限于|限(?![制期额]))"
@@ -170,8 +181,16 @@ _CHINESE_LABEL = re.compile(
 # make a line a gate's or deny it ("se", "경우", "아니다", "すれば", ...)
 # are known only in English, Chinese and (for a GO's conditions, #1583)
 # French, so "결론은 DEFER가 아니다" stays unread rather than read as said.
+# What may follow the verdict in some of these languages is in
+# _LANGUAGE_CONCLUSIONS below.
 _OTHER_VERDICT = (
-    r"(?P<rest>(?:CONDITIONAL[ _-]GO|NO[ _-]GO|GO|DEFER(?:\s*[（(][^（）()]{1,20}[）)])?))"
+    r"(?P<rest>(?:CONDITIONAL[ _-]GO|条件付き\s*GO|조건부\s*GO|NO[ _-]GO|GO"
+    r"|DEFER(?:\s*[（(][^（）()]{1,20}[）)])?))"
+)
+# A conditional GO by its name in the report's language (#1617).
+_OTHER_CONDITIONAL_NAME = re.compile(
+    r"(?:条件付き|조건부)\s*GO|bedingtes\s+GO|GO\s+(?:condicionad[oa]|condicional|condizionat[oa]|conditionnel)|условное\s+GO",
+    re.IGNORECASE,
 )
 _OTHER_LABEL = re.compile(
     r"^(?:conclusão|decisão"
@@ -193,6 +212,83 @@ _OTHER_STATEMENT = re.compile(
     r"^(?:(?:(?:따라서|그러므로)\s+)?(?:본\s*(?:보고서|평가)의\s+)?(?:최종\s*)?(?:결론|판단)은"
     r"|(?:(?:したがって|よって)、?)?(?:本(?:報告書?|評価)の)?(?:最終)?(?:結論|判断)は)"
     rf"\s*{_OTHER_VERDICT}\s*(?:이다|입니다|である|です)\s*[.。]?$",
+)
+
+
+def _language_conclusion(
+    *, labels: str, statement: str, conditions: str, reasons: str, until: str, name: str,
+) -> re.Pattern[str]:
+    """A conclusion line in one language, after a label or as a plain sentence:
+    the verdict alone, a GO with a condition, or a verdict with its reason.
+    DEFER and NO-GO may also go on with an "until". The words that open what
+    follows are fixed lists, so an "if" after the verdict, a denial and any
+    other word leave the line unread."""
+    lead = r"\s*[,，;(（—–-]?\s*"
+    end = r"(?!\w)"
+    return re.compile(
+        rf"^(?:(?:{labels})\s*[:：]|{statement})\s*(?P<rest>"
+        rf"(?P<conditional>CONDITIONAL[ _-]GO|{name}|GO(?={lead}(?:{conditions}){end}))(?:{lead}(?:{conditions}|{reasons}){end}.*)?"
+        rf"|(?P<no_go>NO[ _-]GO)(?:{lead}(?:{reasons}|{until}){end}.*)?"
+        rf"|(?P<defer>DEFER)(?:{lead}(?:{reasons}|{until}){end}.*)?"
+        rf"|(?P<go>GO)(?:{lead}(?:{reasons}){end}.*)?"
+        r")\s*[.。]?$",
+        re.IGNORECASE,
+    )
+
+
+# One entry per language (#1617), because a word can mean different things in
+# two of them: German "da" gives a reason, Italian "da confermare" says that
+# the GO is still to be confirmed. Spanish "desde que" is "since", Portuguese
+# "desde que" a condition.
+_LANGUAGE_CONCLUSIONS = (
+    _language_conclusion(  # Spanish
+        labels=r"conclusión|decisión|recomendación",
+        statement=r"la\s+conclusión\s+es",
+        conditions=r"condicionad[oa]\s+a|siempre\s+(?:que|y\s+cuando)|sujet[oa]\s+a|a\s+condición\s+de",
+        reasons=r"porque|debido\s+a|ya\s+que|dado\s+que|puesto\s+que",
+        until=r"hasta(?:\s+que)?",
+        name=r"GO\s+(?:condicionad[oa]|condicional)(?!\s+a\b)",
+    ),
+    _language_conclusion(  # Portuguese
+        labels=r"conclusão|decisão|recomendação",
+        statement=r"a\s+conclusão\s+é",
+        conditions=r"desde\s+que|condicionad[oa]\s+[aà]|sujeit[oa]\s+[aà]|com\s+a\s+condição\s+de",
+        reasons=r"porque|devido\s+[aà]|dado\s+que|já\s+que|uma\s+vez\s+que|pois",
+        until=r"até(?:\s+que)?",
+        name=r"GO\s+(?:condicionad[oa]|condicional)(?!\s+[aà]\b)",
+    ),
+    _language_conclusion(  # Italian
+        labels=r"conclusione|decisione|raccomandazione",
+        statement=r"la\s+conclusione\s+è",
+        conditions=r"a\s+condizione|purché|condizionat[oa]\s+a|subordinat[oa]\s+a",
+        reasons=r"perché|poiché|dato\s+che|a\s+causa\s+di",
+        until=r"finché|fino\s+a",
+        name=r"GO\s+condizionat[oa](?!\s+a\b)",
+    ),
+    _language_conclusion(  # German
+        labels=r"entscheidung|schlussfolgerung|fazit|empfehlung",
+        statement=r"die\s+schlussfolgerung\s+lautet",
+        conditions=r"sofern|unter\s+der\s+bedingung|vorbehaltlich|vorausgesetzt",
+        reasons=r"weil|da|denn|wegen|aufgrund|mangels",
+        until=r"bis",
+        name=r"bedingtes\s+GO",
+    ),
+    _language_conclusion(  # French
+        labels=r"(?:conclusion|décision|recommandation)(?:\s+(?:décisionnelle|finale))?",
+        statement=r"la\s+conclusion\s+est",
+        conditions=r"sous\s+(?:réserve|condition)|à\s+(?:la\s+)?condition|pourvu\s+que",
+        reasons=r"car|parce\s+que|faute\s+de|en\s+raison\s+de|puisque",
+        until=r"jusqu['’]\s?(?:à|au|aux|en)",
+        name=r"GO\s+conditionnel",
+    ),
+    _language_conclusion(  # Russian
+        labels=r"итог(?:\s+решения)?|решение|вывод|рекомендация",
+        statement=r"вывод\s*[—–-]",
+        conditions=r"при\s+условии",
+        reasons=r"так\s+как|потому\s+что|поскольку|из-за",
+        until=r"пока|до",
+        name=r"условное\s+GO",
+    ),
 )
 _STATEMENT = re.compile(
     rf"\b{_CONCLUSION_NOUN}\b(?P<between>[^.;:!?。；：]{{0,80}}?)"
@@ -280,7 +376,7 @@ _IF_ZH = (
     rf"(?!{_OTHER_OUTCOME})"
 )
 _CRITERION_AFTER = re.compile(
-    r"\s*[,;(（]?\s*(?:(?:only\s+)?(?:if|when|whenever|once(?!\s+again)|where|should|in case|in the event|otherwise)\b|当)"
+    r"\s*[,;(（]?\s*(?:(?:(?:but\s+)?only\s+)?(?:if|when|whenever|once(?!\s+again)|where|should|in case|in the event|otherwise)\b|当)"
     rf"|\s*(?:{_SHORT_GLOSS}\s*)?(?:{_AFTER_SEP}|;)?\s*{_IF_ZH}"
     rf"|\s*{_SHORT_GLOSS}?\s*的[一-鿿]{{0,2}}(?:条件|情形|情况|门槛|判据|标准|前提)",
     re.IGNORECASE,
@@ -434,9 +530,17 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
     for label, text in ((_LABEL, zh), (_CHINESE_LABEL, zh), (_OTHER_LABEL, plain), (_OTHER_STATEMENT, plain)):
         match = label.match(text)
         if match and not _CONDITIONED_LABEL.search(zh[:match.start("rest")]):
+            if _OTHER_CONDITIONAL_NAME.fullmatch(match["rest"]):
+                return "conditional_go", True
             code = _bound_verdict(zh[match.start("rest"):match.end("rest")], labelled=True)
             if code:
                 return code, True
+    # Tried after the rules above, which read an English or a French
+    # "Conclusion :" with its own conditions.
+    for pattern in _LANGUAGE_CONCLUSIONS:
+        match = pattern.match(plain)
+        if match:
+            return next(code for name, code in _CODES.items() if match[name]), True
     # Every tie in the sentence is tried, not only the first. "In
     # decision-support mode the preferred route is a licence; however, the
     # conclusion is DEFER because..." has two such nouns before an "is", and
@@ -507,6 +611,14 @@ def _says_only_the_verdict(statement: str) -> bool:
         if match:
             zh = zh[match.start("rest"):match.end("rest")]
             break
+    else:
+        for language in _LANGUAGE_CONCLUSIONS:
+            match = language.match(plain)
+            if match:
+                zh = zh[match.start("rest"):match.end("rest")]
+                break
+    if _OTHER_CONDITIONAL_NAME.fullmatch(zh):
+        return True
     for pattern in (_LABELLED_TOKEN, _CHINESE_TOKEN):
         token = pattern.search(zh)
         if not token:
@@ -687,11 +799,12 @@ _CARD_COPY: dict[str, dict[str, str]] = {
         "no_go": "NO-GO",
         "says": "The report says:",
         "where": "Stated in the report's section “{section}”.",
-        "not_stated": "The report states no clear conclusion",
+        "not_stated": "No clear conclusion was found in the report",
         "not_stated_detail": (
-            "No sentence of the report gives GO, NO-GO or DEFER as its conclusion for this "
-            "decision. This card only quotes the report and infers nothing; read its "
-            "recommendations section."
+            "This card looks for a sentence that gives GO, NO-GO or DEFER as the conclusion "
+            "and found none it could read. The report may still state one in other words, "
+            "above all in a language other than English or Chinese. Read its recommendations "
+            "section."
         ),
         "conflicting": "The report states conclusions that disagree",
         "conflicting_detail": "Each is quoted below as written; this card does not choose between them.",
@@ -711,10 +824,10 @@ _CARD_COPY: dict[str, dict[str, str]] = {
         "no_go": "NO-GO",
         "says": "报告原文：",
         "where": "出自报告“{section}”一节。",
-        "not_stated": "报告没有给出明确结论",
+        "not_stated": "没有在报告中找到明确结论",
         "not_stated_detail": (
-            "报告中没有一句话把 GO、NO-GO 或暂缓作为这项决策的结论写出来。"
-            "这张卡只引用报告原文，不作推断；请阅读报告的建议部分。"
+            "这张卡会查找把 GO、NO-GO 或暂缓写成结论的句子，但没有找到能识别的。"
+            "报告里仍可能用别的说法给出了结论，尤其是中英文以外的报告。请阅读报告的建议部分。"
         ),
         "conflicting": "报告在不同位置给出了不一致的结论",
         "conflicting_detail": "下面按原文逐条引用，这张卡不替报告取舍。",
@@ -735,10 +848,10 @@ _CARD_COPY: dict[str, dict[str, str]] = {
         "no_go": "NO-GO",
         "says": "報告原文：",
         "where": "出自報告「{section}」一節。",
-        "not_stated": "報告沒有提出明確結論",
+        "not_stated": "沒有在報告中找到明確結論",
         "not_stated_detail": (
-            "報告中沒有任何一句話把 GO、NO-GO 或暫緩寫成這項決策的結論。"
-            "這張卡片只引用報告原文，不作推論；請閱讀報告的建議部分。"
+            "這張卡片會尋找把 GO、NO-GO 或暫緩寫成結論的句子，但沒有找到能辨識的。"
+            "報告仍可能以其他說法提出結論，尤其是中英文以外的報告。請閱讀報告的建議部分。"
         ),
         "conflicting": "報告在不同位置提出了不一致的結論",
         "conflicting_detail": "以下逐條引用原文，這張卡片不代替報告取捨。",

@@ -8,6 +8,7 @@ from academic_agent.credibility_notes_zh import note_in_chinese
 from academic_agent.language import TopicSearchPlan
 
 from academic_agent.source_pipeline import (
+    SourceCollection,
     SourceCollectionError,
     _academic_source,
     _detect_weight_profile,
@@ -1209,6 +1210,72 @@ class SourcePipelineTests(TestCase):
         self.assertTrue(
             all("reuters.com" in str(source.url) for source in collection.market_sources)
         )
+
+    def _markets(self, searcher) -> "SourceCollection":
+        """A full collection from the fake academic answers, with only the market domain varying."""
+        return collect_source_collection(
+            "Test commercialization topic",
+            searcher=searcher,
+            crossref=MatchingCrossref(),
+            openalex=_NullOpenAlex(),
+            s2=_NullS2(),
+            pubmed=_NullPubMed(),
+            arxiv=_NullArXiv(),
+            lens=_NullLens(),
+            url_checker=lambda url: (True, ""),
+            minimum_sources=3,
+            maximum_sources=3,
+            accessed_date=date(2026, 7, 2),
+        )
+
+    def test_one_usable_market_source_is_kept_and_nothing_is_recorded_as_failed(self) -> None:
+        def search_with_one_market_result(query: str) -> dict:
+            if "site:patents" in query or "patent applicant" in query:
+                return fake_search(query)
+            if " DOI" in query or "review journal" in query or "efficiency stability" in query:
+                return fake_search(query)
+            return {
+                "organic": [
+                    {
+                        "title": "Independent market evidence 1",
+                        "link": "https://www.reuters.com/technology/market-1",
+                        "snippet": _LONG_MARKET_SNIPPET,
+                    }
+                ]
+            }
+
+        collection = self._markets(search_with_one_market_result)
+
+        self.assertEqual(len(collection.market_sources), 1)
+        self.assertEqual(collection.failed_domains, {})
+        self.assertTrue(any(audit.domain == "market" for audit in collection.audit))
+
+    def test_no_market_source_is_a_result_not_a_failed_domain(self) -> None:
+        def search_without_market_results(query: str) -> dict:
+            if "site:patents" in query or "patent applicant" in query:
+                return fake_search(query)
+            if " DOI" in query or "review journal" in query or "efficiency stability" in query:
+                return fake_search(query)
+            return {"organic": []}
+
+        collection = self._markets(search_without_market_results)
+
+        self.assertEqual(collection.market_sources, [])
+        self.assertEqual(collection.failed_domains, {})
+
+    def test_a_market_search_backend_that_raises_still_names_the_market(self) -> None:
+        def search_failing_on_market(query: str) -> dict:
+            if "site:patents" in query or "patent applicant" in query:
+                return fake_search(query)
+            if " DOI" in query or "review journal" in query or "efficiency stability" in query:
+                return fake_search(query)
+            raise SourceCollectionError("Tavily search failed: HTTP 432")
+
+        collection = self._markets(search_failing_on_market)
+
+        self.assertEqual(collection.market_sources, [])
+        self.assertIn("market", collection.failed_domains)
+
     def test_truncated_doi_snippet_is_rejected_without_crossref_abstract(self) -> None:
         item = {
             "DOI": "10.1021/es502887y",
@@ -4110,3 +4177,113 @@ class CrossrefPublishedDateFallbackTests(TestCase):
         source, reason = self._build_source(doi, item, as_of)
         self.assertIsNotNone(source, reason)
         self.assertEqual(source.published_date, date(2026, 8, 1))
+
+
+class AFailedWebSearchKeepsWhatTheOthersFound(TestCase):
+    """One query of a pass can fail after its retries while the others are answered."""
+
+    SITES = ("reuters.com", "bloomberg.com", "ft.com", "cnbc.com", "wsj.com")
+
+    REPORTS = ("grandviewresearch.com", "idtechex.com", "marketsandmarkets.com", "gminsights.com", "bnef.com")
+
+    def _collect(self, fails, market_sites=SITES):
+        """The whole collector; ``fails(domain, n, query)`` picks the failing queries, n from 1.
+
+        Every answered patent or market query finds one source of its own.
+        """
+        asked: dict[str, list[str]] = {"patent": [], "market": [], "news": []}
+
+        def search(query: str) -> dict:
+            if " DOI" in query or "review journal" in query or "efficiency stability" in query:
+                return fake_search(query)
+            domain = (
+                "patent" if "site:pat" in query
+                else "news" if "launch news" in query or "press release" in query
+                else "market"
+            )
+            asked[domain].append(query)
+            n = len(asked[domain])
+            if fails(domain, n, query):
+                raise SourceCollectionError(
+                    f"Tavily search failed for {query!r} after 3 attempts: HTTP Error 503"
+                )
+            if domain == "patent":
+                return {"organic": [{
+                    "title": f"Test commercialization patent record {'abcdefgh'[n]}",
+                    "link": f"https://patents.google.com/patent/US1000000{n}",
+                    "snippet": _LONG_PATENT_SNIPPET,
+                }]}
+            site = market_sites[n % len(market_sites)]
+            return {"organic": [{
+                "title": f"Test commercialization operator {'abcdefghijkl'[n]} signs contract",
+                "link": f"https://www.{site}/technology/{domain}-{'abcdefghijkl'[n] * 5}",
+                "snippet": f"Operator number {n}. {_LONG_MARKET_SNIPPET}",
+            }]}
+
+        collection = collect_source_collection(
+            "Test commercialization topic", searcher=search, crossref=MatchingCrossref(),
+            openalex=_NullOpenAlex(), s2=_NullS2(), pubmed=_NullPubMed(), arxiv=_NullArXiv(),
+            lens=_NullLens(), url_checker=lambda url: (True, ""),
+            minimum_sources=3, maximum_sources=3, accessed_date=date(2026, 6, 30),
+        )
+        return collection, asked
+
+    @staticmethod
+    def _failed_queries(collection) -> list[str]:
+        return [
+            row.query for row in collection.audit
+            if any("HTTP Error 503" in reason for reason in row.rejected_reasons)
+        ]
+
+    def test_every_other_query_still_gives_its_sources(self) -> None:
+        healthy, _asked = self._collect(lambda *_: False)
+        self.assertEqual((len(healthy.patent_sources), len(healthy.market_sources)), (3, 3))
+        self.assertIn("searched successfully", healthy.crew_inputs()["retrieval_notice"])
+
+        for domain, n in (("patent", 2), ("patent", 3), ("market", 1), ("market", 2), ("market", 3)):
+            with self.subTest(domain=domain, n=n):
+                collection, asked = self._collect(lambda d, i, _q, failing=(domain, n): (d, i) == failing)
+                self.assertEqual(len(collection.patent_sources), 3)
+                self.assertEqual(len(collection.market_sources), 3)
+                self.assertEqual(self._failed_queries(collection), [asked[domain][n - 1]])
+                self.assertEqual(collection.failed_domains, {})
+                notice = collection.crew_inputs()["retrieval_notice"]
+                self.assertIn(f"some of the searches for the {domain} evidence", notice)
+                self.assertIn("Evidence Limitations", notice)
+                self.assertNotIn("searched successfully", notice)
+
+    def test_a_backend_that_is_down_is_asked_twice_and_named(self) -> None:
+        for domain in ("patent", "market"):
+            with self.subTest(domain=domain):
+                collection, asked = self._collect(lambda d, _n, _q, failing=domain: d == failing)
+                self.assertEqual(len(asked[domain]), 2)
+                self.assertEqual(self._failed_queries(collection), asked[domain])
+                self.assertEqual(list(collection.failed_domains), [domain])
+                notice = collection.crew_inputs()["retrieval_notice"]
+                self.assertIn(f"the {domain} evidence domain(s) could not be searched", notice)
+                self.assertNotIn("some of the searches", notice)
+
+    def test_two_failures_in_a_row_end_a_pass_and_keep_its_sources(self) -> None:
+        collection, asked = self._collect(lambda d, n, _q: d == "patent" and n > 1)
+        self.assertEqual(len(asked["patent"]), 3)
+        self.assertEqual(len(collection.patent_sources), 1)
+        self.assertEqual(collection.failed_domains, {})
+
+    def test_a_failed_company_news_pass_is_recorded(self) -> None:
+        # Only market reports found, so the company-news pass runs.
+        collection, asked = self._collect(lambda d, _n, _q: d == "news", self.REPORTS)
+        self.assertEqual(len(asked["news"]), 2)
+        self.assertEqual(self._failed_queries(collection), asked["news"])
+        self.assertEqual(collection.failed_domains, {})
+        self.assertIn(
+            "some of the searches for the market evidence",
+            collection.crew_inputs()["retrieval_notice"],
+        )
+
+    def test_the_retrieval_health_page_counts_the_failed_search(self) -> None:
+        from api.retrieval_health import run_lanes
+
+        collection, _asked = self._collect(lambda d, n, _q: (d, n) == ("market", 2))
+        lanes = run_lanes(collection.model_dump(mode="json"))
+        self.assertEqual(lanes["market web search"], {"empty": False, "failed": True})
+        self.assertFalse(lanes["patent web search"]["failed"])

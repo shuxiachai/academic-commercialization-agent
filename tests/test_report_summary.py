@@ -148,6 +148,21 @@ def test_the_summary_in_traditional_chinese():
     assert shown["context"][2] == ["決策者：A transfer office", "待決事項：License it"]
 
 
+def test_a_traditional_chinese_report_gives_its_own_words_in_the_pdf():
+    """#1316: the first page quotes the report's summary, its first gate under
+    a DEFER and its route otherwise, in the report's own characters."""
+    report = ("# 學術成果商業化評估：骨釘\n\n## 執行摘要\n\n本評估彙整八篇論文。該技術已完成動物實驗 [A1]。\n\n"
+              "## 5. 商業化機會與建議\n\n**首選路線：** 授權給骨科器材廠商 [P1]。\n\n"
+              "| 階段 | 所需證據 |\n|---|---|\n| 資料查核 | 完整的動物實驗資料 [A2] |\n\n## 證據侷限性\n\n- 資料有限。\n")
+    given = {"markdown": report, "language": "Traditional Chinese"}
+    assert _summary(verdict="defer", **given)["brief"] == [
+        (COPY["Traditional Chinese"]["brief_report_says"], "該技術已完成動物實驗。", True),
+        (COPY["Traditional Chinese"]["brief_risk"], "Durability is unproven [A1].", False),
+        (COPY["Traditional Chinese"]["brief_next_gate"], "資料查核：完整的動物實驗資料", False)]
+    assert _summary(verdict="go", **given)["brief"][2] == (
+        COPY["Traditional Chinese"]["brief_next_route"], "授權給骨科器材廠商。", False)
+
+
 def test_a_deferred_conclusion_leads_the_route_in_the_report_s_language():
     """A DEFER or NO_GO conclusion and no gated plan: the route is given as
     the route if the decision is to proceed, in the report's language (#977)."""

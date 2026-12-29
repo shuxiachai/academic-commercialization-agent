@@ -86,6 +86,50 @@ class PricingLookupTests(TestCase):
         with _clean_env():
             self.assertIsNone(price_for("some-model-shipped-next-year"))
 
+    def test_supported_suffixes_preserve_price_and_basis(self):
+        """Recognised snapshot and version suffixes keep their model's price."""
+        with _clean_env():
+            for model, base in (
+                ("gpt-4.1-2025-04-14", "gpt-4.1"),
+                ("claude-opus-4-20250514", "claude-opus-4"),
+                ("claude-opus-4-latest", "claude-opus-4"),
+                ("qwen3.7-max-preview", "qwen3.7-max"),
+                ("gpt-4o-v1", "gpt-4o"),
+                ("deepseek-v4-flash-0731", "deepseek-v4-flash"),
+                ("qwen3.8-max-0902", "qwen3.8-max"),
+            ):
+                with self.subTest(model=model):
+                    actual = price_for(model)
+                    expected = price_for(base)
+                    self.assertIsNotNone(actual)
+                    self.assertIsNotNone(expected)
+                    self.assertEqual(
+                        (actual.input, actual.cached, actual.output, actual.basis),
+                        (expected.input, expected.cached, expected.output, expected.basis),
+                    )
+
+    def test_unrecognised_suffixes_do_not_inherit_prices(self):
+        """Different model versions and unrelated variants must stay unpriced."""
+        with _clean_env():
+            for model in (
+                "claude-opus-5-9",
+                "claude-fable-5-3",
+                "claude-sonnet-4-7",
+                "gpt-4.1-nano",
+                "gpt-4o-audio-preview",
+                "gpt-4o-realtime-preview",
+                "qwen3.5-plus-other",
+                "gpt-4o-other-latest",
+                "gpt-4ofake",
+                "gpt-4o-v1-extra",
+                "claude-opus-5-20250230",
+                "gpt-4o-2025-13-01",
+                "qwen3.8-max-1399",
+                "claude-opus-4-0902",
+            ):
+                with self.subTest(model=model):
+                    self.assertIsNone(price_for(model))
+
     def test_basis_names_the_table_and_its_date(self):
         """A cost with no stated basis cannot be judged for staleness, which
         is the failure mode a hardcoded price table actually has."""
@@ -494,13 +538,13 @@ class AnthropicTotalsTests(TestCase):
         self.assertAlmostEqual(usage.cost_usd, 0.6192, places=3)
         self.assertTrue(usage.cost_complete)
         self.assertEqual(usage.unpriced_models, ())
-        self.assertIn("2026-11-12", usage.price_basis)
+        self.assertIn("2026-12-29", usage.price_basis)
 
 
 class AnthropicPriceTableTests(TestCase):
-    """Anthropic's published prices on 2026-11-12, USD per million tokens.
+    """Anthropic's published prices on 2026-12-29, USD per million tokens.
 
-    Before that date the table knew three Claude rows from 2026-05. None of the
+    Before the 2026-11-12 refresh, the table knew three Claude rows from 2026-05. None of the
     models the key form suggests was priced, a current Opus was priced at three
     times its rate through the "claude-opus-4" prefix, and Haiku 4.5 below its
     rate through "claude-haiku-4"."""
@@ -510,10 +554,12 @@ class AnthropicPriceTableTests(TestCase):
         "claude-fable-5-2": (8.00, 0.20, 40.00), "claude-mythos-5-2": (8.00, 0.20, 40.00),
         "claude-fable-5-1": (10.00, 0.25, 50.00), "claude-mythos-5-1": (10.00, 0.25, 50.00),
         "claude-fable-5": (10.00, 1.00, 50.00), "claude-mythos-5": (10.00, 1.00, 50.00),
+        "claude-opus-5-6": (4.00, 0.20, 20.00),
         "claude-opus-5-5": (4.00, 0.20, 20.00), "claude-opus-5": (5.00, 0.50, 25.00),
         "claude-opus-4-8": (5.00, 0.50, 25.00), "claude-opus-4-7": (5.00, 0.50, 25.00),
         "claude-opus-4-6": (5.00, 0.50, 25.00), "claude-opus-4-5": (5.00, 0.50, 25.00),
         "claude-opus-4-1": (15.00, 1.50, 75.00), "claude-opus-4": (15.00, 1.50, 75.00),
+        "claude-sonnet-5-6": (2.00, 0.10, 10.00),
         "claude-sonnet-5-5": (2.00, 0.10, 10.00), "claude-sonnet-5": (2.00, 0.20, 10.00),
         "claude-sonnet-4-6": (3.00, 0.30, 15.00), "claude-sonnet-4-5": (3.00, 0.30, 15.00),
         "claude-sonnet-4": (3.00, 0.30, 15.00), "claude-haiku-4-5": (1.00, 0.10, 5.00),
@@ -525,12 +571,14 @@ class AnthropicPriceTableTests(TestCase):
                 with self.subTest(model=model):
                     price = price_for(model)
                     self.assertEqual((price.input, price.cached, price.output), rates)
-                    self.assertIn("2026-11-12", price.basis)
+                    self.assertIn("2026-12-29", price.basis)
                     self.assertNotIn(PRICES_AS_OF, price.basis)
 
     def test_a_dated_snapshot_takes_its_own_models_row_not_a_shorter_names(self):
         with _clean_env():
             for model, rates in (
+                ("claude-opus-5-6-20261229", (4.00, 0.20, 20.00)),
+                ("claude-sonnet-5-6-20261229", (2.00, 0.10, 10.00)),
                 ("claude-haiku-4-5-20251001", (1.00, 0.10, 5.00)),
                 ("claude-opus-4-1-20250805", (15.00, 1.50, 75.00)),
                 ("claude-opus-4-5-20251101", (5.00, 0.50, 25.00)),
@@ -550,7 +598,7 @@ class AnthropicPriceTableTests(TestCase):
             price = price_for("claude-haiku-5-5")
         self.assertEqual((price.input, price.cached, price.output), (0.50, 0.05, 2.50))
         self.assertIn("upper", price.basis)
-        self.assertIn("2026-11-12", price.basis)
+        self.assertIn("2026-12-29", price.basis)
 
     def test_no_claude_model_falls_to_a_row_that_was_never_its_price(self):
         """A name the table does not know is unpriced, not priced as a namesake."""

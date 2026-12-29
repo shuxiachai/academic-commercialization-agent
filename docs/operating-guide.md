@@ -881,8 +881,8 @@ than defaulting missing data to zero or agreement. This neither rewrites stored
 artifacts nor changes scoring/heuristics. Healthy report tabs remain usable.
 Normalized dimensions accept fractions in 1..maximum, not just rubric integers.
 
-The report-versus-scorecard check reads English and Simplified Chinese
-conclusions. It finds the two conclusion sections by built-in heading stems and
+The report-versus-scorecard check reads English, Simplified Chinese and
+Traditional Chinese conclusions. It finds the two conclusion sections by built-in heading stems and
 by the run's own translated headings, so a Chinese run gets a verdict; a report
 in a language without a phrase table is left unchecked, which the reliability
 panel shows as "not run", never as consistent. See the
@@ -905,7 +905,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v35`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v36`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -989,6 +989,26 @@ In v34, the decision card reads a French condition on a GO ("sous réserve",
 English and Chinese conditions.
 In v35, the brief removes empty brackets, including （）, and extra spaces left
 by citations such as `([A1])`. The report keeps its citations.
+In v36, the decision card reads more conditions on a GO as a conditional GO: in
+English "on the condition that", "provided", "dependent on", "as long as", "in
+principle" and "with three conditions", in French "s'il", "à la condition",
+"pourvu que" and "dès que", and any of them after "but" or "mais".
+In v36, the decision card reads a Spanish, Portuguese, Italian, German, French or
+Russian conclusion that goes on with a condition, a reason or an "until", such as
+"Decisión: DEFER, hasta que haya datos", or that is a plain sentence, such as "La
+conclusión es DEFER". An "if" after the verdict still gives no conclusion.
+In v36, when the decision card finds no conclusion it can read, it says no
+clear conclusion was found rather than that the report has none.
+In v36, when `quality_review.status` is `fallback`, the PDF's automated-checks
+line appends the page's sentence stating that the reviewer did not complete and
+the validated writer draft was delivered unchanged.
+In v36, the brief takes a whole group of citations off in one piece, so that no
+comma, semicolon or 、 stays between two codes: `([A1]; [P2])`, `[A1] and [P2]`,
+`[A1], [P2]` and `（[A1]、[A2]）` leave the sentence as if it had no citation.
+A mark that ends up right after an opening bracket or right before a closing one
+goes with them. The report keeps its citations.
+In v36, the brief finds the summary sentence, the route and the first gate of a
+Traditional Chinese report, as it does in Simplified Chinese.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
@@ -1204,7 +1224,11 @@ The worker writes every provider attempt to `steps.jsonl` as an `llm_attempt`
 row with the agent, attempt number, outcome, duration and whether a retry
 followed; `/api/runs/{run_id}/progress` returns them with the other steps.
 Usage counts successful requests only, so a stage that lasts twice as long as
-its answer is read from these rows, not from the request count. Retry notices
+its answer is read from these rows, not from the request count. The provider
+may still charge for a request that timed out or broke and was sent again, so
+the cost of a run with such an attempt is a lower limit (`cost_complete` is
+`false`, and the page says "at least"). An attempt the provider refused, for a
+rate limit or a parameter, doesn't change that. Retry notices
 go to stderr, which the API keeps as `process.log` in the run directory.
 Each row's `call` counts the calls on that node; a guardrail retry is a new
 call whose attempts start at 1 again.

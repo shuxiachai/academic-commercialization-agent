@@ -34,7 +34,9 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 # USD per 1,000,000 tokens: (input, cached_input, output).
@@ -103,29 +105,33 @@ _PRICING: dict[str, tuple[float, float, float]] = {
     "gpt-4.1":            (2.00, 0.50, 8.00),
     "gpt-4.1-mini":       (0.40, 0.10, 1.60),
     # Anthropic, read from platform.claude.com/docs/en/about-claude/pricing on
-    # 2026-11-12: base input, cache hit, output. Until then this table had
-    # three Claude rows from 2026-05: none of the models the key form suggests
-    # was priced, a current Opus resolved to the "claude-opus-4" row at three
-    # times its rate, and Haiku 4.5 to a "claude-haiku-4" row below its rate.
-    # A dated snapshot ("claude-opus-4-1-20250805") takes its model's row by
-    # prefix, and the longest prefix wins, so 4.5 to 4.8 need rows of their own
-    # ahead of "claude-opus-4" (which is Opus 4 and 4.1); Sonnet 4, 4.5 and 4.6
-    # share one price and one row.
+    # 2026-12-29: base input, cache hit, output. Before the 2026-11-12 refresh,
+    # this table had three Claude rows from 2026-05: none of the models the key
+    # form suggests was priced, a current Opus resolved to the "claude-opus-4"
+    # row at three times its rate, and Haiku 4.5 below its rate.
+    # Each model now has its own row, even where prices agree. Only recognised
+    # snapshot, alias and version suffixes may inherit a known model's price.
+    # An unknown model must not borrow an older model's rate.
     "claude-fable-5-2":   (8.00, 0.20, 40.00),
     "claude-mythos-5-2":  (8.00, 0.20, 40.00),
     "claude-fable-5-1":   (10.00, 0.25, 50.00),
     "claude-mythos-5-1":  (10.00, 0.25, 50.00),
     "claude-fable-5":     (10.00, 1.00, 50.00),
     "claude-mythos-5":    (10.00, 1.00, 50.00),
+    "claude-opus-5-6":    (4.00, 0.20, 20.00),
     "claude-opus-5-5":    (4.00, 0.20, 20.00),
     "claude-opus-5":      (5.00, 0.50, 25.00),
     "claude-opus-4-8":    (5.00, 0.50, 25.00),
     "claude-opus-4-7":    (5.00, 0.50, 25.00),
     "claude-opus-4-6":    (5.00, 0.50, 25.00),
     "claude-opus-4-5":    (5.00, 0.50, 25.00),
+    "claude-opus-4-1":    (15.00, 1.50, 75.00),
     "claude-opus-4":      (15.00, 1.50, 75.00),
+    "claude-sonnet-5-6":  (2.00, 0.10, 10.00),
     "claude-sonnet-5-5":  (2.00, 0.10, 10.00),
     "claude-sonnet-5":    (2.00, 0.20, 10.00),
+    "claude-sonnet-4-6":  (3.00, 0.30, 15.00),
+    "claude-sonnet-4-5":  (3.00, 0.30, 15.00),
     "claude-sonnet-4":    (3.00, 0.30, 15.00),
     # Haiku 5.5 is $0.10/$0.50 for prompts up to 100,000 tokens and
     # $0.50/$2.50 over. A node's usage is a sum over its requests and does not
@@ -135,7 +141,7 @@ _PRICING: dict[str, tuple[float, float, float]] = {
     "claude-haiku-4-5":   (1.00, 0.10, 5.00),
 }
 
-_ANTHROPIC_PRICES_AS_OF = "2026-11-12"
+_ANTHROPIC_PRICES_AS_OF = "2026-12-29"
 
 _DEEPSEEK_PRICES_AS_OF = "2026-11-12"
 
@@ -176,16 +182,35 @@ class _Price:
 
 
 def _normalize_model(model: str) -> str:
-    """Strip the provider prefix and any trailing date or version suffix.
+    """Strip the provider prefix while retaining model and snapshot suffixes.
 
-    Model ids arrive as "deepseek/deepseek-chat", "claude-sonnet-4-20250514",
-    or a bare name depending on how the LLM was configured, and all three
-    should find the same price row.
+    Model ids may arrive with a provider prefix or as bare names. The pricing
+    lookup, not normalisation, decides whether a suffix may inherit a rate.
     """
     name = (model or "").strip().lower()
     if "/" in name:
         name = name.rsplit("/", 1)[1]
     return name
+
+
+def _is_price_suffix(key: str, suffix: str) -> bool:
+    """Recognise aliases and snapshot dates, not distinct model generations."""
+    if suffix in ("latest", "preview") or re.fullmatch(r"v[0-9]+", suffix):
+        return True
+
+    # Qwen and DeepSeek also use MMDD snapshot names. Use a leap year
+    # for validation because the model name does not specify a year.
+    if key.startswith(("qwen", "deepseek-")) and re.fullmatch(r"[0-9]{4}", suffix):
+        suffix = "2000" + suffix
+
+    if not re.fullmatch(r"[0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2}", suffix):
+        return False
+
+    try:
+        date.fromisoformat(suffix)
+    except ValueError:
+        return False
+    return True
 
 
 def _price_from_env() -> _Price | None:
@@ -231,10 +256,10 @@ def price_for(
             f"built-in table (as of {PRICES_AS_OF})",
         )
         return _Price(*_PRICING[name], basis=basis)
-    # Longest prefix wins so "claude-sonnet-4-20250514" prefers the
-    # "claude-sonnet-4" row over a hypothetical shorter "claude" one.
+    # Prefer the longest matching model name, but only when the remainder
+    # is a recognised suffix rather than a different model or generation.
     for key in sorted(_PRICING, key=len, reverse=True):
-        if name.startswith(key):
+        if name.startswith(key + "-") and _is_price_suffix(key, name[len(key) + 1:]):
             basis = _PRICING_BASIS_OVERRIDES.get(
                 key,
                 f"built-in table (as of {PRICES_AS_OF})",

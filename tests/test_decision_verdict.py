@@ -181,6 +181,149 @@ def test_a_french_condition_on_a_go_reads_as_conditional(verdict, sentence):
     assert (found["status"], found["verdict"]) == ("stated", verdict), found
 
 
+# More conditions on a GO (#1618), after a label and in a sentence.
+@pytest.mark.parametrize("lead", ["Decision: ", "The conclusion is "])
+@pytest.mark.parametrize("verdict, tail", [
+    ("conditional_go", "GO, on the condition that the pilot is completed."),
+    ("conditional_go", "GO on condition that the pilot is completed."),
+    ("conditional_go", "GO, under the condition that the pilot is completed."),
+    ("conditional_go", "GO under certain conditions."),
+    ("conditional_go", "GO, provided the pilot passes."),
+    ("conditional_go", "GO, provided that the pilot passes."),
+    ("conditional_go", "GO, providing the pilot passes."),
+    ("conditional_go", "GO, dependent on the pilot."),
+    ("conditional_go", "GO, depending on the pilot."),
+    ("conditional_go", "GO, conditioned on the pilot."),
+    ("conditional_go", "GO, as long as the pilot passes."),
+    ("conditional_go", "GO, so long as the pilot passes."),
+    ("conditional_go", "GO in principle."),
+    ("conditional_go", "GO, with the proviso that the pilot passes."),
+    ("conditional_go", "GO, with three conditions."),
+    ("conditional_go", "GO, with the following conditions."),
+    ("conditional_go", "GO, but subject to approval."),
+    ("conditional_go", "GO, strictly subject to approval."),
+    ("conditional_go", "GO, but only on the condition that the pilot passes."),
+    ("go", "GO, provided by the review team."),
+    ("go", "GO, provided in the review."),
+    ("go", "GO, because the pilot passed."),
+    ("go", "GO, but the pilot is small."),
+    ("go", "GO, on the evidence of two trials."),
+    ("go", "GO, with no conditions."),
+    ("go", "GO, with favourable market conditions."),
+    ("no_go", "NO-GO, on the condition that nothing changes."),
+    # The words of a gate: no conclusion.
+    (None, "GO, only if the pilot passes."),
+    (None, "GO, but only if the pilot passes."),
+])
+def test_more_ways_to_put_a_condition_on_a_go(lead, verdict, tail):
+    found = _one(lead + tail)
+    assert (found["status"], found["verdict"]) == ("stated" if verdict else "not_stated", verdict), found
+
+
+@pytest.mark.parametrize("verdict, sentence", [
+    ("conditional_go", "Conclusion : GO, s'il réussit."),
+    ("conditional_go", "Conclusion : GO, s’ils réussissent."),
+    ("conditional_go", "Conclusion : GO, s'elle réussit."),
+    ("conditional_go", "Conclusion : GO, s’elles réussissent."),
+    ("conditional_go", "Conclusion : GO, à la condition que le pilote réussisse."),
+    ("conditional_go", "Conclusion : GO sous certaines conditions."),
+    ("conditional_go", "Conclusion : GO, pourvu que le pilote réussisse."),
+    ("conditional_go", "Conclusion : GO, pourvu qu’il réussisse."),
+    ("conditional_go", "Conclusion : GO, dès que le pilote réussit."),
+    ("conditional_go", "Conclusion : GO, mais sous réserve d'un pilote."),
+    ("conditional_go", "Conclusion : GO, uniquement si le pilote réussit."),
+    ("conditional_go", "Conclusion : GO, seulement sous réserve d'un pilote."),
+    ("go", "Conclusion : GO, car le pilote a réussi."),
+    ("go", "Conclusion : GO, mais le pilote est petit."),
+])
+def test_more_french_conditions_on_a_go(verdict, sentence):
+    found = find_verdict(_report(sentence, section="Résumé exécutif"))
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
+# A conclusion in another language whose line goes on, or that is a sentence
+# (#1617): the condition of a GO, a reason, an "until", a fixed name.
+@pytest.mark.parametrize("verdict, sentence", [
+    ("conditional_go", "Decisión: GO, condicionada a que el piloto termine."),
+    ("conditional_go", "Decisión: GO, siempre que el piloto termine [A1]."),
+    ("conditional_go", "Decisión: GO (sujeto a la revisión de patentes)."),
+    ("conditional_go", "Decisión: GO condicional."),
+    ("conditional_go", "La conclusión es GO condicionado."),
+    ("conditional_go", "La conclusión es GO, a condición de que el piloto termine."),
+    ("defer", "Decisión: DEFER, hasta que haya datos."),
+    ("defer", "**Recomendación:** DEFER, debido a la falta de datos [A1]."),
+    ("no_go", "Decisión: NO-GO, porque el coste es alto."),
+    ("go", "Decisión: GO, porque el piloto terminó."),
+    ("go", "La conclusión es GO."),
+    ("conditional_go", "Decisão: GO, desde que o piloto termine."),
+    ("conditional_go", "Decisão: GO condicionado à revisão das patentes."),
+    ("conditional_go", "Conclusão: GO condicionado."),
+    ("no_go", "Decisão: NO-GO, porque o custo é alto."),
+    ("defer", "Recomendação: DEFER até que haja dados."),
+    ("defer", "A conclusão é DEFER."),
+    ("conditional_go", "Decisione: GO, a condizione che il pilota riesca."),
+    ("conditional_go", "Decisione: GO, purché il pilota riesca."),
+    ("conditional_go", "Raccomandazione: GO condizionato."),
+    ("defer", "Decisione: DEFER, finché mancano i dati."),
+    ("no_go", "Decisione: NO-GO, perché il costo è alto."),
+    ("defer", "La conclusione è DEFER."),
+    ("conditional_go", "Entscheidung: GO, sofern der Pilot gelingt."),
+    ("conditional_go", "Entscheidung: GO unter der Bedingung, dass der Pilot gelingt."),
+    ("conditional_go", "Empfehlung: bedingtes GO."),
+    ("defer", "Entscheidung: DEFER, bis Daten vorliegen."),
+    ("no_go", "Entscheidung: NO-GO, da die Kosten hoch sind."),
+    ("defer", "Die Schlussfolgerung lautet DEFER."),
+    ("conditional_go", "Décision : GO, sous réserve de la revue des brevets."),
+    ("conditional_go", "Décision : GO conditionnel."),
+    ("defer", "Décision : DEFER, faute de données."),
+    ("defer", "Décision : DEFER, jusqu'à la fin du pilote."),
+    ("go", "Décision : GO, car le pilote a réussi."),
+    ("defer", "La conclusion est DEFER."),
+    ("conditional_go", "Решение: GO, при условии успешного пилота."),
+    ("no_go", "Решение: NO-GO, так как затраты высоки."),
+    ("defer", "Рекомендация: DEFER, пока нет данных."),
+    ("defer", "Вывод — DEFER."),
+    ("conditional_go", "結論：条件付きGO。"),
+    ("conditional_go", "結論は条件付きGOである。"),
+    ("conditional_go", "최종 판단: 조건부 GO."),
+])
+def test_a_conclusion_that_goes_on_in_another_language_is_read(verdict, sentence):
+    found = _one(sentence)
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
+# An "if" after the verdict, a condition before it, a denial, and a word that
+# means something else in this language than in another one.
+@pytest.mark.parametrize("sentence", [
+    "Decisión: GO si el piloto termina.",
+    "Decisión: GO, si el piloto termina.",
+    "La conclusión no es GO.",
+    "Si el piloto falla, la conclusión es NO-GO.",
+    "Decisión: GO, hasta que haya datos.",
+    "Decisión: GO/NO-GO, porque falta el dato.",
+    "Decisión: GO, desde que terminó el piloto.",
+    "Decisão: GO se o piloto passar.",
+    "A conclusão não é GO.",
+    "Decisione: GO, da confermare.",
+    "Decisione: GO, se il pilota riesce.",
+    "Entscheidung: NO-GO, wenn der Pilot scheitert.",
+    "Entscheidung: GO, falls der Pilot gelingt.",
+    "Die Schlussfolgerung lautet nicht GO.",
+    "Décision : GO, si le pilote réussit.",
+    "La conclusion n'est pas GO.",
+    "Решение: GO, если пилот успешен.",
+    "Вывод — не GO.",
+])
+def test_a_gate_or_a_denial_in_another_language_stays_unread(sentence):
+    assert _one(sentence)["status"] == "not_stated"
+
+
+def test_a_conditional_go_by_name_takes_its_reason_from_the_next_sentence():
+    assert decision_verdict._says_only_the_verdict("La conclusión es GO condicionado.")
+    assert decision_verdict._says_only_the_verdict("結論：条件付きGO。")
+    assert not decision_verdict._says_only_the_verdict("Decisión: DEFER, hasta que haya datos.")
+
+
 @pytest.mark.parametrize("verdict, sentence", [
     *((verdict, f"{lead}{tail}") for lead in ("决策结论：", "结论为 ") for verdict, tail in [
         # "If" forms after the verdict make the sentence a criterion, not a conclusion.
@@ -407,7 +550,6 @@ def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     "Décision : GO si le pilote réussit [A1].",
     "Décision : NO_GO si la perte dépasse 3 % par an [A1].",
     "Décision : GO (si le pilote réussit) [A1].",
-    "Décision : GO, sous réserve de la revue des brevets.",
     "파일럿이 통과하면 결론은 GO이다 [A1].",
     "결론은 DEFER가 아니다 [A1].",
     "パイロットが合格すれば、結論はGOである[A1]。",
@@ -1382,7 +1524,7 @@ def test_the_page_the_comparison_and_the_pdf_of_the_deepseek_run_all_say_defer(r
     assert client.get(f"/api/runs/{run_id}/report.pdf").status_code == 200
     text = _pdf_text(directory / "commercialization_report.pdf")
     card = text[text.index("决策结论"):text.index("出自报告")]
-    assert "报告没有给出明确结论" not in text
+    assert "没有在报告中找到明确结论" not in text
     assert "暂缓" in card and "本报告给出 DEFER（暂缓） 结论" in card.replace("　", " ")
 
 
@@ -1390,8 +1532,8 @@ def test_the_pdf_says_when_the_report_states_no_conclusion(run):
     run_id, directory = run(_report("The office should wait for module data [A2]."))
     assert TestClient(main.app).get(f"/api/runs/{run_id}/report.pdf").status_code == 200
     text = _pdf_text(directory / "commercialization_report.pdf")
-    assert "The report states no clear conclusion" in text
-    assert "infers nothing" in text
+    assert "No clear conclusion was found in the report" in text
+    assert "found none it could read" in text
 
 
 def test_a_pdf_cached_before_the_card_existed_is_built_once_more_and_then_kept(run):
@@ -1451,7 +1593,14 @@ def test_a_chinese_report_gets_the_card_in_chinese_and_other_languages_in_englis
     english = find_verdict(_report(f"{_DEFER} Revisit after module data [A3]."))
     assert card_text(None, english, "English")["quotes"] == [("The report says:", f"{_DEFER} Revisit after module data [A3].")]
     none = card_text(question, find_verdict(""), "Simplified Chinese")
-    assert none["headline"] == "报告没有给出明确结论" and none["quotes"] == [] and none["where"] is None
+    assert none["headline"] == "没有在报告中找到明确结论" and none["quotes"] == [] and none["where"] is None
+    assert "这张卡会查找把 GO、NO-GO 或暂缓写成结论的句子，但没有找到能识别的。" in none["detail"]
+    none_en = card_text(question, find_verdict(""), "English")
+    assert none_en["headline"] == "No clear conclusion was found in the report"
+    assert "found none it could read" in none_en["detail"]
+    none_tc = card_text(question, find_verdict(""), "Traditional Chinese")
+    assert none_tc["headline"] == "沒有在報告中找到明確結論"
+    assert "這張卡片會尋找把 GO、NO-GO 或暫緩寫成結論的句子，但沒有找到能辨識的。" in none_tc["detail"]
     both = card_text(None, find_verdict(_report(_DEFER, "**Decision:** GO.")), "English")
     assert both["tone"] == "conflicting"
     assert [lead for lead, _ in both["quotes"]] == ["DEFER, in “Executive Summary”:", "GO, in “Executive Summary”:"]
