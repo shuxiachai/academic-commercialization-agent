@@ -294,9 +294,11 @@ def _answer(data: dict, provider: str) -> tuple[str, str]:
     """The answer's text and its ledger outcome; raises when the reply has no answer in it.
 
     A reply without text used to be "returned" like any other, so previews
-    with no plan left a record of calls that had all succeeded.
+    with no plan left a record of calls that had all succeeded. A reply the
+    model declined (stop reason "refusal") returns no text and is recorded as
+    "answer_refused".
     """
-    from academic_agent.llm_config import _CUT_STOP_REASONS
+    from academic_agent.llm_config import _CUT_STOP_REASONS, _REFUSAL_STOP_REASONS
 
     if provider == "anthropic":
         text = "".join(
@@ -311,6 +313,8 @@ def _answer(data: dict, provider: str) -> tuple[str, str]:
         content = choice["message"]["content"]
         text = "" if content is None else content.strip()
         reason = choice.get("finish_reason")
+    if isinstance(reason, str) and reason in _REFUSAL_STOP_REASONS:
+        return "", "answer_refused"
     cut = isinstance(reason, str) and reason in _CUT_STOP_REASONS
     if text:
         return text, "answer_cut" if cut else "returned"

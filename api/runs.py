@@ -2130,7 +2130,18 @@ _TRANSPORT_CUT_MARKERS = ("request timed out", "apitimeouterror", "apiconnection
 
 _PUBLIC_FAILURE_CATEGORIES: tuple[_FailureCategory, ...] = (
     # First, so that nothing written around it is read instead: the marker is
-    # the worker's own sentence (llm_config.AnswerCutError), which begins with
+    # the worker's own sentence (llm_config.AnswerRefusedError) when Claude
+    # ends an answer with stop_reason "refusal". No deployment wording: a
+    # content block is not an operator-alertable deployment fault (#1515/#1574).
+    _FailureCategory(
+        "provider_content_blocked",
+        ("the model declined to answer; nothing it sent was used",),
+        "The model provider's content check blocked this request. Reword the topic, then start again.",
+        own_keys="Your model provider's content check blocked this request. Reword the topic, "
+                 "or name another model under API keys, then start again.",
+    ),
+    # Before other markers, so nothing written around it is read instead: the
+    # marker is the worker's own sentence (llm_config.AnswerCutError), which begins with
     # the node's name and can sit inside a framework message. Before
     # 2026-11-12 a cut answer was not a failure at all; where it did fail a
     # run, it was as "quality_checks" or "provider_response_format", after

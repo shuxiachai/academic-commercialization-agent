@@ -40,18 +40,20 @@ MAX_CALLS = 256
 # credentials is not counted; its failure belongs to that account's page.
 HELPER_RECENT_CALLS = 20
 HELPER_FAILURE_STREAK = 5
-# How a settled call ended. The last three are answers that arrived and were
+# How a settled call ended. The last four are answers that arrived and were
 # billed, but not as asked for, and count as failures (record_helper_call):
 # - answer_empty: no text, and the model ended the answer itself (or a filter
 #   did, or the provider gave no reason);
 # - answer_empty_at_limit: no text, stopped at the output limit. What a model
 #   that spends the limit on thinking leaves;
-# - answer_cut: some text, stopped at the output limit.
-# Before 2026-12-26 all three were "returned". Records are read by the same
+# - answer_cut: some text, stopped at the output limit;
+# - answer_refused: the model declined to answer (stop reason refusal); any
+#   partial text was discarded.
+# Before 2026-12-26 the first three were "returned". Records are read by the same
 # schema version: old values keep their meaning and only new ones were added.
 # A build from before then reads a record holding a new value as unreadable.
 Outcome = Literal["returned", "call_failed", "response_invalid",
-                  "answer_empty", "answer_empty_at_limit", "answer_cut"]
+                  "answer_empty", "answer_empty_at_limit", "answer_cut", "answer_refused"]
 Stage = Literal["search_planning", "translation", "heading_translation", "synonyms", "language_helper", "pdf_extraction"]
 MODELS = {
     "deepseek-chat": "deepseek", "deepseek-reasoner": "deepseek",
