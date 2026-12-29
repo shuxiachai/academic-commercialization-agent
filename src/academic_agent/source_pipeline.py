@@ -742,6 +742,12 @@ _MARKET_REPORT_SOFT_CAP = 4
 # Maximum Serper results processed per query; limits first-query slot exhaustion
 # so subsequent queries in the same domain have a chance to contribute sources.
 _SERPER_MAX_RESULTS_PER_QUERY = 8
+# Starts the audit reason of a web query that got no answer; crew_inputs looks for
+# it. No colon: api/retrieval_health.py must still find the client's note behind it.
+_SEARCH_FAILED = "No answer. "
+# Each failed query was already tried up to three times, so a backend that is
+# down is not asked for the rest.
+_MAX_FAILED_QUERIES_IN_A_ROW = 2
 # Market domain: at most this many accepted sources per query, so the eight
 # slots are shared between deployment, market-size and revenue queries instead
 # of going to whichever query runs first. The cap above was meant to do this,
@@ -786,6 +792,15 @@ class SearchAudit(BaseModel):
     result_count: int
     accepted_source_ids: list[str] = Field(default_factory=list)
     rejected_reasons: list[str] = Field(default_factory=list)
+
+
+class _NoQueryAnswered(SourceCollectionError):
+    """Every web query of a pass failed; ``audits`` names the ones that were sent."""
+
+    def __init__(self, message: str, audits: list[SearchAudit]) -> None:
+        super().__init__(message)
+        self.audits = audits
+
 
 class AuthorityCoverage(BaseModel):
     """Whether a clinical topic reached the authority records it needs.
@@ -916,9 +931,17 @@ class SourceCollection(BaseModel):
         # that the technology has no commercial activity. The report writer is
         # told which is which, in words, because the reader of the report has
         # no other way to find out.
+        # Between the two is a domain where only some searches failed. Its audit
+        # rows say so.
+        partly_failed = {
+            audit.domain
+            for audit in self.audit
+            if any(reason.startswith(_SEARCH_FAILED) for reason in audit.rejected_reasons)
+        } - set(self.failed_domains)
+        notices = []
         if self.failed_domains:
             names = ", ".join(sorted(self.failed_domains))
-            retrieval_notice = (
+            notices.append(
                 f"RETRIEVAL FAILURE — the {names} evidence domain(s) could not be "
                 "searched for this run because the retrieval backend failed, not "
                 "because nothing exists. You MUST state this plainly in the "
@@ -928,12 +951,22 @@ class SourceCollection(BaseModel):
                 "and do not describe the landscape in those domains as empty, "
                 "sparse, or undeveloped."
             )
-        else:
-            retrieval_notice = (
+        if partly_failed:
+            names = ", ".join(sorted(partly_failed))
+            notices.append(
+                f"PARTIAL RETRIEVAL FAILURE — some of the searches for the {names} "
+                "evidence domain(s) failed, so sources may be missing there. You "
+                "MUST state this plainly in the Evidence Limitations section and "
+                "name the affected domain(s). Do NOT treat few or no sources in "
+                "those domains as evidence about the technology."
+            )
+        if not notices:
+            notices.append(
                 "All evidence domains were searched successfully. Where a domain "
                 "has few or no sources, that is a finding about the technology "
                 "and may be reported as such."
             )
+        retrieval_notice = "\n\n".join(notices)
         if self.scope_warning:
             retrieval_notice = f"{retrieval_notice}\n\n{self.scope_warning}"
 
@@ -3859,10 +3892,26 @@ def _collect_domain(
     )
     _pat_kws = _topic_keywords(research_topic) if domain == "patent" else frozenset()
 
+    answered = False
+    failure: SourceCollectionError | None = None
+    failed_in_a_row = 0
     for query in queries:
         if len(accepted) >= maximum_sources:
             break
-        response = searcher(query)
+        try:
+            response = searcher(query)
+        except SourceCollectionError as exc:
+            audits.append(SearchAudit(
+                domain=domain, query=query, result_count=0,
+                rejected_reasons=[f"{_SEARCH_FAILED}{exc}"],
+            ))
+            failure = exc
+            failed_in_a_row += 1
+            if failed_in_a_row == _MAX_FAILED_QUERIES_IN_A_ROW:
+                break
+            continue
+        answered = True
+        failed_in_a_row = 0
         organic = response.get("organic", [])
         results = [item for item in organic if isinstance(item, dict)]
         if query in product_pages_first:
@@ -4072,6 +4121,9 @@ def _collect_domain(
         audits.append(audit)
         if len(accepted) >= maximum_sources:
             break
+
+    if failure is not None and not answered:
+        raise _NoQueryAnswered(str(failure), audits) from failure
 
     # Fill remaining market slots from the sources held back above, when
     # nothing else filled them. Those from a site and an issuer still within
@@ -5003,6 +5055,7 @@ def collect_source_collection(
                 if len(academic) >= maximum_sources:
                     break
         except SourceCollectionError as _fb_err:
+            all_audits.extend(getattr(_fb_err, "audits", []))
             all_audits.append(SearchAudit(
                 domain="academic",
                 query="[Serper-Fallback]",
@@ -5190,7 +5243,7 @@ def collect_source_collection(
             # Lens already returned is still worth having, and an assessment
             # without the web-search supplement beats no assessment at all.
             failed_domains["patent"] = str(exc)
-            serper_patents, serper_patent_audits = [], []
+            serper_patents, serper_patent_audits = [], getattr(exc, "audits", [])
         patent_audits.extend(serper_patent_audits)
         patents.extend(serper_patents)
 
@@ -5238,7 +5291,7 @@ def collect_source_collection(
         # would therefore produce a confident, low, and wrong score. The
         # difference has to travel with the data, not be inferred from it.
         failed_domains["market"] = str(exc)
-        market, market_audits = [], []
+        market, market_audits = [], getattr(exc, "audits", [])
     all_audits.extend(market_audits)
 
     # ── Company-news coverage guard ───────────────────────────────────────────
@@ -5287,8 +5340,8 @@ def collect_source_collection(
                     else:
                         continue  # no market_report to replace; skip
                 break  # one company-news source secured is enough
-        except SourceCollectionError:
-            pass
+        except SourceCollectionError as exc:
+            all_audits.extend(getattr(exc, "audits", []))
 
     # Supplement market with native-language search when input is non-English.
     if native_serper is not None and native_topic and len(market) < maximum_sources:
@@ -5308,8 +5361,8 @@ def collect_source_collection(
             )
             all_audits.extend(native_market_audits)
             market.extend(native_market)
-        except SourceCollectionError:
-            pass
+        except SourceCollectionError as exc:
+            all_audits.extend(getattr(exc, "audits", []))
 
     # Before the filters, which count what they keep against a minimum: a
     # repeat counted there would stand in for a source they then drop.

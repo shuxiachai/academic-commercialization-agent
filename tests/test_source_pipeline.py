@@ -4110,3 +4110,113 @@ class CrossrefPublishedDateFallbackTests(TestCase):
         source, reason = self._build_source(doi, item, as_of)
         self.assertIsNotNone(source, reason)
         self.assertEqual(source.published_date, date(2026, 8, 1))
+
+
+class AFailedWebSearchKeepsWhatTheOthersFound(TestCase):
+    """One query of a pass can fail after its retries while the others are answered."""
+
+    SITES = ("reuters.com", "bloomberg.com", "ft.com", "cnbc.com", "wsj.com")
+
+    REPORTS = ("grandviewresearch.com", "idtechex.com", "marketsandmarkets.com", "gminsights.com", "bnef.com")
+
+    def _collect(self, fails, market_sites=SITES):
+        """The whole collector; ``fails(domain, n, query)`` picks the failing queries, n from 1.
+
+        Every answered patent or market query finds one source of its own.
+        """
+        asked: dict[str, list[str]] = {"patent": [], "market": [], "news": []}
+
+        def search(query: str) -> dict:
+            if " DOI" in query or "review journal" in query or "efficiency stability" in query:
+                return fake_search(query)
+            domain = (
+                "patent" if "site:pat" in query
+                else "news" if "launch news" in query or "press release" in query
+                else "market"
+            )
+            asked[domain].append(query)
+            n = len(asked[domain])
+            if fails(domain, n, query):
+                raise SourceCollectionError(
+                    f"Tavily search failed for {query!r} after 3 attempts: HTTP Error 503"
+                )
+            if domain == "patent":
+                return {"organic": [{
+                    "title": f"Test commercialization patent record {'abcdefgh'[n]}",
+                    "link": f"https://patents.google.com/patent/US1000000{n}",
+                    "snippet": _LONG_PATENT_SNIPPET,
+                }]}
+            site = market_sites[n % len(market_sites)]
+            return {"organic": [{
+                "title": f"Test commercialization operator {'abcdefghijkl'[n]} signs contract",
+                "link": f"https://www.{site}/technology/{domain}-{'abcdefghijkl'[n] * 5}",
+                "snippet": f"Operator number {n}. {_LONG_MARKET_SNIPPET}",
+            }]}
+
+        collection = collect_source_collection(
+            "Test commercialization topic", searcher=search, crossref=MatchingCrossref(),
+            openalex=_NullOpenAlex(), s2=_NullS2(), pubmed=_NullPubMed(), arxiv=_NullArXiv(),
+            lens=_NullLens(), url_checker=lambda url: (True, ""),
+            minimum_sources=3, maximum_sources=3, accessed_date=date(2026, 6, 30),
+        )
+        return collection, asked
+
+    @staticmethod
+    def _failed_queries(collection) -> list[str]:
+        return [
+            row.query for row in collection.audit
+            if any("HTTP Error 503" in reason for reason in row.rejected_reasons)
+        ]
+
+    def test_every_other_query_still_gives_its_sources(self) -> None:
+        healthy, _asked = self._collect(lambda *_: False)
+        self.assertEqual((len(healthy.patent_sources), len(healthy.market_sources)), (3, 3))
+        self.assertIn("searched successfully", healthy.crew_inputs()["retrieval_notice"])
+
+        for domain, n in (("patent", 2), ("patent", 3), ("market", 1), ("market", 2), ("market", 3)):
+            with self.subTest(domain=domain, n=n):
+                collection, asked = self._collect(lambda d, i, _q, failing=(domain, n): (d, i) == failing)
+                self.assertEqual(len(collection.patent_sources), 3)
+                self.assertEqual(len(collection.market_sources), 3)
+                self.assertEqual(self._failed_queries(collection), [asked[domain][n - 1]])
+                self.assertEqual(collection.failed_domains, {})
+                notice = collection.crew_inputs()["retrieval_notice"]
+                self.assertIn(f"some of the searches for the {domain} evidence", notice)
+                self.assertIn("Evidence Limitations", notice)
+                self.assertNotIn("searched successfully", notice)
+
+    def test_a_backend_that_is_down_is_asked_twice_and_named(self) -> None:
+        for domain in ("patent", "market"):
+            with self.subTest(domain=domain):
+                collection, asked = self._collect(lambda d, _n, _q, failing=domain: d == failing)
+                self.assertEqual(len(asked[domain]), 2)
+                self.assertEqual(self._failed_queries(collection), asked[domain])
+                self.assertEqual(list(collection.failed_domains), [domain])
+                notice = collection.crew_inputs()["retrieval_notice"]
+                self.assertIn(f"the {domain} evidence domain(s) could not be searched", notice)
+                self.assertNotIn("some of the searches", notice)
+
+    def test_two_failures_in_a_row_end_a_pass_and_keep_its_sources(self) -> None:
+        collection, asked = self._collect(lambda d, n, _q: d == "patent" and n > 1)
+        self.assertEqual(len(asked["patent"]), 3)
+        self.assertEqual(len(collection.patent_sources), 1)
+        self.assertEqual(collection.failed_domains, {})
+
+    def test_a_failed_company_news_pass_is_recorded(self) -> None:
+        # Only market reports found, so the company-news pass runs.
+        collection, asked = self._collect(lambda d, _n, _q: d == "news", self.REPORTS)
+        self.assertEqual(len(asked["news"]), 2)
+        self.assertEqual(self._failed_queries(collection), asked["news"])
+        self.assertEqual(collection.failed_domains, {})
+        self.assertIn(
+            "some of the searches for the market evidence",
+            collection.crew_inputs()["retrieval_notice"],
+        )
+
+    def test_the_retrieval_health_page_counts_the_failed_search(self) -> None:
+        from api.retrieval_health import run_lanes
+
+        collection, _asked = self._collect(lambda d, n, _q: (d, n) == ("market", 2))
+        lanes = run_lanes(collection.model_dump(mode="json"))
+        self.assertEqual(lanes["market web search"], {"empty": False, "failed": True})
+        self.assertFalse(lanes["patent web search"]["failed"])
