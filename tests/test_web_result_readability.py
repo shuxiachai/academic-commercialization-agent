@@ -3046,6 +3046,58 @@ class DecisionBriefTests(unittest.TestCase):
         self.assertEqual([r for r, _ in shown["brief_view"]["changers"]], ["ungrounded", "consistency", "sources", "context"])
         self.assertEqual(shown["brief_view"]["changers"][2][1], "More Academic sources: only 2 were found.")
 
+    def test_singular_and_plural_counts_in_brief_changers_keep_data_reason(self):
+        """#1563: 1 uses the singular in English, 2 keeps the plural, Chinese
+        stays unchanged for both, and data-reason never carries _one."""
+        clean_scores = {**_SCORES, "evidence_confidence": 4.0, "market_accessibility": 4.0}
+        gate = {"mode": "decision_support"}
+        cases = (
+            (
+                "ungrounded",
+                lambda n: {**_PROGRESS, "decision_gate": gate, "source_counts": {"academic": 5, "patent": 5, "market": 5},
+                           "claim_grounding": {"checked": 3, "ungrounded": n, "unverifiable": 0}},
+                {
+                    ("English", 1): "An explanation for 1 numeric claim the cited sources do not state.",
+                    ("English", 2): "An explanation for 2 numeric claims the cited sources do not state.",
+                    ("Simplified Chinese", 1): "解释 1 条引用来源中找不到的数值声明。",
+                    ("Simplified Chinese", 2): "解释 2 条引用来源中找不到的数值声明。",
+                },
+            ),
+            (
+                "grounding",
+                lambda n: {**_PROGRESS, "decision_gate": gate, "source_counts": {"academic": 5, "patent": 5, "market": 5},
+                           "claim_grounding": {"checked": 0, "ungrounded": 0, "unverifiable": n}},
+                {
+                    ("English", 1): "1 numeric claim could not be checked against the saved text of its sources.",
+                    ("English", 2): "2 numeric claims could not be checked against the saved text of their sources.",
+                    ("Simplified Chinese", 1): "1 条数值声明无法对照已保存的来源正文核对。",
+                    ("Simplified Chinese", 2): "2 条数值声明无法对照已保存的来源正文核对。",
+                },
+            ),
+            (
+                "sources",
+                lambda n: {**_PROGRESS, "decision_gate": gate, "source_counts": {"academic": 5, "patent": n, "market": 5},
+                           "claim_grounding": {"checked": 3, "ungrounded": 0, "unverifiable": 0}},
+                {
+                    ("English", 0): "More Patents sources: only 0 were found.",
+                    ("English", 1): "More Patents sources: only 1 was found.",
+                    ("English", 2): "More Patents sources: only 2 were found.",
+                    ("Simplified Chinese", 0): "更多专利来源：只找到 0 条。",
+                    ("Simplified Chinese", 1): "更多专利来源：只找到 1 条。",
+                    ("Simplified Chinese", 2): "更多专利来源：只找到 2 条。",
+                },
+            ),
+        )
+        for reason, make_progress, expected in cases:
+            for (language, count), sentence in expected.items():
+                with self.subTest(reason=reason, language=language, count=count):
+                    shown = self._run(
+                        language=language,
+                        brief={"scores": clean_scores, "markdown": _REPORT_WITHOUT_LIMITS,
+                               "sources": _SOURCES, "progress": make_progress(count)},
+                    )["brief_view"]["changers"]
+                    self.assertEqual(shown, [[reason, sentence]])
+
     def test_without_a_readable_scorecard_there_is_no_brief(self):
         self.assertIsNone(self._run(brief={"scores": {"overall_score": "n/a"}, "markdown": _REPORT})["brief"])
         self.assertIsNone(self._run(brief={"scores": None})["brief"])
@@ -4235,6 +4287,44 @@ class DecisionConclusionTests(unittest.TestCase):
         self.assertEqual(line(statement="Decision: DEFER until module data exist:", follows=["Conditions:"],
                               items=["One."], listed=1)["text"],
                          "DEFER: “Decision: DEFER until module data exist:”")
+
+    def test_singular_and_plural_verdict_notes_on_card_and_comparison_row(self):
+        """#1563: listed and nested counts of 1 use the singular in English, 2
+        keeps the plural, and Chinese stays unchanged for both."""
+        en_stmt = "The conclusion is DEFER, on these conditions:"
+        zh_stmt = "本报告给出 DEFER，其证据条件为："
+        listed_cases = (
+            ("English", en_stmt, 1, "(The report lists 1 point here: see it in the report.)",
+             f"DEFER: “{en_stmt}” (The report lists 1 point here: see it in the report.)"),
+            ("English", en_stmt, 2, "(The report lists 2 points here: see them in the report.)",
+             f"DEFER: “{en_stmt}” (The report lists 2 points here: see them in the report.)"),
+            ("Simplified Chinese", zh_stmt, 1, "（报告在这里列出了 1 项，在报告中查看）",
+             f"暂缓：“{zh_stmt}”（报告在这里列出了 1 项，在报告中查看）"),
+            ("Simplified Chinese", zh_stmt, 2, "（报告在这里列出了 2 项，在报告中查看）",
+             f"暂缓：“{zh_stmt}”（报告在这里列出了 2 项，在报告中查看）"),
+        )
+        for language, statement, count, note, row_text in listed_cases:
+            with self.subTest(kind="listed", language=language, count=count):
+                rendered = self._card(_reply(statement=statement, follows=[], items=[], listed=count), language)
+                self.assertEqual(rendered["card"]["listed"], note)
+                self.assertEqual(rendered["line"]["text"], row_text)
+
+        nested_cases = (
+            ("English", en_stmt, ["Academic:"], "(The report has more under this point: see it in the report.)",
+             f"DEFER: “{en_stmt} Academic:” (The report has more under this point: see it in the report.)"),
+            ("English", en_stmt, ["Academic:", "Patents."], "(The report has more under these 2 points: see them in the report.)",
+             f"DEFER: “{en_stmt} Academic: Patents.” (The report has more under these 2 points: see them in the report.)"),
+            ("Simplified Chinese", zh_stmt, ["学术证据："], "（报告在这 1 项下还写了更多内容，在报告中查看）",
+             f"暂缓：“{zh_stmt}学术证据：”（报告在这 1 项下还写了更多内容，在报告中查看）"),
+            ("Simplified Chinese", zh_stmt, ["学术证据：", "专利。"], "（报告在这 2 项下还写了更多内容，在报告中查看）",
+             f"暂缓：“{zh_stmt}学术证据：专利。”（报告在这 2 项下还写了更多内容，在报告中查看）"),
+        )
+        for language, statement, items, note, row_text in nested_cases:
+            with self.subTest(kind="nested", language=language, count=len(items)):
+                rendered = self._card(
+                    _reply(statement=statement, follows=[], items=items, listed=len(items), nested=True), language)
+                self.assertEqual(rendered["card"]["listed"], note)
+                self.assertEqual(rendered["line"]["text"], row_text)
 
     def test_the_comparison_row_gives_the_conclusion_and_its_first_reason_not_the_conclusion_twice(self):
         """The comparison of 2026-11-20 showed `DEFER: "Conclusion: DEFER."` for a

@@ -174,8 +174,8 @@ class WordingTests(unittest.TestCase):
     RUN = _ROOT / "web" / "static" / "js" / "run.js"
 
     def test_the_gone_page_is_said_in_both_languages(self):
-        keys = ("gone_title", "gone_lede", "gone_deleted", "gone_retention_days", "gone_retention",
-                "gone_link", "gone_samples", "gone_own")
+        keys = ("gone_title", "gone_lede", "gone_deleted", "gone_retention_days", "gone_retention_days_one",
+                "gone_retention", "gone_link", "gone_samples", "gone_own")
         for key in keys:
             with self.subTest(key=key):
                 values = _strings(self.I18N, key)
@@ -326,3 +326,102 @@ def test_the_404_page_shows_the_readers_language_and_switches(tmp_path):
     assert first == ["Page not found · Academic Commercialization Assessment", "en", [False, True], "English"]
     assert switched == ["找不到这个页面 · 学术成果商业化评估", "zh-CN", [True, False], "Simplified Chinese",
                         "Simplified Chinese"], "The choice is kept, as on every page"
+
+
+_RETENTION_HARNESS = r"""
+import fs from "node:fs";
+import vm from "node:vm";
+
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+globalThis.sessionStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+const elements = new Map();
+class Element {
+  constructor() { Object.assign(this, { value: "", disabled: false, hidden: false, dataset: {}, style: {}, children: [], listeners: {}, textContent: "", title: "" }); }
+  addEventListener(type, handler) { this.listeners[type] = handler; }
+  append(...nodes) { this.children.push(...nodes); }
+  querySelectorAll() { return []; }
+  setAttribute(name, value) { (this.attributes ??= {})[name] = String(value); }
+  removeAttribute(name) { delete this.attributes?.[name]; }
+}
+const get = (selector) => { if (!elements.has(selector)) elements.set(selector, new Element()); return elements.get(selector); };
+const page = { querySelector: get, querySelectorAll: () => [], createElement: () => new Element(),
+  addEventListener: () => {}, hidden: false, documentElement: { dataset: {}, lang: "" } };
+globalThis.document = page;
+const i18n = await import("./i18n.js");
+const source = fs.readFileSync("./app.js", "utf8").replace(/^import .*;\r?\n/gm, "");
+const never = () => new Promise(() => {});
+const stub = (overrides = {}) => new Proxy(overrides, { get: (target, prop) => (prop in target ? target[prop] : () => "") });
+const context = vm.createContext({
+  api: stub({ accessCheck: never, health: never, getSessionToken: () => null, getAccessCode: () => null, getByok: () => null }),
+  runView: stub(), compareView: stub(),
+  sidebar: stub({ refresh: () => Promise.resolve([]) }),
+  result: stub({ createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }),
+  i18n, needsScopeWarning: () => false, markTopicLanguage: () => {}, modelKind: () => "",
+  createPaidReceipts: () => stub({ pending: () => [], state: () => ({ active: false }) }),
+  showToast: () => {}, createLimitTracker: () => stub({ over: () => false }),
+  findPassage: () => null, passageAt: () => null,
+  document: page, window: { matchMedia: () => ({ matches: false, addEventListener: () => {} }), addEventListener: () => {} },
+  localStorage: globalThis.localStorage, sessionStorage: globalThis.sessionStorage,
+  Event, URLSearchParams, URL: { createObjectURL: () => "", revokeObjectURL: () => {} },
+  history: { pushState: () => {}, replaceState: () => {} },
+  location: { pathname: "/", search: "", hash: "", reload: () => {}, replace: () => {} },
+  setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {}, confirm: () => true,
+});
+vm.runInContext(source, context);
+const out = {};
+for (const language of ["English", "Simplified Chinese"]) {
+  i18n.setLanguage(language);
+  out[language] = {};
+  for (const days of [1, 2]) {
+    vm.runInContext(`
+      accountMode = true; accountAdmin = true;
+      capacityReading = { active_paid_operations: 0, max_concurrent: 5, retention_days: ${days} };
+      landingRetention = ${days};
+      paintGone(); paintCapacityLabel(); drawLandingRetention();
+    `, context);
+    out[language][days] = {
+      gone: get("#run-gone-retention").textContent,
+      capacity: get("#capacity-label").title,
+      landing: get("#landing-retention").textContent,
+    };
+  }
+}
+console.log(JSON.stringify(out));
+"""
+
+
+def test_retention_days_use_singular_for_one_in_english_and_unchanged_in_chinese(tmp_path):
+    """#1563: gone_retention_days, retention_note and byok_retention read '1 day'
+    for 1 and '2 days' for 2 in English, and stay unchanged in Chinese."""
+    files = {
+        "app.js": (_JS / "app.js").read_text(encoding="utf-8"),
+        "i18n.js": (_JS / "i18n.js").read_text(encoding="utf-8"),
+    }
+    shown = _node(tmp_path, _RETENTION_HARNESS, files)
+    assert shown == {
+        "English": {
+            "1": {
+                "gone": "It was deleted automatically: this site keeps an assessment for 1 day.",
+                "capacity": "Runs on this deployment are deleted automatically after 1 day.",
+                "landing": "Extracted paper metadata and the assessment are stored on this server for 1 day, then deleted automatically.",
+            },
+            "2": {
+                "gone": "It was deleted automatically: this site keeps an assessment for 2 days.",
+                "capacity": "Runs on this deployment are deleted automatically after 2 days.",
+                "landing": "Extracted paper metadata and the assessment are stored on this server for 2 days, then deleted automatically.",
+            },
+        },
+        "Simplified Chinese": {
+            "1": {
+                "gone": "它已被自动删除：本站的评估保存 1 天。",
+                "capacity": "本部署的运行记录会在 1 天后自动删除。",
+                "landing": "论文提取元数据和评估结果会在本服务器保存 1 天，之后自动删除。",
+            },
+            "2": {
+                "gone": "它已被自动删除：本站的评估保存 2 天。",
+                "capacity": "本部署的运行记录会在 2 天后自动删除。",
+                "landing": "论文提取元数据和评估结果会在本服务器保存 2 天，之后自动删除。",
+            },
+        },
+    }
