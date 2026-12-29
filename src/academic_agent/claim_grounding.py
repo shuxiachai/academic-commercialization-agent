@@ -255,7 +255,9 @@ _FIGURE_RE = re.compile(
     r"|" + _POW10_ITEM + r"(?:" + _RANGE_SEP + r"(?:" + _POW10_ITEM + r"|" + _PLAIN_NUMBER + r"))?"
     r"|(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
     r"(?:e[\d+\-−. \t]*|[ \t]*[×*][ \t]*10[ \t]*\^[+\-−\d. \t]*"
-    r"|[ \t]*[–—-][ \t]*\d+(?:\.\d+)?)?))"
+    # Allow thousands-separated integers on the upper end of a dash range
+    # without absorbing non-thousands commas like "10–15,20 kg".
+    r"|[ \t]*[–—-][ \t]*(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?)?))"
     r"(?:\s*±\s*(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:\s*\))?)?"
     r"(?(name_tail)\s*|" + _UNIT_SEPARATOR + r")(?P<unit>" + _FIGURE_UNIT + r")?",
     re.IGNORECASE,

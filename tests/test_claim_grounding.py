@@ -2172,3 +2172,33 @@ def test_decimal_check_applies_before_unit_conversion():
 def test_unbounded_source_figure_in_convertible_unit_stays_grounded():
     check = _single_check("Measured 0.5 V.", "The cell operates at 500 mV during charging.")
     assert check.status == "grounded"
+
+
+# Regression tests for #1620: dash ranges whose upper end contains thousands commas.
+@pytest.mark.parametrize(("claim", "source", "expected_status"), [
+    ("500 cycles", "1,000–2,500 cycles", "unverifiable"),
+    ("200 kg", "800–1,200 kg", "unverifiable"),
+    ("1,000–2,500 cycles", "500 cycles", "unverifiable"),
+    ("1,000 to 2,500 cycles", "1,000–2,500 cycles", "grounded"),
+    ("2,500 cycles", "1,000–2,500 cycles", "unverifiable"),
+    # Exchanged "to" and dash forms should behave identically.
+    ("1,000–2,500 cycles", "1,000 to 2,500 cycles", "grounded"),
+    ("500 cycles", "1,000 to 2,500 cycles", "ungrounded"),
+])
+def test_dash_range_with_thousands_comma_upper_end(claim, source, expected_status):
+    check = _single_check(claim, source)
+    assert check.status == expected_status
+    if expected_status == "unverifiable":
+        assert check.ungrounded == ()
+
+
+def test_dash_range_with_thousands_comma_does_not_split_upper_end():
+    assert checkable_figures("1.5–2,500 kg") == [("1.5–2500", "kg")]
+    assert checkable_figures("10,000–25,000 cycles") == [("10000–25000", "cycles")]
+    # Ensure "$1,000–2,500" does not leave stray "500" or "5–2" fragments.
+    currency_nums = [num for num, _ in _source_figures("$1,000–2,500")]
+    assert not any(bad in currency_nums for bad in ("500", "5–2"))
+    # Ranges without commas and non-thousands commas keep their current behavior.
+    assert checkable_figures("800–950 kg") == [("800–950", "kg")]
+    assert checkable_figures("10–15,20 kg") == [("20", "kg")]
+    assert checkable_figures("1,000–2,50 kg") == [("50", "kg")]
