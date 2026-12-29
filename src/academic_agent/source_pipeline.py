@@ -608,6 +608,7 @@ _ACADEMIC_PUBLISHER_DOMAINS = {
     "doi.org",
     "mdpi.com",
     "nature.com",
+    "ndltd.ncl.edu.tw",
     "onlinelibrary.wiley.com",
     "pubmed.ncbi.nlm.nih.gov",
     "pubs.acs.org",
@@ -2295,6 +2296,8 @@ _GOV_PAPER_PATHS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("osti.gov", re.compile(r"/pages/", re.IGNORECASE)),
     ("par.nsf.gov", re.compile(r"/(?:biblio|servlets/purl)/\d", re.IGNORECASE)),
     ("eric.ed.gov", re.compile(r"/fulltext/EJ\d|/\?(?:.*&)?id=EJ\d", re.IGNORECASE)),
+    ("jstage.jst.go.jp", re.compile(r"/article/", re.IGNORECASE)),
+    ("kci.go.kr", re.compile(r"/kciportal/ci/sereArticleSearch/", re.IGNORECASE)),
 )
 
 

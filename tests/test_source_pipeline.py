@@ -2020,13 +2020,14 @@ class RepositoryPaperPageTests(TestCase):
         self.assertIsNotNone(company)
         self.assertEqual(company[0], "company_disclosure")
 
-    def test_academia_edu_and_subdomains_are_left_out_while_universities_are_kept(self):
+    def test_paper_sites_under_edu_are_left_out_while_universities_are_kept(self):
         from academic_agent.source_pipeline import _market_source_profile
 
         for url, host in (
             ("https://academia.edu/12345/example-review", "academia.edu"),
             ("https://www.academia.edu/12345/example-review", "www.academia.edu"),
             ("https://harvard.academia.edu/ExampleAuthor", "harvard.academia.edu"),
+            ("https://ndltd.ncl.edu.tw/cgi-bin/gs32/gsweb.cgi?o=dnclcdr&s=id%3D1234", "ndltd.ncl.edu.tw"),
         ):
             with self.subTest(host=host):
                 self.assertIsNone(_market_source_profile(url, host))
@@ -2150,6 +2151,14 @@ class GovernmentPaperPageTests(TestCase):
             ("https://eric.ed.gov/?id=EJ1234567&q=batteries", "eric.ed.gov"),
             ("https://files.eric.ed.gov/fulltext/EJ1234567.pdf", "files.eric.ed.gov"),
             ("https://files.eric.ed.gov/fulltext/EJ1234567.pdf?download=1", "files.eric.ed.gov"),
+            ("https://www.jstage.jst.go.jp/article/jjsci/55/9/55_11/_article/-char/en", "www.jstage.jst.go.jp"),
+            ("https://www.jstage.jst.go.jp/article/jjsci/55/9/55_11/_article/-char/ja/", "www.jstage.jst.go.jp"),
+            ("https://www.jstage.jst.go.jp/article/jjsci/55/9/55_11/_pdf", "www.jstage.jst.go.jp"),
+            (
+                "https://www.kci.go.kr/kciportal/ci/sereArticleSearch/ciSereArtiView.kci"
+                "?sereArticleSearchBean.artiId=ART003009946",
+                "www.kci.go.kr",
+            ),
         )
         for url, host in cases:
             with self.subTest(url=url):
@@ -2172,6 +2181,11 @@ class GovernmentPaperPageTests(TestCase):
             ("https://eric.ed.gov/?q=EJ1234567", "eric.ed.gov"),
             ("https://eric.ed.gov/?q=batteries&relatedid=EJ1234567", "eric.ed.gov"),
             ("https://files.eric.ed.gov/fulltext/ED123456.pdf", "files.eric.ed.gov"),
+            ("https://www.jstage.jst.go.jp/browse/jjsci/", "www.jstage.jst.go.jp"),
+            ("https://www.jst.go.jp/EN/news/", "www.jst.go.jp"),
+            ("https://www.nedo.go.jp/", "www.nedo.go.jp"),
+            ("https://www.kci.go.kr/kciportal/main.kci", "www.kci.go.kr"),
+            ("https://www.motie.go.kr/", "www.motie.go.kr"),
         )
         for url, host in cases:
             with self.subTest(url=url):

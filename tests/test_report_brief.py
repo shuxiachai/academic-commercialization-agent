@@ -271,6 +271,21 @@ def test_full_width_citations_are_taken_off_the_brief_s_lines():
     assert lines["next"] == "与组件制造商洽谈许可，并开展户外实证。"
 
 
+def test_citations_leave_no_empty_brackets_or_extra_spaces_in_the_brief():
+    cases = [
+        ("四篇论文（[A1]）较新。", "四篇论文较新。"),
+        ("学術側の4件（[A1]）は新しい。", "学術側の4件は新しい。"),
+        ("Four papers ([A1]) are new.", "Four papers are new."),
+        ("Four papers are new ([A1]).", "Four papers are new."),
+        ("Four papers (reviews) are new [A1].", "Four papers (reviews) are new."),
+        ("四篇论文（参见[A1]）较新。", "四篇论文（参见）较新。"),
+    ]
+    scores = {"overall_score": 61.0}
+    inputs = [{"scores": scores, "markdown": _report(summary)} for summary, _ in cases]
+    for case, page, (_, expected) in zip(inputs, _page(inputs), cases, strict=True):
+        assert brief_lines(scores, case["markdown"])["summary"] == page["summary"] == expected
+
+
 def test_a_first_step_cut_from_behind_its_label_starts_with_a_capital():
     """The public sample perovskite-silicon-tandem (2026-11-21) showed its first
     step as "out-license to an established crystalline-silicon module

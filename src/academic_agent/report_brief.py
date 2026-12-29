@@ -157,7 +157,7 @@ _LEADING_ENUMERATOR = re.compile(r"^\(?(?:\d{1,2}|[A-Za-z])\Z", _A)
 _SENTENCE_CLOSERS = re.compile(r"^[)\]\"'”’」』）]+", _A)
 _STOPS = re.compile(r"[.!?。！？]+", _A)
 _SPACE_BEFORE_MARK = re.compile(_js(r"\s+([,.;:!?，。；：！？、])"), _A)
-_EMPTY_BRACKETS = re.compile(_js(r"\(\s*\)"), _A)
+_EMPTY_BRACKETS = re.compile(_js(r"\(\s*\)|（\s*）"), _A)
 _RUN_OF_SPACE = re.compile(_js(r"\s+"), _A)
 
 
@@ -184,9 +184,10 @@ def _full_stop_ends(before: str, after: str) -> bool:
 def _cleaned(text: str) -> str:
     """result.js cleaned(): citations, bold marks and spare spaces taken out."""
     clean = _CITATION_RUN.sub("", text).replace("**", "")
+    clean = _EMPTY_BRACKETS.sub("", clean)
     clean = _RUN_OF_SPACE.sub(" ", clean)
     clean = _SPACE_BEFORE_MARK.sub(r"\1", clean)
-    return _trim(_EMPTY_BRACKETS.sub("", clean))
+    return _trim(clean)
 
 
 def sentences_of(text: str) -> list[str]:
