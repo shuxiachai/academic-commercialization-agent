@@ -3914,3 +3914,199 @@ class PatentTitleGateWordsTests(TestCase):
             ),
             2,
         )
+
+
+class OpenAlexRecencySplitTests(TestCase):
+    """OpenAlex cited track recency split and leap-day cutoff handling (#1634)."""
+
+    def _make_work(self, idx: int, pub_date: str, citations: int) -> dict:
+        abstract = (
+            _LONG_ACADEMIC_ABSTRACT
+            + f" Solid-state battery electrolyte study number {idx} covering fabrication."
+        )
+        inverted: dict[str, list[int]] = {}
+        for pos, word in enumerate(abstract.split()):
+            inverted.setdefault(word, []).append(pos)
+        titles = {
+            1: "Solid-state battery electrolyte oxide sintering furnace kinetics",
+            2: "Solid-state battery electrolyte sulfide ceramic interface stability",
+            3: "Solid-state battery electrolyte garnet pellet thermal densification",
+            4: "Solid-state battery electrolyte halide membrane conductivity study",
+            5: "Solid-state battery electrolyte polymer hybrid dendrite suppression",
+        }
+        return {
+            "id": f"https://openalex.org/W{idx}",
+            "title": titles[idx],
+            "doi": f"https://doi.org/10.1000/oa-split-{idx}",
+            "publication_date": pub_date,
+            "cited_by_count": citations,
+            "primary_location": {"source": {"display_name": "Journal of Power Sources"}},
+            "abstract_inverted_index": inverted,
+        }
+
+    def _run_collect(
+        self,
+        cited_works: list[dict],
+        max_sources: int,
+        today: date,
+        accessed_date: date | None = None,
+    ):
+        from unittest.mock import patch
+        from academic_agent import source_pipeline
+
+        class _FakeOA:
+            def search_recent(self, topic, since_year, rows):
+                return []
+
+            def search(self, topic, rows):
+                return list(cited_works)
+
+            def fetch_referenced_works(self, *args, **kwargs):
+                return []
+
+        class _Empty:
+            def search(self, topic, rows):
+                return []
+
+        class _FakeDate(date):
+            @classmethod
+            def today(cls):
+                return today
+
+        with patch.object(source_pipeline, "date", _FakeDate):
+            accepted, _audits = source_pipeline._collect_academic_primary(
+                "solid-state battery electrolyte",
+                _FakeOA(),
+                _Empty(),
+                accessed_date or today,
+                maximum_sources=max_sources,
+                pubmed=_Empty(),
+                arxiv=_Empty(),
+            )
+        return accepted
+
+    def test_five_papers_three_slots_prefers_recent_then_top_older(self) -> None:
+        works = [
+            self._make_work(1, "2009-05-01", 5200),
+            self._make_work(2, "2012-06-01", 3100),
+            self._make_work(3, "2014-07-01", 1900),
+            self._make_work(4, "2023-03-01", 240),
+            self._make_work(5, "2024-04-01", 120),
+        ]
+        # Force title gate open on synthetic distinct titles to isolate recency split order.
+        from unittest.mock import patch
+        from academic_agent import source_pipeline
+
+        with patch.object(source_pipeline, "_title_matches_topic", return_value=True):
+            accepted = self._run_collect(works, max_sources=3, today=date(2026, 12, 1))
+        self.assertEqual([s.published_date.year for s in accepted], [2023, 2024, 2009])
+
+    def test_fewer_papers_than_slots_keeps_older_papers(self) -> None:
+        works = [
+            self._make_work(1, "2009-05-01", 5200),
+            self._make_work(4, "2023-03-01", 240),
+        ]
+        from unittest.mock import patch
+        from academic_agent import source_pipeline
+
+        with patch.object(source_pipeline, "_title_matches_topic", return_value=True):
+            accepted = self._run_collect(works, max_sources=5, today=date(2026, 12, 1))
+        self.assertEqual([s.published_date.year for s in accepted], [2023, 2009])
+
+    def test_leap_day_cutoff_does_not_raise_value_error(self) -> None:
+        works = [
+            self._make_work(1, "2020-02-28", 500),
+            self._make_work(4, "2025-03-01", 100),
+        ]
+        from unittest.mock import patch
+        from academic_agent import source_pipeline
+
+        with patch.object(source_pipeline, "_title_matches_topic", return_value=True):
+            accepted = self._run_collect(
+                works,
+                max_sources=3,
+                today=date(2028, 2, 29),
+                accessed_date=date(2026, 12, 1),
+            )
+        self.assertEqual([s.published_date.year for s in accepted], [2025, 2020])
+
+
+class CrossrefPublishedDateFallbackTests(TestCase):
+    """Accept Crossref records already published online when print is in the future (#1633)."""
+
+    def _build_source(self, doi: str, item: dict, accessed_date: date):
+        from academic_agent.source_pipeline import _academic_source
+
+        class _FakeCrossref:
+            def lookup_doi(self, _doi):
+                return item
+
+        return _academic_source(
+            {
+                "title": item["title"][0],
+                "link": f"https://doi.org/{doi}",
+                "snippet": _LONG_ACADEMIC_ABSTRACT,
+            },
+            "A1",
+            _FakeCrossref(),
+            accessed_date,
+            "solid-state battery electrolyte",
+        )
+
+    def test_future_print_falls_back_to_past_online_date(self) -> None:
+        from academic_agent.source_pipeline import _published_date
+
+        doi = "10.1000/online-first"
+        item = {
+            "DOI": doi,
+            "title": ["Solid-state battery electrolyte conductivity study"],
+            "publisher": "Elsevier",
+            "abstract": _LONG_ACADEMIC_ABSTRACT + " Solid-state battery electrolyte study.",
+            "published-print": {"date-parts": [[2027, 2]]},
+            "published-online": {"date-parts": [[2026, 10, 3]]},
+            "is-referenced-by-count": 4,
+        }
+        as_of = date(2026, 12, 1)
+        self.assertEqual(_published_date(item, as_of=as_of), date(2026, 10, 3))
+        source, reason = self._build_source(doi, item, as_of)
+        self.assertIsNotNone(source, reason)
+        self.assertEqual(source.published_date, date(2026, 10, 3))
+
+    def test_all_future_dates_are_still_refused(self) -> None:
+        from academic_agent.source_pipeline import _published_date
+
+        doi = "10.1000/all-future"
+        item = {
+            "DOI": doi,
+            "title": ["Solid-state battery electrolyte conductivity study"],
+            "publisher": "Elsevier",
+            "abstract": _LONG_ACADEMIC_ABSTRACT + " Solid-state battery electrolyte study.",
+            "published-print": {"date-parts": [[2027, 2]]},
+            "published-online": {"date-parts": [[2027, 1, 15]]},
+            "is-referenced-by-count": 1,
+        }
+        as_of = date(2026, 12, 1)
+        self.assertEqual(_published_date(item, as_of=as_of), date(2027, 2, 1))
+        source, reason = self._build_source(doi, item, as_of)
+        self.assertIsNone(source)
+        self.assertEqual(reason, "Crossref publication date is in the future")
+
+    def test_two_past_dates_keep_print_date(self) -> None:
+        from academic_agent.source_pipeline import _published_date
+
+        doi = "10.1000/two-past"
+        item = {
+            "DOI": doi,
+            "title": ["Solid-state battery electrolyte conductivity study"],
+            "publisher": "Elsevier",
+            "abstract": _LONG_ACADEMIC_ABSTRACT + " Solid-state battery electrolyte study.",
+            "published-print": {"date-parts": [[2026, 8, 1]]},
+            "published-online": {"date-parts": [[2026, 6, 10]]},
+            "is-referenced-by-count": 2,
+        }
+        as_of = date(2026, 12, 1)
+        self.assertEqual(_published_date(item, as_of=as_of), date(2026, 8, 1))
+        self.assertEqual(_published_date(item), date(2026, 8, 1))
+        source, reason = self._build_source(doi, item, as_of)
+        self.assertIsNotNone(source, reason)
+        self.assertEqual(source.published_date, date(2026, 8, 1))

@@ -525,6 +525,59 @@ class ReliabilityPanelTests(unittest.TestCase):
         row = self._row(panel, "report-audit")
         self.assertEqual(row["tone"], "muted")
 
+    def test_a_count_of_one_in_the_review_and_report_audit_rows_is_singular(self):
+        """#1627: these four rows still said "correction(s)", "issue(s)" and
+        "segment(s)" after #1609. 1 reads in the singular in English, 0 and 2
+        in the plural, and Chinese has one form for every count."""
+        def review(n):
+            return "review", {"quality_review": {"status": "partial", "unapplied_corrections": n}}
+
+        def flagged(n):
+            return "report-audit", {"report_audit": {"status": "completed", "findings": n}}
+
+        def partial(n):
+            return "report-audit", {"report_audit": {"status": "partial", "findings": 0,
+                                                     "citation_scope_checked": n,
+                                                     "citation_scope_unverifiable": 2}}
+
+        def clear(n):
+            return "report-audit", {"report_audit": {"status": "completed", "findings": 0,
+                                                     "citation_scope_checked": n}}
+
+        cases = (
+            (review, "English", 0, "0 proposed corrections could not be applied exactly; those validated draft passages were preserved"),
+            (review, "English", 1, "1 proposed correction could not be applied exactly; that validated draft passage was preserved"),
+            (review, "English", 2, "2 proposed corrections could not be applied exactly; those validated draft passages were preserved"),
+            (review, "Simplified Chinese", 1, "有 1 条建议修订无法精确定位；对应段落保留了已校验的撰写草稿"),
+            (review, "Simplified Chinese", 2, "有 2 条建议修订无法精确定位；对应段落保留了已校验的撰写草稿"),
+            # A count of 0 is not a finding: that run gets another row.
+            (flagged, "English", 1, "1 narrow threshold or citation-scope issue needs review"),
+            (flagged, "English", 2, "2 narrow threshold or citation-scope issues need review"),
+            (flagged, "Simplified Chinese", 1, "有 1 项窄范围阈值或引用问题需要复核"),
+            (flagged, "Simplified Chinese", 2, "有 2 项窄范围阈值或引用问题需要复核"),
+            # Only the first of the two counts changes the word.
+            (partial, "English", 0, "0 citation segments checked; 2 could not be decided"),
+            (partial, "English", 1, "1 citation segment checked; 2 could not be decided"),
+            (partial, "English", 2, "2 citation segments checked; 2 could not be decided"),
+            (partial, "Simplified Chinese", 1, "已检查 1 个引用片段；另有 2 个无法判断"),
+            (partial, "Simplified Chinese", 2, "已检查 2 个引用片段；另有 2 个无法判断"),
+            (clear, "English", 0, "No issue in 0 checkable citation segments"),
+            (clear, "English", 1, "No issue in 1 checkable citation segment"),
+            (clear, "English", 2, "No issue in 2 checkable citation segments"),
+            (clear, "Simplified Chinese", 1, "1 个可检查引用片段中未发现问题"),
+            (clear, "Simplified Chinese", 2, "2 个可检查引用片段中未发现问题"),
+        )
+        for make, language, count, detail in cases:
+            row_id, progress = make(count)
+            with self.subTest(row=make.__name__, language=language, count=count):
+                shown = self._row(self._panel(language, **progress), row_id)["detail"]
+                self.assertEqual(shown, detail)
+                self.assertNotIn("(s)", shown)
+        checks = [line.strip() for line in _I18N_JS.read_text(encoding="utf-8").splitlines()
+                  if line.strip().startswith("rel_")]
+        self.assertGreater(len(checks), 50, "the scan found the list of checks")
+        self.assertEqual([line for line in checks if "(s)" in line], [])
+
     # ── The headline and the counts beneath it ────────────────────────────
 
     # The checks a 2026-10-23 production run recorded: three clean, the

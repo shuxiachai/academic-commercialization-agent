@@ -382,8 +382,16 @@ export const matches = (run, needle) => {
   if (folded && [run.topic, run.owner_label].some((text) => topicKey(text).includes(folded))) {
     return true;
   }
-  return [run.topic, run.owner_label, run.run_id]
-    .some((text) => String(text ?? "").normalize("NFKC").toLowerCase().includes(raw));
+  if ([run.topic, run.owner_label]
+    .some((text) => String(text ?? "").normalize("NFKC").toLowerCase().includes(raw))) {
+    return true;
+  }
+  // Short terms often occur by chance in the random suffix or in every run's timestamp.
+  if (raw.length < 4) return false;
+  const id = String(run.run_id ?? "").toLowerCase();
+  if (raw.length >= 8) return id.includes(raw);
+  const dash = id.indexOf("-");
+  return dash !== -1 && id.includes(raw, dash + 1);
 };
 
 /* The first page, asked for before the rail is drawn: while the boot's

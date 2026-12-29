@@ -256,6 +256,18 @@ const scenarios = {
     assert.deepEqual(h.shown(), ["run-0001", "run-0004"]);
     assert.equal(h.status.textContent, "2 runs match");
 
+    // Short terms should match the topic or account even when they also occur in other ids.
+    const id = "20261103T141522Z-3d49abcdef0123456789abcdef015fa3";
+    const other = { ...run(0, "Solar cells"), run_id: id };
+    for (const term of ["3d", "49", "2026"]) {
+      assert.equal(h.matches(other, term), false, term);
+      assert.equal(h.matches({ ...other, topic: `Project ${term}` }, term), true);
+      assert.equal(h.matches({ ...other, owner_label: `Team ${term}` }, term), true);
+    }
+    for (const term of ["5FA3", "20261103", id]) {
+      assert.equal(h.matches(other, term), true, term);
+    }
+
     // Partial run id still matches and announces the singular form.
     h.setQuery("0007");
     await h.refresh();

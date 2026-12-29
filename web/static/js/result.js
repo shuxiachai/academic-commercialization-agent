@@ -4514,7 +4514,7 @@ export function reliabilityRows(progress) {
     rows.push({ id: "review", tone: "warn", label: t("rel_review"), detail });
   } else if (review?.status === "partial") {
     rows.push({ id: "review", tone: "warn", label: t("rel_review"),
-                detail: t("rel_review_partial")
+                detail: t(review.unapplied_corrections === 1 ? "rel_review_partial_one" : "rel_review_partial")
                   .replace("{count}", review.unapplied_corrections ?? 0) });
   } else if (review?.status === "passed") {
     rows.push({ id: "review", tone: "ok", label: t("rel_review"),
@@ -4582,10 +4582,11 @@ export function reliabilityRows(progress) {
                 detail: t(englishOnly ? "rel_report_audit_english_only" : "rel_report_audit_unavailable") });
   } else if ((reportAudit?.findings ?? 0) > 0) {
     rows.push({ id: "report-audit", tone: "warn", label: t("rel_report_audit"),
-                detail: t("rel_report_audit_flagged").replace("{count}", reportAudit.findings) });
+                detail: t(reportAudit.findings === 1 ? "rel_report_audit_flagged_one" : "rel_report_audit_flagged")
+                  .replace("{count}", reportAudit.findings) });
   } else if (reportAudit?.status === "partial") {
     rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
-                detail: t("rel_report_audit_partial")
+                detail: t(reportAudit.citation_scope_checked === 1 ? "rel_report_audit_partial_one" : "rel_report_audit_partial")
                   .replace("{checked}", reportAudit.citation_scope_checked ?? 0)
                   .replace("{unverifiable}", reportAudit.citation_scope_unverifiable ?? 0) });
   } else if (reportAudit?.status === "not_applicable") {
@@ -4593,7 +4594,7 @@ export function reliabilityRows(progress) {
                 detail: t("rel_report_audit_not_applicable") });
   } else if (reportAudit?.status === "completed") {
     rows.push({ id: "report-audit", tone: "ok", label: t("rel_report_audit"),
-                detail: t("rel_report_audit_clear")
+                detail: t(reportAudit.citation_scope_checked === 1 ? "rel_report_audit_clear_one" : "rel_report_audit_clear")
                   .replace("{count}", reportAudit.citation_scope_checked ?? 0) });
   }
 

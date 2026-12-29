@@ -2126,3 +2126,79 @@ def test_bound_word_is_found_at_the_end_of_a_long_text(word, gap):
 
     assert checkable_figures(f"{before}{word}{gap}120 GPa") == []
     assert checkable_figures(f"{before}exactly{gap}120 GPa") != []
+
+
+# Regression tests for #1622: bounded source figures written in another
+# convertible unit prefix (e.g., "up to 500 mV" vs claim "0.5 V").
+@pytest.mark.parametrize(("claim", "source"), [
+    ("0.5 V", "The cell operates at up to 500 mV during charging."),
+    ("0.5 V", "The cell operates at at least 500 mV during charging."),
+    ("1 GW", "Capacity reached up to 1000 MW in the trial."),
+    ("1.5 MW", "Output stayed over 1500 kW under load."),
+    # Thousands separator in the source should still count as a round bound.
+    ("1 GW", "Capacity reached up to 1,000 MW in the trial."),
+    # Larger unit in source converted down to smaller unit in claim.
+    ("1000 mV", "The cell operates at up to 1 V during charging."),
+    # Same-unit bound keeps working when units are not in _UNIT_SCALES.
+    ("400 Wh/kg", "It stores up to 400 Wh/kg."),
+])
+def test_bounded_source_figure_in_convertible_unit_is_unverifiable(claim, source):
+    check = _single_check(f"Measured {claim}.", source)
+    assert check.status == "unverifiable"
+    assert check.ungrounded == ()
+    assert "only as a limit or an estimate" in (check.unverifiable_reason or "")
+
+
+@pytest.mark.parametrize(("claim", "source"), [
+    ("0.5 V", "The cell operates at up to 5 V during charging."),
+    ("0.5 V", "The cell operates at up to 400 mV during charging."),
+    ("0.5 V", "The cell operates at up to 500 µV during charging."),
+    # Incompatible physical quantity must not match.
+    ("0.5 V", "The sample weighed up to 500 mg."),
+])
+def test_mismatched_bounded_source_figure_stays_ungrounded(claim, source):
+    check = _single_check(f"Measured {claim}.", source)
+    assert check.status == "ungrounded"
+
+
+def test_decimal_check_applies_before_unit_conversion():
+    # Integer source figure converted to a decimal claim is still a round bound.
+    assert claim_grounding._stated_as_bounded_figure("0.5", "v", "up to 500 mV") is True
+    # Decimal source figure stays skipped even when conversion produces an integer.
+    assert claim_grounding._stated_as_bounded_figure("500", "mv", "up to 0.5 V") is False
+    assert claim_grounding._stated_as_bounded_figure("0.5005", "v", "up to 500.5 mV") is False
+
+
+def test_unbounded_source_figure_in_convertible_unit_stays_grounded():
+    check = _single_check("Measured 0.5 V.", "The cell operates at 500 mV during charging.")
+    assert check.status == "grounded"
+
+
+# Regression tests for #1620: dash ranges whose upper end contains thousands commas.
+@pytest.mark.parametrize(("claim", "source", "expected_status"), [
+    ("500 cycles", "1,000–2,500 cycles", "unverifiable"),
+    ("200 kg", "800–1,200 kg", "unverifiable"),
+    ("1,000–2,500 cycles", "500 cycles", "unverifiable"),
+    ("1,000 to 2,500 cycles", "1,000–2,500 cycles", "grounded"),
+    ("2,500 cycles", "1,000–2,500 cycles", "unverifiable"),
+    # Exchanged "to" and dash forms should behave identically.
+    ("1,000–2,500 cycles", "1,000 to 2,500 cycles", "grounded"),
+    ("500 cycles", "1,000 to 2,500 cycles", "ungrounded"),
+])
+def test_dash_range_with_thousands_comma_upper_end(claim, source, expected_status):
+    check = _single_check(claim, source)
+    assert check.status == expected_status
+    if expected_status == "unverifiable":
+        assert check.ungrounded == ()
+
+
+def test_dash_range_with_thousands_comma_does_not_split_upper_end():
+    assert checkable_figures("1.5–2,500 kg") == [("1.5–2500", "kg")]
+    assert checkable_figures("10,000–25,000 cycles") == [("10000–25000", "cycles")]
+    # Ensure "$1,000–2,500" does not leave stray "500" or "5–2" fragments.
+    currency_nums = [num for num, _ in _source_figures("$1,000–2,500")]
+    assert not any(bad in currency_nums for bad in ("500", "5–2"))
+    # Ranges without commas and non-thousands commas keep their current behavior.
+    assert checkable_figures("800–950 kg") == [("800–950", "kg")]
+    assert checkable_figures("10–15,20 kg") == [("20", "kg")]
+    assert checkable_figures("1,000–2,50 kg") == [("50", "kg")]
