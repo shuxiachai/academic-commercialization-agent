@@ -91,6 +91,7 @@ def guide(page, language=EN, **facts):
 EXPECTED = {
     "quality_checks": ("resume", "resume"),
     "provider_response_format": ("resume", "resume"),
+    "provider_content_blocked": ("keys", "again"),
     "provider_empty_answer": ("resume", "resume"),
     "provider_auth": ("keys", None),
     "provider_billing": ("keys", None),

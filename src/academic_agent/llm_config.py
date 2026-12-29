@@ -304,10 +304,38 @@ class RunDeadlineExceeded(TimeoutError):
     """
 
 
+# What a provider calls an answer the model declined to give. Anthropic returns
+# HTTP 200 with stop_reason "refusal" and either partial text or no text at all;
+# partial output must be discarded and the same request not sent again.
+# Other providers' "content_filter" and Anthropic's "model_context_window_exceeded"
+# are deliberately left untouched here.
+_REFUSAL_STOP_REASONS = frozenset({"refusal"})
+
 # What a provider calls an answer it ended at an output limit: "length" on the
 # OpenAI-shaped APIs (Model Studio, DeepSeek, OpenAI), "max_tokens" on
 # Anthropic. Every other reason is an answer the model ended itself.
 _CUT_STOP_REASONS = frozenset({"length", "max_tokens"})
+
+
+def _is_refusal(reason: object) -> bool:
+    """True when the provider ended an answer because the model declined to answer."""
+    return isinstance(reason, str) and reason in _REFUSAL_STOP_REASONS
+
+
+class AnswerRefusedError(RuntimeError):
+    """The model declined to answer (Anthropic stop reason ``refusal``).
+
+    What arrived, if anything, is discarded and the node is not asked again.
+    The message is what the status records and what api/runs.py reads to name
+    the failure as ``provider_content_blocked``. It never carries any text or
+    explanation from the provider.
+    """
+
+    def __init__(self, stage: str) -> None:
+        self.stage = " ".join(str(stage).split())
+        super().__init__(
+            f"{self.stage}: the model declined to answer; nothing it sent was used."
+        )
 
 
 def _is_count(value: object) -> bool:
@@ -406,7 +434,8 @@ class _CallBudget:
     calls: int = 0
     #: The error a call on this node ended with, once the wrapper gave up on
     #: one: its attempts were used up, the run had no time for another, the
-    #: provider refused the request outright, or the answer was cut. The node
+    #: provider refused the request outright, the model declined to answer, or
+    #: the answer was cut. The node
     #: is then not asked again. CrewAI re-executes a task whose agent raised
     #: (Agent.max_retry_limit is 2 and is never reset), and the wrapper did
     #: not know: a rejected key was sent three times, and a connection that
@@ -917,6 +946,10 @@ def _wrap_with_retry(llm):
                 time.sleep(delay)
                 attempt += 1
             else:
+                if _is_refusal(stopped["reason"]):
+                    budget.gave_up = AnswerRefusedError(budget.stage)
+                    report("refused", started, retry=False, exc=None)
+                    raise budget.gave_up
                 cut = _cut_reason(stopped["reason"], stopped["usage"], getattr(llm, "max_tokens", None))
                 if cut is not None:
                     budget.gave_up = AnswerCutError(budget.stage, cut)

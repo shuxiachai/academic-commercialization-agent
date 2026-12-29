@@ -452,9 +452,10 @@ class StepEvent(BaseModel):
         default=None,
         description="returned, timeout (with error_type RunDeadlineExceeded: a streamed attempt cut at "
                     "its node's deadline), error, adapted (a refused parameter resent), rate_limited "
-                    "(a 429 that passes by waiting; a streamed node waits and asks again), empty (an "
-                    "answer with no text; a streamed node asks up to three times in all), or cut "
-                    "(the provider ended the answer at its output limit; the node fails).")
+                    "(a 429 that passes by waiting; a streamed node waits and asks again), refused "
+                    "(the model declined to answer; nothing it sent was used and the node fails), "
+                    "empty (an answer with no text; a streamed node asks up to three times in all), "
+                    "or cut (the provider ended the answer at its output limit; the node fails).")
     duration_seconds: float | None = Field(
         default=None, description="Wall time of this one attempt.")
     retry: bool | None = Field(
@@ -788,7 +789,7 @@ class RunProgress(BaseModel):
                     "provider_auth, provider_free_quota, provider_billing, provider_model_unavailable, "
                     "provider_request_rejected, provider_rate_limited, topic_not_translated, insufficient_evidence, "
                     "provider_response_format, quality_checks, provider_unreachable, "
-                    "provider_output_limit, provider_empty_answer, run_time_limit or unknown; "
+                    "provider_content_blocked, provider_output_limit, provider_empty_answer, run_time_limit or unknown; "
                     "cancelled and timeout_resumable for those two outcomes. None when there is "
                     "nothing to explain. `error` stays the sentence to show.",
     )
@@ -1036,7 +1037,7 @@ class RunStatus(BaseModel):
                     "provider_auth, provider_free_quota, provider_billing, provider_model_unavailable, "
                     "provider_request_rejected, provider_rate_limited, topic_not_translated, insufficient_evidence, "
                     "provider_response_format, quality_checks, provider_unreachable, "
-                    "provider_output_limit, provider_empty_answer, run_time_limit or unknown; "
+                    "provider_content_blocked, provider_output_limit, provider_empty_answer, run_time_limit or unknown; "
                     "cancelled and timeout_resumable for those two outcomes. None when there is "
                     "nothing to explain. `error` stays the sentence to show.",
     )
@@ -1335,7 +1336,7 @@ class HelperCallStatus(BaseModel):
     """Recent helper calls on the deployment's own key, from this process's memory.
 
     Not a provider health check: counts, and the last failure's time, HTTP
-    status and kind. An empty or cut answer is a failure. Calls an account made with its own key are not here, and a run's
+    status and kind. An empty, cut or refused answer is a failure. Calls an account made with its own key are not here, and a run's
     helper calls happen in its worker process, so they are not in this
     process's window either. A restart starts the window over.
     """
@@ -1352,13 +1353,13 @@ class HelperCallStatus(BaseModel):
         description="HTTP status of the newest failure when it was an error answer; null when the call "
                     "got no answer, or one that last_failure_outcome says could not be used.")
     last_failure_outcome: Literal[
-        "call_failed", "response_invalid", "answer_empty", "answer_empty_at_limit", "answer_cut",
+        "call_failed", "response_invalid", "answer_empty", "answer_empty_at_limit", "answer_cut", "answer_refused",
     ] | None = Field(
         default=None,
         description="How the newest failure ended. call_failed: an error answer or none. response_invalid: an "
                     "answer that could not be read. answer_empty: an answer with no text. "
                     "answer_empty_at_limit: no text, stopped at the output limit. answer_cut: text cut at "
-                    "the output limit.")
+                    "the output limit. answer_refused: the model declined to answer.")
 
 
 class MailStatus(BaseModel):

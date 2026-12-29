@@ -1216,6 +1216,14 @@ no time left for another, was refused outright, or had its answer cut, the
 node raises the same error without sending anything, and `process.log` says
 `[llm] <node>: not asked again after <error>`.
 
+An attempt whose `outcome` is `refused` is an answer the model declined
+(Anthropic's stop reason `refusal`, which still arrives with HTTP 200). Any
+partial text is discarded and nothing from the provider's refusal is shown or
+stored. The node fails at once after one request without retrying, for both
+streamed and plain calls, and the run fails as `provider_content_blocked`.
+The exception is the reviewer, whose failure delivers the writer's validated
+draft unreviewed, as any other reviewer failure does.
+
 An answer with no text is asked for again by the wrapper, at once and on the
 same connection: a streamed node asks up to three times in all, inside its
 five attempts. Each such attempt's `outcome` is `empty`, and a node that
@@ -1773,9 +1781,10 @@ It also shows the newest helper calls made on the deployment's own key
 (`GET /api/admin/helper-calls`): how many of the last 20 failed, the
 consecutive failures, and the time and HTTP status of the last failure, or
 what was wrong with an answer that did arrive: it could not be read, had no
-text, had no text by the output limit, or was cut at the limit. All of these
+text, had no text by the output limit, was cut at the limit, or the model
+declined to answer (`answer_refused`). All of these
 count as failures; a planner that says a topic names nothing to search does
-not. For an empty or cut answer the service log also has a line such as
+not. For an empty, cut or refused answer the service log also has a line such as
 `[llm] search_planning: answer_empty_at_limit (output limit ...)` with token
 counts. This is memory in the API process only. A restart starts it over,
 calls made with an account's own key are not in it, and a run's helper calls
