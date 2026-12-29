@@ -823,10 +823,12 @@
             <!-- For a reader of someone else's run, in place of what its
                  owner is shown: when it was assessed and on which model,
                  then #run-elapsed says how long it took in all (run.js
-                 readerHeader). Empty and hidden for the owner. -->
+                 readerHeader). The owner's date and whole duration appear
+                 only on paper. -->
             <span id="run-assessed" hidden></span>
             <span id="run-model" hidden></span>
             <span class="tabular" id="run-elapsed">0:00</span>
+            <span class="tabular" id="run-print-elapsed" hidden></span>
             <button type="button" class="run-notify" id="run-notify" hidden>· Notify me when done</button>
             <span id="run-sources"></span>
             <details class="run-usage" id="run-usage-details" hidden>

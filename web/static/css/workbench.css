@@ -2477,6 +2477,14 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
     display: inline !important;
   }
 
+  #run-elapsed.run-elapsed--screen-only {
+    display: none;
+  }
+
+  #run-print-elapsed:not(:empty) {
+    display: inline !important;
+  }
+
   #pane-run .pane__title {
     display: block;
     -webkit-line-clamp: unset;

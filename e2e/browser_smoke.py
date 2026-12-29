@@ -669,7 +669,7 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
     run_id = urlsplit(page.url).path.rsplit("/", 1)[-1]
     # Every span of the header's line, and the terminal reason, which sits in
     # the "Technical details" fold when the run simply completed.
-    metadata = page.locator("#pane-run .pane__meta > span[id]:not(.run-assessed--print-only), #pane-run #run-terminal")
+    metadata = page.locator("#pane-run .pane__meta > span[id]:not(.run-assessed--print-only, #run-print-elapsed), #pane-run #run-terminal")
     original = dict(metadata.evaluate_all(
         "nodes => nodes.map(node => [node.id, node.textContent])"
     ))
@@ -719,7 +719,7 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
                     const style = getComputedStyle(headNode);
                     const contentWidth = head.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
                     const fields = [...pane.querySelectorAll('.pane__meta > span[id], #run-usage, #run-timing, #run-identity, #run-terminal')]
-                        .filter(element => element.textContent && !element.classList.contains('run-assessed--print-only'));
+                        .filter(element => element.textContent && !element.matches('.run-assessed--print-only, #run-print-elapsed'));
                     const textFits = element => {
                         const box = rect(element), range = document.createRange();
                         range.selectNodeContents(element);
@@ -2481,6 +2481,73 @@ def _exercise_print_instead_of_pdf(browser, base_url: str, runs: dict[str, str])
     assert not refused, "Requests outside the print journey: " + "; ".join(refused)
     assert not errors, "Page errors in the print journey: " + "; ".join(errors)
     return {"print_instead_of_pdf_calls": printed_after, "print_unavailable_messages": print_refusals}
+
+
+def _exercise_owner_print_duration(browser, base_url: str, run_id: str, resumed_id: str) -> dict[str, int]:
+    """The owner's paper uses the reader's duration without changing the screen clock (#1564)."""
+    refused, errors = [], []
+    context = browser.new_context(locale=SMOKE_LOCALE, viewport={"width": 1280, "height": 900})
+    context.add_init_script(f"localStorage.setItem('access-code', {json.dumps(ACCESS_CODE)})")
+    incomplete = False
+
+    def guard(route: Route) -> None:
+        request = route.request
+        path = urlsplit(request.url)
+        if path.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD", "OPTIONS"}:
+            refused.append(request.url)
+            route.abort("blockedbyclient")
+            return
+        if path.path == f"/api/runs/{run_id}/progress" or (incomplete and path.path == f"/api/runs/{resumed_id}/progress"):
+            response = route.fetch()
+            reply = response.json()
+            if path.path == f"/api/runs/{run_id}/progress":
+                reply["elapsed_seconds"] = 1264
+            else:
+                reply["lineage"]["combined"].update(elapsed_seconds=None, elapsed_complete=False)
+            route.fulfill(response=response, json=reply)
+            return
+        route.continue_()
+
+    context.route("**/*", guard)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    observations = []
+    try:
+        for target, screen, english, chinese in (
+            (run_id, "21:04", "took 21:04", "用时 21:04"),
+            (resumed_id, "3:48", "took 29:19 in all", "合计用时 29:19"),
+            (resumed_id, "3:48", "", ""),
+        ):
+            incomplete = not english
+            page.goto(f"{base_url}/run/{target}", wait_until="domcontentloaded")
+            page.locator('#run-body button.tab[data-view="report"]').click()
+            for language, printed in (("English", english), ("Simplified Chinese", chinese)):
+                page.locator("#ui-lang").select_option(language)
+                expect(page.locator("article.prose")).to_be_visible()
+                expect(page.locator("#run-elapsed")).to_have_text(screen)
+                expect(page.locator("#run-assessed")).to_contain_text("Assessed" if language == "English" else "评估于")
+                expect(page.locator("#run-assessed")).to_be_hidden()
+                durations = page.locator("#run-elapsed, #run-print-elapsed")
+                visible = "nodes => nodes.filter(n => n.getClientRects().length).map(n => n.textContent.trim())"
+                assert durations.evaluate_all(visible) == [screen]
+                page.emulate_media(media="print")
+                expect(page.locator("#run-assessed")).to_be_visible()
+                actual = durations.evaluate_all(visible)
+                document = pdfium.PdfDocument(page.pdf(format="A4", print_background=False))
+                try:
+                    first_page = "".join(document[0].get_textpage().get_text_range().split())
+                finally:
+                    document.close()
+                observations.append((target, language, actual, [f"· {printed}"] if printed else [],
+                                     not printed or "".join(printed.split()) in first_page))
+                page.emulate_media(media="screen")
+                assert durations.evaluate_all(visible) == [screen]
+        for target, language, actual, expected, on_paper in observations:
+            assert actual == expected and on_paper, (target, language, actual, expected, on_paper)
+    finally:
+        context.close()
+    assert not refused and not errors, (refused, errors)
+    return {"owner_print_durations": len(observations)}
 
 
 def _exercise_run_contents(browser, base_url: str, run_id: str, other_run_id: str) -> dict[str, int]:
@@ -4673,6 +4740,12 @@ def _exercise_browser(
                         }""")
                 deadline_item.click()
                 expect(page).to_have_url(f"{base_url}/run/{near_deadline_id}")
+                elapsed = page.locator("#run-elapsed")
+                expect(elapsed).to_have_text(re.compile(r"^\d+:\d{2}$"))
+                before_tick = elapsed.inner_text()
+                expect(elapsed).not_to_have_text(before_tick)
+                assert page.locator("#run-elapsed, #run-print-elapsed").evaluate_all(
+                    "nodes => nodes.filter(n => n.getClientRects().length).map(n => n.id)") == ["run-elapsed"]
                 expect(page.locator("#run-current-step")).to_contain_text("Review")
                 # Opened on a running run: the stage is drawn, and nothing is said for it (#769).
                 stage_line = page.locator("#run-stage-now")
@@ -6565,6 +6638,7 @@ def main() -> None:
                 try:
                     late(_exercise_landing_preview_frame)
                     late(_exercise_print_instead_of_pdf, language_run_ids)
+                    late(_exercise_owner_print_duration, contents_run_id, owned_pair[1])
                     late(_exercise_run_contents, contents_run_id, other_contents_run_id)
                     late(_exercise_run_page_height, sample_decision_id)
                     late(_exercise_late_brief, late_brief_ids)
