@@ -141,7 +141,7 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|it is written in (?:orientation|decision[- ]support)\b"
     + r"|assessment mode\b|no actor-specific\b|actor-specific go\s*\/\s*no[_-]go\b"
     + r"|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\b"
-    + r"|本(?:报告|评估|分析|文)|本(?:報告書?(?![\u3040-\u30ff書])|評估)|本(?:報告|評価|分析)書?は"
+    + r"|本(?:报告|评估|分析|文)|本(?:報告書?(?![\u3040-\u30ff書])|評估)|本(?:報告|評価|分析)書?は|本レポートは"
     + r"|需要(?:明确|说明|指出|明確|說明|釐清)的是|评估模式|評估模式|評価モード"
     + r"|본\s*(?:보고서는|평가는|분석은)|dieser\s+bericht\b|der\s+vorliegende\s+bericht\b"
     + r"|die\s+vorliegende\s+(?:bewertung|analyse)\b"
@@ -422,18 +422,18 @@ def _first_recommendation(markdown: str) -> tuple[str | None, str]:
 
 
 _GATE_COLUMN = re.compile(
-    r"^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|단계)\Z", _AI)
+    r"^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)\Z", _AI)
 _EVIDENCE_COLUMN = re.compile(
     r"^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz"
-    r"|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な証拠", _AI)
+    r"|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠", _AI)
 _LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
 _LISTED_GATE_NAME = re.compile(_js(
-    r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|門控|關口|關卡|階段|段階|ゲート)"
+    r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)"
     r"\s*[\d一二三四五六七八九十]+"
-    r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|階段|關[口卡]?|ゲート))"
+    r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|階段|關[口卡]?|ゲート|门槛|フェーズ|ステージ))"
     + _LABEL_REMARK + r"\s*(?:[:：.。\-–—]|\Z)"), _AI)
 _LISTED_EVIDENCE = re.compile(_js(
-    r"(?:^|[\s.。])(?:evidence\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な証拠"
+    r"(?:^|[\s.。])(?:evidence\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な?証拠"
     r"|evidencia\s+(?:requerida|necesaria)|preuves\s+(?:requises|n[éÉ]cessaires))"
     r"[^:：\n]{0,20}[:：]\s*(" + _DOT + r"+)\Z"), _AI)
 _LIST_MARKER = re.compile(_js(r"^\s*(?:[-*]|\d+[.)])\s+"), _A)
@@ -459,9 +459,8 @@ def _format_gate(name: str, needed: str) -> str:
 def _listed_gate(lines: list[str]) -> str | None:
     inside = False
     name: str | None = None
-    # A bare gate name ("Phase 1 (2026–2028)") states no step of its own, so
-    # it is no gated plan; a named gate that states no evidence still gives
-    # its name as the step.
+    # A bare label ("Phase 1 (2026–2028)") needs a step after it or evidence.
+    # A named gate states its own step.
     bare = False
     for line in lines:
         if _H2.search(line):
@@ -490,6 +489,10 @@ def _listed_gate(lines: list[str]) -> str | None:
                 needed = (sentences_of(ev.group(1)) or [None])[0]
                 if needed:
                     return _format_gate(name, needed)
+            elif bare:
+                steps = sentences_of(_trim(rest).lstrip(":："))
+                if steps:
+                    return _format_gate(name, steps[0])
             continue
         if text.startswith("#"):
             return None if bare else name
