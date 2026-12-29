@@ -1538,6 +1538,23 @@ const PLAN_STRINGS = {
     call_failed_own_unsearched: "The request to your model failed, so the search could not be previewed. "
       + "A run started now would most likely stop before searching and still count as one of today's runs: "
       + "check your key and model name under API keys, try again later, or write the topic in English.",
+    // Provider refused the key (HTTP 401, "key_refused") or had a fault/rate-limit/timeout ("provider_fault"), #1562.
+    key_refused: "The model provider did not accept this site's key, so the search could not be previewed. "
+      + "A run started now would fail too. Try again later, or use your own keys under API keys.",
+    key_refused_own: "Your model provider did not accept your key, so the search could not be previewed. "
+      + "A run started now would fail too. Correct the key under API keys, then try again.",
+    provider_fault: "The model provider had a fault, was too busy or did not answer in time, so the search could not be previewed. "
+      + "Try again in a few minutes, or start anyway.",
+    provider_fault_unsearched: "The model provider had a fault, was too busy or did not answer in time, so the search could not be previewed. "
+      + "A run started now would most likely stop before searching, since the topic has to be translated "
+      + "by the same model first, and it would still count as one of today's runs. "
+      + "Try again later, or write the topic in English.",
+    provider_fault_own: "Your model provider had a fault, was too busy or did not answer in time, so the search could not be previewed. "
+      + "That does not mean your key is wrong. Try again in a few minutes, or start anyway.",
+    provider_fault_own_unsearched: "Your model provider had a fault, was too busy or did not answer in time, so the search could not be previewed. "
+      + "That does not mean your key is wrong. A run started now would most likely stop before searching, since the topic has to be translated "
+      + "by the same model first, and it would still count as one of today's runs. "
+      + "Try again later, or write the topic in English.",
     // The model answered, without a usable search phrase ("no_search_phrase"), #1383:
     // a key that got an answer works, so it is not sent to be checked.
     no_search_phrase: "The model gave no usable search phrase, so there is no preview. "
@@ -1593,6 +1610,14 @@ const PLAN_STRINGS = {
     call_failed_own: "调用你的模型的请求失败，无法预览检索方向。如果模型 Key 或模型名称有误，运行同样会失败：请在“API Key”里检查。也可以直接开始。",
     call_failed_own_unsearched: "调用你的模型的请求失败，无法预览检索方向。现在开始的运行很可能在检索前就停止，并且仍会占用一次今日额度："
       + "请在“API Key”里检查模型 Key 和模型名称，稍后再试，或用英文填写课题。",
+    key_refused: "模型服务商不接受本站的 Key，无法预览检索方向。现在开始的运行也会失败。请稍后再试，或在 API Key 里使用你自己的 Key。",
+    key_refused_own: "你的模型服务商不接受这个 Key，无法预览检索方向。现在开始的运行也会失败。请在 API Key 里改正后再试。",
+    provider_fault: "模型服务商出错、繁忙或没有及时应答，无法预览检索方向。请过几分钟再试，也可以直接开始。",
+    provider_fault_unsearched: "模型服务商出错、繁忙或没有及时应答，无法预览检索方向。现在开始的运行很可能在检索前就停止（课题要先由同一个模型译成英文），"
+      + "并且仍会占用一次今日额度。请稍后再试，或用英文填写课题。",
+    provider_fault_own: "你的模型服务商出错、繁忙或没有及时应答，无法预览检索方向。这不代表你的 Key 有问题。请过几分钟再试，也可以直接开始。",
+    provider_fault_own_unsearched: "你的模型服务商出错、繁忙或没有及时应答，无法预览检索方向。这不代表你的 Key 有问题。"
+      + "现在开始的运行很可能在检索前就停止（课题要先由同一个模型译成英文），并且仍会占用一次今日额度。请稍后再试，或用英文填写课题。",
     no_search_phrase: "模型没有给出可用的检索词，因此没有预览。可以直接开始，由系统自动确定检索词。",
     no_search_phrase_unsearched: "模型没有给出可用的检索词，因此没有预览。现在开始的运行很可能在检索前就停止（课题要先由同一个模型译成英文），"
       + "并且仍会占用一次今日额度。请用英文填写课题，或稍后再试。",
@@ -1702,7 +1727,10 @@ const NON_ENGLISH_SCRIPT_RE = /[\u0400-\u052F\u0600-\u06FF\u0750-\u077F\u08A0-\u
  * preview was made on the account's own keys. */
 export function planFailure(plan, topic, own = false) {
   const reason = plan?.no_plan_reason;
-  if (reason !== "call_failed" && reason !== "no_search_phrase") return own ? "no_answer_own" : "no_answer";
+  if (reason === "key_refused") return own ? "key_refused_own" : "key_refused";
+  if (reason !== "call_failed" && reason !== "provider_fault" && reason !== "no_search_phrase") {
+    return own ? "no_answer_own" : "no_answer";
+  }
   const unsearched = NON_ENGLISH_SCRIPT_RE.test(String(topic ?? "")) ? "_unsearched" : "";
   return `${reason}${own ? "_own" : ""}${unsearched}`;
 }

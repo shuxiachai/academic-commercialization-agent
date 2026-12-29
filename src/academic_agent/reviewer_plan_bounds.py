@@ -1,4 +1,4 @@
-"""Keep one over-long reviewer edit from failing a whole run.
+"""Recognize wrapped correction plans and keep one over-long edit from failing a whole run.
 
 The Reviewer returns a JSON patch plan, and evidence.py's reviewer guardrail
 validates that plan as a whole. One correction whose ``find`` or ``replace``
@@ -16,13 +16,14 @@ and ReviewerCorrectionPlan (also a frozen output contract) is unchanged.
 Before the guardrail runs, each over-long correction is replaced by a no-op
 (find == replace), which the guardrail already drops without effect; the
 positions of the other corrections, and so their note numbers, are unchanged.
-Only plans whose sole defects are over-long find/replace strings are touched;
+Only edits whose sole defects are over-long find/replace strings are changed;
 any other defect still reaches the guardrail as is and is rejected there.
 """
 
 # No `from __future__ import annotations`: CrewAI checks a guardrail's return
 # annotation at runtime and rejects a string where it expects Tuple[bool, Any].
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -37,6 +38,40 @@ _NOTES_HEADING = "\n## Reviewer Notes\n"
 _NO_CORRECTIONS = "No corrections required."
 # Any one-character string works: the guardrail drops find == replace first.
 _NOOP_TEXT = "-"
+_HEADING_EDIT_RE = re.compile(r"(?m)^#{1,6}\s")
+_REPORT_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)", re.MULTILINE)
+_PLAN_RETRY = (
+    "Reviewer output is neither a correction plan nor a complete report. "
+    "Return only a JSON object with a corrections array; each item needs exact find, replace, and reason strings."
+)
+
+
+def _unwrap_plan(raw: str) -> str:
+    """Read one object, without mining a report or a broken plan for nested edits."""
+    start = raw.find("{")
+    if start < 0 or _REPORT_HEADING.search(raw, 0, start):
+        return raw
+    try:
+        payload, end = json.JSONDecoder().raw_decode(raw, start)
+    except (ValueError, RecursionError):
+        return raw
+    prefix, suffix = raw[:start].strip(), raw[end:].strip()
+    if prefix.endswith("[") or "{" in suffix or "}" in suffix:
+        return raw
+    # A fenced object goes through the usual validation, including oversized
+    # edits. For prose, require a plan before discarding the surrounding text.
+    candidate = raw[start:end]
+    if prefix.lower() in ("```", "```json") and suffix == "```":
+        return candidate
+    if not prefix and not suffix:
+        return raw
+    if "corrections" not in payload:
+        return raw
+    try:
+        ReviewerCorrectionPlan.model_validate_json(candidate)
+    except ValidationError:
+        return raw
+    return candidate
 
 
 def _oversized_positions(error: ValidationError) -> set[int] | None:
@@ -105,14 +140,107 @@ def _with_notes(report: str, notes: list[str]) -> str:
     return body + marker + "\n" + "\n".join(kept + lines)
 
 
+def _strip_bold_at_boundaries(report: str, find: str, replace: str) -> str:
+    """Drop leading/trailing ``**`` from ``replace`` when bold is already open."""
+    start = report.find(find)
+    end = start + len(find)
+
+    line_start = report.rfind("\n", 0, start) + 1
+    line_before = report[line_start:start]
+    if (
+        line_before.endswith("**")
+        and line_before.count("**") % 2 == 1
+        and replace.startswith("**")
+    ):
+        replace = replace[2:]
+
+    line_up_to_end_start = report.rfind("\n", 0, end) + 1
+    line_up_to_end = report[line_up_to_end_start:end]
+    if (
+        report[end:].startswith("**")
+        and line_up_to_end.count("**") % 2 == 1
+        and replace.endswith("**")
+    ):
+        replace = replace[:-2]
+
+    return replace
+
+
+def strip_redundant_bold_marks(raw: str, draft: str) -> str:
+    """Strip redundant ``**`` from plan replacements when bold is already open.
+
+    Walks ``corrections`` in order against the evolving draft text, skipping
+    no-ops, heading edits, and unapplied targets (missing or non-unique) just
+    as ``evidence.py`` does.
+    """
+    text = raw.strip()
+    report = draft.strip()
+    if not text.startswith("{") or not report:
+        return raw
+    try:
+        ReviewerCorrectionPlan.model_validate_json(text)
+    except ValidationError:
+        return raw
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return raw
+    items = payload.get("corrections") if isinstance(payload, dict) else None
+    if not isinstance(items, list) or not items:
+        return raw
+
+    changed = False
+    for item in items:
+        if not isinstance(item, dict):
+            return raw
+        find = item.get("find")
+        replace = item.get("replace")
+        if not isinstance(find, str) or not isinstance(replace, str):
+            return raw
+        if find == replace:
+            continue
+        if _HEADING_EDIT_RE.search(find + "\n" + replace):
+            continue
+        if report.count(find) != 1:
+            continue
+        updated = _strip_bold_at_boundaries(report, find, replace)
+        if updated != replace:
+            item["replace"] = updated
+            changed = True
+        report = report.replace(find, updated, 1)
+
+    if not changed:
+        return raw
+    rewritten = json.dumps(payload, ensure_ascii=False)
+    try:
+        ReviewerCorrectionPlan.model_validate_json(rewritten)
+    except ValidationError:
+        return raw
+    return rewritten
+
+
 def bound_reviewer_guardrail(
     guardrail: Callable[[TaskOutput], tuple[bool, Any]],
+    report_task: Any = None,
 ) -> Callable[[TaskOutput], tuple[bool, Any]]:
     """Wrap evidence.make_reviewer_guardrail's validator; see the module docstring."""
 
     def validate_review(output: TaskOutput) -> tuple[bool, Any]:
-        output.raw, notes = neutralize_oversized_corrections(output.raw)
+        raw = _unwrap_plan(output.raw)
+        output.raw, notes = neutralize_oversized_corrections(raw)
+        task4_out = getattr(report_task, "output", None)
+        task4_text: str = task4_out.raw if task4_out else ""
+        if task4_text.strip():
+            output.raw = strip_redundant_bold_marks(output.raw, task4_text)
         ok, result = guardrail(output)
+        if (
+            not ok
+            and isinstance(result, str)
+            and "Report is too short (" in result
+            and not raw.lstrip().startswith("{")
+            and not _REPORT_HEADING.search(raw)
+        ):
+            return False, _PLAN_RETRY
         if ok and notes:
             result.raw = _with_notes(result.raw, notes)
         return ok, result
