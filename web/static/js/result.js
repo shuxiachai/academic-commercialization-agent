@@ -1325,8 +1325,11 @@ export function verdictLine(view) {
     const items = leads ? view.items ?? [] : [];
     const quoted = items.reduce((text, item) => text + (/[：；。！？]$/u.test(text) ? "" : " ") + item, reason);
     let note = null;
-    if (items.length && view.nested) note = fillText("verdict_nested", { n: items.length });
-    else if (leads && !items.length && view.listed > 0) note = fillText("verdict_listed", { n: view.listed });
+    if (items.length && view.nested) {
+      note = items.length === 1 ? t("verdict_nested_one") : fillText("verdict_nested", { n: items.length });
+    } else if (leads && !items.length && view.listed > 0) {
+      note = view.listed === 1 ? t("verdict_listed_one") : fillText("verdict_listed", { n: view.listed });
+    }
     const opening = `${verdictName(view.verdict)}${t("verdict_label_colon")}“`;
     const row = `${opening}${quoted}”`;
     return { text: note ? row + (note.startsWith("（") ? "" : " ") + note : row, tone: view.tone,
@@ -1408,10 +1411,14 @@ export function renderDecisionVerdict(view, { onOpen = null, onRetry = null, rep
           shown.append(all);
           rest.append(shown);
         }
-        if (view.nested) rest.append(el("p", "verdict-card__listed", fillText("verdict_nested", { n: view.items.length })));
+        if (view.nested) {
+          rest.append(el("p", "verdict-card__listed",
+            view.items.length === 1 ? t("verdict_nested_one") : fillText("verdict_nested", { n: view.items.length })));
+        }
       } else if (Number.isInteger(view.listed)) {
         rest.append(el("p", "verdict-card__listed",
-          view.listed ? fillText("verdict_listed", { n: view.listed }) : t("verdict_continues")));
+          view.listed === 1 ? t("verdict_listed_one")
+            : view.listed ? fillText("verdict_listed", { n: view.listed }) : t("verdict_continues")));
       }
     };
     if (view.shown !== view.whole) {
@@ -2450,12 +2457,14 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
   const items = data.changers.length ? data.changers : [{ key: "brief_change_none" }];
   const reportItems = items.filter(item => item.key === "brief_change_report");
   const checkItems = items.filter(item => item.key !== "brief_change_report");
+  const singularChangers = new Set(["brief_change_grounding", "brief_change_ungrounded", "brief_change_sources"]);
   const renderChangerGroup = (leadKey, group) => {
     changers.append(el("p", "brief__changers-from", t(leadKey)));
     const list = el("ul", "brief__changer-list");
     for (const item of group) {
       // The report's own words, quoted; every other line is the page's.
-      const li = item.key === "brief_change_report" ? el("li", "brief__changer") : el("li", "brief__changer", fillText(item.key, {
+      const textKey = item.n === 1 && singularChangers.has(item.key) ? `${item.key}_one` : item.key;
+      const li = item.key === "brief_change_report" ? el("li", "brief__changer") : el("li", "brief__changer", fillText(textKey, {
         value: item.value, n: item.n, domain: item.domain ? t(DOMAIN_LABELS[item.domain]) : "",
       }));
       if (item.key === "brief_change_report") li.append(markReportText(el("q", null, item.text), reportLang));
@@ -3752,12 +3761,14 @@ const FILTER_ROWS = new Set(["[Relevance-Filter]", "[Relevance-Recovery-Filter]"
 function auditRowSummary(entry) {
   const domain = domainLabel(entry.domain || "academic");
   const accepted = String(Array.isArray(entry.accepted_source_ids) ? entry.accepted_source_ids.length : 0);
-  const results = String(entry.result_count ?? 0);
+  const count = entry.result_count ?? 0;
+  const results = String(count);
   const notes = Array.isArray(entry.rejected_reasons) ? entry.rejected_reasons : [];
   if (FILTER_ROWS.has(entry.query)) {
     return t("retrieval_filter_summary").replace("{domain}", domain).replace("{removed}", String(notes.length));
   }
-  const key = String(entry.query ?? "").startsWith("[Relaxed-Title-Gate]") ? "retrieval_relaxed_summary" : "retrieval_query_summary";
+  const baseKey = String(entry.query ?? "").startsWith("[Relaxed-Title-Gate]") ? "retrieval_relaxed_summary" : "retrieval_query_summary";
+  const key = count === 1 ? `${baseKey}_one` : baseKey;
   return t(key).replace("{domain}", domain).replace("{results}", results).replace("{accepted}", accepted);
 }
 

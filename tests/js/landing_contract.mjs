@@ -1091,6 +1091,15 @@ const scenarios = {
     assert.deepEqual(late.summaries, [waited, waited, SCORES]);
     assert.equal(late.get("#landing-preview").dataset.state, "shown");
 
+    // A deployment with a 1-day retention window uses the singular string in both languages.
+    const oneDay = fixture({ access: refused(ACCOUNTS), replies: { "/health": { retention_days: 1, active_runs: 0, max_concurrent: 5 } } });
+    await settle();
+    assert.equal(oneDay.get("#landing-retention").textContent, "byok_retention_one");
+    oneDay.speech.prefix = "zh:";
+    oneDay.get("#ui-lang").listeners.change();
+    await settle();
+    assert.equal(oneDay.get("#landing-retention").textContent, "zh:byok_retention_one");
+
     // A deployment that keeps what it is given until it is deleted says so in
     // the new language too, as /health puts it: with no retention period.
     const kept = fixture({ access: refused(ACCOUNTS), replies: { "/health": { active_runs: 0, max_concurrent: 5 } } });
@@ -1748,6 +1757,13 @@ const scenarios = {
     assert.equal(f.get("#run-connection").textContent, "", "No word about polling");
     assert.deepEqual(f.get("#toasts").children.map((node) => node.textContent), [], "...and no toast saying it again");
     assert.equal(f.requests.filter((r) => r.url.startsWith(`${RUN_API}/progress`)).length, 1, "Asked once: nothing left to follow");
+
+    // A deployment that keeps assessments for 1 day uses the singular string.
+    const oneDay = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS),
+      replies: { [`${RUN_API}/progress?since=0`]: gone, "/health": { retention_days: 1, active_runs: 0, max_concurrent: 5 } } });
+    await settle();
+    assert.equal(oneDay.get("#run-gone-retention").hidden, false);
+    assert.equal(oneDay.get("#run-gone-retention").textContent, "gone_retention_days_one");
 
     // A deployment that keeps assessments until they are deleted: no such reason to give.
     const forever = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS),
@@ -2840,7 +2856,9 @@ const scenarios = {
     // An administrator sees the count, as before, and at once on signing in.
     f.run(`capacityReading = { active_paid_operations: 2, max_concurrent: 5, retention_days: 7 };
       applyAccountMode({ email: "${ACCOUNT.email}", admin: true, verified: true })`);
-    assert.deepEqual([line().shown, line().dots, line().label], [true, true, "2/5 running_label"]);
+    assert.deepEqual([line().shown, line().dots, line().label, line().title], [true, true, "2/5 running_label", "retention_note"]);
+    f.run("capacityReading = { active_paid_operations: 2, max_concurrent: 5, retention_days: 1 }; paintCapacityLabel()");
+    assert.equal(line().title, "retention_note_one");
     // Signed out, the count is nobody's again.
     f.run('accountMode = false; accountAdmin = false; paintCapacityLabel()');
     assert.equal(line().shown, false);

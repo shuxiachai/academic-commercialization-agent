@@ -515,7 +515,8 @@ def test_the_key_form_no_longer_states_the_retention_period(page, strings):
     assert "byok-retention" not in by_id and "byok-retention" not in INDEX
     assert "showByokRetention" not in app and "#byok-retention" not in app
     # The sentence itself is still the landing's, in both languages.
-    assert text.count("    byok_retention: ") == 2 and text.count("    byok_retention_forever: ") == 2
+    assert text.count("    byok_retention: ") == 2 and text.count("    byok_retention_one: ") == 2
+    assert text.count("    byok_retention_forever: ") == 2
     assert 'id="landing-retention"' in INDEX
     privacy = (WEB / "privacy.html").read_text(encoding="utf-8")
     assert "data-retention=" in privacy, "the period is still stated where what is stored is listed"
