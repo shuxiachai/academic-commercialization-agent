@@ -80,9 +80,19 @@ _AFTER_SEP = r"(?:[,，(（]|—{1,2}|–|-)"
 # conditions, which may follow a gloss: 待办 and 待定 begin like 待…后 but
 # name things still to do, and 在…后 / 完成…后 need an action verb to rule
 # out narrative sentences.
+# More ways to write one (#1618): "on the condition that", "provided the
+# pilot passes", "with three conditions", each also after "but", "only" or
+# "strictly". "Provided by the team" sets none. Only words that count or
+# describe conditions may stand before them: "with favourable market
+# conditions" is a reason, and "with no conditions" a plain GO.
 _CONDITIONAL_AFTER = (
-    r"\s*[,，(（—–-]?\s*(?:with conditions?|conditional(?:ly)?\b|subject to\b|contingent (?:up)?on\b"
-    r"|provided that\b"
+    r"\s*[,，(（—–-]?\s*(?:(?:but|mais)\s+)?(?:(?:only|strictly|seulement|uniquement)\s+)?"
+    r"(?:with conditions?|conditional(?:ly)?\b|subject to\b|contingent (?:up)?on\b"
+    r"|with\s+(?:(?:the|a|an|some|few|several|certain|following|specific|strict|clear|explicit|key|additional"
+    r"|one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+){1,2}conditions?\b"
+    r"|on\s+(?:the\s+)?condition\b|under\s+(?:the\s+condition|certain\s+conditions)\b"
+    r"|provid(?:ed|ing)\b(?!\s+(?:by|in|with|for)\b)|with\s+the\s+proviso\b"
+    r"|(?:dependent|depending|conditioned)\s+(?:up)?on\b|(?:as|so)\s+long\s+as\b|in\s+principle\b"
     r"|pending\b(?!\s+(?:items|issues|questions|tasks|matters|points|work)"
     r"\s+(?:are|is|were|was|will|remain|remains|follow|follows|appear|appears)\b)"
     r"|assuming\b|(?:but\s+)?only\s+after\b"
@@ -94,7 +104,8 @@ _CONDITIONAL_AFTER = (
     # comma, with a bracket and with nothing before them, like the English
     # ones above; "GO, car ..." (because) and a NO_GO with "sauf si" stay
     # what they are, since only a GO takes this lookahead.
-    r"|sous\s+(?:réserve|condition)\b|à\s+condition\b|si\b"
+    r"|sous\s+(?:réserve|condition|certaines\s+conditions)\b|à\s+(?:la\s+)?condition\b"
+    r"|si\b|s['’](?:ils?|elles?)\b|(?:pourvu|dès)\s+qu(?:e\b|['’])"
     r"|limit(?:é|ée|és|ées)\s+à\b"
     r"|(?:for\s+a\s+)?(?:[\w-]+\s+){0,2}pilot\s+only\b"
     r"|但?仅限|限于|限(?![制期额]))"
@@ -280,7 +291,7 @@ _IF_ZH = (
     rf"(?!{_OTHER_OUTCOME})"
 )
 _CRITERION_AFTER = re.compile(
-    r"\s*[,;(（]?\s*(?:(?:only\s+)?(?:if|when|whenever|once(?!\s+again)|where|should|in case|in the event|otherwise)\b|当)"
+    r"\s*[,;(（]?\s*(?:(?:(?:but\s+)?only\s+)?(?:if|when|whenever|once(?!\s+again)|where|should|in case|in the event|otherwise)\b|当)"
     rf"|\s*(?:{_SHORT_GLOSS}\s*)?(?:{_AFTER_SEP}|;)?\s*{_IF_ZH}"
     rf"|\s*{_SHORT_GLOSS}?\s*的[一-鿿]{{0,2}}(?:条件|情形|情况|门槛|判据|标准|前提)",
     re.IGNORECASE,
