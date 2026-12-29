@@ -1413,6 +1413,86 @@ const scenarios = {
     const next = f.upload(); f.respond(2, {...original, paper_id: "new-paper"}); await next;
     assert.equal(failure(), null, "The old failure is not attributed to a new paper");
   },
+  async paper_refusal_usage() {
+    const zeroComplete = process.argv[3] ? JSON.parse(process.argv[3]) : {
+      schema_version: 1, record_state: "recorded", coverage: "complete",
+      accounting_scope: "auxiliary_llm", end_to_end_cost_complete: false,
+      call_count: 0, provider_attempt_count: 0, total_tokens: 0,
+      observed_tokens: 0, observed_cost_usd: 0, cost_complete: true,
+      calls: [], pdf_reference: null,
+    };
+    const billed = {
+      ...zeroComplete, coverage: "partial", call_count: 1,
+      provider_attempt_count: null, total_tokens: null,
+      observed_tokens: 12, observed_cost_usd: 0.000013, cost_complete: false,
+    };
+    const original = {...paper, core_contribution: "The original contribution of this paper.",
+      application_domain: "Energy storage", auxiliary_usage: {...billed, observed_tokens: 3}};
+    const textOf = (el) => [el.textContent, ...el.children.map(textOf)].join(" ");
+
+    // Start form: refusal with complete zero-call record leaves the form empty and shows the message.
+    const fresh = fixture(new Map(), {language: "English"});
+    const refusedFresh = fresh.upload();
+    fresh.respond(0, {detail: "No text.", auxiliary_usage: zeroComplete}, 422, "pdf_no_text");
+    await refusedFresh;
+    assert.equal(fresh.run("attachedPaper"), null);
+    assert.equal(fresh.get("#attachment").hidden, true, "Complete zero-call refusal must leave the start form empty");
+    assert.equal(fresh.get("#attachment").children.length, 0);
+    assert.match(fresh.get("#toasts").children.at(-1).textContent, /no text/i);
+
+    // Attached paper: same refusal keeps the paper and shows no folded replacement section.
+    const attached = fixture(new Map(), {language: "English"});
+    const first = attached.upload(); attached.respond(0, original); await first;
+    const refusedReplace = attached.upload();
+    attached.respond(1, {detail: "Encrypted.", auxiliary_usage: zeroComplete}, 422, "pdf_encrypted");
+    await refusedReplace;
+    assert.equal(attached.run("attachedPaper.paper_id"), original.paper_id);
+    assert.equal(byId(attached.get("#attachment"), "paper-replacement-usage"), null,
+      "Complete zero-call replacement refusal must not add a folded section");
+    assert.match(attached.get("#toasts").children.at(-1).textContent, /password/i);
+
+    // Every other case stays visible in both the start form and the folded section.
+    const kept = [
+      ["call_count 1", billed, /Observed tokens: 12/],
+      ["partial zero", {...zeroComplete, coverage: "partial", cost_complete: false}, /Invocations: 0.*Incomplete/],
+      ["incomplete cost", {...zeroComplete, cost_complete: false}, /Incomplete/],
+      ["missing call_count", {...zeroComplete, call_count: null}, /Invocations: —/],
+      ["missing observed_tokens", {...zeroComplete, observed_tokens: null}, /Observed tokens: —/],
+      ["missing observed_cost_usd", {...zeroComplete, observed_cost_usd: null}, /Observed cost estimate: —/],
+      ["write_failed", {...zeroComplete, record_state: "write_failed"}, /Accounting storage failed/],
+      ["unreadable parts", {...zeroComplete, observed_tokens: true}, /unreadable/],
+    ];
+    for (const [label, record, pattern] of kept) {
+      const f1 = fixture(new Map(), {language: "English"});
+      const p1 = f1.upload();
+      f1.respond(0, {detail: "Refused.", auxiliary_usage: record}, 422, "paper_extraction_failed");
+      await p1;
+      assert.equal(f1.get("#attachment").hidden, false, `${label}: start form must show usage`);
+      assert.match(textOf(f1.get("#attachment")), pattern, `${label}: start form summary`);
+
+      const f2 = fixture(new Map(), {language: "English"});
+      const p2a = f2.upload(); f2.respond(0, original); await p2a;
+      const p2b = f2.upload();
+      f2.respond(1, {detail: "Refused.", auxiliary_usage: record}, 422, "paper_extraction_failed");
+      await p2b;
+      const folded = byId(f2.get("#attachment"), "paper-replacement-usage");
+      assert.ok(folded, `${label}: folded section must appear`);
+      assert.match(textOf(folded), pattern, `${label}: folded section summary`);
+    }
+
+    // A zero-call refusal after a billed replacement refusal clears the stale folded section.
+    const cleared = fixture(new Map(), {language: "English"});
+    const c0 = cleared.upload(); cleared.respond(0, original); await c0;
+    const c1 = cleared.upload();
+    cleared.respond(1, {detail: "Failed after call.", auxiliary_usage: billed}, 422, "paper_extraction_failed");
+    await c1;
+    assert.ok(byId(cleared.get("#attachment"), "paper-replacement-usage"));
+    const c2 = cleared.upload();
+    cleared.respond(2, {detail: "No text.", auxiliary_usage: zeroComplete}, 422, "pdf_no_text");
+    await c2;
+    assert.equal(byId(cleared.get("#attachment"), "paper-replacement-usage"), null,
+      "A later zero-call refusal must not leave the prior folded usage behind");
+  },
   async paper_session_relogin() {
     const mode = process.argv[3];
     const f = fixture(new Map(), {language: "English"});

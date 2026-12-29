@@ -23,10 +23,13 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from playwright.sync_api import Page, Route, expect, sync_playwright
 
+from academic_agent.auxiliary_usage import Ledger, project
 from e2e.landing_reads import answer_landing_read
 from e2e.receipt_journey import AUXILIARY_FIXTURE
 from e2e.saved_source_smoke import PROJECT_ROOT, _serve
 from e2e.smoke_report import capture_failure
+
+ZERO_AUXILIARY_FIXTURE = project(Ledger(operation_complete=True, calls=[]))
 
 ACCESS_CODE = "fixture-paper-code"
 PDF_BYTES = list(b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n")
@@ -49,6 +52,7 @@ COPY = {
         "attached": "Paper attached.",
         "not_pdf": "That is not a PDF.",
         "too_large": "That PDF is over the 50 MB limit.",
+        "pdf_no_text": "This PDF has no text to read; it may be a scan. Use a version with selectable text. This did not use one of today's runs.",
         "rate_limited": "Too many requests. Wait briefly before trying again.",
         "aux_scope": "Auxiliary LLM only",
         "aux_tokens": "Observed tokens: 12",
@@ -72,6 +76,7 @@ COPY = {
         "attached": "论文已附加。",
         "not_pdf": "这不是 PDF 文件。",
         "too_large": "PDF 超过 50 MB 上限。",
+        "pdf_no_text": "这份 PDF 里没有可读取的文字，可能是扫描件。请换一份文字可选中的版本。这次没有占用今天的次数。",
         "rate_limited": "请求过于频繁，请稍等片刻后再试。",
         "aux_scope": "仅辅助 LLM",
         "aux_tokens": "已观测 token: 12",
@@ -363,12 +368,22 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
         expect(remove_btn).to_be_visible()
         expect(latest_toast).to_have_text(copy["too_large"])
 
+        # 6b. Replacement refused before any model call keeps attached paper without a zero-usage section (#1565).
+        _drop_file(page, "scan-replace.pdf", "application/pdf", PDF_BYTES)
+        _wait_requests(page, audit["paper_posts"], 4)
+        _json(audit["paper_posts"][3], {
+            "detail": "No readable text.", "auxiliary_usage": ZERO_AUXILIARY_FIXTURE,
+        }, status=422, code="pdf_no_text")
+        expect(attachment).to_contain_text("Perovskite Tandem Absorber")
+        expect(page.locator("#paper-replacement-usage")).to_have_count(0)
+        expect(latest_toast).to_have_text(copy["pdf_no_text"])
+
         # 7. Removing the paper and submitting a run sends POST /api/runs with paper_id=None.
         # A failed extraction can already have consumed tokens. Its receipt
         # remains separate from the retained paper's own usage (#1275 review).
         _drop_file(page, "failed-replace.pdf", "application/pdf", PDF_BYTES)
-        _wait_requests(page, audit["paper_posts"], 4)
-        _json(audit["paper_posts"][3], {
+        _wait_requests(page, audit["paper_posts"], 5)
+        _json(audit["paper_posts"][4], {
             "detail": "Fixture extraction failed after usage", "auxiliary_usage": AUXILIARY_FIXTURE,
         }, status=422, code="paper_extraction_failed")
         expect(attachment).to_contain_text("Perovskite Tandem Absorber")
@@ -392,22 +407,31 @@ def _journey(browser, base: str, locale: str, *, phone: bool) -> dict:
 
         # 8. 413 with no paper attached clears attachment row and shows size message.
         _drop_file(page, "oversized-fresh.pdf", "application/pdf", PDF_BYTES)
-        _wait_requests(page, audit["paper_posts"], 5)
-        _json(audit["paper_posts"][4], {"detail": "Payload too large."}, status=413)
+        _wait_requests(page, audit["paper_posts"], 6)
+        _json(audit["paper_posts"][5], {"detail": "Payload too large."}, status=413)
         expect(attachment).to_be_hidden()
         expect(latest_toast).to_have_text(copy["too_large"])
 
         # 9. 429 with X-Error-Code: rate_limited clears attachment row and shows rate-limit message.
         _drop_file(page, "rate-limited.pdf", "application/pdf", PDF_BYTES)
-        _wait_requests(page, audit["paper_posts"], 6)
-        _json(audit["paper_posts"][5], {"detail": "Slow down."}, status=429, code="rate_limited")
+        _wait_requests(page, audit["paper_posts"], 7)
+        _json(audit["paper_posts"][6], {"detail": "Slow down."}, status=429, code="rate_limited")
         expect(attachment).to_be_hidden()
         expect(latest_toast).to_have_text(copy["rate_limited"])
 
+        # 9b. Refusal before any model call with no paper attached leaves start form empty (#1565).
+        _drop_file(page, "scan-fresh.pdf", "application/pdf", PDF_BYTES)
+        _wait_requests(page, audit["paper_posts"], 8)
+        _json(audit["paper_posts"][7], {
+            "detail": "No readable text.", "auxiliary_usage": ZERO_AUXILIARY_FIXTURE,
+        }, status=422, code="pdf_no_text")
+        expect(attachment).to_be_hidden()
+        expect(latest_toast).to_have_text(copy["pdf_no_text"])
+
         # 10. Re-attaching a paper and submitting sends POST /api/runs with its paper_id.
         _drop_file(page, "final.pdf", "application/pdf", PDF_BYTES)
-        _wait_requests(page, audit["paper_posts"], 7)
-        _json(audit["paper_posts"][6], {
+        _wait_requests(page, audit["paper_posts"], 9)
+        _json(audit["paper_posts"][8], {
             "paper_id": "paper-final",
             "title": "Commercial Binder Study",
             "commercialization_topic": "",

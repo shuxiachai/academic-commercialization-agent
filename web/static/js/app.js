@@ -3297,6 +3297,28 @@ function attachmentFold(label, text, ...rest) {
   return fold;
 }
 
+/** Whether a refused upload's auxiliary record has something to report:
+ * leave out only a complete, readable zero-call record; keep calls,
+ * incomplete coverage, missing numbers, or unreadable parts. */
+function hasRefusalUsage(usage) {
+  if (usage == null) return false;
+  return !(
+    typeof usage === "object" && !Array.isArray(usage)
+    && usage.schema_version === 1
+    && usage.accounting_scope === "auxiliary_llm"
+    && usage.end_to_end_cost_complete === false
+    && usage.record_state === "recorded"
+    && usage.coverage === "complete"
+    && usage.cost_complete === true
+    && usage.call_count === 0
+    && usage.provider_attempt_count === 0
+    && usage.total_tokens === 0
+    && usage.observed_tokens === 0
+    && usage.observed_cost_usd === 0
+    && usage.pdf_reference == null
+  );
+}
+
 let attachmentFolds = [];
 
 function paintAttachment(paper, { suggestTopic = true } = {}) {
@@ -3335,7 +3357,7 @@ function paintAttachment(paper, { suggestTopic = true } = {}) {
     attachmentFold(t("paper_tech"), runView.auxiliarySummary(paper.auxiliary_usage)),
   ];
   attachmentFolds[0].children[0].append(flag);
-  if (failedReplacementUsage !== null) {
+  if (hasRefusalUsage(failedReplacementUsage)) {
     // This belongs to the unsuccessful replacement, not the paper retained
     // above. A failed extraction may already have consumed provider tokens.
     const failed = planNode("div", "attachment__failed-usage");
@@ -3431,12 +3453,12 @@ async function uploadPaper(file) {
     if (attachedPaper && err instanceof api.ApiError) {
       // A refused replacement keeps the paper that is still attached. Its
       // topic suggestion was offered once already, so don't repeat it.
-      failedReplacementUsage = err.auxiliary_usage ?? null;
+      failedReplacementUsage = hasRefusalUsage(err.auxiliary_usage) ? err.auxiliary_usage : null;
       paintAttachment(attachedPaper, { suggestTopic: false });
       pdfInput.value = "";
     } else {
       clearAttachment();
-      if (err.auxiliary_usage != null) {
+      if (hasRefusalUsage(err.auxiliary_usage)) {
         attachment.hidden = false;
         const observation = document.createElement("span");
         observation.textContent = runView.auxiliarySummary(err.auxiliary_usage);

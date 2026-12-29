@@ -853,6 +853,38 @@ def test_actual_attachment_and_receipt_dom_paths(mode):
     assert "PASS auxiliary_attachment_and_receipt" in result.stdout
 
 
+def test_refused_pdf_before_model_call_omits_zero_usage_in_composer(paid_api, monkeypatch):
+    """A preflight PDF refusal carries a complete zero-call record; the composer must not show zeros."""
+    node = shutil.which("node")
+    assert node, "Node required for the DOM seam"
+    client, _, _ = paid_api
+
+    def no_text(_path):
+        raise pdf_extractor.PDFNoText("No readable text.", seconds=0.01)
+
+    monkeypatch.setattr(main, "read_paper_text", no_text)
+    refused = client.post("/api/papers", headers=headers(), files={"file": ("scan.pdf", b"%PDF-offline")})
+    assert refused.status_code == 422, refused.text
+    assert refused.headers["X-Error-Code"] == "pdf_no_text"
+    usage = refused.json()["auxiliary_usage"]
+    assert usage["coverage"] == "complete" and usage["call_count"] == 0
+
+    script = Path(__file__).with_name("js") / "composer_contract.mjs"
+    process = _NODE_POPEN([node, str(script), "paper_refusal_usage", json.dumps(usage)],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    try:
+        stdout, stderr = process.communicate(timeout=30)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            stdout, stderr = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pytest.fail("Composer Node harness did not finish draining within five seconds after kill")
+        pytest.fail("Composer Node harness timed out:\n" + stdout + stderr)
+    assert process.returncode == 0, stdout + stderr
+    assert "PASS paper_refusal_usage" in stdout
+
+
 @pytest.mark.allow_llm
 @pytest.mark.parametrize("sidecar_failure", [False, True])
 def test_actual_resumed_worker_records_new_pdf_domain_translation(tmp_path, monkeypatch, sidecar_failure):
