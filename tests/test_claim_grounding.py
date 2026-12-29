@@ -2128,6 +2128,45 @@ def test_bound_word_is_found_at_the_end_of_a_long_text(word, gap):
     assert checkable_figures(f"{before}exactly{gap}120 GPa") != []
 
 
+# Regression tests for #1621: currency-prefixed slash scales and yr/year normalization.
+@pytest.mark.parametrize(("claim", "source", "expected_status"), [
+    ("$2.5M/yr", "$2.5m/yr", "grounded"),
+    ("$1.2M/MW", "$1.2m/MW", "grounded"),
+    ("$1.5B/yr", "$1.5bn/yr", "grounded"),
+    ("$2.5M/yr", "$2.5M/year", "grounded"),
+    ("20 GW/yr", "20 GW/year", "grounded"),
+    ("$2.5M/yr", "$2.5 million per year", "unverifiable"),
+    ("20 GW per year", "20 GW/yr", "unverifiable"),
+])
+def test_currency_slash_units_and_year_spellings_both_directions(claim, source, expected_status):
+    for left, right in ((claim, source), (source, claim)):
+        check = _single_check(left, right)
+        assert check.status == expected_status, (left, right, check)
+        if expected_status == "unverifiable":
+            assert check.ungrounded == ()
+
+
+@pytest.mark.parametrize(("claim", "source"), [
+    # Non-currency slash units remain case-sensitive.
+    ("2.5M/yr", "2.5m/yr"),
+    ("5 MV/cm", "5 mV/cm"),
+    ("5 M/s", "5 m/s"),
+    ("5 Gb/s", "5 GB/s"),
+    # Different currency amounts remain ungrounded.
+    ("$2.5M/yr", "$3.5m/yr"),
+    ("$2.5M/yr", "$2.5bn/yr"),
+])
+def test_non_currency_case_and_different_amounts_stay_ungrounded(claim, source):
+    assert _single_check(claim, source).status == "ungrounded"
+
+
+def test_currency_code_and_million_billion_before_slash():
+    assert _single_check("USD 2.5M/yr", "USD 2.5 million/year").status == "grounded"
+    assert _single_check("€1.5B/yr", "€1.5 billion/year").status == "grounded"
+    assert _single_check("20 GW per year", "20 GW per year").status == "grounded"
+    assert _single_check("20 GW per year", "20 GW").status == "grounded"
+
+
 # Regression tests for #1622: bounded source figures written in another
 # convertible unit prefix (e.g., "up to 500 mV" vs claim "0.5 V").
 @pytest.mark.parametrize(("claim", "source"), [

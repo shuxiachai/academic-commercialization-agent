@@ -298,14 +298,24 @@ _RATE_DENOMS = {
     "m", "cm", "mm", "km", "L", "l", "mL", "ml",
     "g", "kg", "t", "Ah", "mAh", "Wh", "kWh", "MWh", "W", "kW", "MW",
 }
+_CURRENCY_LEAD = re.compile(
+    r"(?:\b(?:USD|EUR|GBP|JPY|CNY|RMB|INR)|[$€£¥₹])\s*$", re.IGNORECASE
+)
+_CURRENCY_RATE_SCALES = {
+    "m": "million",
+    "million": "million",
+    "b": "billion",
+    "bn": "billion",
+    "billion": "billion",
+}
 _RATE_UNIT_RE = re.compile(
-    r"(?P<num>[A-Za-zµμ]{1,4}|[$€£¥₹])/"
+    r"(?P<num>(?i:million|billion)|[A-Za-zµμ]{1,4}|[$€£¥₹])/"
     r"(?P<den>[A-Za-z]+)(?P<exp>\^[23]| ?[23]|[²³])?"
     r"(?=[.,;:)\s]|$)"
 )
 
 
-def _parse_rate_unit(candidate: str) -> str | None:
+def _parse_rate_unit(candidate: str, *, currency: bool = False) -> str | None:
     match = _RATE_UNIT_RE.match(candidate)
     if not match:
         return None
@@ -314,11 +324,16 @@ def _parse_rate_unit(candidate: str) -> str | None:
         return None
     num = match.group("num").replace("μ", "µ")
     folded = num.lower()
-    if folded in _RATE_NUMS_LOWER and num not in _RATE_NUMS:
-        return _UNKNOWN_UNIT + match.group()
-    num_norm = _RATE_NUMS.get(num, folded)
+    if currency and folded in _CURRENCY_RATE_SCALES:
+        num_norm = _CURRENCY_RATE_SCALES[folded]
+    else:
+        if folded in _RATE_NUMS_LOWER and num not in _RATE_NUMS:
+            return _UNKNOWN_UNIT + match.group()
+        num_norm = _RATE_NUMS.get(num, folded)
     if den in {"hr", "hour"}:
         den_norm = "h"
+    elif den in {"yr", "year"}:
+        den_norm = "yr"
     else:
         den_norm = _COMPOUND_DENOMS.get(den, den.lower())
     exp = match.group("exp") or ""
@@ -378,18 +393,21 @@ def _figure_unit(match: re.Match, text: str) -> str:
     compound = re.match(r"\s+[A-Za-zµμΩ]+(?:\^[-+−]?\d+|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+|[-+−]\d+|[²³]|\d+)(?!\w)", tail)
     if compound and compound.group().strip() in _CHEMICAL_FORMULAS:
         compound = None
+    # Only treat M/m/million and B/b/bn/billion as money scales when a currency
+    # sign or code sits right before the number, keeping MV/cm vs mV/cm strict.
+    currency = bool(_CURRENCY_LEAD.search(text[max(0, match.start() - 12): match.start()]))
     if raw and (tail.lstrip().startswith(("/", "^", "²", "³", "·", "*")) or compound or extra or tail[:1].isalnum()):
-        rate = _parse_rate_unit(raw + tail)
+        rate = _parse_rate_unit(raw + tail, currency=currency)
         if rate is not None:
             return rate
         return _UNKNOWN_UNIT + raw + tail.split()[0]
     if not raw and extra and extra.group().lower() not in _PROSE_AFTER_NUMBER:
-        rate = _parse_rate_unit(tail)
+        rate = _parse_rate_unit(tail, currency=currency)
         if rate is not None:
             return rate
         return _UNKNOWN_UNIT + extra.group()
     if not raw and not extra:
-        rate = _parse_rate_unit(tail)
+        rate = _parse_rate_unit(tail, currency=currency)
         if rate is not None:
             return rate
     return _normalize_unit(raw)
@@ -1089,6 +1107,27 @@ def _c_unit_collision(number: str, unit: str, present: list[tuple[str, str]],
     )
 
 
+def _year_rate_collision(number: str, unit: str, present: list[tuple[str, str]]) -> bool:
+    """Whether `unit` and a source unit differ only by a trailing `/yr`."""
+    if not unit or unit.startswith(_UNKNOWN_UNIT):
+        return False
+    for source_number, source_unit in present:
+        if not source_unit or source_unit.startswith(_UNKNOWN_UNIT):
+            continue
+        if unit.endswith("/yr") and "/" not in source_unit:
+            rate, bare = unit, source_unit
+        elif source_unit.endswith("/yr") and "/" not in unit:
+            rate, bare = source_unit, unit
+        else:
+            continue
+        base = rate[:-3]
+        # Preserve case distinction for single-letter prefixes (e.g., M/yr vs m).
+        matches = (base == bare) if len(base) == 1 else (base.lower() == bare)
+        if matches and _same_figure_value(number, source_number):
+            return True
+    return False
+
+
 def check_report(report: Any, sources: Any = None) -> GroundingReport:
     """Screen every finding in `report` against the sources it cites.
 
@@ -1185,7 +1224,9 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
                 "–" in source_number or source_unit == _UNKNOWN_UNIT + "numeric notation"
                 for source_number, source_unit in full_figures
             ) or _stated_with_unknown_unit(number, full_text) or _stated_as_bounded_power(
-                number, haystack) or _c_unit_collision(number, unit, full_figures, full_text):
+                number, haystack) or _c_unit_collision(
+                number, unit, full_figures, full_text
+            ) or _year_rate_collision(number, unit, full_figures):
                 source_unknown_collision = True
             else:
                 miss.append(_render(number, unit))
