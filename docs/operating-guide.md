@@ -999,6 +999,9 @@ Russian conclusion that goes on with a condition, a reason or an "until", such a
 conclusión es DEFER". An "if" after the verdict still gives no conclusion.
 In v36, when the decision card finds no conclusion it can read, it says no
 clear conclusion was found rather than that the report has none.
+In v36, when `quality_review.status` is `fallback`, the PDF's automated-checks
+line appends the page's sentence stating that the reviewer did not complete and
+the validated writer draft was delivered unchanged.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
