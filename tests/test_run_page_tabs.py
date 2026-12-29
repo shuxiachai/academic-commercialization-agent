@@ -222,6 +222,14 @@ def test_print_releases_the_run_report_and_omits_screen_furniture():
         declarations for selectors, declarations in rules if "#run-assessed.run-assessed--print-only" in selectors
     )
     assert "display: inline" in owner_date_rule
+    owner_clock_rule = next(
+        declarations for selectors, declarations in rules if "#run-elapsed.run-elapsed--screen-only" in selectors
+    )
+    assert "display: none" in owner_clock_rule
+    owner_print_duration_rule = next(
+        declarations for selectors, declarations in rules if "#run-print-elapsed:not(:empty)" in selectors
+    )
+    assert "display: inline" in owner_print_duration_rule
     for selector in (".tabs", ".cite-card"):
         assert selector in result_print, selector
     finished_run_rule = next(

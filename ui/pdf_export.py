@@ -145,7 +145,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: semicolon or 、 is left between the codes: "([A1]; [P2])" gives "Costs fell.".
 #: v36: the brief finds the summary sentence, the route and the first gate of a
 #: Traditional Chinese report.
-DISPLAY_MARK = "report-display:v36"
+#: v37: the brief reads more Japanese and Chinese gate labels and the step
+#: after a bold label, and skips Japanese sentences introducing the report.
+DISPLAY_MARK = "report-display:v37"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

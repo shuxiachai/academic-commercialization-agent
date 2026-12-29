@@ -1518,6 +1518,15 @@ const PLAN_STRINGS = {
       + "A run started now would fail too. Try again later, or use your own keys under API keys.",
     key_refused_own: "Your model provider did not accept your key, so the search could not be previewed. "
       + "A run started now would fail too. Correct the key under API keys, then try again.",
+    // Model declined the topic ("content_blocked") or account balance is empty ("balance_empty"), #1636.
+    content_blocked: "The model declined this topic, so the search could not be previewed. "
+      + "A run started now would probably stop for the same reason. Reword the topic, then try again.",
+    content_blocked_own: "Your model declined this topic, so the search could not be previewed. "
+      + "A run started now would probably stop for the same reason. Reword the topic, or name another model under API keys, then try again.",
+    balance_empty: "This site's account with the model provider has no balance left, so the search could not be previewed. "
+      + "A run started now would fail too. Try again later, or use your own keys under API keys.",
+    balance_empty_own: "Your account with the model provider has no balance left, so the search could not be previewed. "
+      + "A run started now would fail too. Top up the account, then try again.",
     provider_fault: "The model provider had a fault, was too busy or did not answer in time, so the search could not be previewed. "
       + "Try again in a few minutes, or start anyway.",
     provider_fault_unsearched: "The model provider had a fault, was too busy or did not answer in time, so the search could not be previewed. "
@@ -1587,6 +1596,10 @@ const PLAN_STRINGS = {
       + "请在“API Key”里检查模型 Key 和模型名称，稍后再试，或用英文填写课题。",
     key_refused: "模型服务商不接受本站的 Key，无法预览检索方向。现在开始的运行也会失败。请稍后再试，或在 API Key 里使用你自己的 Key。",
     key_refused_own: "你的模型服务商不接受这个 Key，无法预览检索方向。现在开始的运行也会失败。请在 API Key 里改正后再试。",
+    content_blocked: "模型拒绝处理这个课题，无法预览检索方向。现在开始的运行很可能因同样的原因停止。请换一种说法描述课题后再试。",
+    content_blocked_own: "你的模型拒绝处理这个课题，无法预览检索方向。现在开始的运行很可能因同样的原因停止。请换一种说法描述课题，或在 API Key 里换一个模型后再试。",
+    balance_empty: "本站在模型服务商的账户余额不足，无法预览检索方向。现在开始的运行也会失败。请稍后再试，或在 API Key 里使用你自己的 Key。",
+    balance_empty_own: "你在模型服务商的账户余额不足，无法预览检索方向。现在开始的运行也会失败。请充值后再试。",
     provider_fault: "模型服务商出错、繁忙或没有及时应答，无法预览检索方向。请过几分钟再试，也可以直接开始。",
     provider_fault_unsearched: "模型服务商出错、繁忙或没有及时应答，无法预览检索方向。现在开始的运行很可能在检索前就停止（课题要先由同一个模型译成英文），"
       + "并且仍会占用一次今日额度。请稍后再试，或用英文填写课题。",
@@ -1703,7 +1716,9 @@ const NON_ENGLISH_SCRIPT_RE = /[\u0400-\u052F\u0600-\u06FF\u0750-\u077F\u08A0-\u
  * preview was made on the account's own keys. */
 export function planFailure(plan, topic, own = false) {
   const reason = plan?.no_plan_reason;
-  if (reason === "key_refused") return own ? "key_refused_own" : "key_refused";
+  if (reason === "key_refused" || reason === "content_blocked" || reason === "balance_empty") {
+    return own ? `${reason}_own` : reason;
+  }
   if (reason !== "call_failed" && reason !== "provider_fault" && reason !== "no_search_phrase") {
     return own ? "no_answer_own" : "no_answer";
   }
