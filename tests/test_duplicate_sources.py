@@ -17,7 +17,12 @@ from academic_agent import source_pipeline
 from academic_agent.evidence import EvidenceReport, EvidenceSource, validate_evidence_report
 from academic_agent.language import TopicSearchPlan
 from academic_agent.source_clients import SerperClient, TavilyClient
-from academic_agent.source_pipeline import _document_keys, _drop_repeated_documents, collect_source_collection
+from academic_agent.source_pipeline import (
+    _document_keys,
+    _drop_repeated_documents,
+    _is_same_paper_title,
+    collect_source_collection,
+)
 from api import retrieval_health
 from tests.test_market_selection import TOPIC, _collect, _news, _reasons, _result
 from tests.test_source_pipeline import (
@@ -300,3 +305,81 @@ def test_a_resume_does_not_take_over_sources_collected_before_this_check(tmp_pat
     store.commit(retrieval_identity(spec, revision="analysis:before", as_of_date=today), "{}", output_format="json")
     prior = store.inspect(retrieval_identity(spec, revision=analysis_revision(), as_of_date=today))
     assert prior.state != "reusable" and any("pipeline_revision" in reason for reason in prior.reasons)
+
+
+@pytest.mark.parametrize(("left", "right"), [
+    (
+        "Cost of solid sorbents for direct air capture at pilot scale",
+        "Solid sorbents for direct air capture",
+    ),
+    (
+        "Interface engineering for stable inverted perovskite solar cells",
+        "Perovskite solar cells",
+    ),
+    (
+        "Efficacy of drug X in adults with asthma: a phase 2 trial",
+        "Efficacy of drug X in adults with asthma: a phase 3 trial",
+    ),
+    (
+        "Outcomes in type 1 diabetes after islet transplantation",
+        "Outcomes in type 2 diabetes after islet transplantation",
+    ),
+    (
+        "Membrane electrolysis at 1 MW scale",
+        "Membrane electrolysis at 10 MW scale",
+    ),
+    (
+        "Clinical advances of mRNA vaccines for cancer immunotherapy.",
+        "mRNA vaccines for cancer immunotherapy.",
+    ),
+    (
+        "Quantum computing for near-term applications in generative chemistry and drug discovery.",
+        "Quantum computing applications in drug discovery.",
+    ),
+    (
+        "Solid-state electrolytes for lithium batteries, part I",
+        "Solid-state electrolytes for lithium batteries, part II",
+    ),
+    (
+        "In vitro efficacy of ceramic scaffolds",
+        "In vivo efficacy of ceramic scaffolds",
+    ),
+    (
+        "Ceramic solid-state battery separators made by freeze casting",
+        "Ceramic solid-state battery separators made by tape casting",
+    ),
+])
+def test_distinct_paper_titles_are_not_merged(left, right):
+    assert _is_same_paper_title(left, right) is False
+    assert _is_same_paper_title(right, left) is False
+
+
+@pytest.mark.parametrize(("left", "right"), [
+    (
+        "Solid sorbents for direct air capture",
+        "Solid sorbents for direct air capture (preprint version)",
+    ),
+    (
+        "Solid sorbents for direct air capture",
+        "Solid sorbents for direct air capture: A multicentre study",
+    ),
+    (
+        "Solid sorbents for direct air capture",
+        "Solid sorbents for direct air capture – a review",
+    ),
+    (
+        "Modelling the ageing of perovskite solar cells",
+        "Modeling the aging of perovskite solar cells",
+    ),
+    (
+        "Quantum-dot solar cells for indoor light harvesting",
+        "Quantum dot solar cells for indoor light harvesting",
+    ),
+    (
+        "Protocol number 1 for cell sorting",
+        "Protocol number one for cell sorting",
+    ),
+])
+def test_same_paper_titles_match_subtitles_and_variants(left, right):
+    assert _is_same_paper_title(left, right) is True
+    assert _is_same_paper_title(right, left) is True
