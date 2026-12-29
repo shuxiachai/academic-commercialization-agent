@@ -269,8 +269,8 @@ def test_the_same_search_is_paid_for_once_and_still_read_twice(monkeypatch):
     assert paid[SerperClient][1] == paid[TavilyClient][1] and len(paid[TavilyClient][1]) == 6
 
 
-def test_a_supplement_whose_first_search_never_ran_is_searched(monkeypatch):
-    """The first market pass can end in a failed search before it reaches the native query."""
+def test_a_native_query_after_a_failed_search_is_answered_once(monkeypatch):
+    """A failed search doesn't end the first market pass, so the native query is reached there."""
     from academic_agent.source_clients import SourceCollectionError
 
     def search(query, native):
@@ -279,7 +279,7 @@ def test_a_supplement_whose_first_search_never_ran_is_searched(monkeypatch):
         return [_short()] if query == RAW_TOPIC else []
 
     collection, asked = _run(monkeypatch, search, client_type=TavilyClient)
-    assert [entry for entry in asked if entry[1] == RAW_TOPIC] == [(True, RAW_TOPIC)]
+    assert [entry for entry in asked if entry[1] == RAW_TOPIC] == [(False, RAW_TOPIC)]
     assert _urls(collection) == [SHORT]
 
 
