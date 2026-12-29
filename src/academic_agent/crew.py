@@ -275,24 +275,28 @@ class AcademicAgent:
                 self.market_intelligence_task(),    # Task 3 原始市场证据 / Raw market evidence
             ],
             # An over-long correction is skipped and noted instead of rejecting
-            # the whole patch plan (reviewer_plan_bounds; evidence.py is pinned).
-            guardrail=bound_reviewer_guardrail(make_reviewer_guardrail(
-                report_task,
-                # The same evidence tasks passed as context above: the reviewer's
-                # output is what gets persisted, so it is re-checked against the
-                # real source registry rather than trusted because the draft passed.
-                context_tasks=[
-                    self.academic_research_task(),
-                    self.patent_analysis_task(),
-                    self.market_intelligence_task(),
-                ],
-                localized_headings=(
-                    tuple(self.source_collection.localized_headings)
-                    if self.source_collection.localized_headings
-                    else None
+            # the whole patch plan, and redundant ** marks around already-bold
+            # targets are stripped (reviewer_plan_bounds; evidence.py is pinned).
+            guardrail=bound_reviewer_guardrail(
+                make_reviewer_guardrail(
+                    report_task,
+                    # The same evidence tasks passed as context above: the reviewer's
+                    # output is what gets persisted, so it is re-checked against the
+                    # real source registry rather than trusted because the draft passed.
+                    context_tasks=[
+                        self.academic_research_task(),
+                        self.patent_analysis_task(),
+                        self.market_intelligence_task(),
+                    ],
+                    localized_headings=(
+                        tuple(self.source_collection.localized_headings)
+                        if self.source_collection.localized_headings
+                        else None
+                    ),
+                    output_language=self.source_collection.output_language,
                 ),
-                output_language=self.source_collection.output_language,
-            )),
+                report_task,
+            ),
             guardrail_max_retries=1,
         )
 
