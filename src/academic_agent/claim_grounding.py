@@ -1036,7 +1036,7 @@ def _word_ranges(text: str) -> list[_WordRange]:
 
 
 def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
-    """Whether a cited source states this round value in the same unit after a bound word.
+    """Whether a cited source states this round value in the same or a convertible unit after a bound word.
 
     `checkable_figures()` leaves out round numbers after words such as "up to",
     "over" or "at least" so an analyst's threshold is not demanded of a source.
@@ -1045,15 +1045,22 @@ def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
     """
     for match in _FIGURE_RE.finditer(haystack):
         source_unit = _figure_unit(match, haystack)
-        if source_unit.startswith(_UNKNOWN_UNIT) or source_unit != unit:
+        if source_unit.startswith(_UNKNOWN_UNIT):
             continue
         try:
             observed = _normalize_number(match.group("num"))
         except (ValueError, InvalidOperation):
             continue
+        # Check for a decimal point on the source text as written, before unit
+        # conversion turns an integer like "500 mV" into "0.5 V".
         if "." in observed or not _ends_with_bound_qualifier(haystack[: match.start()]):
             continue
-        if _same_numeric_value(number, observed):
+        candidate: str | None = observed
+        if source_unit != unit:
+            candidate = _convert_source_figure(observed, source_unit, unit)
+            if candidate is None:
+                continue
+        if _same_numeric_value(number, candidate):
             return True
     return False
 
