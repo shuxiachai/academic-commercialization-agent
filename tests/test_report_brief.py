@@ -563,6 +563,35 @@ def test_a_deferred_conclusion_reads_a_listed_first_gate():
     _same(cases)
 
 
+def test_first_gate_in_japanese_and_chinese_and_the_step_after_a_bold_name():
+    """#1587: the brief should name the first gate, even if only its label is bold."""
+    scores = {"overall_score": 61.0}
+    summary = "試作品は第三者による性能評価を終えた。"
+    expected = [
+        ("- **フェーズ0：特許調査。** 必要証拠：調査報告書。", "フェーズ0：特許調査：調査報告書。"),
+        ("- **ステージ1：特許調査。** 必要証拠：調査報告書。", "ステージ1：特許調査：調査報告書。"),
+        ("- **段階1：特許調査。** 必要証拠：調査報告書。", "段階1：特許調査：調査報告書。"),
+        ("- **门槛 0：专利检索**", "门槛 0：专利检索"),
+        ("- **关口 0（拨款前）：** 完成专利检索。再作决定。", "关口 0（拨款前）：完成专利检索。"),
+        ("- **Gate 0:** complete the patent search. Then decide.", "Gate 0: complete the patent search."),
+        ("- **Gate 0**: file a patent. Then decide.", "Gate 0: file a patent."),
+        ("- **Gate 1: Pilot.** Evidence needed: field data.", "Gate 1: Pilot: field data."),
+        ("- **Phase 1 (2026–2028)**", "If the decision is to proceed, the preferred route is: "
+         "Out-license to a module maker."),
+    ]
+    for label in ("门槛", "フェーズ", "ステージ"):
+        expected.append((f"- **第 0 {label}：調査**", f"第 0 {label}：調査"))
+    for label in ("门槛", "フェーズ", "ステージ", "ゲート"):
+        expected.append((f"| {label} | 必要証拠 |\n|---|---|\n| 特許調査 | 調査報告書。 |", "特許調査：調査報告書。"))
+    cases = [{"scores": scores, "verdict": "defer", "markdown": _report(
+        "本レポートは意思決定支援モードで作成した。" + summary, _ROUTE + "\n\n" + plan)} for plan, _ in expected]
+    for case, page, (plan, step) in zip(cases, _page(cases), expected, strict=True):
+        pdf = brief_lines(scores, case["markdown"], verdict="defer")
+        assert pdf["next"] == page["next"] == step, plan
+        assert pdf["summary"] == page["summary"] == summary, plan
+    _same(cases)
+
+
 def test_a_scorecard_without_risks_or_opportunities():
     _same([
         {"scores": {"overall_score": 50, "key_risks": [], "key_opportunities": []}, "markdown": _report("", "")},

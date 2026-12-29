@@ -1600,7 +1600,7 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|it is written in (?:orientation|decision[- ]support)\\b"
   + "|assessment mode\\b|no actor-specific\\b|actor-specific go\\s*\\/\\s*no[_-]go\\b"
   + "|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\\b"
-  + "|本(?:报告|评估|分析|文)|本(?:報告書?(?![\\u3040-\\u30ff書])|評估)|本(?:報告|評価|分析)書?は"
+  + "|本(?:报告|评估|分析|文)|本(?:報告書?(?![\\u3040-\\u30ff書])|評估)|本(?:報告|評価|分析)書?は|本レポートは"
   + "|需要(?:明确|说明|指出|明確|說明|釐清)的是|评估模式|評估模式|評価モード"
   + "|본\\s*(?:보고서는|평가는|분석은)|dieser\\s+bericht\\b|der\\s+vorliegende\\s+bericht\\b"
   + "|die\\s+vorliegende\\s+(?:bewertung|analyse)\\b"
@@ -1908,15 +1908,15 @@ function firstRecommendation(markdown) {
  * without one, use the recommendation directly. report_brief._first_step
  * is the same rule. */
 const NOT_YET = new Set(["defer", "no_go"]);
-const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|단계)$/i;
-const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な証拠/i;
+const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)$/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
-  "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|門控|關口|關卡|階段|段階|ゲート)\\s*[\\d一二三四五六七八九十]+"
-  + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|階段|關[口卡]?|ゲート))"
+  "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*[\\d一二三四五六七八九十]+"
+  + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|階段|關[口卡]?|ゲート|门槛|フェーズ|ステージ))"
   + LABEL_REMARK + "\\s*(?:[:：.。\\-–—]|$)", "iu");
 const LISTED_EVIDENCE = new RegExp(
-  "(?:^|[\\s.。])(?:evidence\\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な証拠"
+  "(?:^|[\\s.。])(?:evidence\\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な?証拠"
   + "|evidencia\\s+(?:requerida|necesaria)|preuves\\s+(?:requises|n[éÉ]cessaires))"
   + "[^:：\\n]{0,20}[:：]\\s*(.+)$", "iu");
 const LIST_MARKER = /^\s*(?:[-*]|\d+[.)])\s+/;
@@ -1927,9 +1927,8 @@ const formatGate = (name, needed) => (!needed ? name : name + (/[\u3400-\u9fff]/
 function listedGate(lines) {
   let inside = false;
   let name = null;
-  // A bare gate name ("Phase 1 (2026–2028)") states no step of its own, so
-  // it is no gated plan; a named gate that states no evidence still gives
-  // its name as the step.
+  // A bare label ("Phase 1 (2026–2028)") needs a step after it or evidence.
+  // A named gate states its own step.
   let bare = false;
   for (const line of lines) {
     if (/^##\s/.test(line)) {
@@ -1948,10 +1947,14 @@ function listedGate(lines) {
       if (!gateName) continue;
       name = cand.replace(CLOSING_PUNCT, "");
       bare = !cand.slice(gateName[0].length).trim();
-      const ev = hit[2].replace(/\*+/g, "").match(LISTED_EVIDENCE);
+      const rest = hit[2].replace(/\*+/g, "");
+      const ev = rest.match(LISTED_EVIDENCE);
       if (ev) {
         const needed = sentencesOf(ev[1])[0];
         if (needed) return formatGate(name, needed);
+      } else if (bare) {
+        const step = sentencesOf(rest.trim().replace(/^[:：]+/, ""))[0];
+        if (step) return formatGate(name, step);
       }
       continue;
     }
