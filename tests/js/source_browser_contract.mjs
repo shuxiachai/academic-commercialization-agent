@@ -49,6 +49,7 @@ const texts = (root, name) => byClass(root, name).map(n => n.textContent);
 const calls = [];
 const storageWrites = [];
 const logs = [];
+const exported = [];
 let resolveOld;
 const resizeObservers = [];
 class ResizeObserver {
@@ -76,6 +77,7 @@ const context = vm.createContext({
     } },
   ResizeObserver: input.resize_observer === false ? undefined : ResizeObserver,
   container: new Element("main"),
+  exportSources: (sources) => { exported.push(sources); const group = new Element("div"); group.className = "source-export"; return group; },
   api: {
     getArtifact: async (runId, artifact) => {
       calls.push({ runId, artifact });
@@ -119,7 +121,7 @@ async function flush() {
 async function render(runId) {
   context.runId = runId;
   context.progress = { ...input.progress, artifacts: input.artifacts ?? ["report", "sources"] };
-  vm.runInContext("render(container, runId, progress)", context);
+  vm.runInContext(input.observe_export ? "render(container, runId, progress, { exportSources })" : "render(container, runId, progress)", context);
   await flush();
 }
 async function tab(name) {
@@ -271,4 +273,5 @@ for (const action of input.actions ?? []) {
   await flush();
   states.push(snapshot());
 }
-console.log(JSON.stringify({ states, requests: calls, storage_writes: storageWrites, logs }));
+console.log(JSON.stringify({ states, requests: calls, storage_writes: storageWrites, logs,
+  ...(input.observe_export ? { exported, export_groups: byClass(context.container, "source-export").length } : {}) }));

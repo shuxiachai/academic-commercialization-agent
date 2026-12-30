@@ -2807,7 +2807,8 @@ function fillPlace(slot, node, below, lifecycle) {
   return close;
 }
 
-export async function render(container, runId, progress, { tab = null, onTab = null, ownRun = null } = {}) {
+export async function render(container, runId, progress,
+                             { tab = null, onTab = null, ownRun = null, exportSources = null } = {}) {
   const lifecycle = beginRenderLifecycle(container);
   container.innerHTML = "";
   const artifacts = progress.artifacts ?? [];
@@ -3350,7 +3351,7 @@ export async function render(container, runId, progress, { tab = null, onTab = n
       } else {
         const sources = await sourcesOnce();
         panel.innerHTML = "";
-        panel.append(renderSources(sources, progress.paper_corrected_fields));
+        panel.append(renderSources(sources, progress.paper_corrected_fields, exportSources));
       }
     } catch (err) {
       panel.innerHTML = "";
@@ -3942,7 +3943,7 @@ function admitSavedSources(collection) {
       row.source_id = field("source_id", true);
       row.title = field("title", true);
       for (const key of ["publisher", "published_date", "accessed_date", "credibility_tier", "url",
-                         "evidence_summary", "summary_source"]) {
+                         "evidence_summary", "summary_source", "doi", "credibility_reason"]) {
         row[key] = field(key);
       }
       row.href = row.url.text ? savedSourceUrl(row.url.text) : null;
@@ -4185,7 +4186,26 @@ function unreadPatentPagesNote({ ids, total }) {
     .replace("{ids}", () => ids.join(", "));
 }
 
-export function renderSources(collection, correctedFields = []) {
+/* A patent whose page was not read is saved with 1 January of the year in its
+ * number, and its note names that year. The report then shows only the year
+ * (report_display._published_for_display), and so does an exported source. */
+const PATENT_PAGE_READ = "Applicant: as listed by Google Patents, which notes its list may be inaccurate; not a legal title search";
+export function exportedDate(id, published, note) {
+  const year = /^P/.test(id) ? /^(\d{4})-01-01$/.exec(published ?? "")?.[1] : null;
+  if (!year || (note ?? "").replace(/[. ]+$/, "").endsWith(PATENT_PAGE_READ)) return published;
+  return new RegExp(`\\bpublication year:\\s*${year}(?!\\d)`).test(note ?? "") ? year : published;
+}
+
+/** The sources this tab shows by title, as source_export.js takes them. The
+ * publisher is the one shown: a paper's database is not its publisher. */
+const exportableSources = (rows) => rows.filter((row) => row.source_id.text && row.title.text).map((row) => ({
+  id: row.source_id.text, title: row.title.text, publisher: savedSourcePublisher(row),
+  date: exportedDate(row.source_id.text, row.published_date.text, row.credibility_reason.text),
+  doi: row.doi.text, url: row.href, accessed: row.accessed_date.text, credibility: row.credibility_tier.text,
+}));
+
+/** `exportControls` makes the export buttons for a list of sources (app.js). */
+export function renderSources(collection, correctedFields = [], exportControls = null) {
   const wrap = el("div", "sources sources--browser");
   const admitted = admitSavedSources(collection);
   const titleToggles = createTitleToggleTracker({ expandedClass: "source__link--expanded" });
@@ -4196,6 +4216,7 @@ export function renderSources(collection, correctedFields = []) {
   if (admitted.partial) wrap.append(el("p", "sources__warning", t("sources_incomplete")));
   const unreadPatents = unreadPatentPages(collection);
   if (unreadPatents) wrap.append(el("p", "sources__warning", unreadPatentPagesNote(unreadPatents)));
+  const exports = exportControls?.(exportableSources(admitted.rows));
 
   const controls = el("div", "sources__controls");
   const label = el("label", "sources__search-label");
@@ -4219,7 +4240,9 @@ export function renderSources(collection, correctedFields = []) {
   const next = el("button", "btn btn--secondary sources__next", t("sources_next"));
   previous.type = next.type = "button";
   pager.append(previous, next);
-  wrap.append(controls, el("p", "sources__hint", t("sources_search_hint")), status, results, pager);
+  // The export comes after the search, which is next to the way back to a citation.
+  wrap.append(controls, el("p", "sources__hint", t("sources_search_hint")), ...(exports ? [exports] : []),
+    status, results, pager);
 
   // All view state belongs to this render. An old GET can only update its
   // detached panel; there is no shared selection, storage, URL or log state.

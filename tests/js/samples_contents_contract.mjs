@@ -847,6 +847,17 @@ if (scenario === "each_sample") {
   await switchLanguage("English");
   assert.deepEqual(failed().map((c) => c.textContent), ["The sample list could not be loaded.", "Try again"]);
   checks++;
+} else if (scenario === "export") {
+  // The sample's reference list, as citationIndex reads it, under the Markdown link.
+  globalThis.referenceList = [["A1", { label: "Title. Journal", published: "2024-05-17", accessed: "2026-07-19",
+    credibility: "high", url: "https://doi.org/10.1/a" }], ["P1", { label: "Patent", published: null }]];
+  await start(pathOf(second));
+  const group = () => reader().children.find((c) => c.className === "source-export");
+  assert.equal(shape().indexOf("source-export"), shape().indexOf("samples__download") + 1);
+  assert.deepEqual(group().children.map((c) => c.textContent), ["Export sources", "BibTeX", "RIS"]);
+  await switchLanguage("Simplified Chinese");
+  assert.deepEqual(group().children.map((c) => c.textContent), ["导出来源", "BibTeX", "RIS"]);
+  checks++;
 } else if (scenario === "notice") {
   // The dated notice names the day and the model in words a reader has; the
   // pipeline's commit, which is a term, is one press away under "Technical details".

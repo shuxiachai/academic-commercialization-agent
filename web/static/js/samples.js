@@ -17,6 +17,7 @@ import {
 import { contentsFor, findPassage, passageAt, watchHeadings } from "./contents.js";
 import * as i18n from "./i18n.js";
 import { applySamples, st as t } from "./samples_i18n.js";
+import { sourceExport } from "./source_export.js";
 
 const $ = (sel) => document.querySelector(sel);
 const listNode = $("#sample-list");
@@ -293,6 +294,13 @@ function downloadLink(sample) {
   return link;
 }
 
+/** The sources of the report's own reference list, which is all a sample keeps
+ * of them. It runs the title and the publisher together, as `label`. */
+const exportSources = (sample, index) => sourceExport([...index].map(([id, source]) => ({
+  id, title: source.label, date: source.published, url: source.url,
+  accessed: source.accessed, credibility: source.credibility,
+})), sample.slug, t("samples_export"));
+
 /** When and with which model the sample was made, and what it is not. The
  * pipeline's commit is a term to a reader ("on pipeline 9bd948c", until
  * 2026-11-21): it is under "Technical details", one press away. */
@@ -565,8 +573,9 @@ async function open(slug, focusLinkedSection = false, scroll = null, place = nul
   // the report states, then the brief and the scorecard.
   const verdict = given ? decisionCard(decision, article, index, lang) : null;
   const beside = neighbours(sample);
+  const exports = exportSources(sample, index);
   reader.replaceChildren(
-    historicalNotice(sample), downloadLink(sample),
+    historicalNotice(sample), downloadLink(sample), ...(exports ? [exports] : []),
     ...(given ? [decisionContext(given)] : []), ...(verdict ? [verdict] : []),
     ...scoreBlocks(scores, markdown, index, given, lang, decision, assetOf(sample)),
     ...(toc ? [toc.nav] : []), article, ...(beside ? [beside] : []), nextStep(),

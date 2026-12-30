@@ -12,6 +12,7 @@ import { modelKind } from "./model_kind.js";
 import { showToast } from "./toast.js";
 import { createLimitTracker } from "./field_limit.js";
 import { findPassage, passageAt } from "./contents.js";
+import { sourceExport } from "./source_export.js";
 const t = i18n.t;
 
 // For whoever is looking at a page that does not respond: "scripts" once
@@ -2010,7 +2011,9 @@ async function openRun(runId, { known, push = true, scroll, place, tab, focusTit
       // artifact names is how they stayed invisible while being computed,
       // stored and returned on every run.
       if (progress.artifacts.length) {
-        result.render(body, runId, progress, { tab: pendingTab, onTab, ownRun: mayModify(progress) });
+        result.render(body, runId, progress, { tab: pendingTab, onTab, ownRun: mayModify(progress),
+          exportSources: (sources) => sourceExport(
+            sources, runView.markdownDownloadName(progress.topic, runId).replace(/\.md$/, ""), t("sources_export")) });
       }
     },
     onError(err) {
