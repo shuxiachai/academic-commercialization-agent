@@ -438,16 +438,20 @@ _EVIDENCE_COLUMN = re.compile(
     r"|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠", _AI)
 _LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
 _LISTED_GATE_NAME = re.compile(_js(
-    r"^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)"
+    r"^(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
+    r"|[Ээ][Тт][Аа][Пп]|المرحلة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)"
     r"\s*[\d一二三四五六七八九十]+"
-    r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|階段|關[口卡]?|ゲート|门槛|フェーズ|ステージ))"
-    + _LABEL_REMARK + r"\s*(?:[:：.。\-–—]|\Z)"), _AI)
+    r"|[\d一二三四五六七八九十]+\s*단계"
+    r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|階段|關[口卡]?|里程碑|ゲート|门槛|フェーズ|ステージ))"
+    + _LABEL_REMARK + r"\s*(?:[:：.。\-–—→]|\Z)"), _AI)
 _LISTED_EVIDENCE = re.compile(_js(
     r"(?:^|[\s.。])(?:evidence\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な?証拠"
     r"|evidencia\s+(?:requerida|necesaria)|preuves\s+(?:requises|n[éÉ]cessaires))"
     r"[^:：\n]{0,20}[:：]\s*(" + _DOT + r"+)\Z"), _AI)
 _LIST_MARKER = re.compile(_js(r"^\s*(?:[-*]|\d+[.)])\s+"), _A)
-_CLOSING_PUNCT = re.compile(_js(r"[:：.。\s]+\Z"), _A)
+_CLOSING_PUNCT = re.compile(_js(r"[:：.。\-–—→\s]+\Z"), _A)
+_LEADING_REMARK = re.compile(_js(r"^\s*[（(][^（()）]*[）)]"), _A)
+_LEADING_STEP_SEP = re.compile(_js(r"^(?:->|[:：—→\s]|[-–.。](?!\d))+"), _A)
 _TABLE_RULE = re.compile(_js(r"^\|?\s*:?-{3,}"), _A)
 _LINE_BREAK = re.compile(r"<br\s*/?>", _AI)
 _HAN = re.compile("[\u3400-\u9fff]")
@@ -494,13 +498,18 @@ def _listed_gate(lines: list[str]) -> str | None:
             name = _CLOSING_PUNCT.sub("", cand)
             bare = not _trim(cand[match.end():])
             rest = re.sub(r"\*+", "", hit.group(2))
+            if bare and not name.endswith((")", "）")):
+                remark = _LEADING_REMARK.search(rest)
+                if remark:
+                    name = _cleaned(name + remark.group(0))
+                    rest = rest[remark.end():]
             ev = _LISTED_EVIDENCE.search(rest)
             if ev:
                 needed = (sentences_of(ev.group(1)) or [None])[0]
                 if needed:
                     return _format_gate(name, needed)
             elif bare:
-                steps = sentences_of(_trim(rest).lstrip(":："))
+                steps = sentences_of(_LEADING_STEP_SEP.sub("", _trim(rest)))
                 if steps:
                     return _format_gate(name, steps[0])
             continue

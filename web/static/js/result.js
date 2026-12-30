@@ -1921,15 +1921,19 @@ const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|�
 const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
-  "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*[\\d一二三四五六七八九十]+"
-  + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|階段|關[口卡]?|ゲート|门槛|フェーズ|ステージ))"
-  + LABEL_REMARK + "\\s*(?:[:：.。\\-–—]|$)", "iu");
+  "^(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
+  + "|[Ээ][Тт][Аа][Пп]|المرحلة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*[\\d一二三四五六七八九十]+"
+  + "|[\\d一二三四五六七八九十]+\\s*단계"
+  + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|階段|關[口卡]?|里程碑|ゲート|门槛|フェーズ|ステージ))"
+  + LABEL_REMARK + "\\s*(?:[:：.。\\-–—→]|$)", "iu");
 const LISTED_EVIDENCE = new RegExp(
   "(?:^|[\\s.。])(?:evidence\\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な?証拠"
   + "|evidencia\\s+(?:requerida|necesaria)|preuves\\s+(?:requises|n[éÉ]cessaires))"
   + "[^:：\\n]{0,20}[:：]\\s*(.+)$", "iu");
 const LIST_MARKER = /^\s*(?:[-*]|\d+[.)])\s+/;
-const CLOSING_PUNCT = /[:：.。\s]+$/;
+const CLOSING_PUNCT = /[:：.。\-–—→\s]+$/;
+const LEADING_REMARK = /^\s*[（(][^（()）]*[）)]/;
+const LEADING_STEP_SEP = /^(?:->|[:：—→\s]|[-–.。](?!\d))+/;
 const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map(cell => cleaned(cell.replace(/<br\s*\/?>/gi, " ")));
 const formatGate = (name, needed) => (!needed ? name : name + (/[\u3400-\u9fff]/.test(name) ? "：" : ": ") + needed);
 
@@ -1956,13 +1960,20 @@ function listedGate(lines) {
       if (!gateName) continue;
       name = cand.replace(CLOSING_PUNCT, "");
       bare = !cand.slice(gateName[0].length).trim();
-      const rest = hit[2].replace(/\*+/g, "");
+      let rest = hit[2].replace(/\*+/g, "");
+      if (bare && !/[)）]$/.test(name)) {
+        const remark = rest.match(LEADING_REMARK);
+        if (remark) {
+          name = cleaned(name + remark[0]);
+          rest = rest.slice(remark[0].length);
+        }
+      }
       const ev = rest.match(LISTED_EVIDENCE);
       if (ev) {
         const needed = sentencesOf(ev[1])[0];
         if (needed) return formatGate(name, needed);
       } else if (bare) {
-        const step = sentencesOf(rest.trim().replace(/^[:：]+/, ""))[0];
+        const step = sentencesOf(rest.trim().replace(LEADING_STEP_SEP, ""))[0];
         if (step) return formatGate(name, step);
       }
       continue;
