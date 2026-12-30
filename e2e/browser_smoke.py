@@ -1280,7 +1280,7 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
         assert printed["bodyBackground"] == "rgb(255, 255, 255)", (slug, printed)
         assert printed["sampleMaxWidth"] == "none", (slug, printed)
         assert printed["reportMaxWidth"] == "none" and printed["reportFillsReader"], (slug, printed)
-        # The download link and contents are screen navigation; print hides them like the list.
+        # The download link, the export buttons and contents are screen navigation; print hides them like the list.
         # Every committed sample has its run's scorecard, so every one has both blocks.
         # After the report, the samples either side of this one, then the way
         # to one's own: screen navigation too, and not on paper.
@@ -1288,7 +1288,7 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
         # brief, both hidden on paper above.
         decided = ["samples__context", "verdict-card"] if slug in with_decision else []
         assert printed["readerChildren"] == [
-            "samples__notice", "samples__download", *decided, "brief", "samples__scorecard", "samples__toc", "prose",
+            "samples__notice", "samples__download", "source-export", *decided, "brief", "samples__scorecard", "samples__toc", "prose",
             "samples__neighbours", "samples__next",
         ], (slug, printed)
         assert not printed["badColors"], (slug, printed["badColors"][:5])

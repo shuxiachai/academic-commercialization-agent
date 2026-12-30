@@ -26,7 +26,7 @@ from api.main import app
 _SCRIPT = Path(__file__).with_name("js") / "samples_contents_contract.mjs"
 _RESULT_STUB = """\
 export const renderMarkdown = (md) => [...md.matchAll(/^## (.*)$/gm)].map(([, text]) => `<h2>${text}</h2>`).join("");
-export const citationIndex = () => (globalThis.lastIndex = new Map());
+export const citationIndex = () => (globalThis.lastIndex = new Map(globalThis.referenceList));
 export const decisionBrief = ({ scores, markdown, references, ...rest }) =>
   (scores && typeof scores.overall_score === "number"
     ? { overall: scores.overall_score, markdown, references, extra: Object.keys(rest),
@@ -103,7 +103,7 @@ export const passageIn = (blocks, _needle, section) => blocks.findIndex((block) 
     "reading_position:remembered", "reading_position:back", "reading_position:overtaken",
     "reading_position:section", "reading_position:within",
     "others:named", "others:list", "others:choose", "others:position", "others:unknown", "others:failed", "others:wide",
-    "name:open", "name:loading", "name:failed", "name:list_failed",
+    "export", "name:open", "name:loading", "name:failed", "name:list_failed",
     *(f"decision_unread:{number}" for number in range(3)),
     *(f"next_when_the_question_fails:{number}" for number in range(6)),
 ])
@@ -133,7 +133,7 @@ def test_contents_follow_the_open_sample(scenario):
         decisions[sample["slug"]] = answered.json()
     with TemporaryDirectory() as tmp:
         work = Path(tmp)
-        for name in ("samples.js", "samples_i18n.js", "i18n.js", "contents.js"):
+        for name in ("samples.js", "samples_i18n.js", "i18n.js", "contents.js", "source_export.js"):
             served = client.get(f"/static/js/{name}")
             assert served.status_code == 200, name
             (work / name).write_text(served.text, encoding="utf-8")
