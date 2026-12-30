@@ -405,10 +405,16 @@ def main(argv: list[str] | None = None) -> int:
             hours, found = schedule_hours(), scheduled_backups()
             print(f"Scheduled backups in {schedule_directory()}: "
                   + (f"every {hours:g} hours, newest {schedule_keep()} kept." if hours > 0 else "the schedule is off."))
+            exit_code = 0
             for path in found:
-                print(f"  {path.name}  {_describe(examine(path))}")
+                try:
+                    print(f"  {path.name}  {_describe(examine(path))}")
+                except BackupError as exc:
+                    print(f"  {path.name}  cannot be restored: {exc}")
+                    exit_code = 2
             if not found:
                 print("  none yet")
+            return exit_code
         elif args.command == "verify":
             print(f"{args.file} is a whole account database: {_describe(examine(args.file))}")
         else:

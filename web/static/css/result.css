@@ -1462,7 +1462,10 @@
   overflow-wrap: anywhere;
   margin-bottom: var(--space-2);
 }
-.compare__topic:hover { color: var(--accent); }
+a.compare__topic:hover { color: var(--accent); }
+/* The card has an edge of its own: the note's own space on all sides left a
+   phone's card 71 px for its words. */
+.compare__run .empty-note { padding: var(--space-3) 0 0; }
 .compare__meta { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; font-size: var(--text-sm); color: var(--text-secondary); }
 .compare__table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--text-base); }
 .compare__col--label { width: var(--compare-label); }
