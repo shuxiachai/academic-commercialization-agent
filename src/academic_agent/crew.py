@@ -33,6 +33,7 @@ from academic_agent.evidence import (
     make_final_report_guardrail,
     make_reviewer_guardrail,
 )
+from academic_agent.evidence_answer_hint import name_json_array
 from academic_agent.reviewer_plan_bounds import bound_reviewer_guardrail
 from academic_agent.scoring_contract import make_scoring_guardrail
 from academic_agent.llm_config import create_llm
@@ -176,11 +177,13 @@ class AcademicAgent:
         """
         return Task(
             config=self.tasks_config["academic_research_task"],  # type: ignore[index]
-            guardrail=make_evidence_guardrail(
-                "A",
-                self.source_collection.topic,
-                self.source_collection.sources_for_prefix("A"),
-                self.source_collection.queries_for_prefix("A"),
+            guardrail=name_json_array(
+                make_evidence_guardrail(
+                    "A",
+                    self.source_collection.topic,
+                    self.source_collection.sources_for_prefix("A"),
+                    self.source_collection.queries_for_prefix("A"),
+                )
             ),
             guardrail_max_retries=2,
             async_execution=True,
@@ -193,11 +196,13 @@ class AcademicAgent:
         """
         return Task(
             config=self.tasks_config["patent_analysis_task"],  # type: ignore[index]
-            guardrail=make_evidence_guardrail(
-                "P",
-                self.source_collection.topic,
-                self.source_collection.sources_for_prefix("P"),
-                self.source_collection.queries_for_prefix("P"),
+            guardrail=name_json_array(
+                make_evidence_guardrail(
+                    "P",
+                    self.source_collection.topic,
+                    self.source_collection.sources_for_prefix("P"),
+                    self.source_collection.queries_for_prefix("P"),
+                )
             ),
             guardrail_max_retries=2,
             async_execution=True,
@@ -212,11 +217,13 @@ class AcademicAgent:
             config=self.tasks_config[
                 "market_intelligence_task"
             ],  # type: ignore[index]
-            guardrail=make_evidence_guardrail(
-                "M",
-                self.source_collection.topic,
-                self.source_collection.sources_for_prefix("M"),
-                self.source_collection.queries_for_prefix("M"),
+            guardrail=name_json_array(
+                make_evidence_guardrail(
+                    "M",
+                    self.source_collection.topic,
+                    self.source_collection.sources_for_prefix("M"),
+                    self.source_collection.queries_for_prefix("M"),
+                )
             ),
             guardrail_max_retries=2,
             async_execution=True,
