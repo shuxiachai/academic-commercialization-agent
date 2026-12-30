@@ -4444,3 +4444,84 @@ class AFailedWebSearchKeepsWhatTheOthersFound(TestCase):
         lanes = run_lanes(collection.model_dump(mode="json"))
         self.assertEqual(lanes["market web search"], {"empty": False, "failed": True})
         self.assertFalse(lanes["patent web search"]["failed"])
+
+
+class _FailingPrimaryClient:
+    """Stub primary database client that returns no records and sets last_error."""
+
+    def __init__(self, last_error: str | None = None, *, api_key: str = "") -> None:
+        self.last_error = last_error
+        self.api_key = api_key
+
+    def search(self, *args, **kwargs):
+        return []
+
+    search_recent = search_by_topic = fetch_works_by_ids = search
+
+    def fetch_referenced_works(self, *args, **kwargs):
+        return []
+
+    def get_mesh_terms(self, *args, **kwargs):
+        return []
+
+
+class ADatabaseFailureReachesTheWriters(TestCase):
+    """Refusals or failures from primary databases reach crew_inputs()['retrieval_notice']."""
+
+    def _collect_with(self, *, openalex=None, s2=None, pubmed=None, arxiv=None, lens=None):
+        return collect_source_collection(
+            "Test commercialization topic",
+            searcher=fake_search,
+            crossref=MatchingCrossref(),
+            openalex=openalex or _NullOpenAlex(),
+            s2=s2 or _NullS2(),
+            pubmed=pubmed or _NullPubMed(),
+            arxiv=arxiv or _NullArXiv(),
+            lens=lens or _NullLens(),
+            url_checker=lambda url: (True, ""),
+            minimum_sources=3,
+            maximum_sources=3,
+            accessed_date=date(2026, 6, 30),
+        )
+
+    def test_each_academic_database_failure_reaches_retrieval_notice(self) -> None:
+        from academic_agent.source_clients import (
+            ARXIV_RATE_LIMITED,
+            OPENALEX_RATE_LIMITED,
+            PUBMED_RATE_LIMITED,
+            S2_RATE_LIMITED,
+        )
+
+        healthy = self._collect_with()
+        self.assertIn("searched successfully", healthy.crew_inputs()["retrieval_notice"])
+
+        for client_name, error in (
+            ("openalex", OPENALEX_RATE_LIMITED),
+            ("s2", S2_RATE_LIMITED),
+            ("pubmed", PUBMED_RATE_LIMITED),
+            ("arxiv", ARXIV_RATE_LIMITED),
+        ):
+            with self.subTest(client=client_name):
+                collection = self._collect_with(**{client_name: _FailingPrimaryClient(error)})
+                notice = collection.crew_inputs()["retrieval_notice"]
+                self.assertIn("PARTIAL RETRIEVAL FAILURE", notice)
+                self.assertIn("some of the searches for the academic evidence", notice)
+                self.assertNotIn("searched successfully", notice)
+
+    def test_lens_failure_with_key_reaches_notice_while_missing_key_stays_silent(self) -> None:
+        from api.retrieval_health import run_lanes
+
+        # Unconfigured Lens.org (empty api_key) must remain silent.
+        unconfigured = self._collect_with(lens=_FailingPrimaryClient(None, api_key=""))
+        self.assertIn("searched successfully", unconfigured.crew_inputs()["retrieval_notice"])
+
+        # Configured Lens.org whose search failed must warn the writers and count in retrieval health.
+        failing_lens = self._collect_with(
+            lens=_FailingPrimaryClient("HTTP 401 unauthorized", api_key="configured-key")
+        )
+        notice = failing_lens.crew_inputs()["retrieval_notice"]
+        self.assertIn("PARTIAL RETRIEVAL FAILURE", notice)
+        self.assertIn("some of the searches for the patent evidence", notice)
+        self.assertNotIn("searched successfully", notice)
+        lanes = run_lanes(failing_lens.model_dump(mode="json"))
+        self.assertEqual(lanes["Lens.org"], {"empty": True, "failed": True})

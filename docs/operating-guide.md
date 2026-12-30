@@ -1014,6 +1014,8 @@ labelled 必要証拠. When only the gate label is bold, the first sentence afte
 it can supply the step. The summary skips sentences beginning with 本レポートは.
 In v38, the brief skips more multilingual report openings and treats the Hindi
 danda (।) as a sentence end. Genuine findings, including 评估结果显示, remain.
+Source coverage is flagged in the automated-checks summary when any evidence
+domain returned zero sources, even if no search failed.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
