@@ -841,6 +841,17 @@ def test_actual_run_header_keeps_auxiliary_scope_separate_and_clears_stale_dom(p
     assert launch.call_count == launched
 
 
+def test_refused_paper_usage():
+    """A pre-model refusal must clear any previous failure usage in both views."""
+    node = shutil.which("node")
+    assert node, "Node required for the DOM seam"
+    script = Path(__file__).with_name("js") / "composer_contract.mjs"
+    result = subprocess.run([node, str(script), "refused_paper_usage"],
+                            capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS refused_paper_usage" in result.stdout
+
+
 @pytest.mark.parametrize("mode", ["known", "missing", "corrupt", "failed"])
 def test_actual_attachment_and_receipt_dom_paths(mode):
     """The real app/fetch paths must paint usage, including failed initial PDFs."""
