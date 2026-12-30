@@ -1606,6 +1606,15 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|die\\s+vorliegende\\s+(?:bewertung|analyse)\\b"
   + "|cette\\s+(?:[éÉ]valuation|analyse)\\b|(?:ce|le\\s+pr[éÉ]sent)\\s+rapport\\b"
   + "|la\\s+pr[éÉ]sente\\s+(?:[éÉ]valuation|analyse)\\b"
+  // Explicit word boundary for the added openings, including scripts where JS \b is ASCII.
+  + "|(?:(?:este|el\\s+presente)\\s+(?:informe|análisis)|(?:esta|la\\s+presente)\\s+evaluación"
+  + "|(?:este|o\\s+presente)\\s+relatório|(?:esta|a\\s+presente)\\s+(?:avaliação|análise)"
+  + "|diese\\s+(?:bewertung|analyse)"
+  + "|(?:настоящий|данный|этот)\\s+(?:отч[её]т|анализ)|(?:настоящая|данная|эта)\\s+оценка"
+  + "|(?:(?:يستند|يعتمد)\\s+)?هذا\\s+(?:التقرير|التقييم|التحليل)"
+  + "|(?:यह|इस)\\s+(?:रिपोर्ट|आकलन|मूल्यांकन|विश्लेषण))(?=\\s|[.,;:!?…—–،؛؟।]|$)"
+  + "|이\\s*(?:보고서는|평가는|분석은)|評価対象は|この(?:報告書?|評価|分析|レポート)(?:は|では)"
+  + "|评估(?:仅(?:使用|基于)|基于|对象)|評估(?:僅(?:使用|基於)|基於|對象)"
   + ")", "iu");
 // The mode can also be stated after a clause, where the anchored pattern above
 // does not see it: "该工艺属于直接再生技术家族中的“补锂—缺陷修复”路线，本报告在决策支持模式下
@@ -1664,17 +1673,17 @@ function cleaned(text) {
   return text.replace(CITATION_GROUP, "").replace(/\*\*/g, "")
     .replace(MARK_AFTER_OPEN, "$1").replace(MARK_BEFORE_CLOSE, "$1")
     .replace(/\(\s*\)|（\s*）/g, "")
-    .replace(/\s+/g, " ").replace(/\s+([,.;:!?，。；：！？、])/gu, "$1").trim();
+    .replace(/\s+/g, " ").replace(/\s+([,.;:!?，。；：！？、।])/gu, "$1").trim();
 }
 
 function sentencesOf(text) {
   const clean = cleaned(text);
   const sentences = [];
   let start = 0;
-  for (const match of clean.matchAll(/[.!?。！？]+/gu)) {
+  for (const match of clean.matchAll(/[.!?。！？।]+/gu)) {
     let end = match.index + match[0].length;
     end += clean.slice(end).match(SENTENCE_CLOSERS)?.[0].length ?? 0;
-    // Only a lone full stop is in doubt; "?", "…" and the CJK marks always end one.
+    // Only a lone full stop is in doubt; "?", "…" and the CJK marks and danda always end one.
     if (match[0] === "." && !fullStopEnds(clean.slice(start, match.index), clean.slice(end))) continue;
     sentences.push(clean.slice(start, end).trim());
     start = end;

@@ -147,6 +147,16 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|die\s+vorliegende\s+(?:bewertung|analyse)\b"
     + r"|cette\s+(?:[éÉ]valuation|analyse)\b|(?:ce|le\s+pr[éÉ]sent)\s+rapport\b"
     + r"|la\s+pr[éÉ]sente\s+(?:[éÉ]valuation|analyse)\b"
+    # New report openings use Unicode case folding (including Cyrillic and accented capitals),
+    # with an explicit boundary instead of a Unicode \b that would differ from result.js.
+    + r"|(?u:(?:(?:este|el\s+presente)\s+(?:informe|análisis)|(?:esta|la\s+presente)\s+evaluación"
+    + r"|(?:este|o\s+presente)\s+relatório|(?:esta|a\s+presente)\s+(?:avaliação|análise)"
+    + r"|diese\s+(?:bewertung|analyse)"
+    + r"|(?:настоящий|данный|этот)\s+(?:отч[её]т|анализ)|(?:настоящая|данная|эта)\s+оценка"
+    + r"|(?:(?:يستند|يعتمد)\s+)?هذا\s+(?:التقرير|التقييم|التحليل)"
+    + r"|(?:यह|इस)\s+(?:रिपोर्ट|आकलन|मूल्यांकन|विश्लेषण))(?=\s|[.,;:!?…—–،؛؟।]|$))"
+    + r"|이\s*(?:보고서는|평가는|분석은)|評価対象は|この(?:報告書?|評価|分析|レポート)(?:は|では)"
+    + r"|评估(?:仅(?:使用|基于)|基于|对象)|評估(?:僅(?:使用|基於)|基於|對象)"
     + ")"), _AI)
 _REPORT_MODE = re.compile(_js(
     "本报告" + _DOT + "*(?:决策支持|导向)模式"
@@ -172,8 +182,8 @@ _NEVER_ENDS = re.compile(_js(
     r"(?:^|[\s(\[“\"'‘/—-])(?:e\.g|i\.e|vs|cf|et al|approx|ca|Dr|Inc|Ltd|Corp|Co|Nos?|Figs?|U\.S|U\.K)\Z"), _A)
 _LEADING_ENUMERATOR = re.compile(r"^\(?(?:\d{1,2}|[A-Za-z])\Z", _A)
 _SENTENCE_CLOSERS = re.compile(r"^[)\]\"'”’」』）]+", _A)
-_STOPS = re.compile(r"[.!?。！？]+", _A)
-_SPACE_BEFORE_MARK = re.compile(_js(r"\s+([,.;:!?，。；：！？、])"), _A)
+_STOPS = re.compile(r"[.!?。！？।]+", _A)
+_SPACE_BEFORE_MARK = re.compile(_js(r"\s+([,.;:!?，。；：！？、।])"), _A)
 # A mark left between the bracket and nothing: "(; )", "（、）", "(10%; )" (#1626).
 _MARK_AFTER_OPEN = re.compile(_js(r"([\[(（])\s*[,;，；、]\s*"), _A)
 _MARK_BEFORE_CLOSE = re.compile(_js(r"\s*[,;，；、]\s*([\])）])"), _A)
