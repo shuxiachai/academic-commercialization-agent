@@ -1848,6 +1848,19 @@ _ELEMENT_NAME_PATTERN = re.compile(r"\b(?:" + "|".join(_ELEMENTS_BY_NAME) + r")\
 # Other standalone symbols are too easily confused with ordinary text.
 _ELEMENT_SYMBOL_PATTERN = re.compile(r"\b(?:Li|Na|Mg|Zn|Al)")
 
+# "iron-air", "Li-ion", "sodium ion". Titles use many different hyphens.
+_BATTERY_PAIR_PATTERN = re.compile(
+    r"\b((?i:" + "|".join(_ELEMENTS_BY_NAME) + r")|Li|Na|K|Mg|Ca|Zn|Al|Fe)[ \-\u2010-\u2015\u2212]((?i:air|ion))\b"
+)
+
+
+def _battery_pairs(text: str) -> set[str]:
+    """Return the pairs of an element and "air" or "ion" in the text, as "Fe-air"."""
+    return {
+        f"{_ELEMENTS_BY_NAME.get(element.lower(), element)}-{partner.lower()}"
+        for element, partner in _BATTERY_PAIR_PATTERN.findall(text)
+    }
+
 
 def _elements_named(text: str) -> set[str]:
     """Recognize whole element names and selected symbols at the start of a word."""
@@ -1875,9 +1888,13 @@ def _other_element_rejection(title: str, abstract: str, topic: str) -> str:
     # named competing chemistry before it takes a slot that an alias or a
     # later lane could fill. Each converter supplies its own search phrase.
     elements = _other_element_only(title, abstract, topic)
-    if not elements:
-        return ""
-    return f"paper names {', '.join(sorted(elements))} and not the topic's element: {title!r}"
+    if elements:
+        return f"paper names {', '.join(sorted(elements))} and not the topic's element: {title!r}"
+    # A zinc-air paper can name iron as its catalyst and still not be about iron-air.
+    topic_pairs, title_pairs = _battery_pairs(topic), _battery_pairs(title)
+    if topic_pairs and title_pairs and not topic_pairs & (title_pairs | _battery_pairs(abstract)):
+        return f"paper is about {', '.join(sorted(title_pairs))} and not the topic's {', '.join(sorted(topic_pairs))}: {title!r}"
+    return ""
 
 
 def _academic_source_from_openalex(
