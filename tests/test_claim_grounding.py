@@ -2534,3 +2534,61 @@ def test_a_limit_is_seen_next_to_other_units_and_currencies(sentence, expected):
 def test_the_words_after_a_figure_are_looked_for_only_next_to_it():
     assert checkable_figures("500 MW" + " " * 60 + "or more") == [("500", "mw")]
     assert checkable_figures("500 MW" + " " * 10 + "or more") == []
+
+
+# Regression tests for #1740: check a source named right next to a figure
+# before reporting the figure as missing from the finding's cited source list.
+def _check_with_sources(claim, cited_ids, sources):
+    return check_report(_Report(
+        findings=[_Finding("F1", claim, cited_ids)],
+        sources=sources,
+    )).checks[0]
+
+
+def test_named_source_next_to_figure_grounds_missing_value():
+    sources = [
+        _Source("A2", _abstract("146 citations.")),
+        _Source("A6", _abstract("1,041 citations.")),
+    ]
+    check = _check_with_sources("Citations: A6 at 1,041; A2 at 146.", ["A2"], sources)
+    assert check.status == "grounded"
+    assert check.ungrounded == ()
+    assert "1041" in check.grounded
+
+
+@pytest.mark.parametrize("claim", [
+    "One review has 1,041 citations.",
+    "Citations: A3 at 1,041.",
+    "A6 is a review; one paper has 1,041 citations.",
+    "Citations: A6 at 1,042.",
+    "A6 is a review, one paper has 1,041 citations.",
+    "(A6 is a review) one paper has 1,041 citations.",
+    "[A6] one paper has 1,041 citations.",
+    "Citations: A99 at 1,041.",
+])
+def test_named_source_fallback_does_not_excuse_unmatched_or_distant_values(claim):
+    sources = [
+        _Source("A2", _abstract("146 citations.")),
+        _Source("A3", _abstract("265 citations.")),
+        _Source("A6", _abstract("1,041 citations.")),
+    ]
+    check = _check_with_sources(claim, ["A2"], sources)
+    assert check.status == "ungrounded"
+    assert check.ungrounded
+
+
+def test_named_source_matches_p_and_m_and_requires_whole_word():
+    sources = [
+        _Source("A1", _abstract("1,041 citations.")),
+        _Source("A2", _abstract("146 citations.")),
+        _Source("P3", _abstract("420 patents.")),
+        _Source("M12", _abstract("850 million USD.")),
+    ]
+    # A12 must not match A1.
+    miss = _check_with_sources("Citations: A12 at 1,041; A2 at 146.", ["A2"], sources)
+    assert miss.status == "ungrounded"
+    assert "1041" in miss.ungrounded
+    # P3 and M12 in the same clause match.
+    hit = _check_with_sources("P3 reports 420 patents, M12 reports 850 million USD, A2 at 146.", ["A2"], sources)
+    assert hit.status == "grounded"
+    assert hit.ungrounded == ()
