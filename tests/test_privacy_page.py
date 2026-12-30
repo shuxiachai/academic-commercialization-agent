@@ -381,6 +381,8 @@ class BrowserStorageClaimsTests(unittest.TestCase):
     _CLAIMS = {
         "ui-language": ("your language choice", "语言选择"),
         "session-token": ("your sign-in session", "登录会话"),
+        "signed-out": ("a signal in local storage to clear the same sign-in from other tabs of this browser",
+                       "一个本地存储信号，用来清除本浏览器其他标签页中的同一登录"),
         "byok-remember-off": ("that choice is remembered in local storage as a mark that holds no key",
                               "这个选择会记在本地存储里，只是一个不含密钥的标记"),
         "aca-theme": ("the light or dark theme if you chose one", "你选过的浅色或深色主题"),
