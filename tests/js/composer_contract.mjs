@@ -1396,6 +1396,40 @@ const scenarios = {
     assert.equal(changes(), null, "Another account cannot inherit corrections");
     assert.equal(f.get("#attachment").hidden, true);
   },
+  async refused_paper_usage() {
+    const zero = {schema_version: 1, record_state: "recorded", coverage: "complete",
+      accounting_scope: "auxiliary_llm", end_to_end_cost_complete: false,
+      call_count: 0, provider_attempt_count: 0, total_tokens: 0,
+      observed_tokens: 0, observed_cost_usd: 0, cost_complete: true, calls: [], pdf_reference: null};
+    const textOf = el => [el.textContent, ...el.children.map(textOf)].join(" ");
+    for (const replacing of [false, true]) {
+      const f = fixture(new Map(), {language: "English"});
+      if (replacing) {
+        const first = f.upload(); f.respond(0, paper); await first;
+      }
+      for (const [usage, expected] of [
+        [{...zero, call_count: 1}, /Invocations: 1/],
+        [{...zero, coverage: "partial"}, /Incomplete/],
+        [{...zero, call_count: null}, /Invocations: —/],
+        [{...zero, call_count: undefined}, /unreadable/],
+        [{...zero, observed_tokens: true}, /unreadable/],
+        [zero, null],
+      ]) {
+        const index = f.requests.length;
+        const pending = f.upload();
+        f.respond(index, {detail: "No text", auxiliary_usage: usage}, 422, "pdf_no_text");
+        await pending;
+        assert.equal(f.get("#toasts").children.at(-1).textContent, actualI18n.t("msg_pdf_no_text"));
+        const row = f.get("#attachment");
+        assert.equal(row.hidden, !replacing && !expected);
+        assert.equal(f.run("attachedPaper?.paper_id"), replacing ? paper.paper_id : undefined);
+        const view = replacing ? byId(row, "paper-replacement-usage") : row;
+        if (expected) assert.match(textOf(view), expected);
+        else if (replacing) assert.ok(!view);
+        else assert.equal(textOf(row).trim(), "");
+      }
+    }
+  },
   async paper_replacement_usage() {
     const usage = {schema_version: 1, record_state: "recorded", coverage: "partial",
       accounting_scope: "auxiliary_llm", end_to_end_cost_complete: false,

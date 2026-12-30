@@ -1757,7 +1757,7 @@ export function timingSummary(timings, recovery = null) {
 /* Whether a helper ledger can be read: "not_recorded", "unreadable", or
  * "recorded" (which includes a record whose saving failed). Its shape is
  * checked once, here, for both ways of saying it. */
-function auxiliaryState(value) {
+export function auxiliaryState(value) {
   if (value == null || value?.record_state === "not_recorded") return "not_recorded";
   const count = v => v === null || (Number.isSafeInteger(v) && v >= 0);
   const cost = v => v === null || (typeof v === "number" && Number.isFinite(v) && v >= 0);
