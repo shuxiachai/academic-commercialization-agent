@@ -406,6 +406,13 @@ def _reads_as_c_rate(match: re.Match, text: str, suffix: str) -> bool:
     return suffix != "C" or bool(_C_RATE_LEAD.search(text, 0, match.start()))
 
 
+#: 上下游 is "upstream and downstream", 左右两侧 "both sides", 以下简称 "hereafter".
+_CHINESE_LIMIT_AFTER = r"[及或]?(?:以[上内內]|以下(?![简簡])|左右(?![两兩侧側])|上下(?!游))"
+_UNIT_BEFORE_CHINESE_LIMIT = re.compile(
+    r"[^\s，。；：、" + _CJK_LETTERS + r"]{0,20}(?=" + _CHINESE_LIMIT_AFTER + r")"
+)
+
+
 def _figure_unit(match: re.Match, text: str) -> str:
     return _read_unit(match, text)[0]
 
@@ -414,6 +421,10 @@ def _read_unit(match: re.Match, text: str) -> tuple[str, int]:
     """A figure's unit in its uniform form, and where the unit ends in `text`."""
     raw = (match.group("unit") or "").strip()
     tail = text[match.end():]
+    # Chinese has no space before 以上, which is not part of the unit.
+    before_limit = _UNIT_BEFORE_CHINESE_LIMIT.match(tail)
+    if before_limit:
+        tail = before_limit.group()
     extra = _UNIT_TAIL.match(tail)
     if not raw and extra and _reads_as_c_rate(match, text, extra.group()):
         return _C_RATE, match.end() + extra.end()
@@ -445,17 +456,28 @@ def _read_unit(match: re.Match, text: str) -> tuple[str, int]:
             return found
     return _normalize_unit(raw), match.end()
 
+#: Chinese words before a number that make it a limit or an estimate. 约 also
+#: ends 节约 (save) and 签约 (sign a contract), and 近 ends 最近 (recent).
+_CHINESE_LIMIT_BEFORE = (
+    r"(?:超[过過出越]?了?|突破了?|逾|不足|不到|[不未][满滿]|未[达達]到?|"
+    r"[高低多少大小][于於](?:或?等[于於])?|至[多少]|最[多少高低大小](?:可?[达達]到?|[为為])?|"
+    r"几乎|幾乎|大概|大致|(?<![最附远遠邻鄰临臨靠])近|"
+    r"(?<![节節契条條公合预預签簽违違履续續租邀解缔締])[约約][为為]?)"
+)
+
 #: Words that turn a following round number into a bound rather than a
 #: quotation. "above 100 GPa" is the analyst's threshold, and is a correct
 #: sentence when the sources say 120 and 140 — so demanding that 100 appear
 #: in a source reports a sound inference as a fabrication. A *precise* figure
 #: survives these: "approximately 26.1%" is still quoting 26.1.
 _BOUND_QUALIFIERS = re.compile(
-    r"(?:\b(?:above|over|under|below|beyond|exceed(?:s|ing)?|more than|less than|"
-    r"fewer than|greater than|at least|at most|up to|within|nearly|almost|"
+    r"(?:\b(?:above|over|under|below|beyond|exceed(?:s|ed|ing)?|surpass(?:es|ed|ing)?|"
+    r"top(?:s|ped|ping)|(?:more|less|fewer|greater|higher|lower|larger|smaller) than(?: or equal to)?|"
+    r"in excess of|upwards? of|(?:just|f[ae]ll(?:s|ing)?) short of|"
+    r"at least|at most|up to|within|nearly|almost|"
     r"around|about|approximately|approx\.|roughly|circa|close to|"
     r"as many as|as much as|as high as|as low as|a maximum of|a minimum of)|"
-    r"~|>=|<=|>|<|≥|≤)"
+    r"~|>=|<=|>|<|≥|≤|" + _CHINESE_LIMIT_BEFORE + r")"
     r"(?:\s+(?:the|a|an))?"
     r"(?:\s*(?:[$€£¥₹]|\b(?:US\$|A\$|USD|EUR|GBP|JPY|CNY|RMB|INR)))?"
     r"\s*$",
@@ -467,10 +489,30 @@ def _ends_with_bound_qualifier(text: str) -> bool:
     """Whether the last words of `text` are one of `_BOUND_QUALIFIERS`.
 
     Only the end can match, so only the end is searched. The longest of these
-    words has 13 characters; searching the whole text for every figure made
+    words has 24 characters; searching the whole text for every figure made
     the time grow with the square of its length.
     """
     return _BOUND_QUALIFIERS.search(text.rstrip()[-40:]) is not None
+
+
+#: The same after a number and its unit. "500 MW or more than 10%" and "500 MW
+#: or over 10%" go on with another figure, and "500 MW + 20 MW" is a sum.
+_LIMIT_AFTER = re.compile(
+    r"(?<![\s\d])\+(?![\w/−-]|\s*\d)|\s*(?:" + _CHINESE_LIMIT_AFTER + r"|"
+    r"\(?or\s+(?:(?:more|less|fewer|greater|higher|lower|better)\b(?!\s+than\b)|so\b|"
+    r"(?:above|below|over|under)\b(?!\s+(?:[$€£¥₹]\s*)?\d))|"
+    r"and\s+(?:above|over|up|more|higher|below|under|lower|less)\s*(?=[.,;:)|]|$))",
+    re.IGNORECASE,
+)
+
+
+def _stated_as_limit(text: str, start: int, end: int) -> bool:
+    """Whether the figure at `text[start:end]`, with its unit, is a limit or an estimate.
+
+    Findings and sources both use this, so they follow the same rule. After the
+    figure, too, only a short piece of the text is searched.
+    """
+    return _ends_with_bound_qualifier(text[:start]) or _LIMIT_AFTER.match(text, end, end + 40) is not None
 
 
 #: A claim is shown whole up to this length. Of a longer one, the page gets the
@@ -635,13 +677,14 @@ def _power_of_ten(raw: str) -> str | None:
     return f"{sign_clean}1e{exp}"
 
 
-def _is_bounded_power(raw: str, before: str) -> bool:
-    """Whether this is a power of ten behind a bound word or `≈`.
+def _is_bounded_power(match: re.Match, text: str) -> bool:
+    """Whether this is a power of ten stated as a limit or behind `≈`.
 
     It is a round number even when a negative exponent makes it a decimal.
     """
-    return _power_of_ten(raw) is not None and bool(
-        before.rstrip().endswith("≈") or _ends_with_bound_qualifier(before)
+    return _power_of_ten(match.group("num")) is not None and (
+        text[: match.start()].rstrip().endswith("≈")
+        or _stated_as_limit(text, match.start(), _read_unit(match, text)[1])
     )
 
 
@@ -808,14 +851,13 @@ def _read_figures(
         if (not unit or unit.startswith(_UNKNOWN_UNIT)) and 1900 <= value <= 2100 and "." not in number:
             continue
 
-        # A round number behind a comparative is a bound the analyst chose,
+        # A round number next to a comparative is a bound the analyst chose,
         # not a figure taken from a source. All three flags this screen
         # produced on the first baseline it was run against were of this
         # shape — "more than 10 years", "above 100 GPa" — and all three were
         # sound sentences. A check that reports correct reasoning as
         # fabrication is one people stop reading.
-        before = text[: match.start()]
-        if ("." not in number and _ends_with_bound_qualifier(before)) or _is_bounded_power(raw, before):
+        if ("." not in number and _stated_as_limit(text, match.start(), end)) or _is_bounded_power(match, text):
             continue
 
         # A recognised base with an unsupported suffix (1 cm², 2 kg/foo) is
@@ -1039,7 +1081,7 @@ def _stated_as_bounded_power(number: str, haystack: str) -> bool:
     reason to report a claim of "10⁻² S/cm" as absent from its source.
     """
     return any(
-        _is_bounded_power(match.group("num"), haystack[: match.start()])
+        _is_bounded_power(match, haystack)
         and _same_numeric_value(number, _normalize_number(match.group("num")))
         for match in _FIGURE_RE.finditer(haystack)
     )
@@ -1166,7 +1208,7 @@ def _word_ranges(text: str) -> list[_WordRange]:
 
 
 def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
-    """Whether a cited source states this round value in the same or a convertible unit after a bound word.
+    """Whether a cited source states this round value in the same or a convertible unit as a limit.
 
     `checkable_figures()` leaves out round numbers after words such as "up to",
     "over" or "at least" so an analyst's threshold is not demanded of a source.
@@ -1174,7 +1216,7 @@ def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
     for an unqualified figure nor proof that the figure is absent.
     """
     for match in _FIGURE_RE.finditer(haystack):
-        source_unit = _figure_unit(match, haystack)
+        source_unit, end = _read_unit(match, haystack)
         if source_unit.startswith(_UNKNOWN_UNIT):
             continue
         try:
@@ -1183,7 +1225,7 @@ def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
             continue
         # Check for a decimal point on the source text as written, before unit
         # conversion turns an integer like "500 mV" into "0.5 V".
-        if "." in observed or not _ends_with_bound_qualifier(haystack[: match.start()]):
+        if "." in observed or not _stated_as_limit(haystack, match.start(), end):
             continue
         candidate: str | None = observed
         if source_unit != unit:
