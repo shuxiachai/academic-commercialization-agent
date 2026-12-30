@@ -418,6 +418,54 @@ class SelfServiceTests(_AccountsHttp):
         self.assertEqual(receipts.forget_owner(self.outputs, "user:999"), 1)
 
 
+class SignedOutRefusalTests(_AccountsHttp):
+    """The access gate's 401 says why without a sentence to read."""
+
+    PATHS = ("/api/runs", "/api/quota")
+
+    def _refused(self, path, headers=None):
+        response = self.client.get(path, headers=headers)
+        self.assertEqual(response.status_code, 401, response.text)
+        return response
+
+    def test_signed_out_gets_a_reason_code_and_the_same_body(self):
+        for path in self.PATHS:
+            with self.subTest(path=path):
+                response = self._refused(path)
+                self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
+                self.assertEqual(response.headers["X-Error-Code"], "sign_in_required")
+                self.assertEqual(response.json(), {
+                    "detail": "Sign in to use this deployment.", "accounts": self.client.get("/api/auth/config").json()})
+
+    def test_an_unknown_or_ended_session_gets_no_reason_code(self):
+        # The page takes a 401 with a code for a refusal that leaves the session alone.
+        token = self._signup()["token"]
+        self.client.post("/api/auth/logout", headers=self._bearer(token))
+        for path in self.PATHS:
+            for sent in ("not-a-session", token):
+                with self.subTest(path=path, ended=sent == token):
+                    response = self._refused(path, self._bearer(sent))
+                    self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
+                    self.assertNotIn("X-Error-Code", response.headers)
+
+    def test_access_codes_alone_add_neither_header(self):
+        with patch.dict("os.environ"), patch.object(access, "ACCESS_CODE", "code-1"):
+            del os.environ["ACCOUNTS_DB"]
+            for path in self.PATHS:
+                with self.subTest(path=path):
+                    response = self._refused(path)
+                    self.assertNotIn("WWW-Authenticate", response.headers)
+                    self.assertNotIn("X-Error-Code", response.headers)
+
+    def test_the_schema_lists_the_refusal(self):
+        paths = app.openapi()["paths"]
+        for method, path in (("get", "/api/runs"), ("get", "/api/quota"), ("post", "/api/plan")):
+            with self.subTest(path=path):
+                refusal = paths[path][method]["responses"]["401"]
+                self.assertIn("Sign in, then retry", refusal["description"])
+                self.assertIn("sign_in_required", refusal["headers"]["X-Error-Code"]["schema"]["enum"])
+
+
 class EndedSessionMutationTests(_AccountsHttp):
     """An old page must learn sign-in ended before any run or receipt is read."""
 

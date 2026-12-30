@@ -801,12 +801,18 @@ async def _access_gate(request: Request, call_next):
     who = identity.resolve(request)
     if who.anonymous and identity.required():
         body = {"detail": _ANONYMOUS_DETAIL()}
+        headers = {}
         if accounts.enabled():
             # The refusal tells the page what the gate should offer, so the
             # boot stays one request whether the deployment uses codes or
             # accounts; the shipped-client smoke accounts for every request.
             body["accounts"] = _accounts_config()
-        return JSONResponse(body, status_code=401)
+            headers["WWW-Authenticate"] = "Bearer"
+            # The page reads a 401 without a code as the end of its session
+            # (web/static/js/api.js), so a refused session gets none.
+            if "Authorization" not in request.headers:
+                headers["X-Error-Code"] = "sign_in_required"
+        return JSONResponse(body, status_code=401, headers=headers)
     # Who answered, if anyone — GET /api/runs uses this to show each code
     # holder or account only the runs made under their own identity. None
     # means "don't filter": with neither codes nor accounts configured there
@@ -2292,7 +2298,8 @@ async def check_saved_keys(http_request: Request, response: Response) -> KeyChec
 
 
 @app.get("/api/quota", response_model=DailyQuota | None, tags=["runs"],
-         responses={503: _refusal_response("Quota accounting is unavailable; retry later")})
+         responses={401: _refusal_response("Sign in, then retry", "sign_in_required"),
+                    503: _refusal_response("Quota accounting is unavailable; retry later")})
 def daily_quota(http_request: Request) -> DailyQuota | None:
     """Paid operations left today for this code or account; null when uncapped.
 
@@ -2314,7 +2321,9 @@ def daily_quota(http_request: Request) -> DailyQuota | None:
     response_model=PlanPreview,
     tags=["runs"],
     responses={
-        401: _refusal_response("Add the account's API keys before requesting a preview", "byok_required"),
+        401: _refusal_response(
+            "Sign in, then retry; an account without saved API keys must add them first",
+            "byok_required", "sign_in_required"),
         404: {"description": "Plan previews are turned off on this deployment"},
         429: _refusal_response(
             "Wait for the preview allowance or general request limit to reset before retrying",
@@ -3338,7 +3347,8 @@ def retrieval_health_summary(
 
 
 @app.get("/api/runs", response_model=RunList, tags=["runs"],
-         responses={503: _refusal_response("Run history is unavailable; retry later")})
+         responses={401: _refusal_response("Sign in, then retry", "sign_in_required"),
+                    503: _refusal_response("Run history is unavailable; retry later")})
 def list_runs(http_request: Request, limit: int = Query(default=50, ge=1, le=200),
               offset: int = Query(default=0, ge=0, le=100_000)) -> RunList:
     """List runs, newest first — scoped to the calling code's own history.
