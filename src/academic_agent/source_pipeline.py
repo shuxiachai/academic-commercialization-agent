@@ -742,6 +742,12 @@ _MARKET_REPORT_SOFT_CAP = 4
 # Maximum Serper results processed per query; limits first-query slot exhaustion
 # so subsequent queries in the same domain have a chance to contribute sources.
 _SERPER_MAX_RESULTS_PER_QUERY = 8
+# Starts the audit reason of a web query that got no answer; crew_inputs looks for
+# it. No colon: api/retrieval_health.py must still find the client's note behind it.
+_SEARCH_FAILED = "No answer. "
+# Each failed query was already tried up to three times, so a backend that is
+# down is not asked for the rest.
+_MAX_FAILED_QUERIES_IN_A_ROW = 2
 # Market domain: at most this many accepted sources per query, so the eight
 # slots are shared between deployment, market-size and revenue queries instead
 # of going to whichever query runs first. The cap above was meant to do this,
@@ -786,6 +792,15 @@ class SearchAudit(BaseModel):
     result_count: int
     accepted_source_ids: list[str] = Field(default_factory=list)
     rejected_reasons: list[str] = Field(default_factory=list)
+
+
+class _NoQueryAnswered(SourceCollectionError):
+    """Every web query of a pass failed; ``audits`` names the ones that were sent."""
+
+    def __init__(self, message: str, audits: list[SearchAudit]) -> None:
+        super().__init__(message)
+        self.audits = audits
+
 
 class AuthorityCoverage(BaseModel):
     """Whether a clinical topic reached the authority records it needs.
@@ -916,9 +931,17 @@ class SourceCollection(BaseModel):
         # that the technology has no commercial activity. The report writer is
         # told which is which, in words, because the reader of the report has
         # no other way to find out.
+        # Between the two is a domain where only some searches failed. Its audit
+        # rows say so.
+        partly_failed = {
+            audit.domain
+            for audit in self.audit
+            if any(reason.startswith(_SEARCH_FAILED) for reason in audit.rejected_reasons)
+        } - set(self.failed_domains)
+        notices = []
         if self.failed_domains:
             names = ", ".join(sorted(self.failed_domains))
-            retrieval_notice = (
+            notices.append(
                 f"RETRIEVAL FAILURE — the {names} evidence domain(s) could not be "
                 "searched for this run because the retrieval backend failed, not "
                 "because nothing exists. You MUST state this plainly in the "
@@ -928,12 +951,22 @@ class SourceCollection(BaseModel):
                 "and do not describe the landscape in those domains as empty, "
                 "sparse, or undeveloped."
             )
-        else:
-            retrieval_notice = (
+        if partly_failed:
+            names = ", ".join(sorted(partly_failed))
+            notices.append(
+                f"PARTIAL RETRIEVAL FAILURE — some of the searches for the {names} "
+                "evidence domain(s) failed, so sources may be missing there. You "
+                "MUST state this plainly in the Evidence Limitations section and "
+                "name the affected domain(s). Do NOT treat few or no sources in "
+                "those domains as evidence about the technology."
+            )
+        if not notices:
+            notices.append(
                 "All evidence domains were searched successfully. Where a domain "
                 "has few or no sources, that is a finding about the technology "
                 "and may be reported as such."
             )
+        retrieval_notice = "\n\n".join(notices)
         if self.scope_warning:
             retrieval_notice = f"{retrieval_notice}\n\n{self.scope_warning}"
 
@@ -1114,6 +1147,126 @@ def _crossref_title(item: dict[str, Any]) -> str:
     if isinstance(titles, list) and titles:
         return _clean_text(str(titles[0]))
     return ""
+
+
+_NUMBER_WORD_MAP = {
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+    "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13",
+    "fourteen": "14", "fifteen": "15", "sixteen": "16", "seventeen": "17",
+    "eighteen": "18", "nineteen": "19", "twenty": "20",
+}
+_UK_US_EXACT = {
+    "ageing": "aging",
+    "aluminium": "aluminum",
+    "behaviour": "behavior",
+    "behaviours": "behaviors",
+    "cancelled": "canceled",
+    "cancelling": "canceling",
+    "catalogue": "catalog",
+    "centre": "center",
+    "centres": "centers",
+    "colour": "color",
+    "colours": "colors",
+    "defence": "defense",
+    "dialogue": "dialog",
+    "favour": "favor",
+    "fibre": "fiber",
+    "fibres": "fibers",
+    "flavour": "flavor",
+    "grey": "gray",
+    "honour": "honor",
+    "labelled": "labeled",
+    "labelling": "labeling",
+    "labour": "labor",
+    "licence": "license",
+    "litre": "liter",
+    "litres": "liters",
+    "metre": "meter",
+    "metres": "meters",
+    "modelled": "modeled",
+    "modelling": "modeling",
+    "multicentre": "multicenter",
+    "odour": "odor",
+    "offence": "offense",
+    "programme": "program",
+    "programmes": "programs",
+    "signalled": "signaled",
+    "signalling": "signaling",
+    "sulphur": "sulfur",
+    "travelled": "traveled",
+    "travelling": "traveling",
+    "tumour": "tumor",
+    "tumours": "tumors",
+    "vapour": "vapor",
+}
+_UK_US_SUFFIXES = (
+    ("isations", "izations"),
+    ("isation", "ization"),
+    ("ising", "izing"),
+    ("ised", "ized"),
+    ("ises", "izes"),
+    ("ise", "ize"),
+    ("ysing", "yzing"),
+    ("ysed", "yzed"),
+    ("yses", "yzes"),
+    ("yse", "yze"),
+    ("centres", "centers"),
+    ("centre", "center"),
+    ("metres", "meters"),
+    ("metre", "meter"),
+)
+_SUBTITLE_DELIMITER_RE = re.compile(r"[:(\u2013\u2014]| - ")
+
+
+def _normalize_title_token(token: str) -> str:
+    if token in _NUMBER_WORD_MAP:
+        return _NUMBER_WORD_MAP[token]
+    if token in _UK_US_EXACT:
+        return _UK_US_EXACT[token]
+    if len(token) >= 6:
+        for uk_suffix, us_suffix in _UK_US_SUFFIXES:
+            if token.endswith(uk_suffix):
+                stem = token[: -len(uk_suffix)]
+                if stem:
+                    return stem + us_suffix
+    return token
+
+
+def _normalized_title_spans(title: str) -> list[tuple[str, int, int]]:
+    lowered = title.lower()
+    return [
+        (_normalize_title_token(match.group(0)), match.start(), match.end())
+        for match in _WORD_PATTERN.finditer(lowered)
+    ]
+
+
+def _is_subtitle_match(shorter_tokens: list[str], longer_title: str, longer_spans: list[tuple[str, int, int]]) -> bool:
+    if len(shorter_tokens) < 4 or len(longer_spans) <= len(shorter_tokens):
+        return False
+    if [tok for tok, _, _ in longer_spans[: len(shorter_tokens)]] != shorter_tokens:
+        return False
+    prefix_end = longer_spans[len(shorter_tokens) - 1][2]
+    next_start = longer_spans[len(shorter_tokens)][1]
+    return _SUBTITLE_DELIMITER_RE.search(longer_title[prefix_end:next_start]) is not None
+
+
+def _is_same_paper_title(left: str, right: str) -> bool:
+    left_spans = _normalized_title_spans(left)
+    right_spans = _normalized_title_spans(right)
+    if not left_spans or not right_spans:
+        return False
+    left_tokens = [tok for tok, _, _ in left_spans]
+    right_tokens = [tok for tok, _, _ in right_spans]
+    if left_tokens == right_tokens:
+        return True
+    if len(left_tokens) < len(right_tokens):
+        if _is_subtitle_match(left_tokens, right, right_spans):
+            return True
+    elif len(right_tokens) < len(left_tokens):
+        if _is_subtitle_match(right_tokens, left, left_spans):
+            return True
+    return False
 
 
 def _title_similarity(left: str, right: str) -> float:
@@ -1348,38 +1501,66 @@ def _published_date(item: dict[str, Any], *, as_of: date | None = None) -> date 
     return first_future
 
 
-_WEB_TITLE_PREFIX_RE = re.compile(r"^\s*\[pdf\]\s*", re.IGNORECASE)
+_WEB_TITLE_PREFIX_RE = re.compile(r"^\s*(?:\[pdf\]|\(pdf\))\s*", re.IGNORECASE)
 _WEB_TITLE_SUFFIX_RE = re.compile(r"\s+(?:-|–|—|\|)\s+[^-|–—|]{2,40}\s*$")
 _WEB_TITLE_ELLIPSIS_RE = re.compile(r"(?:\.{3}|…)\s*$")
 _WEB_TITLE_LAST_CHUNK_RE = re.compile(r"\s+\S+\s*$")
+_WHOLE_TITLE_TIER = 2
 
 
-def _strip_web_title_affixes(title: str) -> str:
-    cleaned = _WEB_TITLE_PREFIX_RE.sub("", title.strip())
-    return _WEB_TITLE_SUFFIX_RE.sub("", cleaned).strip()
+def _strip_web_title_candidates(title: str) -> list[tuple[int, str]]:
+    whole = _WEB_TITLE_PREFIX_RE.sub("", title.strip()).strip()
+    if not whole:
+        return []
+    candidates = [(_WHOLE_TITLE_TIER, whole)]
+    current = whole
+    for tier in (1, 0):
+        shortened = _WEB_TITLE_SUFFIX_RE.sub("", current).strip()
+        if not shortened or shortened == current:
+            break
+        candidates.append((tier, shortened))
+        current = shortened
+    return candidates
 
 
-def _crossref_web_title_score(web_title: str, candidate_title: str) -> float | None:
-    stripped = _strip_web_title_affixes(web_title)
+def _crossref_web_title_rank(
+    web_title: str, candidate_title: str
+) -> tuple[int, int, float] | None:
     cand_tokens = _WORD_PATTERN.findall(candidate_title.lower())
-    if not stripped or not cand_tokens:
+    if not cand_tokens:
         return None
-    ellipsis = _WEB_TITLE_ELLIPSIS_RE.search(stripped)
-    if ellipsis:
-        before_cut = stripped[: ellipsis.start()].rstrip()
-        without_last = _WEB_TITLE_LAST_CHUNK_RE.sub("", before_cut).strip()
-        prefix_tokens = _WORD_PATTERN.findall(without_last.lower())
-        if len(prefix_tokens) >= 4 and cand_tokens[: len(prefix_tokens)] == prefix_tokens:
-            return SequenceMatcher(
-                None,
-                " ".join(prefix_tokens),
-                " ".join(cand_tokens),
+    cand_compact = "".join(cand_tokens)
+    for tier, stripped in _strip_web_title_candidates(web_title):
+        ellipsis = _WEB_TITLE_ELLIPSIS_RE.search(stripped)
+        if ellipsis:
+            before_cut = stripped[: ellipsis.start()].rstrip()
+            without_last = _WEB_TITLE_LAST_CHUNK_RE.sub("", before_cut).strip()
+            prefix_tokens = _WORD_PATTERN.findall(without_last.lower())
+            if (
+                len(prefix_tokens) >= 4
+                and cand_tokens[: len(prefix_tokens)] == prefix_tokens
+            ):
+                ratio = SequenceMatcher(
+                    None,
+                    " ".join(prefix_tokens),
+                    " ".join(cand_tokens),
+                ).ratio()
+                return (tier, 1, ratio)
+            continue
+        web_tokens = _WORD_PATTERN.findall(stripped.lower())
+        if not web_tokens:
+            continue
+        if web_tokens == cand_tokens:
+            ratio = SequenceMatcher(
+                None, stripped.lower(), candidate_title.lower()
             ).ratio()
-        return None
-    web_tokens = _WORD_PATTERN.findall(stripped.lower())
-    if not web_tokens or web_tokens != cand_tokens:
-        return None
-    return SequenceMatcher(None, stripped.lower(), candidate_title.lower()).ratio()
+            return (tier, 1, ratio)
+        if "".join(web_tokens) == cand_compact:
+            ratio = SequenceMatcher(
+                None, stripped.lower(), candidate_title.lower()
+            ).ratio()
+            return (tier, 0, ratio)
+    return None
 
 
 def _resolve_crossref_item(
@@ -1390,19 +1571,24 @@ def _resolve_crossref_item(
     link = str(result.get("link", ""))
     snippet = str(result.get("snippet", ""))
 
+    best_item: dict[str, Any] | None = None
+    best_rank: tuple[int, int, float] | None = None
     doi = _extract_doi(link, snippet)
     if doi:
         item = crossref.lookup_doi(doi)
-        if item and _crossref_web_title_score(title, _crossref_title(item)) is not None:
-            return item, ""
+        if item:
+            rank = _crossref_web_title_rank(title, _crossref_title(item))
+            if rank is not None:
+                if rank[0] == _WHOLE_TITLE_TIER:
+                    return item, ""
+                best_item = item
+                best_rank = rank
 
-    best_item: dict[str, Any] | None = None
-    best_score = -1.0
     for item in crossref.search_title(title):
-        score = _crossref_web_title_score(title, _crossref_title(item))
-        if score is not None and score > best_score:
+        rank = _crossref_web_title_rank(title, _crossref_title(item))
+        if rank is not None and (best_rank is None or rank > best_rank):
             best_item = item
-            best_score = score
+            best_rank = rank
     if best_item is not None:
         return best_item, ""
     last_error = getattr(crossref, "last_error", None)
@@ -3899,10 +4085,26 @@ def _collect_domain(
     )
     _pat_kws = _topic_keywords(research_topic) if domain == "patent" else frozenset()
 
+    answered = False
+    failure: SourceCollectionError | None = None
+    failed_in_a_row = 0
     for query in queries:
         if len(accepted) >= maximum_sources:
             break
-        response = searcher(query)
+        try:
+            response = searcher(query)
+        except SourceCollectionError as exc:
+            audits.append(SearchAudit(
+                domain=domain, query=query, result_count=0,
+                rejected_reasons=[f"{_SEARCH_FAILED}{exc}"],
+            ))
+            failure = exc
+            failed_in_a_row += 1
+            if failed_in_a_row == _MAX_FAILED_QUERIES_IN_A_ROW:
+                break
+            continue
+        answered = True
+        failed_in_a_row = 0
         organic = response.get("organic", [])
         results = [item for item in organic if isinstance(item, dict)]
         if query in product_pages_first:
@@ -4113,6 +4315,9 @@ def _collect_domain(
         if len(accepted) >= maximum_sources:
             break
 
+    if failure is not None and not answered:
+        raise _NoQueryAnswered(str(failure), audits) from failure
+
     # Fill remaining market slots from the sources held back above, when
     # nothing else filled them. Those from a site and an issuer still within
     # their shares go first, in the order they arrived; a site or an issuer
@@ -4242,7 +4447,7 @@ def _collect_academic_primary(
                 n = min(len(new_tokens), len(ex_tokens))
                 if len(new_tokens & ex_tokens) / n < _TITLE_PREFILTER_OVERLAP:
                     continue
-            if _title_similarity(source.title, existing.title) >= _TITLE_NEAR_DUP_THRESHOLD:
+            if _is_same_paper_title(source.title, existing.title):
                 audit.rejected_reasons.append(
                     f"near-duplicate of '{existing.title}': {source.title}"
                 )
@@ -4538,7 +4743,7 @@ def _relaxed_top_up_factory(
                 )
                 if source is None or any(
                     _document_keys(source) & _document_keys(other)
-                    or _title_similarity(source.title, other.title) >= _TITLE_NEAR_DUP_THRESHOLD
+                    or _is_same_paper_title(source.title, other.title)
                     for other in (*kept, *added)
                 ):
                     continue
@@ -5043,6 +5248,7 @@ def collect_source_collection(
                 if len(academic) >= maximum_sources:
                     break
         except SourceCollectionError as _fb_err:
+            all_audits.extend(getattr(_fb_err, "audits", []))
             all_audits.append(SearchAudit(
                 domain="academic",
                 query="[Serper-Fallback]",
@@ -5230,7 +5436,7 @@ def collect_source_collection(
             # Lens already returned is still worth having, and an assessment
             # without the web-search supplement beats no assessment at all.
             failed_domains["patent"] = str(exc)
-            serper_patents, serper_patent_audits = [], []
+            serper_patents, serper_patent_audits = [], getattr(exc, "audits", [])
         patent_audits.extend(serper_patent_audits)
         patents.extend(serper_patents)
 
@@ -5258,7 +5464,7 @@ def collect_source_collection(
             query_map["market"],
             market_searcher, resolved_crossref, url_checker,
             resolved_date, normalized_topic,
-            minimum_sources=max(2, minimum_sources - 1),
+            minimum_sources=0,
             maximum_sources=maximum_sources,
             blocked_dois={src.doi for src in academic if src.doi is not None},
             blocked_titles=academic_titles,
@@ -5277,8 +5483,13 @@ def collect_source_collection(
         # typically TRL 2-5"). An empty market domain caused by an outage
         # would therefore produce a confident, low, and wrong score. The
         # difference has to travel with the data, not be inferred from it.
+        #
+        # minimum_sources=0 means finding one market source, or none, is a
+        # result rather than a failure: reaching here means a search backend
+        # raised, so failed_domains only ever names a domain that was not
+        # searched (#1629).
         failed_domains["market"] = str(exc)
-        market, market_audits = [], []
+        market, market_audits = [], getattr(exc, "audits", [])
     all_audits.extend(market_audits)
 
     # ── Company-news coverage guard ───────────────────────────────────────────
@@ -5327,8 +5538,8 @@ def collect_source_collection(
                     else:
                         continue  # no market_report to replace; skip
                 break  # one company-news source secured is enough
-        except SourceCollectionError:
-            pass
+        except SourceCollectionError as exc:
+            all_audits.extend(getattr(exc, "audits", []))
 
     # Supplement market with native-language search when input is non-English.
     if native_serper is not None and native_topic and len(market) < maximum_sources:
@@ -5348,8 +5559,8 @@ def collect_source_collection(
             )
             all_audits.extend(native_market_audits)
             market.extend(native_market)
-        except SourceCollectionError:
-            pass
+        except SourceCollectionError as exc:
+            all_audits.extend(getattr(exc, "audits", []))
 
     # Before the filters, which count what they keep against a minimum: a
     # repeat counted there would stand in for a source they then drop.

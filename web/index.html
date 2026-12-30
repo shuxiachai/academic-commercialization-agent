@@ -573,6 +573,16 @@
           <p class="compose__sub" data-i18n="compose_sub">Sources are retrieved and validated before six AI agents assess commercialization potential. Reports show references, evidence gaps, and applicability limits.</p>
           <p class="compose__samples"><a href="/samples" id="compose-samples" data-i18n="compose_samples_no_key">Browse sample reports — no key needed</a></p>
 
+          <!-- Shown on the start page when the sidebar is off-screen on a phone
+               or collapsed on desktop, mirroring #verify-notice in the sidebar.
+               paintVerifyNotice() keeps at most one unhidden so a screen reader
+               announces it once. -->
+          <div class="verify-notice verify-notice--compose" id="compose-verify-notice" role="status" hidden>
+            <span id="compose-verify-text"></span>
+            <button type="button" id="compose-verify-resend" data-i18n="verify_resend">Send again</button>
+            <button type="button" id="compose-verify-correct" data-i18n="email_correct_link" hidden>Wrong address? Change it</button>
+          </div>
+
           <form id="compose-form" novalidate>
             <div class="composer" id="composer">
               <textarea
@@ -823,10 +833,12 @@
             <!-- For a reader of someone else's run, in place of what its
                  owner is shown: when it was assessed and on which model,
                  then #run-elapsed says how long it took in all (run.js
-                 readerHeader). Empty and hidden for the owner. -->
+                 readerHeader). The owner's date and whole duration appear
+                 only on paper. -->
             <span id="run-assessed" hidden></span>
             <span id="run-model" hidden></span>
             <span class="tabular" id="run-elapsed">0:00</span>
+            <span class="tabular" id="run-print-elapsed" hidden></span>
             <button type="button" class="run-notify" id="run-notify" hidden>· Notify me when done</button>
             <span id="run-sources"></span>
             <details class="run-usage" id="run-usage-details" hidden>

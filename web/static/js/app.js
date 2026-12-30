@@ -450,7 +450,7 @@ function paintHeader(progress) {
   // your provider's console", stage times, a paragraph about resuming) and
   // said "3:57" of an assessment that took 29 minutes over two runs. A
   // reader is told when it was assessed, on which model, and how long it
-  // took in all (run.js readerHeader); the owner's header is unchanged.
+  // took in all (run.js readerHeader); the owner's screen keeps its own clock.
   // What the reads return is not changed either: only what is drawn.
   const reader = viewerMode || !mayModify(progress);
   const header = runView.readerHeader(progress);
@@ -468,6 +468,13 @@ function paintHeader(progress) {
   const model = $("#run-model");
   model.textContent = view?.model ? `${view.assessed ? "· " : ""}${view.model}` : "";
   model.hidden = !model.textContent;
+
+  // The owner's paper has the assessment date, so it needs the same wording
+  // and complete duration as the reader's header, even for a resumed run.
+  const elapsed = $("#run-elapsed");
+  elapsed.classList?.toggle("run-elapsed--screen-only", !reader);
+  $("#run-print-elapsed").textContent = !reader && header.seconds !== null
+    ? `${header.assessed ? "· " : ""}${runView.readerTime(header.timeKey, header.seconds)}` : "";
 
   // The reader's time is the whole assessment's, and nothing where it is not known for certain.
   const lead = view && (view.assessed || view.model) ? "· " : "";
@@ -488,7 +495,7 @@ function paintHeader(progress) {
     startClock(view ? view.seconds : elapsed_seconds ?? 0, elapsedText, live ? paintDeadline : null);
   } else {
     stopClock();
-    $("#run-elapsed").textContent = elapsedText(view ? view.seconds : elapsed_seconds);
+    elapsed.textContent = elapsedText(view ? view.seconds : elapsed_seconds);
   }
 
   // What recent runs on this model took from this step on, for a run still going.
@@ -3503,11 +3510,20 @@ const workbench = $("#workbench");
 const collapseBtn = $("#collapse-btn");
 const NARROW = window.matchMedia("(max-width: 860px)");
 
-function syncCollapseButton() {
-  const expanded = NARROW.matches
+const VERIFY_NOTICES = [
+  { root: "#verify-notice", text: "#verify-text", resend: "#verify-resend", correct: "#verify-correct", inSidebar: true },
+  { root: "#compose-verify-notice", text: "#compose-verify-text", resend: "#compose-verify-resend", correct: "#compose-verify-correct", inSidebar: false },
+];
+
+function sidebarOnScreen() {
+  return NARROW.matches
     ? workbench.dataset.sidebarOpen === "true"
     : workbench.dataset.collapsed !== "true";
-  collapseBtn.setAttribute("aria-expanded", String(expanded));
+}
+
+function syncCollapseButton() {
+  collapseBtn.setAttribute("aria-expanded", String(sidebarOnScreen()));
+  paintVerifyNotice();
 }
 
 collapseBtn.addEventListener("click", () => {
@@ -3706,7 +3722,7 @@ function handleSessionEnded() {
   accountKeysSaved = false;
   setAccountMenu(false);
   $("#account-badge").hidden = true;
-  $("#verify-notice").hidden = true;
+  paintVerifyNotice();
   paintTrialNote();
   toast(t("msg_session_ended"), "error");
   void showGate();
@@ -3748,11 +3764,22 @@ function applyAccountMode(me) {
   reconcileComposerDraft();
 }
 
+// Keep the sidebar and start-page verify notices mutually exclusive via `hidden`,
+// so the off-screen copy is absent from both layout and the accessibility tree (#1384).
 function paintVerifyNotice() {
-  const notice = $("#verify-notice");
-  notice.hidden = !accountMode || accountVerified;
-  if (!notice.hidden) $("#verify-text").textContent = t("verify_notice").replace("{email}", accountEmail);
-  $("#verify-correct").hidden = notice.hidden || !authConfig?.notices;
+  const show = accountMode && !accountVerified;
+  const onSidebar = sidebarOnScreen();
+  const text = show ? t("verify_notice").replace("{email}", () => accountEmail ?? "") : "";
+  for (const slot of VERIFY_NOTICES) {
+    const notice = $(slot.root);
+    if (!notice) continue;
+    const active = show && (slot.inSidebar ? onSidebar : !onSidebar);
+    notice.hidden = !active;
+    const textEl = $(slot.text);
+    if (textEl) textEl.textContent = text;
+    const correctEl = $(slot.correct);
+    if (correctEl) correctEl.hidden = !active || !authConfig?.notices;
+  }
 }
 
 // Update the existing identity without resetting the composer, keys or history.
@@ -3822,9 +3849,12 @@ document.addEventListener("visibilitychange", async () => {
   shownTabAsking = false;
 });
 
+let resendingVerification = false;
 async function sendVerificationAgain(button) {
-  if (button.disabled) return;
-  button.disabled = true;
+  if (resendingVerification || button.disabled) return;
+  resendingVerification = true;
+  const buttons = new Set([button, ...VERIFY_NOTICES.map((slot) => $(slot.resend)).filter(Boolean)]);
+  for (const control of buttons) control.disabled = true;
   // The form's message is what sent the reader to this button; it is dealt with now.
   if (button === $("#settings-email-resend")) $("#settings-email-error").hidden = true;
   const generation = accountGeneration;
@@ -3849,10 +3879,13 @@ async function sendVerificationAgain(button) {
       toast(t(err.code === "verification_cooldown" ? "verify_cooldown" : "verify_failed"), "error");
     }
   } finally {
-    button.disabled = false;
+    resendingVerification = false;
+    for (const control of buttons) control.disabled = false;
   }
 }
-$("#verify-resend").addEventListener("click", () => sendVerificationAgain($("#verify-resend")));
+for (const slot of VERIFY_NOTICES) {
+  $(slot.resend)?.addEventListener("click", () => sendVerificationAgain($(slot.resend)));
+}
 $("#settings-email-resend").addEventListener("click", () => sendVerificationAgain($("#settings-email-resend")));
 
 /* The page a verification link opens. The token is sent from here, by POST,
@@ -4029,7 +4062,7 @@ async function exitCredentials() {
   $("#byok-badge").hidden = true;
   $("#code-badge").hidden = true;
   $("#account-badge").hidden = true;
-  $("#verify-notice").hidden = true;
+  paintVerifyNotice();
   $("#pane-run").hidden = true;
   $("#pane-compose").hidden = true;
   // The run that was open must not stay named in the tab behind the gate.
@@ -4209,11 +4242,14 @@ const openAccountSettings = () => {
   showAccountSettings();
 };
 $("#account-manage").addEventListener("click", openAccountSettings);
-$("#verify-correct").addEventListener("click", () => {
+const openEmailCorrection = () => {
   if (!accountMode || accountVerified || !authConfig?.notices || submitting || extracting || pendingResumes.size) return;
   showAccountSettings();
   $("#settings-email").focus();
-});
+};
+for (const slot of VERIFY_NOTICES) {
+  $(slot.correct)?.addEventListener("click", openEmailCorrection);
+}
 // From a run that is going: where the finish email is turned on.
 $("#run-leave-notify").addEventListener("click", openAccountSettings);
 

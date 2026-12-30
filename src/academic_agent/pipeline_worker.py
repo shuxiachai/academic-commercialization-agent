@@ -883,6 +883,11 @@ def main() -> None:
     checkpoint_snapshot: dict[str, Any] = {}
     check_rejections = CheckRejectionRecorder()
 
+    # Set once a request that timed out or broke was sent again: the provider may
+    # charge for the lost one, which usage never counts, so from then on the
+    # cost is a lower limit.
+    lost_attempt = threading.Event()
+
     def snapshot_usage(*, emit: bool = False) -> dict[str, Any] | None:
         nonlocal usage_snapshot
         with usage_lock:
@@ -894,12 +899,14 @@ def main() -> None:
                 usage_snapshot = _merge_usage_snapshots(usage_snapshot, candidate)
             if usage_snapshot is None:
                 return None
+            if lost_attempt.is_set():
+                usage_snapshot["cost_complete"] = False
             if emit:
                 cost = usage_snapshot.get("cost_usd")
                 cost_text = "unknown" if cost is None else f"${float(cost):.4f}"
                 if not usage_snapshot.get("cost_complete", True):
                     unpriced = ", ".join(usage_snapshot.get("unpriced_models") or ())
-                    cost_text += f" (at least; unpriced: {unpriced})"
+                    cost_text += f" (at least; unpriced: {unpriced})" if unpriced else " (at least)"
                 print(
                     f"[usage] {usage_snapshot.get('total_tokens', 0)} tokens over "
                     f"{usage_snapshot.get('total_requests', 0)} requests, {cost_text}",
@@ -1277,6 +1284,9 @@ def main() -> None:
         def _on_llm_attempt(record: dict) -> None:
             # Every provider attempt, including the ones the transport killed
             # and usage never counts, lands in the step log with its agent.
+            # A rate limit or a refused parameter ("adapted") costs nothing.
+            if record.get("retry") and record.get("outcome") in ("timeout", "error"):
+                lost_attempt.set()
             idx = agent_role_to_idx.get(str(record.get("stage") or ""), tracker.completed)
             _write_step({
                 "agent_idx": idx,

@@ -598,3 +598,35 @@ def test_keyboard_focus_is_kept_across_attach_remove_and_refused_resume(language
                             encoding="utf-8", timeout=30, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS focus_preservation" in result.stdout
+
+
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+def test_verify_notice_moves_to_start_page_when_sidebar_is_off_screen(language):
+    """Issue #1384: On a phone or a collapsed desktop sidebar, the verify-email
+    notice appears on the start page with Send again and Wrong address? Change it,
+    keeping only one notice unhidden and updating the refusal copy."""
+    node = shutil.which("node")
+    assert node, "Node is required for the verify-notice seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+                             "verify_notice_placement", language], capture_output=True, text=True,
+                            encoding="utf-8", timeout=30, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS verify_notice_placement" in result.stdout
+
+
+def test_start_page_verify_notice_markup_styles_and_refusal_wording():
+    """Issue #1384: index.html carries the start-page notice, collapsed-sidebar CSS
+    targets only the sidebar's notice, and refusal text names Send again, not sidebar."""
+    root = Path(__file__).resolve().parents[1]
+    index = (root / "web" / "index.html").read_text(encoding="utf-8")
+    css = (root / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
+    i18n = (root / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
+
+    assert 'id="compose-verify-notice" role="status" hidden' in index
+    assert 'id="compose-verify-text"' in index
+    assert 'id="compose-verify-resend" data-i18n="verify_resend"' in index
+    assert 'id="compose-verify-correct" data-i18n="email_correct_link" hidden' in index
+    assert '.workbench[data-collapsed="true"] .sidebar .verify-notice { display: none; }' in css
+    assert '.workbench[data-collapsed="true"] .verify-notice { display: none; }' not in css
+    assert 'msg_email_unverified: "Verify your email address first: open the link we sent, or press Send again."' in i18n
+    assert 'msg_email_unverified: "请先验证邮箱：打开我们发给你的链接，或点“重新发送”。"' in i18n

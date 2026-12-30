@@ -134,7 +134,20 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v33: the decision card reads Traditional Chinese conclusions written with
 #: 啓, 絶, 証, 録 or 祇 the same as with 啟, 絕, 證, 錄 or 只.
 #: v35: removing citations from the brief leaves no empty brackets or extra spaces.
-DISPLAY_MARK = "report-display:v35"
+#: v36: the decision card reads more English and French conditions on a GO, such
+#: as "on the condition that", "provided" and "à la condition que", as conditional.
+#: v36: the decision card reads a Spanish, Portuguese, Italian, German, French or
+#: Russian conclusion that goes on with a condition or a reason.
+#: v36: the decision card says no clear conclusion was found, not that the report has none.
+#: v36: when the quality review falls back, the PDF's automated-checks line says
+#: the reviewer did not complete and the writer draft was delivered unchanged.
+#: v36: a group of citations goes off the brief in one piece, so that no comma,
+#: semicolon or 、 is left between the codes: "([A1]; [P2])" gives "Costs fell.".
+#: v36: the brief finds the summary sentence, the route and the first gate of a
+#: Traditional Chinese report.
+#: v37: the brief reads more Japanese and Chinese gate labels and the step
+#: after a bold label, and skips Japanese sentences introducing the report.
+DISPLAY_MARK = "report-display:v37"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

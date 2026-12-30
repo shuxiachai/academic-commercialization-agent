@@ -8,6 +8,7 @@ upload the literal secrets below while appearing to pass.
 from __future__ import annotations
 
 import os
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -50,6 +51,34 @@ class ObservabilityConfigurationTests(unittest.TestCase):
                 text = (root / relative).read_text(encoding="utf-8")
                 self.assertIn(expected, text)
                 self.assertNotIn(f"PHOENIX_COLLECTOR_ENDPOINT={wrong_root}", text)
+
+    def test_local_examples_send_traces_to_the_grpc_port(self) -> None:
+        """phoenix.otel moves a localhost address to 4317 but keeps its path.
+
+        With /v1/traces at the end it speaks HTTP to the gRPC port, and no
+        trace arrives.
+        """
+        from phoenix.otel import BatchSpanProcessor, GRPCSpanExporter
+
+        root = Path(__file__).resolve().parent.parent
+        for relative in (".env.example", "docs/observability.md"):
+            with self.subTest(relative=relative):
+                text = (root / relative).read_text(encoding="utf-8")
+                self.assertNotIn("http://localhost:6006/v1/traces", text)
+                # The image refuses traces without an API key by default.
+                self.assertIn("-e PHOENIX_ENABLE_AUTH=false", text)
+                addresses = re.findall(
+                    r"PHOENIX_COLLECTOR_ENDPOINT=(http://localhost\S*)", text
+                )
+                self.assertEqual(len(addresses), 1)
+
+                env = {"PHOENIX_COLLECTOR_ENDPOINT": addresses[0]}
+                with patch.dict(os.environ, env, clear=True):
+                    processor = BatchSpanProcessor()
+                self.addCleanup(processor.shutdown)
+                exporter = processor.span_exporter
+                self.assertIsInstance(exporter, GRPCSpanExporter)
+                self.assertEqual(exporter._endpoint, "localhost:4317")
 
     def test_disabled_is_explicit_and_imports_no_backend(self) -> None:
         with patch.dict(os.environ, {}, clear=True), \

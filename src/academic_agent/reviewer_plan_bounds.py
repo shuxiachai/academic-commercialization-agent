@@ -236,7 +236,7 @@ def bound_reviewer_guardrail(
         if (
             not ok
             and isinstance(result, str)
-            and "Report is too short (" in result
+            and result.startswith("Reviewer output has blocking issues:")
             and not raw.lstrip().startswith("{")
             and not _REPORT_HEADING.search(raw)
         ):

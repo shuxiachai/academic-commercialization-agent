@@ -286,6 +286,37 @@ def test_citations_leave_no_empty_brackets_or_extra_spaces_in_the_brief():
         assert brief_lines(scores, case["markdown"])["summary"] == page["summary"] == expected
 
 
+def test_a_group_of_citations_goes_off_in_one_piece():
+    """Two codes in a sentence left their separator behind: "([A1]; [P2])" gave
+    "(; )", "[A1], [P2]" gave ",", and "（[A1]、[A2]）" gave "（、）". The whole
+    group goes at once now, in both the PDF's brief and the page's (#1626)."""
+    cases = [
+        ("Costs fell ([A1]; [P2]).", "Costs fell."),
+        ("Costs fell ([A1] and [P2]).", "Costs fell."),
+        ("Costs fell [A1], [P2].", "Costs fell."),
+        ("Yields rose [A1], [P2], and costs fell.", "Yields rose, and costs fell."),
+        ("Costs fell (10%; [A1]).", "Costs fell (10%)."),
+        ("成本下降（[A1]、[A2]）。", "成本下降。"),
+        ("成本下降[A1]、[A2]。", "成本下降。"),
+        ("Costs fell [A1] and rose [P2] later.", "Costs fell and rose later."),
+        # Chinese writes no space before 和 / 与 / 及, and an English list may run
+        # "[A1], [A2], and [P3]": both joins are still only between two codes.
+        ("成本下降[A1]和[A2]。", "成本下降。"),
+        ("成本下降（[A1]和[A2]）。", "成本下降。"),
+        ("成本下降[A1]与[A2]。", "成本下降。"),
+        ("成本下降[A1]及[A2]。", "成本下降。"),
+        ("Costs fell [A1], [A2], and [P3].", "Costs fell."),
+        ("Costs fell ([A1], [A2], and [P3]).", "Costs fell."),
+        # A word that belongs to the sentence stays.
+        ("Yields rose [A1], [P2], and costs fell.", "Yields rose, and costs fell."),
+        ("成本下降[A1]和产量上升[A2]。", "成本下降和产量上升。"),
+    ]
+    scores = {"overall_score": 61.0}
+    inputs = [{"scores": scores, "markdown": _report(summary)} for summary, _ in cases]
+    for case, page, (_, expected) in zip(inputs, _page(inputs), cases, strict=True):
+        assert brief_lines(scores, case["markdown"])["summary"] == page["summary"] == expected
+
+
 def test_a_first_step_cut_from_behind_its_label_starts_with_a_capital():
     """The public sample perovskite-silicon-tandem (2026-11-21) showed its first
     step as "out-license to an established crystalline-silicon module
@@ -532,6 +563,35 @@ def test_a_deferred_conclusion_reads_a_listed_first_gate():
     _same(cases)
 
 
+def test_first_gate_in_japanese_and_chinese_and_the_step_after_a_bold_name():
+    """#1587: the brief should name the first gate, even if only its label is bold."""
+    scores = {"overall_score": 61.0}
+    summary = "試作品は第三者による性能評価を終えた。"
+    expected = [
+        ("- **フェーズ0：特許調査。** 必要証拠：調査報告書。", "フェーズ0：特許調査：調査報告書。"),
+        ("- **ステージ1：特許調査。** 必要証拠：調査報告書。", "ステージ1：特許調査：調査報告書。"),
+        ("- **段階1：特許調査。** 必要証拠：調査報告書。", "段階1：特許調査：調査報告書。"),
+        ("- **门槛 0：专利检索**", "门槛 0：专利检索"),
+        ("- **关口 0（拨款前）：** 完成专利检索。再作决定。", "关口 0（拨款前）：完成专利检索。"),
+        ("- **Gate 0:** complete the patent search. Then decide.", "Gate 0: complete the patent search."),
+        ("- **Gate 0**: file a patent. Then decide.", "Gate 0: file a patent."),
+        ("- **Gate 1: Pilot.** Evidence needed: field data.", "Gate 1: Pilot: field data."),
+        ("- **Phase 1 (2026–2028)**", "If the decision is to proceed, the preferred route is: "
+         "Out-license to a module maker."),
+    ]
+    for label in ("门槛", "フェーズ", "ステージ"):
+        expected.append((f"- **第 0 {label}：調査**", f"第 0 {label}：調査"))
+    for label in ("门槛", "フェーズ", "ステージ", "ゲート"):
+        expected.append((f"| {label} | 必要証拠 |\n|---|---|\n| 特許調査 | 調査報告書。 |", "特許調査：調査報告書。"))
+    cases = [{"scores": scores, "verdict": "defer", "markdown": _report(
+        "本レポートは意思決定支援モードで作成した。" + summary, _ROUTE + "\n\n" + plan)} for plan, _ in expected]
+    for case, page, (plan, step) in zip(cases, _page(cases), expected, strict=True):
+        pdf = brief_lines(scores, case["markdown"], verdict="defer")
+        assert pdf["next"] == page["next"] == step, plan
+        assert pdf["summary"] == page["summary"] == summary, plan
+    _same(cases)
+
+
 def test_a_scorecard_without_risks_or_opportunities():
     _same([
         {"scores": {"overall_score": 50, "key_risks": [], "key_opportunities": []}, "markdown": _report("", "")},
@@ -632,6 +692,107 @@ def test_chinese_and_japanese_gate_tables_routes_and_report_sentences_are_found(
         if summary:
             assert ours["summary"] == summary and page["summary"] == summary
     _same(cases)
+
+
+# #1316: a made-up report as one would be written in Taiwan, under
+# HEADING_TRANSLATIONS' headings.
+_TW_REPORT = """# 學術成果商業化評估：可降解鎂合金骨釘
+## 執行摘要
+**評估模式：** 決策支援。
+
+本報告彙整八篇論文與四件專利。需要說明的是，本報告以決策支援模式撰寫。該技術已完成動物實驗，但量產品質仍缺乏佐證 [A1]。
+## 5. 商業化機會與建議
+### 5.1 評估模式與決策者
+評估模式：決策支援。
+
+- **決策者：** 技術移轉辦公室。
+### 5.2 唯一主要商業化路線
+**主要路線：授權給骨科器材廠商，由廠商負責查驗登記 [P1]。**
+### 5.3 分階段行動計畫
+| 階段 | 必要工作與所需證據 | 通過標準 |
+|---|---|---|
+| 第一階段：資料查核 | 取得完整的動物實驗資料與軟體驗證紀錄 [A2]。目前沒有這些資料。 | 由決策者確認 |
+## 證據侷限性
+- 只有八篇論文，且僅讀取摘要 [A1]。
+"""
+
+
+def test_a_traditional_chinese_report_gives_its_summary_route_and_first_gate():
+    """#1316: the rules knew only Simplified words, so the scope line stood as
+    the summary and the scorecard's opportunity as the first step."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    summary = "該技術已完成動物實驗，但量產品質仍缺乏佐證。"
+    route = "授權給骨科器材廠商，由廠商負責查驗登記。"
+    gate = "第一階段：資料查核：取得完整的動物實驗資料與軟體驗證紀錄。目前沒有這些資料。"
+    ungated = _TW_REPORT[:_TW_REPORT.index("### 5.3")] + _TW_REPORT[_TW_REPORT.index("## 證據"):]
+    expected = [(_TW_REPORT, None, route, "route"), (_TW_REPORT, "go", route, "route"),
+                (_TW_REPORT, "defer", gate, "gate"), (_TW_REPORT, "no_go", gate, "gate"),
+                (_TW_REPORT.replace("商業化機會與建議", "商業化機遇與建議"), "defer", gate, "gate"),
+                (ungated, "defer", "If the decision is to proceed, the preferred route is: " + route, "step")]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict} for markdown, verdict, _, _ in expected]
+    for case, page, (_, verdict, step, kind) in zip(cases, _page(cases), expected, strict=True):
+        for lines in (brief_lines(scores, case["markdown"], verdict=verdict), page):
+            assert (lines["summary"], lines["next"], lines["next_kind"]) == (summary, step, kind)
+    _same(cases)
+    # The PDF says whose route it is in the report's language; the page, in the reader's.
+    assert brief_lines(scores, ungated, verdict="defer", language="Traditional Chinese")["next"] == (
+        "如果決定推進，首選路線是：" + route)
+
+
+def test_each_traditional_chinese_wording_is_read_as_its_simplified_one_is():
+    """#1316: every word the rules know in Traditional Chinese, on the page and in Python."""
+    license_it, step = "授權給骨科器材廠商。", "- 與骨科器材廠商洽談授權 [A1]。"
+    talks = "與骨科器材廠商洽談授權。"
+    steps = [(f"**{label}：** 授權給骨科器材廠商 [A1]。", None, license_it)
+             for label in ("首選路線", "首要路徑", "主要途徑", "主導路線", "主路線", "唯一主要路線",
+                           "首選商業化路線", "首選商品化路徑", "主要事業化途徑", "建議")]
+    steps += [(f"**{label}**\n\n授權給骨科器材廠商 [A1]。", None, license_it)
+              for label in ("首選商業化路線", "主要商品化路徑", "主要事業化途徑")]
+    steps += [("### 5.2 首選路徑\n\n授權給骨科器材廠商 [A1]。", None, license_it),
+              ("### 首選路徑：授權給骨科器材廠商。", None, license_it)]
+    # What the section says about itself is passed over; a step for the decision maker is a step.
+    steps += [(f"- **{label}：** 技術移轉辦公室。\n{step}", None, talks)
+              for label in ("評估模式", "決策主體", "決策所有者", "決策負責人", "決策責任人", "決策背景", "決策情境",
+                            "決策者", "責任決策者", "負責決策人", "證據基礎", "推薦理由", "建議理由")]
+    steps += [("- 決策者應先取得授權 [A1]。", None, "決策者應先取得授權。")]
+    steps += [(f"**{title}**\n\n- 已有三家廠商投入。", None, title)
+              for title in ("機會一：無鉛鈣鈦礦", "機遇 2：無鉛鈣鈦礦", "路徑一：無鉛鈣鈦礦", "途徑一：無鉛鈣鈦礦")]
+    steps += [(f"| {gate} | {evidence} |\n|---|---|\n| 資料查核 | 第三方測試報告 [A5] |", "defer", "資料查核：第三方測試報告")
+              for gate, evidence in (("階段", "所需證據"), ("門控", "所需佐證"), ("關口", "證據需求"),
+                                     ("關卡", "必要工作與所需證據"))]
+    steps += [(f"**{name}：技術查證**\n- {evidence}：第三方測試報告。", "no_go", f"{name}：技術查證：第三方測試報告。")
+              for name, evidence in (("第一階段", "所需證據"), ("第二關", "所需佐證"), ("第 1 關口", "證據需求"),
+                                     ("第一關卡", "所需證據"), ("階段一", "所需證據"), ("門控 1", "所需證據"),
+                                     ("關口 1", "所需證據"), ("關卡 1", "所需證據"))]
+    steps += [(f"**首選路線：** {route} [A1]。", "defer", f"{route}。")
+              for route in ("暫不投入量產", "暫緩投資", "切勿投入量產", "放棄此路線", "終止試產", "拒絕追加投資")]
+    steps += [(f"**首選路線：** {route} [A1]。", "defer",
+               f"If the decision is to proceed, the preferred route is: {route}。")
+              for route in ("不僅授權，也提供技術支援", "不單提供樣品，也提供資料")]
+
+    finding = "該技術已完成動物實驗。"
+    summaries = [(f"{sentence}{finding}", finding) for sentence in (
+        "本報告彙整八篇論文。", "本報告書彙整八篇論文。", "本評估彙整八篇論文。", "本報告彙整論文。評估模式為方向性評估。",
+        "需要明確的是，資料有限。", "需要說明的是，資料有限。", "需要釐清的是，資料有限。",
+        "就鎂合金骨釘而言，本報告採決策支援模式。", "就鎂合金骨釘而言，本報告採決策支持模式。",
+        "就鎂合金骨釘而言，本報告採導向模式。", "就鎂合金骨釘而言，本報告採方向性模式。",
+        "評估對象為骨釘（上述決策背景為委託方提供的未經核實資料）。",
+        "評估對象為骨釘（上述決策情境為委托方提供的未經查證數據）。",
+        "門檻如下：已核准的成功標準為良率九成。", "門檻如下：已批准的成功標準為良率九成。",
+        "評估對象為骨釘，決策方為廠商，決策事項為是否授權。", "評估對象為骨釘，決策者為廠商，決策期限為六月。")]
+    summaries += [(f"{sentence}後續再談授權。", sentence) for sentence in (
+        "決策期限為六月，屆時須完成動物實驗。", "如本報告引用的資料所示，良率已達九成。",
+        # Japanese, which shares these characters, is read as before.
+        "本報告で扱う技術は動物実験を完了した。", "本報告書の対象技術は動物実験を完了した。")]
+
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    cases = [{"scores": scores, "markdown": _report("Pilot lines exist.", text), "verdict": verdict}
+             for text, verdict, _ in steps]
+    cases += [{"scores": scores, "markdown": _report(text), "verdict": None} for text, _ in summaries]
+    want = [("next", line) for *_, line in steps] + [("summary", line) for _, line in summaries]
+    for case, page, (field, line) in zip(cases, _page(cases), want, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict=case["verdict"])
+        assert (ours[field], page[field]) == (line, line), case["markdown"]
 
 
 def test_spanish_french_and_japanese_routes_are_found_without_their_labels():

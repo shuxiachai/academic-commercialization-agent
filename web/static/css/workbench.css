@@ -1985,7 +1985,8 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   line-height: 1.4;
 }
 .verify-notice[hidden] { display: none; }
-.verify-notice #verify-text { width: 100%; overflow-wrap: anywhere; }
+.verify-notice #verify-text,
+.verify-notice #compose-verify-text { width: 100%; overflow-wrap: anywhere; }
 .verify-notice button {
   color: inherit;
   text-decoration: underline;
@@ -1993,8 +1994,14 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   flex-shrink: 0;
   white-space: nowrap;
 }
+/* Start-page copy shown when the sidebar is closed on a phone or collapsed on desktop (#1384). */
+.verify-notice--compose {
+  margin: 0 0 var(--space-4);
+  justify-content: flex-start;
+  column-gap: var(--space-4);
+}
 @media not all and (max-width: 860px) {
-  .workbench[data-collapsed="true"] .verify-notice { display: none; }
+  .workbench[data-collapsed="true"] .sidebar .verify-notice { display: none; }
 }
 
 /* Account panel inside the gate card: laid out like the forms around it. */
@@ -2474,6 +2481,14 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
 
   #run-assessed.run-assessed--print-only {
     /* The owner's header hides #run-assessed on screen; paper still shows when it was made (#742). */
+    display: inline !important;
+  }
+
+  #run-elapsed.run-elapsed--screen-only {
+    display: none;
+  }
+
+  #run-print-elapsed:not(:empty) {
     display: inline !important;
   }
 

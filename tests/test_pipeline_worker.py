@@ -11,6 +11,7 @@ order, not to compute anything.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import sys
@@ -1152,6 +1153,66 @@ class MainEndToEndTests(unittest.TestCase):
         terminal = json.loads((run_dir / "terminal.json").read_text(encoding="utf-8"))
         self.assertEqual(terminal["usage"]["total_tokens"], 100)
         self.assertEqual(terminal["usage_accounting"]["state"], "complete")
+
+    def _run_with_attempts(self, *outcomes, model="qwen3.5-plus"):
+        """A finished run whose first call had these attempts sent again."""
+        from academic_agent import llm_config
+
+        metrics = SimpleNamespace(
+            prompt_tokens=80, cached_prompt_tokens=0, cache_creation_tokens=0,
+            completion_tokens=20, reasoning_tokens=0, total_tokens=100,
+            successful_requests=1,
+        )
+        llm = SimpleNamespace(model=model, get_token_usage_summary=lambda: metrics)
+        crew = MagicMock()
+        crew.agents = [SimpleNamespace(role="Academic", llm=llm)]
+
+        def kickoff(**_kwargs):
+            for number, outcome in enumerate((*outcomes, "returned"), start=1):
+                llm_config._report_attempt({
+                    "stage": "Academic", "call": 1, "attempt": number, "outcome": outcome,
+                    "duration_seconds": 1.0, "retry": outcome != "returned", "error_type": None,
+                })
+            return self._crew_result()
+
+        crew.kickoff.side_effect = kickoff
+        printed = io.StringIO()
+        with patch("academic_agent.crew.AcademicAgent") as agent_cls, \
+             contextlib.redirect_stdout(printed):
+            agent_cls.return_value.crew.return_value = crew
+            run_dir = self._run()
+        line = next(row for row in printed.getvalue().splitlines() if row.startswith("[usage]"))
+        records = [
+            json.loads((run_dir / name).read_text(encoding="utf-8"))
+            for name in ("status.json", "terminal.json")
+        ]
+        return records, line
+
+    def test_a_lost_attempt_that_was_sent_again_makes_the_cost_a_lower_limit(self):
+        """The provider may charge for a request that timed out or broke, and
+        usage counts only the one that came back."""
+        for outcomes in (("timeout",), ("error",), ("timeout", "rate_limited")):
+            with self.subTest(outcomes=outcomes):
+                records, line = self._run_with_attempts(*outcomes)
+                for record in records:
+                    self.assertIs(record["usage"]["cost_complete"], False)
+                    self.assertFalse(record["usage"].get("unpriced_models"))
+                    # How far the run got is another question.
+                    self.assertEqual(record["usage_accounting"]["state"], "complete")
+                self.assertTrue(line.endswith("(at least)"), line)
+
+    def test_an_attempt_the_provider_refused_or_answered_keeps_the_cost_complete(self):
+        for outcomes in ((), ("rate_limited",), ("adapted",), ("empty",)):
+            with self.subTest(outcomes=outcomes):
+                records, line = self._run_with_attempts(*outcomes)
+                for record in records:
+                    self.assertIs(record["usage"]["cost_complete"], True)
+                    self.assertEqual(record["usage_accounting"]["state"], "complete")
+                self.assertNotIn("at least", line)
+
+    def test_a_model_without_a_price_is_still_named_beside_a_lost_attempt(self):
+        _records, line = self._run_with_attempts("timeout", model="mystery-model")
+        self.assertIn("(at least; unpriced: mystery-model)", line)
 
     def test_source_collection_failure_writes_error_not_a_crash(self):
         with patch("academic_agent.source_pipeline.collect_source_collection",

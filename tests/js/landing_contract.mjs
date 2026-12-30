@@ -1634,7 +1634,7 @@ const scenarios = {
   async a_reader_of_a_shared_run_is_shown_a_header_written_for_them() {
     const f = fixture({ access: { status: 200, body: { ok: true } } });
     await settle();
-    for (const id of ["run-assessed", "run-model"]) assert.ok(hiddenAtStart.includes(id), `#${id} starts hidden in the markup`);
+    for (const id of ["run-assessed", "run-model", "run-print-elapsed"]) assert.ok(hiddenAtStart.includes(id), `#${id} starts hidden in the markup`);
     const MODEL = "qwen3.8-2.4t-a95b";
     const PARENT = "20261120T125001Z-" + "b".repeat(32);
     // The two reads of that run, in the shape the API gives them.
@@ -1667,6 +1667,8 @@ const scenarios = {
     // Its owner: the header as it was, every word of it.
     paint({ ...resumed, viewer_can_modify: true });
     assert.deepEqual(line(), [null, null, "3:57", null, "· 29 sources · 12 academic · 8 patent · 9 market"]);
+    assert.equal(f.get("#run-print-elapsed").textContent, "· took 29:28 in all");
+    assert.equal(shown("#run-print-elapsed"), null);
     assert.deepEqual(folds(), [true, true, true, true]);
     assert.match(f.get("#run-usage-label").textContent, /see your provider's console for the exact amount$/);
     assert.match(f.get("#run-lineage").children.join(""), /In all: 29:28 \(3:57 here \+ 25:31 before\)/);
@@ -1675,6 +1677,7 @@ const scenarios = {
     for (const reader of [{ viewer_can_modify: false }, { viewer_can_modify: null }]) {
       paint({ ...resumed, ...reader });
       assert.deepEqual(line(), ["Assessed 20 Nov 2026 (UTC)", `· Model: ${MODEL}`, "· took 29:28 in all", null, ""], JSON.stringify(reader));
+      assert.equal(f.get("#run-print-elapsed").textContent, "", "A shared run has only its existing duration");
       assert.deepEqual(folds(), [false, false, false, false], "No token count, no cost, no stage times, no resume paragraph");
       assert.equal(f.get("#run-assessed").title, "Dates are in UTC.");
       // Not hidden with the words still in them: a hidden fold is still in the page's text.
@@ -1692,6 +1695,13 @@ const scenarios = {
     // The owner again: nothing of the reader's header is left behind.
     paint({ ...resumed, viewer_can_modify: true });
     assert.deepEqual(line(), [null, null, "3:57", null, "· 29 sources · 12 academic · 8 patent · 9 market"]);
+    paint({ ...resumed, viewer_can_modify: true, lineage: { ...resumed.lineage,
+      combined: { ...resumed.lineage.combined, elapsed_complete: false } } });
+    assert.equal(shown("#run-elapsed"), "3:57");
+    assert.equal(f.get("#run-print-elapsed").textContent, "", "The known child time is not the whole assessment time");
+    paint({ ...resumed, viewer_can_modify: true, lineage: null, recovery: null, elapsed_seconds: 1264 });
+    assert.equal(shown("#run-elapsed"), "21:04");
+    assert.equal(f.get("#run-print-elapsed").textContent, "· took 21:04");
 
     const reader = (body) => { paint({ ...resumed, viewer_can_modify: false, ...body }); return line().slice(0, 3); };
     // A run that is not a resume: its own time, said as what it took.

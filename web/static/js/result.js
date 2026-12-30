@@ -1517,6 +1517,24 @@ export function passageIn(blocks, needle, section) {
 const CITATION_RUN = /[[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]/g;
 const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
 
+// A whole group of codes goes at once, so that no sign is left between them:
+// one bracket pair around the group ("([A1]; [P2])", "（[A1]、[A2]）"), the codes
+// tied together in the open ("[A1] and [P2]", "[A1], [P2]"), or — as CITATION_RUN
+// has it — a single code or a plain list inside one bracket pair (#1626).
+const CITATION_CODE_SOURCE = String.raw`[\[(（]\s*[APM]\d+\s*[\])）]`;
+// Chinese writes no space there ("[A1]和[A2]"), and a list may run "[A1], [A2], and [P3]".
+const CITATION_JOIN_SOURCE = String.raw`(?:\s*[,;，；、\/]\s*|[,，]?\s*(?:and|和|与|及)\s*)`;
+const CITATION_GROUP = new RegExp(
+  String.raw`(?:[\(（]\s*${CITATION_CODE_SOURCE}(?:${CITATION_JOIN_SOURCE}${CITATION_CODE_SOURCE})*\s*[\)）]`
+    + `|${CITATION_CODE_SOURCE}(?:${CITATION_JOIN_SOURCE}${CITATION_CODE_SOURCE})+`
+    + String.raw`|[\[(（]\s*[APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*\s*[\])）])`,
+  "gu",
+);
+
+// A mark left alone between the bracket and nothing: "(; )", "（、）", "(10%; )" (#1626).
+const MARK_AFTER_OPEN = /([\[(（])\s*[,;，；、]\s*/gu;
+const MARK_BEFORE_CLOSE = /\s*[,;，；、]\s*([\])）])/gu;
+
 /** Report text with every run of three or more consecutive ids written as the
  * chips write it, "[P1–P8]", for a place that quotes the report without chips.
  * Any other citation stays as the report has it. */
@@ -1533,7 +1551,7 @@ export function shortCitations(text) {
 const SUMMARY_HEADINGS = /executive summary|执行摘要|執行摘要|エグゼクティブサマリー|요약|zusammenfassung|résumé exécutif|resumen ejecutivo|sintesi esecutiva|resumo executivo|Краткое резюме|الملخص التنفيذي|कार्यकारी सारांश/i;
 // Section 5's heading in English, Chinese, Japanese, Spanish, Portuguese,
 // French, Korean, German, Hindi, Russian and Arabic (#1134).
-const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化の機会|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen|व्यावसायीकरण के अवसर|[Вв]озможности коммерциализации|فرص التسويق التجاري/i;
+const RECOMMENDATION_HEADINGS = /commercialization opportunities|商业化机遇|商业化机会|商業化機遇|商業化機會|商業化の機会|oportunidades de comercialización|oportunidades de comercialização|opportunités de commercialisation|상업화 기회|kommerzialisierungschancen|व्यावसायीकरण के अवसर|[Вв]озможности коммерциализации|فرص التسويق التجاري/i;
 const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
@@ -1582,7 +1600,8 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|it is written in (?:orientation|decision[- ]support)\\b"
   + "|assessment mode\\b|no actor-specific\\b|actor-specific go\\s*\\/\\s*no[_-]go\\b"
   + "|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\\b"
-  + "|本(?:报告|评估|分析|文)|本(?:報告|評価|分析)書?は|需要(?:明确|说明|指出)的是|评估模式|評価モード"
+  + "|本(?:报告|评估|分析|文)|本(?:報告書?(?![\\u3040-\\u30ff書])|評估)|本(?:報告|評価|分析)書?は|本レポートは"
+  + "|需要(?:明确|说明|指出|明確|說明|釐清)的是|评估模式|評估模式|評価モード"
   + "|본\\s*(?:보고서는|평가는|분석은)|dieser\\s+bericht\\b|der\\s+vorliegende\\s+bericht\\b"
   + "|die\\s+vorliegende\\s+(?:bewertung|analyse)\\b"
   + "|cette\\s+(?:[éÉ]valuation|analyse)\\b|(?:ce|le\\s+pr[éÉ]sent)\\s+rapport\\b"
@@ -1594,7 +1613,7 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
 // the live site (2026-12-09). Anywhere in a sentence, the mode after "本报告" or
 // "this report" makes it about the report; the decision named without the mode,
 // or the report named without it, does not.
-const REPORT_MODE = /本报告.*(?:决策支持|导向)模式|\bthis\s+report\b.*\b(?:decision[- ]support|orientation)[\s-]mode\b/iu;
+const REPORT_MODE = /本报告.*(?:决策支持|导向)模式|本報告.*(?:決策支[援持]|導向|方向性)模式|\bthis\s+report\b.*\b(?:decision[- ]support|orientation)[\s-]mode\b/iu;
 // A point's bold title is the heading of its first sentence ("**Maturity is
 // uneven.** Robotic-assisted surgery appears established in…"): alone it says
 // little, so a short one is quoted with the sentence it heads.
@@ -1603,9 +1622,9 @@ const TITLE_LIMIT = 60;
 // ("评估对象为……，决策方为……，决策事项为……（上述决策背景为委托方提供的未经核实数据）。")
 // carries the writer's note on where the context came from, repeats the
 // approved success criteria, or names two or more context fields.
-const CONTEXT_NOTE = /上述决策背景为委托方提供的未经核实数据|supplied by the client and not verified|已批准的成功标准为|\bapproved success criteria (?:are|is)\b|\ble contexte d[éÉ]cisionnel (?:pr[éÉ]cise|indique)\b/i;
+const CONTEXT_NOTE = /上述决策背景为委托方提供的未经核实数据|上述決策(?:背景|情境)為委[託托]方提供的未經(?:核實|查證)(?:資料|數據)|supplied by the client and not verified|已批准的成功标准为|已(?:批准|核准)的成功標準為|\bapproved success criteria (?:are|is)\b|\ble contexte d[éÉ]cisionnel (?:pr[éÉ]cise|indique)\b/i;
 function restatesContext(sentence) {
-  return CONTEXT_NOTE.test(sentence) || new Set(sentence.match(/决策(?:方|事项|期限)为/gu) ?? []).size >= 2;
+  return CONTEXT_NOTE.test(sentence) || new Set(sentence.match(/决策(?:方|事项|期限)为|決策(?:方|者|事項|期限)為/gu) ?? []).size >= 2;
 }
 
 // Where a full stop is not the end of a sentence. Until 2026-11-12 every one
@@ -1642,7 +1661,9 @@ function fullStopEnds(before, after) {
 
 /** Text without its citations, bold marks and spare spaces. */
 function cleaned(text) {
-  return text.replace(CITATION_RUN, "").replace(/\*\*/g, "").replace(/\(\s*\)|（\s*）/g, "")
+  return text.replace(CITATION_GROUP, "").replace(/\*\*/g, "")
+    .replace(MARK_AFTER_OPEN, "$1").replace(MARK_BEFORE_CLOSE, "$1")
+    .replace(/\(\s*\)|（\s*）/g, "")
     .replace(/\s+/g, " ").replace(/\s+([,.;:!?，。；：！？、])/gu, "$1").trim();
 }
 
@@ -1732,12 +1753,12 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|نمط التقييم)/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|نمط التقييم)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
 // paragraph that ends "...is preferred because:" is the recommendation itself.
-const BARE_LABEL = /[:：]$|^(?:primary|preferred)(?: commercialization)? route$|^(?:首选|主要)商业化(?:路线|路径)$/iu;
+const BARE_LABEL = /[:：]$|^(?:primary|preferred)(?: commercialization)? route$|^(?:首选|主要)商业化(?:路线|路径)$|^(?:首選|主要)(?:商業化|商品化|事業化)(?:路線|路徑|途徑)$/iu;
 const LABEL_LIMIT = 80;
 // What was still shown as the first step after those two rules, over the same
 // 193 runs (2026-11-12), with the public deployment's own run reading "Primary
@@ -1752,7 +1773,7 @@ const LABEL_LIMIT = 80;
 // own APIs (2026-11-12): "**Cost, capital and time:** not established." and
 // "**Provenance legend.** *Observed facts* are…". The contract asks for both
 // statements and leaves their labels to the model.
-const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|es|e)|rationale|cost, capital and time|provenance legend|责任决策(?:者|人)|证据基础|推荐理由)\s*[:：.。]/iu;
+const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|es|e)|rationale|cost, capital and time|provenance legend|责任决策(?:者|人)|证据基础|推荐理由|(?:責任|負責)決策(?:者|人)|證據基礎|(?:推薦|建議)理由)\s*[:：.。]/iu;
 // A label in front of the step, on the step's own line: the route's
 // ("**Primary Commercialization Route**: A partnership…", or written as a
 // sentence with a remark in brackets) and the recommendation's own
@@ -1760,6 +1781,7 @@ const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|
 // Under a sub-heading that already says "Primary route", the line is labelled
 // "**Route: …**" and no more.
 const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:唯一)?(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
+  + "|(?:唯一)?(?:首選|首要|主要|主導|主)(?:商業化|商品化|事業化)?(?:路線|路徑|途徑)"
   + "|(?:(?:유일한|단일)\\s*)?주요?\\s*(?:상업화\\s*)?경로|primärer kommerzialisierungsweg"
   + "|主(?:たる)?(?:事業化|商業化)?ルート"
   + "|ruta (?:primaria|principal)(?: de comercialización)?"
@@ -1769,7 +1791,7 @@ const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:�
   + "|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
   + "|المسار(?: التجاري)? الرئيسي(?: المقترح)?";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
-const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议)"
+const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议|建議)"
   + LABEL_REMARK + "\\s*(?:[:：.。]|は、)\\s*", "iu");
 // The route itself. Since October 2026 the writer's contract has the section
 // name exactly one primary commercialization route, among statements of mode,
@@ -1795,7 +1817,7 @@ const ROUTE_HEADING = new RegExp("^#{3,}\\s+(?:\\d+(?:\\.\\d+)*[.)]?\\s+)?(?:" +
 // and reasons, which are no better a step than its name.
 const BOLD_ONLY = /^\*\*[^*]+\*\*$/;
 const LIST_ENTRY = /^(?:[-*]\s|\d+[.)]\s|\*[^*\s])/;
-const NUMBERED_OPPORTUNITY = /^(?:opportunity|机遇|机会|路径)\s*[\d一二三四五六七八九十]+\s*[:：.]/iu;
+const NUMBERED_OPPORTUNITY = /^(?:opportunity|机遇|机会|路径|機遇|機會|路徑|途徑)\s*[\d一二三四五六七八九十]+\s*[:：.]/iu;
 
 /** Whether the bold-only line at `index` heads the entries under it. */
 function headsAList(lines, index) {
@@ -1886,15 +1908,15 @@ function firstRecommendation(markdown) {
  * without one, use the recommendation directly. report_brief._first_step
  * is the same rule. */
 const NOT_YET = new Set(["defer", "no_go"]);
-const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|段階|단계)$/i;
-const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|必要な証拠/i;
+const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)$/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
-  "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|段階|ゲート)\\s*[\\d一二三四五六七八九十]+"
-  + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|ゲート))"
+  "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*[\\d一二三四五六七八九十]+"
+  + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|階段|關[口卡]?|ゲート|门槛|フェーズ|ステージ))"
   + LABEL_REMARK + "\\s*(?:[:：.。\\-–—]|$)", "iu");
 const LISTED_EVIDENCE = new RegExp(
-  "(?:^|[\\s.。])(?:evidence\\s+(?:needed|required)|所需证据|证据需求|必要な証拠"
+  "(?:^|[\\s.。])(?:evidence\\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な?証拠"
   + "|evidencia\\s+(?:requerida|necesaria)|preuves\\s+(?:requises|n[éÉ]cessaires))"
   + "[^:：\\n]{0,20}[:：]\\s*(.+)$", "iu");
 const LIST_MARKER = /^\s*(?:[-*]|\d+[.)])\s+/;
@@ -1905,9 +1927,8 @@ const formatGate = (name, needed) => (!needed ? name : name + (/[\u3400-\u9fff]/
 function listedGate(lines) {
   let inside = false;
   let name = null;
-  // A bare gate name ("Phase 1 (2026–2028)") states no step of its own, so
-  // it is no gated plan; a named gate that states no evidence still gives
-  // its name as the step.
+  // A bare label ("Phase 1 (2026–2028)") needs a step after it or evidence.
+  // A named gate states its own step.
   let bare = false;
   for (const line of lines) {
     if (/^##\s/.test(line)) {
@@ -1926,10 +1947,14 @@ function listedGate(lines) {
       if (!gateName) continue;
       name = cand.replace(CLOSING_PUNCT, "");
       bare = !cand.slice(gateName[0].length).trim();
-      const ev = hit[2].replace(/\*+/g, "").match(LISTED_EVIDENCE);
+      const rest = hit[2].replace(/\*+/g, "");
+      const ev = rest.match(LISTED_EVIDENCE);
       if (ev) {
         const needed = sentencesOf(ev[1])[0];
         if (needed) return formatGate(name, needed);
+      } else if (bare) {
+        const step = sentencesOf(rest.trim().replace(/^[:：]+/, ""))[0];
+        if (step) return formatGate(name, step);
       }
       continue;
     }
@@ -1970,7 +1995,7 @@ function firstGate(markdown) {
   return listedGate(lines);
 }
 
-const DECLINING_ROUTE = /^(?:暂不|暂缓|不(?![仅只但单])|放弃|停止|终止|拒绝|(?:do not|don't|decline|halt|stop|no investment|no entry|not (?:to )?(?:invest|proceed|enter|pursue))\b)/i;
+const DECLINING_ROUTE = /^(?:暂不|暂缓|不(?![仅只但单僅單])|放弃|停止|终止|拒绝|暫不|暫緩|切勿|放棄|終止|拒絕|(?:do not|don't|decline|halt|stop|no investment|no entry|not (?:to )?(?:invest|proceed|enter|pursue))\b)/i;
 
 /** The brief's first step, given the conclusion the report states. */
 function firstStep(markdown, verdict) {
@@ -2067,7 +2092,7 @@ const BRIEF_CHANGERS_LIMIT = 4;
  * over, and the first sentence of each of the rest is quoted, up to three.
  * A section with list entries is read by them alone. */
 // The Evidence Limitations heading in English and in every language of HEADING_TRANSLATIONS.
-const LIMITS_HEADING = /^##\s+(?:\d+(?:\.\d+)*[.)]?\s+)?(?:evidence limitations|证据局限|證據侷限|エビデンスの限界|증거의 한계|grenzen der evidenz|limites des éléments probants|limitaciones de la evidencia|limiti delle evidenze|limitações das evidências|ограничения доказательной базы|حدود الأدلة|साक्ष्य की सीमाएँ)/iu;
+const LIMITS_HEADING = /^##\s+(?:\d+(?:\.\d+)*[.)]?\s+)?(?:evidence limitations|证据局限|證據[侷局]限|エビデンスの限界|증거의 한계|grenzen der evidenz|limites des éléments probants|limitaciones de la evidencia|limiti delle evidenze|limitações das evidências|ограничения доказательной базы|حدود الأدلة|साक्ष्य की सीमाएँ)/iu;
 const LIMITS_ENTRY = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/;
 const LABEL_ALONE = /^\*\*[^*]+\*\*\s*[:：.。]?$/;
 const PARAGRAPH_LABEL = /^\*\*[^*]+\*\*\s*[:：.。]?\s*/u;
