@@ -3375,6 +3375,13 @@ function repaintAttachment() {
   syncComposer();  // the remove button is a new one, and disabled while a run is sent
 }
 
+function refusedPaperUsage(usage) {
+  // Only a readable, complete record can establish that no model ran.
+  if (usage?.coverage === "complete" && usage.call_count === 0
+      && usage.record_state === "recorded" && runView.auxiliaryState(usage) === "recorded") return null;
+  return usage ?? null;
+}
+
 async function uploadPaper(file) {
   if (!file) return;
   // Serialize paid extraction, including drop/change events that bypass the
@@ -3436,18 +3443,19 @@ async function uploadPaper(file) {
       }
       return;
     }
+    const usage = refusedPaperUsage(err.auxiliary_usage);
     if (attachedPaper && err instanceof api.ApiError) {
       // A refused replacement keeps the paper that is still attached. Its
       // topic suggestion was offered once already, so don't repeat it.
-      failedReplacementUsage = err.auxiliary_usage ?? null;
+      failedReplacementUsage = usage;
       paintAttachment(attachedPaper, { suggestTopic: false });
       pdfInput.value = "";
     } else {
       clearAttachment();
-      if (err.auxiliary_usage != null) {
+      if (usage !== null) {
         attachment.hidden = false;
         const observation = document.createElement("span");
-        observation.textContent = runView.auxiliarySummary(err.auxiliary_usage);
+        observation.textContent = runView.auxiliarySummary(usage);
         attachment.append(observation);
       }
     }

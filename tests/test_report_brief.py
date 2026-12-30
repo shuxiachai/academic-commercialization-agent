@@ -650,6 +650,43 @@ def test_first_gate_in_japanese_and_chinese_and_the_step_after_a_bold_name():
     _same(cases)
 
 
+def test_first_gate_brackets_separators_and_multilingual_names():
+    """#1683: keep trailing brackets on bold gate labels, strip separators, and recognize more names."""
+    scores = {"overall_score": 55.0}
+    fallback = "If the decision is to proceed, the preferred route is: Out-license to a module maker."
+    expected = [
+        ("- **Phase 1** (2026–2028): Build a pilot line.", "Phase 1 (2026–2028): Build a pilot line."),
+        ("- **Phase 1** – Build a pilot line.", "Phase 1: Build a pilot line."),
+        ("- **Phase 1 –** Build a pilot line.", "Phase 1: Build a pilot line."),
+        ("- **Phase 1** → Build a pilot line.", "Phase 1: Build a pilot line."),
+        ("- **Phase 1:** Build a pilot line.", "Phase 1: Build a pilot line."),
+        ("- **阶段1**（2026–2028年）：建设中试线。", "阶段1（2026–2028年）：建设中试线。"),
+        ("- **Phase 1** (2026–2028)", fallback),
+        ("- **Phase 1** (2026–2028)\n  - Evidence needed: independent pilot data.",
+         "Phase 1 (2026–2028): independent pilot data."),
+        ("- **Milestone 1:** Validate pilot yield.", "Milestone 1: Validate pilot yield."),
+        ("- **Meilenstein 1:** Pilotanlage aufbauen.", "Meilenstein 1: Pilotanlage aufbauen."),
+        ("- **Hito 1:** Construir línea piloto.", "Hito 1: Construir línea piloto."),
+        ("- **Marco 1:** Construir linha piloto.", "Marco 1: Construir linha piloto."),
+        ("- **Этап 1:** Построить пилотную линию.", "Этап 1: Построить пилотную линию."),
+        ("- **المرحلة 1:** بناء خط تجريبي.", "المرحلة 1: بناء خط تجريبي."),
+        ("- **1단계:** 파일럿 라인 구축.", "1단계: 파일럿 라인 구축."),
+        ("- **里程碑1：** 建设中试线。", "里程碑1：建设中试线。"),
+        ("- **Milestone 1** (Q1–Q2) — Validate pilot yield.", "Milestone 1 (Q1–Q2): Validate pilot yield."),
+        ("- **1단계** (2026–2028): 파일럿 라인 구축.", "1단계 (2026–2028): 파일럿 라인 구축."),
+        ("- **Gate 1:** –20 °C cold start is shown.", "Gate 1: –20 °C cold start is shown."),
+        ("- **Gate 1:** -20 °C cold start is shown.", "Gate 1: -20 °C cold start is shown."),
+        ("- **ЭТАП 1:** Построить линию.", "ЭТАП 1: Построить линию."),
+        ("- **Phase 1** (Build a pilot line).", fallback),
+    ]
+    cases = [{"scores": scores, "verdict": "defer", "markdown": _report("Pilot lines exist [A1].", _ROUTE + "\n\n" + plan)}
+             for plan, _ in expected]
+    for case, page, (plan, step) in zip(cases, _page(cases), expected, strict=True):
+        pdf = brief_lines(scores, case["markdown"], verdict="defer")
+        assert pdf["next"] == page["next"] == step, plan
+    _same(cases)
+
+
 def test_a_scorecard_without_risks_or_opportunities():
     _same([
         {"scores": {"overall_score": 50, "key_risks": [], "key_opportunities": []}, "markdown": _report("", "")},

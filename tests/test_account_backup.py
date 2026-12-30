@@ -401,6 +401,44 @@ class ScheduleTests(_Volume):
         with patch.dict("os.environ", {"ACCOUNTS_BACKUP_HOURS": "0"}):
             self.assertIn("the schedule is off", _run("list")[1])
 
+    def test_list_reports_a_damaged_backup_without_hiding_newer_ones(self):
+        """A damaged middle backup must not hide the next restorable one."""
+        for day in range(3):
+            self.assertEqual(account_backup.run_schedule(T0 + day * DAY), 1)
+
+        paths = account_backup.scheduled_backups()
+        self.assertEqual(len(paths), 3)
+
+        # Healthy backups retain their output, order and successful exit code.
+        code, out, err = _run("list")
+        self.assertEqual((code, err), (0, ""))
+        healthy = out.splitlines()
+        self.assertEqual(len(healthy), 4)
+
+        for line, path in zip(healthy[1:], paths, strict=True):
+            self.assertTrue(
+                line.startswith(f"  {path.name}  2 account(s), 1 session(s), "),
+                line,
+            )
+            self.assertIn(f"{path.stat().st_size:,} bytes", line)
+
+        paths[1].write_bytes(b"not a database at all")
+        before = [path.read_bytes() for path in paths]
+
+        code, out, err = _run("list")
+        self.assertEqual(code, 2)
+        rows = out.splitlines()
+        self.assertEqual(len(rows), 4, out + err)
+        self.assertEqual(rows[:2], healthy[:2])
+        self.assertTrue(
+            rows[2].startswith(f"  {paths[1].name}  cannot be restored: "),
+            rows[2],
+        )
+        self.assertIn("cannot be read as a database", rows[2])
+        self.assertEqual(rows[3], healthy[3])
+        self.assertEqual(err, "")
+        self.assertEqual([path.read_bytes() for path in paths], before)
+
     def test_the_service_runs_it_and_says_what_it_keeps(self):
         # In the maintenance loop, with its own check in /health.
         with TestClient(app) as client:

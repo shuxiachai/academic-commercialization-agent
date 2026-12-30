@@ -150,7 +150,14 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v38: the brief skips report openings in more languages and reads Hindi
 #: sentence ends, and the automated-checks line warns on Source coverage when
 #: any evidence domain returned zero sources even though no search failed.
-DISPLAY_MARK = "report-display:v38"
+#: v39: a conclusion, reason or condition longer than the decision card quotes
+#: ends with "…", after a word where a space is near, not at the 600th character
+#: with no sign of a cut.
+#: Also in v39, the brief keeps a bracket remark after a bold gate label as part of the
+#: name, strips a colon/dash/arrow separator, ignores a label with only a
+#: bracket after it, and recognizes Milestone/Meilenstein/Hito/Marco/Этап/
+#: المرحلة/단계/里程碑 gate labels.
+DISPLAY_MARK = "report-display:v39"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

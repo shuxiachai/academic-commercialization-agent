@@ -289,7 +289,8 @@ uv run uvicorn api.main:app --reload
 uv run academic_agent --topic "solid-state batteries for electric vehicles"
 ```
 
-The web client is served at `http://localhost:8000`; OpenAPI is at `/docs`.
+The web client is served at `http://localhost:8000`. `/docs` lists the API's
+routes, from `/openapi.json`.
 HTML/CSS/ES modules in `web/` have no frontend build step. The client supports
 topic/PDF submission, optional Decision Context, languages, scoring profiles,
 progress, history, scorecard/report/source views, reliability details and
@@ -905,7 +906,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v38`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v39`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1016,6 +1017,17 @@ In v38, the brief skips more multilingual report openings and treats the Hindi
 danda (।) as a sentence end. Genuine findings, including 评估结果显示, remain.
 Source coverage is flagged in the automated-checks summary when any evidence
 domain returned zero sources, even if no search failed.
+In v39, a conclusion, a sentence after it or a condition of more than 600
+characters is cut on the decision card at the last space in the final 60
+characters and ends with "…". With no space there, as in Chinese, Japanese or a
+long URL, it is cut at any character. Before, it stopped at the 600th character,
+often in the middle of a word, and nothing showed that text was missing. The
+report below the card has the whole text.
+Also in v39, a bracket remark right after a bold gate label stays part of the label,
+trailing dashes inside the bold label and leading colons, dashes or arrows
+before the step are stripped, a label followed only by a bracket remark names no
+step, and gates labelled Milestone, Meilenstein, Hito, Marco, Этап, المرحلة,
+단계 or 里程碑 are recognized.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

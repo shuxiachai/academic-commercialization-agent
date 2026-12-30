@@ -1317,7 +1317,11 @@ def conclusion_for_display(conclusion: dict[str, Any], report: str,
         if (heading_language in ("Korean", "German") and isinstance(out.get("needle"), str)
                 and isinstance(out.get("statement"), str)):
             # The saved search span can end inside a phrase that display translates.
-            out["needle"] = _needle(out["statement"])
+            # A shortened statement's "…" is not in the report; one the report wrote ends the saved span too.
+            statement = out["statement"]
+            if not item["statement"].endswith(item["needle"]):
+                statement = statement.removesuffix("…")
+            out["needle"] = _needle(statement)
         quoted_lists = ("follows", "items") if heading_language in ("Korean", "German") else ("follows",)
         for key in quoted_lists:
             if isinstance(out.get(key), list):

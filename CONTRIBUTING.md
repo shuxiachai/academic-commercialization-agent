@@ -321,6 +321,7 @@ uv run --group e2e python -m e2e.history_smoke
 uv run --group e2e python -m e2e.cancel_smoke   # keyboard cancellation, refusals and read-only runs
 uv run --group e2e python -m e2e.paper_smoke
 uv run --group e2e python -m e2e.admin_smoke
+uv run --group e2e python -m e2e.docs_smoke
 ```
 
 This uses real Chromium and the real loopback application with fixture runs.
