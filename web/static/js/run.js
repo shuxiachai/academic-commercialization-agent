@@ -1859,6 +1859,8 @@ const FAILURE_STRINGS = {
     quality_checks: "模型的回答没有按要求的格式返回，因此没有通过评估的检查。",
     "quality_checks:own_keys": "你填写的模型的回答没有按要求的格式返回，因此没有通过评估的检查。如果再次出现，请在“API Key”里换一个模型。",
     provider_unreachable: "无法连接上游服务。这不是你的课题或 API Key 的问题。请稍后重试。",
+    provider_error: "模型服务商暂时出错，与你的课题和 API Key 无关。请稍后重试。",
+    "provider_error:own_keys": "你的模型服务商暂时出错，与你的课题和 API Key 无关。请稍后重试。",
     run_time_limit: "本次运行在下一步完成前到了运行时限，这一步被中途停下或没有开始。这不是你的课题或 API Key 的问题。已完成的步骤都已保存。仍用同一个模型时，从检查点续跑只做剩下的部分；如果换了模型，则只沿用检索结果。",
     server_restart: "运行期间服务器更新重启，这次运行被中断。这不是你的课题或 API Key 的问题。",
     unknown: "评估失败。请重试，或把运行 ID 发给运营者。",
@@ -2004,6 +2006,7 @@ export const FAILURE_NEXT = {
   provider_output_limit: ["keys", null],
   provider_rate_limited: ["resume", "resume"],
   provider_unreachable: ["resume", "resume"],
+  provider_error: ["resume", "resume"],
   // Nothing was searched. On an account's own keys it is their model that did
   // not answer; for anyone else the same topic again is what there is to do.
   topic_not_translated: ["keys", "again"],

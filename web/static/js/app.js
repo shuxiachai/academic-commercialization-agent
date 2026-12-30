@@ -1135,7 +1135,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
       } catch (err) {
         cancelling.delete(runId);
         paintCancel();
-        toast(err.code === "network_unreachable" ? t("msg_run_cancel_unknown") : runMutationErrorMessage(err), "error");
+        if (err.code !== "session_ended") toast(err.code === "network_unreachable" ? t("msg_run_cancel_unknown") : runMutationErrorMessage(err), "error");
         // A missing reply can mean the stop already happened. Refusals can
         // race completion too; neither should leave the old Running header.
         if (activeRunId === runId && (err.code === "network_unreachable" || err.status === 409 || err.status === 503)) follower?.poll?.();
@@ -1234,7 +1234,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
           toast(runView.resumedToast(saved, facts?.resume_preview, models), "success");
         }, "resume", resume);
       } catch (err) {
-        toast(operationErrorMessage(err), "error");
+        if (err.code !== "session_ended") toast(operationErrorMessage(err), "error");
       } finally {
         pendingResumes.delete(sourceRunId);
         resume.disabled = paidReceipts.state().uncertain;
@@ -2053,6 +2053,7 @@ async function handleDeleteRun(runId, topic) {
     paintDelete();
   }
   if (failure) {
+    if (failure.code === "session_ended") return;
     const unknown = failure.code === "network_unreachable";
     toast(unknown ? t("msg_run_delete_unknown") : runMutationErrorMessage(failure), "error");
     // Do not remove a local BYOK entry or navigate as if deletion succeeded.

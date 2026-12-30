@@ -2103,6 +2103,20 @@ class _FailureCategory:
     message: str
     deployment: str | None = None
     own_keys: str | None = None
+    # Newly recognised provider phrases run after existing causes, so naming
+    # them cannot take a run into or out of the unreachable-provider refund.
+    late_markers: tuple[str, ...] = ()
+
+    def matches(self, lowered: str, *, late: bool = False) -> bool:
+        for marker in self.late_markers if late else self.markers:
+            if marker.startswith("error code: "):
+                # A status phrase, never a prefix of a longer number such as
+                # "error code: 5000". Other markers keep their literal matching.
+                if re.search(re.escape(marker) + r"(?!\d)", lowered):
+                    return True
+            elif marker in lowered:
+                return True
+        return False
 
     def wording(self, funded_by: str | None) -> str:
         if funded_by == _DEPLOYMENT and self.deployment:
@@ -2131,14 +2145,16 @@ _TRANSPORT_CUT_MARKERS = ("request timed out", "apitimeouterror", "apiconnection
 _PUBLIC_FAILURE_CATEGORIES: tuple[_FailureCategory, ...] = (
     # First, so that nothing written around it is read instead: the marker is
     # the worker's own sentence (llm_config.AnswerRefusedError) when Claude
-    # ends an answer with stop_reason "refusal". No deployment wording: a
-    # content block is not an operator-alertable deployment fault (#1515/#1574).
+    # ends an answer with stop_reason "refusal". Provider inspection phrases
+    # wait until existing causes have been checked. No deployment wording:
+    # content blocks are not operator-alertable deployment faults (#1515/#1574).
     _FailureCategory(
         "provider_content_blocked",
         ("the model declined to answer; nothing it sent was used",),
         "The model provider's content check blocked this request. Reword the topic, then start again.",
         own_keys="Your model provider's content check blocked this request. Reword the topic, "
                  "or name another model under API keys, then start again.",
+        late_markers=("data_inspection_failed", "datainspectionfailed"),
     ),
     # Before other markers, so nothing written around it is read instead: the
     # marker is the worker's own sentence (llm_config.AnswerCutError), which begins with
@@ -2214,6 +2230,7 @@ _PUBLIC_FAILURE_CATEGORIES: tuple[_FailureCategory, ...] = (
         deployment="The deployment's model provider account cannot be billed." + _OPERATOR_SIDE,
         own_keys="Your model provider account cannot be billed. Check its balance with the "
                  "provider, then start again.",
+        late_markers=("insufficient balance", "credit balance is too low", "billing_error", "error code: 402"),
     ),
     _FailureCategory(
         "provider_model_unavailable",
@@ -2316,6 +2333,15 @@ _PUBLIC_FAILURE_CATEGORIES: tuple[_FailureCategory, ...] = (
             "service unavailable",
         ),
         _UNREACHABLE_MESSAGE,
+    ),
+    # After unreachable: "503 - Service Unavailable" keeps that cause and its
+    # refund. A 5xx alone says the provider answered with a fault, not that it
+    # could not be reached; it must not acquire a refund by being named here.
+    _FailureCategory(
+        "provider_error",
+        ("error code: 500", "error code: 502", "error code: 503", "error code: 529", "overloaded_error"),
+        "The model provider had a fault of its own." + _NOT_YOURS + " Retry later.",
+        own_keys="Your model provider had a fault of its own." + _NOT_YOURS + " Retry later.",
     ),
     # The run's own time budget refused a model call before sending it
     # (llm_config._CallBudget.require_window, whose sentence the marker is):
@@ -2427,7 +2453,14 @@ def _public_failure(raw_reason: object, *, funded_by: str | None = None) -> tupl
         unreachable = next(c for c in _PUBLIC_FAILURE_CATEGORIES if c.code == _REFUND_UNREACHABLE)
         return unreachable.code, unreachable.wording(funded_by)
     for category in _PUBLIC_FAILURE_CATEGORIES:
-        if any(marker in lowered for marker in category.markers):
+        if category.code == "provider_error":
+            # Keep every earlier cause, especially the refund-bearing one.
+            # Only previously unrecognised provider text reaches these new
+            # phrases; the run's own time limit remains the final fallback.
+            for extended in _PUBLIC_FAILURE_CATEGORIES:
+                if extended.matches(lowered, late=True):
+                    return extended.code, extended.wording(funded_by)
+        if category.matches(lowered):
             return category.code, category.wording(funded_by)
     return _UNKNOWN_FAILURE
 

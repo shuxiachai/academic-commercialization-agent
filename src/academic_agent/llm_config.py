@@ -13,6 +13,7 @@ import functools
 import math
 import os
 import random
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -566,9 +567,28 @@ _NOT_CURED_BY_WAITING = (
 )
 
 
+def _error_status_code(exc: BaseException) -> int | None:
+    """Read the SDK's error status, including the text CrewAI keeps when wrapping it.
+
+    Structured error status wins over prose. Bare digits are not statuses: request
+    IDs and error details can contain 401, 429 or 503 without meaning any of them.
+    """
+    # Anthropic retains HTTP 200 when an error event arrives after streaming
+    # starts. That status says nothing about the error; its words must decide.
+    for source in (exc, getattr(exc, "response", None)):
+        status = getattr(source, "status_code", None)
+        if isinstance(status, int) and not isinstance(status, bool) and status >= 400:
+            return status
+    match = re.search(r"\bError code:\s*([4-9][0-9]{2})\b", str(exc), re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
 def _is_rate_limit(exc: BaseException) -> bool:
+    status = _error_status_code(exc)
+    if status is not None:
+        return status == 429
     text = f"{type(exc).__name__}: {exc}".lower()
-    return "429" in text or "rate limit" in text or "ratelimit" in text
+    return "rate limit" in text or "ratelimit" in text
 
 
 def _stated_wait(exc: BaseException) -> float | None:
@@ -598,18 +618,20 @@ def _is_retryable(exc: BaseException) -> bool:
     # it can only consume the time reserved for fallback and final persistence.
     if isinstance(exc, RunDeadlineExceeded):
         return False
+    status = _error_status_code(exc)
+    if status is not None:
+        # 429 belongs to the separate rate-limit wait policy, not this backoff.
+        return status in (408, 500, 502, 503, 504, 529)
     if isinstance(exc, _RETRYABLE):
         return True
     # CrewAI wraps provider errors in its own types, so the class is often
-    # uninformative. The message is what separates a dropped socket from a
-    # rejected request.
+    # uninformative. Without a status, words still separate a dropped socket
+    # from a rejected request; incidental numbers must not decide either way.
     text = f"{type(exc).__name__}: {exc}".lower()
-    if any(m in text for m in ("429", "rate limit", "quota", "invalid api key",
-                               "authentication", "401", "403", "400")):
+    if any(m in text for m in ("rate limit", "quota", "invalid api key", "authentication")):
         return False
     return any(m in text for m in ("connection", "timed out", "timeout",
-                                   "temporarily unavailable", "reset by peer",
-                                   "502", "503", "504"))
+                                   "temporarily unavailable", "reset by peer"))
 
 
 def _sent_parameters(llm) -> dict[str, object]:
