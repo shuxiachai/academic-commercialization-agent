@@ -3909,7 +3909,16 @@ def _academic_recovery_queries(topic: str, aliases: Sequence[str]) -> list[str]:
     return queries
 
 
-def _market_summary_relevant(summary: str, topic: str) -> bool:
+# Words about how a product is kept. Every drug label gives a storage
+# temperature, so on an official page they say nothing about the topic.
+_STORAGE_WORDS: frozenset[str] = frozenset({
+    "room", "temperature", "ambient", "storage", "stored", "shelf", "cold", "chain",
+})
+
+
+def _market_summary_relevant(
+    summary: str, topic: str, *, title: str = "", url: str = "",
+) -> bool:
     """Return False when a market source summary contains no relevant topic keyword.
 
     For topics with a 'for X' structure (e.g. 'CAR-T cell therapy for solid
@@ -3939,6 +3948,18 @@ def _market_summary_relevant(summary: str, topic: str) -> bool:
 
     if not filter_words:
         return True
+    if url and _authority_category_for_url(url) is not None:
+        # An official page: read the title with the excerpt, leave out the
+        # words about keeping, and compare singular forms. A topic made only
+        # of such words keeps them all.
+        topical = {w for w in filter_words if w not in _STORAGE_WORDS}
+        if topical:
+            filter_words = topical
+        page_words = set(_WORD_PATTERN.findall(f"{title} {summary}".lower()))
+        return bool(
+            {_singular(w) for w in filter_words}
+            & {_singular(w) for w in page_words}
+        )
     summary_words = set(_WORD_PATTERN.findall(summary.lower()))
     return bool(filter_words & summary_words)
 
@@ -4253,7 +4274,9 @@ def _collect_domain(
                 )
                 continue
             if domain == "market" and not _market_summary_relevant(
-                source.evidence_summary, research_topic
+                source.evidence_summary, research_topic,
+                title=source.title,
+                url=str(source.url) if source.url is not None else "",
             ):
                 audit.rejected_reasons.append(
                     f"market summary lacks core topic keywords: {source.title!r}"
