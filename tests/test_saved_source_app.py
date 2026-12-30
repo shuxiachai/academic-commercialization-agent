@@ -565,7 +565,8 @@ def test_slot_releases_after_success_and_failure():
 def test_factory_import_is_inert_and_production_has_no_new_route():
     """Fresh process guards forbid provider/retrieval/dotenv imports or key lookup."""
     script = '''
-import builtins, os, sys
+# asyncio loads subprocess, which reads its own environment setting on Python 3.13.
+import asyncio, builtins, os, sys
 import fastapi
 original = builtins.__import__
 forbidden = ("dotenv", "crewai", "openai", "academic_agent.evidence", "academic_agent.source_pipeline",
