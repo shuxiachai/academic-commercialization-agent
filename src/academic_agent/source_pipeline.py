@@ -1019,15 +1019,7 @@ class SourceCollection(BaseModel):
 
 
 # ── Academic dedup thresholds ─────────────────────────────────────────────────
-# SequenceMatcher threshold above which two titles are treated as near-duplicates.
-_TITLE_NEAR_DUP_THRESHOLD: float = 0.88
-# Minimum word-overlap ratio required before running the (slower) SequenceMatcher.
-# Titles below this overlap ratio can never reach _TITLE_NEAR_DUP_THRESHOLD.
-_TITLE_PREFILTER_OVERLAP: float = 0.4
 # Threshold for matching an incoming title against explicitly blocked titles.
-# Higher than _TITLE_NEAR_DUP_THRESHOLD: blocked titles are specifically excluded
-# for a reason, so a higher confidence is required before treating a near-identical
-# title as the same work.
 _TITLE_BLOCKED_MATCH_THRESHOLD: float = 0.92
 _LEADING_PDF_MARK = re.compile(r"^(?:\[PDF\]|\(PDF\))\s*", re.IGNORECASE)
 # Short generic titles such as "Solid-state batteries" can legitimately name
@@ -1175,6 +1167,7 @@ _UK_US_EXACT = {
     "fibres": "fibers",
     "flavour": "flavor",
     "grey": "gray",
+    "haemophilia": "hemophilia",
     "honour": "honor",
     "labelled": "labeled",
     "labelling": "labeling",
@@ -1189,6 +1182,7 @@ _UK_US_EXACT = {
     "multicentre": "multicenter",
     "odour": "odor",
     "offence": "offense",
+    "oesophageal": "esophageal",
     "programme": "program",
     "programmes": "programs",
     "signalled": "signaled",
@@ -1233,40 +1227,86 @@ def _normalize_title_token(token: str) -> str:
     return token
 
 
+_TITLE_ARTICLES = {"a", "an", "the"}
+_TITLE_NUMBER_QUALIFIERS = {"phase", "part", "type", "stage"}
+_ROMAN_NUMERAL = re.compile(r"m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
+_ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+
+def _title_text(title: str) -> str:
+    """Fold typography while retaining letters and meaningful non-Latin marks."""
+    text = _TAG_PATTERN.sub(" ", html.unescape(title))
+    chars = []
+    latin_base = False
+    for char in unicodedata.normalize("NFKD", text):
+        if unicodedata.category(char).startswith("M"):
+            if not latin_base:
+                chars.append(char)
+        else:
+            chars.append(char)
+            latin_base = unicodedata.name(char, "").startswith("LATIN ")
+    return unicodedata.normalize("NFC", "".join(chars)).casefold()
+
+
+def _roman_number(token: str) -> str:
+    if not token or not _ROMAN_NUMERAL.fullmatch(token):
+        return token
+    values = [_ROMAN_VALUES[char] for char in token]
+    return str(sum(-value if i + 1 < len(values) and value < values[i + 1]
+                   else value for i, value in enumerate(values)))
+
+
 def _normalized_title_spans(title: str) -> list[tuple[str, int, int]]:
-    lowered = title.lower()
-    return [
-        (_normalize_title_token(match.group(0)), match.start(), match.end())
-        for match in _WORD_PATTERN.finditer(lowered)
-    ]
+    """Tokenize an already normalized title, retaining offsets for subtitles."""
+    spans = []
+    start = None
+    for i, char in enumerate(title + " "):
+        if char.isalnum() or (start is not None and unicodedata.category(char).startswith("M")):
+            if start is None:
+                start = i
+        elif start is not None:
+            token = title[start:i]
+            if spans and spans[-1][0] in _TITLE_NUMBER_QUALIFIERS:
+                token = _roman_number(token)
+            spans.append((_normalize_title_token(token), start, i))
+            start = None
+    if spans and spans[0][0] in _TITLE_ARTICLES:
+        spans.pop(0)
+    return spans
+
+
+def _title_key(title: str) -> str:
+    return "".join(token for token, _, _ in _normalized_title_spans(_title_text(title)))
 
 
 def _is_subtitle_match(shorter_tokens: list[str], longer_title: str, longer_spans: list[tuple[str, int, int]]) -> bool:
-    if len(shorter_tokens) < 4 or len(longer_spans) <= len(shorter_tokens):
+    if len(shorter_tokens) < 4:
         return False
-    if [tok for tok, _, _ in longer_spans[: len(shorter_tokens)]] != shorter_tokens:
-        return False
-    prefix_end = longer_spans[len(shorter_tokens) - 1][2]
-    next_start = longer_spans[len(shorter_tokens)][1]
-    return _SUBTITLE_DELIMITER_RE.search(longer_title[prefix_end:next_start]) is not None
+    key = "".join(shorter_tokens)
+    prefix = ""
+    for index, (token, _, end) in enumerate(longer_spans[:-1]):
+        prefix += token
+        if prefix == key:
+            next_start = longer_spans[index + 1][1]
+            return _SUBTITLE_DELIMITER_RE.search(longer_title[end:next_start]) is not None
+        if not key.startswith(prefix):
+            break
+    return False
 
 
 def _is_same_paper_title(left: str, right: str) -> bool:
+    left, right = _title_text(left), _title_text(right)
     left_spans = _normalized_title_spans(left)
     right_spans = _normalized_title_spans(right)
     if not left_spans or not right_spans:
         return False
     left_tokens = [tok for tok, _, _ in left_spans]
     right_tokens = [tok for tok, _, _ in right_spans]
-    if left_tokens == right_tokens:
-        return True
-    if len(left_tokens) < len(right_tokens):
-        if _is_subtitle_match(left_tokens, right, right_spans):
-            return True
-    elif len(right_tokens) < len(left_tokens):
-        if _is_subtitle_match(right_tokens, left, left_spans):
-            return True
-    return False
+    return (
+        "".join(left_tokens) == "".join(right_tokens)
+        or _is_subtitle_match(left_tokens, right, right_spans)
+        or _is_subtitle_match(right_tokens, left, left_spans)
+    )
 
 
 def _title_similarity(left: str, right: str) -> float:
@@ -4070,7 +4110,7 @@ def _collect_domain(
     # Pre-populate patent title dedup from blocked_titles so that Serper
     # supplement runs (after Lens/USPTO) don't re-accept the same patents.
     seen_patent_titles: set[str] = (
-        {" ".join(_WORD_PATTERN.findall(t.lower())) for t in (blocked_titles or set())}
+        {_title_key(t) for t in (blocked_titles or set())}
         if domain == "patent" else set()
     )
     seen_academic_title_keys: set[str] = set()
@@ -4089,7 +4129,7 @@ def _collect_domain(
     # Pre-normalised keys of already-accepted titles (from OpenAlex pass or
     # prior queries) — used for academic title dedup across search batches.
     excluded_title_keys: set[str] = {
-        " ".join(_WORD_PATTERN.findall(t.lower())) for t in excluded_titles
+        _title_key(t) for t in excluded_titles
     }
     exact_academic_title_keys: set[str] = (
         {
@@ -4250,16 +4290,16 @@ def _collect_domain(
             seen_locators.add(locator.lower())
             seen_documents |= document
             if domain == "academic":
-                title_key = " ".join(_WORD_PATTERN.findall(source.title.lower()))
-                if title_key in seen_academic_title_keys or title_key in excluded_title_keys:
+                title_key = _title_key(source.title)
+                if title_key and (title_key in seen_academic_title_keys or title_key in excluded_title_keys):
                     audit.rejected_reasons.append(
                         f"duplicate academic title: {source.title}"
                     )
                     continue
                 seen_academic_title_keys.add(title_key)
             if domain == "patent":
-                patent_title_key = " ".join(_WORD_PATTERN.findall(source.title.lower()))
-                if patent_title_key in seen_patent_titles:
+                patent_title_key = _title_key(source.title)
+                if patent_title_key and patent_title_key in seen_patent_titles:
                     audit.rejected_reasons.append(
                         f"duplicate patent family title: {source.title}"
                     )
@@ -4433,14 +4473,10 @@ def _collect_academic_primary(
     arxiv_client = arxiv if arxiv is not None else ArxivClient()
 
     accepted: list[EvidenceSource] = []
-    accepted_token_sets: list[frozenset[str]] = []  # parallel to accepted; used for O(1) pre-filter
     seen_dois: set[str] = set()
     seen_title_keys: set[str] = set()
     seen_documents: set[str] = set()
     audits: list[SearchAudit] = []
-
-    def _title_key(title: str) -> str:
-        return " ".join(_WORD_PATTERN.findall(title.lower()))
 
     def _try_add(source: EvidenceSource, audit: SearchAudit) -> bool:
         doi_key = (source.doi or "").lower()
@@ -4455,15 +4491,7 @@ def _collect_academic_primary(
         if tkey and tkey in seen_title_keys:
             audit.rejected_reasons.append(f"duplicate title: {source.title}")
             return False
-        new_tokens = frozenset(tkey.split())
-        for i, existing in enumerate(accepted):
-            # word-overlap pre-filter: skip SequenceMatcher when titles share too
-            # few words to ever reach the 0.88 similarity threshold.
-            ex_tokens = accepted_token_sets[i]
-            if ex_tokens and new_tokens:
-                n = min(len(new_tokens), len(ex_tokens))
-                if len(new_tokens & ex_tokens) / n < _TITLE_PREFILTER_OVERLAP:
-                    continue
+        for existing in accepted:
             if _is_same_paper_title(source.title, existing.title):
                 audit.rejected_reasons.append(
                     f"near-duplicate of '{existing.title}': {source.title}"
@@ -4473,7 +4501,6 @@ def _collect_academic_primary(
             seen_dois.add(doi_key)
         seen_documents.update(document)
         seen_title_keys.add(tkey)
-        accepted_token_sets.append(new_tokens)
         accepted.append(source)
         audit.accepted_source_ids.append(source.source_id)
         return True
@@ -5409,8 +5436,8 @@ def collect_source_collection(
             if source is None:
                 lens_audit.rejected_reasons.append(reason)
                 continue
-            tkey = " ".join(_WORD_PATTERN.findall(source.title.lower()))
-            if tkey in seen_patent_titles:
+            tkey = _title_key(source.title)
+            if tkey and tkey in seen_patent_titles:
                 lens_audit.rejected_reasons.append(f"duplicate patent title: {source.title}")
                 continue
             seen_lens_ids.add(lid)

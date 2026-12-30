@@ -383,3 +383,69 @@ def test_distinct_paper_titles_are_not_merged(left, right):
 def test_same_paper_titles_match_subtitles_and_variants(left, right):
     assert _is_same_paper_title(left, right) is True
     assert _is_same_paper_title(right, left) is True
+
+
+_TITLE_PAIRS = [
+    ("LFP电池直接再生工艺研究", "LFP电池湿法回收成本分析", 2),
+    ("Growth of α-Ga2O3 thin films by mist deposition", "Growth of β-Ga2O3 thin films by mist deposition", 2),
+    ("TGF-α signalling in wound repair", "TGF-β signalling in wound repair", 2),
+    ("A phase I trial", "A phase II trial", 2),
+    ("CO capture with porous sorbents", "CO2 capture with porous sorbents", 2),
+    ("CO₂ capture with porous sorbents", "CO2 capture with porous sorbents", 1),
+    ("CO 2 capture with porous sorbents", "CO2 capture with porous sorbents", 1),
+    ("CO<sub>2</sub> capture with porous sorbents", "CO2 capture with porous sorbents", 1),
+    ("β-Ga₂O₃ thin films", "β-Ga2O3 thin films", 1),
+    ("Ti<sub>3</sub>C<sub>2</sub>T<sub>x</sub> electrodes", "Ti3C2Tx electrodes", 1),
+    ("Naïve T cells in wound repair", "Naive T cells in wound repair", 1),
+    ("Low-cost sensors for monitoring", "Lowcost sensors for monitoring", 1),
+    ("Haemophilia treatment outcomes", "Hemophilia treatment outcomes", 1),
+    ("Oesophageal cancer treatment", "Esophageal cancer treatment", 1),
+    ("A Review of porous sorbents", "Review of porous sorbents", 1),
+    ("A phase II trial", "A phase 2 trial", 1),
+    ("LFP电池直接再生工艺研究", "LFP电池直接再生工艺研究", 1),
+    ("कला", "किला", 2),
+    ("Protocol II for cell sorting", "Protocol 2 for cell sorting", 2),
+]
+
+
+@pytest.mark.parametrize(("left", "right", "count"), _TITLE_PAIRS)
+def test_academic_collection_keeps_distinct_unicode_titles(monkeypatch, left, right, count):
+    papers = [
+        _source(f"A{i}", f"https://repository.example.edu/items/{i}", doi=f"10.1234/title-{i}")
+        for i in (1, 2)
+    ]
+    for paper, title in zip(papers, (left, right), strict=True):
+        paper.title = title
+    monkeypatch.setattr(source_pipeline, "_academic_source_from_s2",
+                        lambda paper, *_a, **_k: (paper["source"], ""))
+
+    class S2(_NullS2):
+        def search(self, *args, **kwargs):
+            return [{"source": paper} for paper in papers]
+
+    accepted, _ = source_pipeline._collect_academic_primary(
+        TOPIC, _NullOpenAlex(), S2(), date(2026, 12, 27), maximum_sources=8,
+        pubmed=_NullPubMed(), arxiv=_NullArXiv())
+    assert [source.title for source in accepted] == [left, right][:count]
+
+
+@pytest.mark.parametrize("domain", ["academic", "patent"])
+@pytest.mark.parametrize(("left", "right", "count"), _TITLE_PAIRS)
+def test_web_collection_uses_the_same_title_key(monkeypatch, domain, left, right, count):
+    papers = [
+        _source(f"A{i}", f"https://repository.example.edu/items/{i}", doi=f"10.1234/title-{i}")
+        for i in (1, 2)
+    ]
+    for paper, title in zip(papers, (left, right), strict=True):
+        paper.title = title
+        paper.evidence_summary += " A second sentence describes the findings."
+    monkeypatch.setattr(source_pipeline, "_academic_source",
+                        lambda result, *_a, **_k: (result["source"], ""))
+    monkeypatch.setattr(source_pipeline, "_web_source",
+                        lambda result, *_a, **_k: (result["source"], ""))
+
+    accepted, _ = source_pipeline._collect_domain(
+        domain, ["query"], lambda _q: {"organic": [{"source": paper} for paper in papers]},
+        MatchingCrossref(), lambda _url: (True, ""), date(2026, 12, 27), "",
+        minimum_sources=0, maximum_sources=8)
+    assert [source.title for source in accepted] == [left, right][:count]
