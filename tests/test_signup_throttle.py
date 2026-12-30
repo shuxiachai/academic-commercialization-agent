@@ -71,16 +71,16 @@ class PerAddressTests(_SignUps):
 
     def test_the_hour_passes_and_another_address_is_another_address(self):
         base = 1_793_000_000
-        self.enterContext(patch.object(accounts, "SIGNUPS_PER_DAY", 0))   # the per-address cap alone
-        for n in range(3):
-            accounts.register(f"a{n}@example.com", PASSWORD, client="10.0.0.1", now=base + n)
-        with self.assertRaises(accounts.AccountError) as refused:
-            accounts.register("a3@example.com", PASSWORD, client="10.0.0.1", now=base + 10)
-        self.assertEqual(refused.exception.code, "signup_throttled")
-        self.assertEqual(accounts.register("b0@example.com", PASSWORD, client="10.0.0.2", now=base + 10).email, "b0@example.com")
-        self.assertEqual(accounts.register("a3@example.com", PASSWORD, client="10.0.0.1", now=base + 3601).email, "a3@example.com")
-        # With no address known, only the deployment's cap applies.
-        self.assertEqual(accounts.register("c0@example.com", PASSWORD, client=None, now=base + 3602).email, "c0@example.com")
+        with patch.object(accounts, "SIGNUPS_PER_DAY", 0):   # the per-address cap alone
+            for n in range(3):
+                accounts.register(f"a{n}@example.com", PASSWORD, client="10.0.0.1", now=base + n)
+            with self.assertRaises(accounts.AccountError) as refused:
+                accounts.register("a3@example.com", PASSWORD, client="10.0.0.1", now=base + 10)
+            self.assertEqual(refused.exception.code, "signup_throttled")
+            self.assertEqual(accounts.register("b0@example.com", PASSWORD, client="10.0.0.2", now=base + 10).email, "b0@example.com")
+            self.assertEqual(accounts.register("a3@example.com", PASSWORD, client="10.0.0.1", now=base + 3601).email, "a3@example.com")
+            # With no address known, only the deployment's cap applies.
+            self.assertEqual(accounts.register("c0@example.com", PASSWORD, client=None, now=base + 3602).email, "c0@example.com")
 
     def test_the_rules_come_before_the_caps(self):
         # The address has used its cap. A closed deployment still says closed,
