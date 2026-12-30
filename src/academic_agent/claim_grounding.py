@@ -1292,6 +1292,46 @@ def check_report(report: Any, sources: Any = None) -> GroundingReport:
         return GroundingReport(error=f"{type(exc).__name__}: {exc}"[:200])
 
 
+_CLAUSE_SPLIT_RE = re.compile(r"[;()\[\]{}]|(?<!\d),|,(?!\d)")
+_NAMED_SOURCE_RE = re.compile(r"\b[APM]\d{1,2}\b")
+
+
+def _named_source_ids(claim: str, span: tuple[int, int]) -> list[str]:
+    """Source ids (`A1`, `P2`, `M12`) named in the same clause of `claim` as `span`."""
+    start, end = span
+    left = max((m.end() for m in _CLAUSE_SPLIT_RE.finditer(claim, 0, start)), default=0)
+    right_match = _CLAUSE_SPLIT_RE.search(claim, end)
+    right = right_match.start() if right_match else len(claim)
+    return _NAMED_SOURCE_RE.findall(claim[left:right])
+
+
+def _supported_by_named_source(
+    number: str,
+    unit: str,
+    claim: str,
+    span: tuple[int, int] | None,
+    cited_ids: tuple[str, ...],
+    by_id: dict[str, Any],
+    cache: dict[str, tuple[list[tuple[str, str]], str]],
+) -> bool:
+    """Whether a source named in the same clause as `span` states `(number, unit)`."""
+    if span is None:
+        return False
+    for sid in _named_source_ids(claim, span):
+        if sid in cited_ids or sid not in by_id:
+            continue
+        if sid not in cache:
+            text = _source_text(by_id[sid])
+            figures = _source_figures(text)
+            for stated in _word_ranges(text):
+                figures.extend((stated.figure, *stated.ends))
+            cache[sid] = (figures, text)
+        present_figures, text = cache[sid]
+        if _supported(number, unit, present_figures, text):
+            return True
+    return False
+
+
 def _check_report(report: Any, sources: Any = None) -> GroundingReport:
     pool = list(sources if sources is not None else getattr(report, "sources", None) or [])
     by_id = {str(getattr(s, "source_id", "")): s for s in pool}
@@ -1370,6 +1410,7 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
         hit = [_render(*stated.figure) for stated in found_ranges]
         miss, bounded_in_source = [], []
         source_unknown_collision = False
+        named_cache: dict[str, tuple[list[tuple[str, str]], str]] = {}
         for number, unit in left_out:
             if _supported(number, unit, present, haystack):
                 hit.append(_render(number, unit))
@@ -1388,6 +1429,10 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
                 number, unit, full_figures, full_text
             ) or _year_rate_collision(number, unit, full_figures):
                 source_unknown_collision = True
+            elif "–" not in number and _supported_by_named_source(
+                number, unit, claim, spans.get(_render(number, unit)), cited_ids, by_id, named_cache
+            ):
+                hit.append(_render(number, unit))
             else:
                 miss.append(_render(number, unit))
 
