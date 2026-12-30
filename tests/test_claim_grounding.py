@@ -1675,7 +1675,7 @@ class NumberAfterCjkTextTests(TestCase):
         cases = (
             ("The cell reached an efficiency of 26.1%.", "效率为26.1%。", "grounded"),
             ("The cell reached a density of 350 Wh/kg.", "能量密度为350 Wh/kg，", "grounded"),
-            ("The cell reached a life of 10^5 cycles.", "寿命约10^5 cycles，", "grounded"),
+            ("The cell reached a life of 10^5 cycles.", "寿命约10^5 cycles，", "unverifiable"),
             ("The cell reached a density of 350 Wh/kg.", "能量密度为310 Wh/kg，", "ungrounded"),
             ("It has a conductivity of 10^-2 S/cm.", "电导率为10^-3 S/cm，", "ungrounded"),
         )
@@ -2425,3 +2425,112 @@ def test_a_figure_on_the_cut_or_in_text_without_spaces_stays_whole():
         assert "100 MW" in shown["claim"], lead
     chinese = "该反应在受控条件下保持了很长时间" * 80 + "最终产率为81%"
     assert _shown(chinese)["claim"].endswith("最终产率为81%")
+
+
+# #1685: words next to a round number that make it a limit or an estimate.
+_LIMITS_IN_ENGLISH = [
+    "more than 500 MW", "no less than 500 MW", "exceeded 500 MW", "surpassed 500 MW", "surpasses 500 MW",
+    "tops 500 MW", "topped 500 MW", "in excess of 500 MW", "upwards of 500 MW", "just short of 500 MW",
+    "fell short of 500 MW", "higher than 500 MW", "lower than 500 MW", "larger than 500 MW", "smaller than 500 MW",
+    "greater than or equal to 500 MW", "less than or equal to 500 MW",
+    "500 MW or more", "500 MW or less", "500 MW or higher", "500 MW or so", "500 MW or above", "500 MW (or more)",
+    "500 MW and above", "500 MW+", "500 MW+ in summer",
+]
+_LIMITS_IN_CHINESE = [
+    "超过500 MW", "超過500 MW", "超过了500 MW", "超500 MW", "突破500 MW", "逾500 MW", "至少500 MW", "至多500 MW",
+    "最多500 MW", "最高可达500 MW", "最高可達500 MW", "最低为500 MW", "约500 MW", "約500 MW", "大约500 MW", "大約500 MW",
+    "约为500 MW", "約為500 MW", "不足500 MW", "不到500 MW", "未达到500 MW", "未達500 MW", "未满500 MW", "未滿500 MW",
+    "高于500 MW", "高於500 MW", "低于500 MW", "低於500 MW", "不低于500 MW", "多于500 MW", "少於500 MW",
+    "大于等于500 MW", "小於或等於500 MW", "接近500 MW", "将近500 MW", "近500 MW", "几乎500 MW", "幾乎500 MW",
+    "大概500 MW", "大致500 MW",
+    "500 MW以上", "500 MW 以上", "500 MW及以上", "500 MW或以下", "500 MW以下", "500 MW以内", "500 MW以內",
+    "500 MW左右", "500 MW上下",
+]
+
+
+@pytest.mark.parametrize("words", _LIMITS_IN_ENGLISH + _LIMITS_IN_CHINESE)
+def test_a_limit_is_no_proof_and_needs_none(words):
+    chinese = words in _LIMITS_IN_CHINESE
+    sentence = f"该电站的容量{words}。" if chinese else f"The capacity: {words}."
+
+    as_source = _single_check("The capacity is 500 MW.", sentence)
+    assert (as_source.status, as_source.ungrounded) == ("unverifiable", ())
+    assert "only as a limit or an estimate" in (as_source.unverifiable_reason or "")
+
+    assert checkable_figures(sentence) == []
+    assert check_report(_Report(
+        [_Finding("F1", sentence, ["A1"])], [_Source("A1", _abstract("The capacity is 520 MW."))],
+    )).checks == ()
+
+
+@pytest.mark.parametrize("sentence", [
+    "The capacity is 500 MW.",
+    "The capacity reached 500 MW.",
+    "The laptops 500 MW.",
+    "It is one of the top 500 MW.",
+    "The grid is short of 500 MW.",
+    "It has 500 MW or more than 10 blocks.",
+    "It has 500 MW or over 10 blocks.",
+    "It has 500 MW or under $10 per unit.",
+    "It has 500 MW and over 10 blocks.",
+    "It has 500 MW and more storage.",
+    "It has 500 MW + 20 blocks.",
+    "It has 500 MW + storage.",
+    "It has 500 MW+20 blocks.",
+    "It has 500 MW +/- 20 blocks.",
+    "容量达到500 MW。",
+    "容量達到500 MW。",
+    "容量为500 MW。",
+    "容量等于500 MW。",
+    "节约500 MW。",
+    "節約500 MW。",
+    "签约500 MW。",
+    "簽約500 MW。",
+    "最近500 MW。",
+    "附近500 MW。",
+    "500 MW。以上为2024年数据。",
+])
+def test_a_precise_figure_next_to_similar_words_still_counts(sentence):
+    assert _single_check("The capacity is 500 MW.", sentence).status == "grounded"
+    assert _single_check(sentence, "The capacity is 520 MW.").ungrounded == ("500 mw",)
+
+
+@pytest.mark.parametrize("sentence", ["500 MW上下游企业。", "500 MW左右两侧。", "500 MW左右兩側。", "500 MW以下简称甲。"])
+def test_chinese_words_that_only_begin_like_a_limit_leave_the_unit_unread(sentence):
+    assert [unit.startswith("?unknown:") for _number, unit in checkable_figures(sentence)] == [True]
+
+
+@pytest.mark.parametrize(("sentence", "figure"), [
+    ("approximately 26.1%", ("26.1", "%")),
+    ("26.1% or more", ("26.1", "%")),
+    ("约26.1%", ("26.1", "%")),
+    ("26.1%以上", ("26.1", "%")),
+])
+def test_a_precise_decimal_stays_checkable_next_to_a_limit_word(sentence, figure):
+    assert checkable_figures(sentence) == [figure]
+
+
+@pytest.mark.parametrize("sentence", ["10^-2 S/cm or more", "约10^-2 S/cm", "10^-2 S/cm以上"])
+def test_a_power_of_ten_follows_the_same_rule(sentence):
+    assert checkable_figures(sentence) == []
+    assert _single_check("a conductivity of 10^-2 S/cm", sentence).status == "unverifiable"
+
+
+@pytest.mark.parametrize(("sentence", "expected"), [
+    ("500 Wh/kg以上", []),
+    ("500 g/cm3以上", []),
+    ("20%以上的企业", []),
+    ("5000以上", []),
+    ("超过$500 million", []),
+    ("greater than or equal to USD 500 million", []),
+    ("$500 million or more", []),
+    ("5000+ participants", [("5000", "")]),
+    ("500 MW and 600 MW以上", [("500", "mw")]),
+])
+def test_a_limit_is_seen_next_to_other_units_and_currencies(sentence, expected):
+    assert checkable_figures(sentence) == expected
+
+
+def test_the_words_after_a_figure_are_looked_for_only_next_to_it():
+    assert checkable_figures("500 MW" + " " * 60 + "or more") == [("500", "mw")]
+    assert checkable_figures("500 MW" + " " * 10 + "or more") == []
