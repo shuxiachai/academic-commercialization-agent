@@ -633,6 +633,7 @@ unusual saved value can still be read and resumed.
 | GET | `/api/runs` | Owner-filtered run history when access control is enabled; `limit` (1–200) and `offset` page through it, `total` is the whole history. Each entry names the run it was resumed from (`resumed_from`). For an account the reply also says what that account has going: `active_runs` (its own live runs, newest first) and `at_capacity` (one more would be refused as `account_busy`) |
 | GET | `/api/runs/{id}` | State, stage, execution identity and available artifacts, and `viewer_can_modify`: whether this caller passes the rule that guards Cancel, Delete and Resume (`null` when the run has no owner on record) |
 | GET | `/api/runs/{id}/progress` | Progress plus the same observable runtime contract, and the same `viewer_can_modify` |
+| GET | `/api/runs/{id}/result` | One run in one answer with a full schema, to poll from its start to its end: `poll_after_seconds` while it is going, `error` and `resumable` when it stopped, and for a completed run the conclusion, scores, main risk, first step, sources, checks and links. What cannot be read is `null` |
 | GET | `/api/runs/{id}/report` | Final Markdown |
 | GET | `/api/runs/{id}/decision` | For a completed decision-support run: the decision owner and decision from its saved request, and the conclusion its report states (`stated`, `conflicting` or `not_stated`, with the statements as written). `asked: false` and nothing else for any other run. Read from the saved report on each request; no model call. Open to whoever can read the report |
 | GET | `/api/runs/{id}/{artifact}` | Supported source, score, check and diagnostic artifacts; and `draft`, the saved report text of a run that stopped without a report: the reviewer's, else the writer's, as `draft_stage` says (listed in `artifacts` only then) |
@@ -906,7 +907,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v39`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v40`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1028,6 +1029,11 @@ trailing dashes inside the bold label and leading colons, dashes or arrows
 before the step are stripped, a label followed only by a bracket remark names no
 step, and gates labelled Milestone, Meilenstein, Hito, Marco, Этап, المرحلة,
 단계 or 里程碑 are recognized.
+In v40, the brief skips summary sentences that count the report's own sources in
+French ("Le corpus validé compte …") or Spanish ("Ninguna de las tres bases …"),
+and Hindi lines that give the assessment mode or the decision owner. The French
+route label "Itinéraire principal" and a Hindi label that ends with "।" are read
+as labels.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

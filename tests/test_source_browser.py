@@ -635,3 +635,21 @@ def test_sources_page_reports_unreadable_patent_pages_and_ignores_read_none_and_
 
     no_audit = _collection(_source("A1"), patent_sources=[_source("P1")], audit=[])
     assert _render(no_audit, language=language)["states"][0]["warnings"] == []
+
+
+def test_the_export_gets_the_sources_the_tab_shows():
+    patent = _source("P1", published_date="2019-01-01", credibility_reason="Record; publication year: 2019; verify.")
+    collection = _collection(
+        _source("A1", publisher="OpenAlex", doi="10.1/a", accessed_date="2026-12-30"),
+        _source("A2", title=None), "not a record", _source("A3", url="javascript:alert(1)"),
+        patent_sources=[patent],
+    )
+    found = _render(collection, observe_export=True)
+    assert found["export_groups"] == 1
+    [sources] = found["exported"]
+    # A2 has no title that can be shown; the tab says that something is missing.
+    assert [source["id"] for source in sources] == ["A1", "A3", "P1"]
+    assert sources[0] == {"id": "A1", "title": "Title for A1", "publisher": None, "date": "2026-09-18", "doi": "10.1/a",
+                          "url": "https://example.test/a1", "accessed": "2026-12-30", "credibility": "high"}
+    assert sources[1]["url"] is None
+    assert sources[2]["date"] == "2019"

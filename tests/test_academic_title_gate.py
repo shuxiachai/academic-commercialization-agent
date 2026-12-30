@@ -246,6 +246,45 @@ class AcademicElementGateTests(TestCase):
                 self.assertIsNone(source)
                 self.assertEqual(reason, f"paper names {elements} and not the topic's element: {title!r}")
 
+    def test_battery_pairs_are_read_with_any_hyphen(self) -> None:
+        cases = {
+            "Iron-air, ZINC–AIR and sodium ion": {"Fe-air", "Zn-air", "Na-ion"},
+            "Zn\u2010Air, Li\u2011ion, Al\u2212air, aluminum—air": {"Zn-air", "Li-ion", "Al-air"},
+            "li-ion, ZN-air, metal-air, iron airflow, ions, lithium-sulfur, iron and air": set(),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(pipeline._battery_pairs(text), expected)
+
+    def test_a_paper_on_another_battery_with_the_topic_s_element_is_rejected(self) -> None:
+        """#1736: zinc-air papers name iron as their catalyst."""
+        iron_air = "Iron-air batteries for multi-day grid-scale energy storage"
+        lithium = "Solid-state electrolytes for lithium batteries"
+        aerogel = "An Iron‐Decorated Carbon Aerogel for Rechargeable Flow and Flexible Zn–Air Batteries"
+        catalyst = "A Stable Bifunctional Catalyst for Rechargeable Zinc–Air Batteries: Iron–Cobalt Nanoparticles"
+        compared = _BATTERY_ABSTRACT + " Iron-air batteries were compared."
+        cases = (
+            (aerogel, _BATTERY_ABSTRACT, iron_air, "Zn-air"),
+            (catalyst, _BATTERY_ABSTRACT, iron_air, "Zn-air"),
+            ("Iron oxide anodes for sodium-ion batteries", _BATTERY_ABSTRACT, iron_air, "Na-ion"),
+            (aerogel, compared, iron_air, ""),
+            ("Rechargeable iron-air batteries: a review", _BATTERY_ABSTRACT, iron_air, ""),
+            ("Iron electrodes for metal-air batteries", _BATTERY_ABSTRACT, iron_air, ""),
+            ("Techno-economic assessment of long-duration energy storage", _BATTERY_ABSTRACT, iron_air, ""),
+            ("Comparing zinc-air and iron-air batteries", _BATTERY_ABSTRACT, iron_air, ""),
+            ("Lithium-ion batteries with solid electrolytes", _BATTERY_ABSTRACT, lithium, ""),
+        )
+        for title, abstract, topic, pair in cases:
+            with self.subTest(title=title, abstract=abstract):
+                source, reason = pipeline._academic_source_from_openalex(
+                    _openalex_work(title, abstract=abstract), "A1", _DATE, topic, title_gate=lambda *_: True,
+                )
+                if pair:
+                    self.assertIsNone(source)
+                    self.assertEqual(reason, f"paper is about {pair} and not the topic's Fe-air: {title!r}")
+                else:
+                    self.assertIsNotNone(source, reason)
+
     def test_each_lane_rejects_lithium_paper_that_passes_the_real_title_gate(self) -> None:
         paper = {"title": _LITHIUM_TITLE, "abstract": _BATTERY_ABSTRACT}
         lanes = (

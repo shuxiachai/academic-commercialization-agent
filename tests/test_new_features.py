@@ -1081,6 +1081,50 @@ class MarketSummaryRelevantTests(TestCase):
         )
 
 
+class OfficialPageTopicWordTests(TestCase):
+    """An official page is read by title and excerpt, without storage words (#1735)."""
+
+    _TOPIC = "Lyophilization of lipid nanoparticles for room-temperature storage of mRNA vaccines"
+    _FDA = "https://www.accessdata.fda.gov/drugsatfda_docs/label/2024/example.pdf"
+    _LABEL = "Store at room temperature. Keep the tablets in the original package."
+
+    def test_label_that_only_mentions_room_temperature_is_refused(self):
+        self.assertFalse(
+            _market_summary_relevant(
+                self._LABEL, self._TOPIC, title="KHONDAYA prescribing information", url=self._FDA,
+            )
+        )
+
+    def test_title_naming_the_topic_lets_an_official_page_through(self):
+        self.assertTrue(
+            _market_summary_relevant(
+                "Product information, scientific discussion and assessment report.",
+                self._TOPIC,
+                title="mRESVIA, INN-Respiratory Syncytial Virus mRNA vaccine",
+                url="https://www.ema.europa.eu/en/documents/product-information/mresvia.pdf",
+            )
+        )
+
+    def test_market_report_with_the_label_excerpt_is_still_let_through(self):
+        self.assertTrue(
+            _market_summary_relevant(
+                self._LABEL, self._TOPIC,
+                title="Cold storage market report",
+                url="https://www.marketsandmarkets.com/Market-Reports/example.html",
+            )
+        )
+
+    def test_topic_made_only_of_storage_words_keeps_them(self):
+        self.assertTrue(
+            _market_summary_relevant(
+                "Guidance on room temperature storage of products.",
+                "Room-temperature storage",
+                title="Room temperature guidance",
+                url=self._FDA,
+            )
+        )
+
+
 # ---------------------------------------------------------------------------
 # M-5: _patent_source_from_lens() — integration tests with real Lens JSON
 # ---------------------------------------------------------------------------

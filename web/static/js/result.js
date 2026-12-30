@@ -1612,6 +1612,9 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|diese\\s+(?:bewertung|analyse)"
   + "|(?:настоящий|данный|этот)\\s+(?:отч[её]т|анализ)|(?:настоящая|данная|эта)\\s+оценка"
   + "|(?:(?:يستند|يعتمد)\\s+)?هذا\\s+(?:التقرير|التقييم|التحليل)"
+  + "|le\\s+corpus\\s+(?:(?:validé|analysé|étudié|retenu)\\s+)?(?:compte|comprend|contient|réunit|rassemble)"
+  + "|ninguna\\s+de\\s+las\\s+(?:tres\\s+)?bases"
+  + "|आकलन\\s+(?:का\\s+)?प्रकार|(?:जिम्मेदार\\s+)?निर्णय-मालिक"
   + "|(?:यह|इस)\\s+(?:रिपोर्ट|आकलन|मूल्यांकन|विश्लेषण))(?=\\s|[.,;:!?…—–،؛؟।]|$)"
   + "|이\\s*(?:보고서는|평가는|분석은)|評価対象は|この(?:報告書?|評価|分析|レポート)(?:は|では)"
   + "|评估(?:仅(?:使用|基于)|基于|对象)|評估(?:僅(?:使用|基於)|基於|對象)"
@@ -1762,7 +1765,7 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|نمط التقييم)/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|نمط التقييم|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -1796,12 +1799,13 @@ const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:�
   + "|ruta (?:primaria|principal)(?: de comercialización)?"
   + "|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
   + "|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
+  + "|itin[éÉ]raire (?:de commercialisation )?principal"
   + "|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
   + "|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
   + "|المسار(?: التجاري)? الرئيسي(?: المقترح)?";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议|建議)"
-  + LABEL_REMARK + "\\s*(?:[:：.。]|は、)\\s*", "iu");
+  + LABEL_REMARK + "\\s*(?:[:：.。।]|は、)\\s*", "iu");
 // The route itself. Since October 2026 the writer's contract has the section
 // name exactly one primary commercialization route, among statements of mode,
 // owner, cost and provenance in whatever order and under whatever labels the
@@ -1812,7 +1816,7 @@ const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?
 // sub-heading was never read, and two a statement whose label was not listed.
 // A line is labelled as the route by the full label, closed by punctuation
 // (or Japanese "は、"); a bare "Route:" further down is one entry's detail.
-const ROUTE_LEAD = new RegExp("^(?:" + ROUTE_LABEL + ")" + LABEL_REMARK + "\\s*(?:[:：.。]|は、)", "iu");
+const ROUTE_LEAD = new RegExp("^(?:" + ROUTE_LABEL + ")" + LABEL_REMARK + "\\s*(?:[:：.。।]|は、)", "iu");
 // A sub-heading that is the route's label, with the route's name after a
 // colon or with nothing: then the route is the text under it. "### Primary
 // route options compared" is neither.
@@ -2803,7 +2807,8 @@ function fillPlace(slot, node, below, lifecycle) {
   return close;
 }
 
-export async function render(container, runId, progress, { tab = null, onTab = null, ownRun = null } = {}) {
+export async function render(container, runId, progress,
+                             { tab = null, onTab = null, ownRun = null, exportSources = null } = {}) {
   const lifecycle = beginRenderLifecycle(container);
   container.innerHTML = "";
   const artifacts = progress.artifacts ?? [];
@@ -3346,7 +3351,7 @@ export async function render(container, runId, progress, { tab = null, onTab = n
       } else {
         const sources = await sourcesOnce();
         panel.innerHTML = "";
-        panel.append(renderSources(sources, progress.paper_corrected_fields));
+        panel.append(renderSources(sources, progress.paper_corrected_fields, exportSources));
       }
     } catch (err) {
       panel.innerHTML = "";
@@ -3938,7 +3943,7 @@ function admitSavedSources(collection) {
       row.source_id = field("source_id", true);
       row.title = field("title", true);
       for (const key of ["publisher", "published_date", "accessed_date", "credibility_tier", "url",
-                         "evidence_summary", "summary_source"]) {
+                         "evidence_summary", "summary_source", "doi", "credibility_reason"]) {
         row[key] = field(key);
       }
       row.href = row.url.text ? savedSourceUrl(row.url.text) : null;
@@ -4181,7 +4186,26 @@ function unreadPatentPagesNote({ ids, total }) {
     .replace("{ids}", () => ids.join(", "));
 }
 
-export function renderSources(collection, correctedFields = []) {
+/* A patent whose page was not read is saved with 1 January of the year in its
+ * number, and its note names that year. The report then shows only the year
+ * (report_display._published_for_display), and so does an exported source. */
+const PATENT_PAGE_READ = "Applicant: as listed by Google Patents, which notes its list may be inaccurate; not a legal title search";
+export function exportedDate(id, published, note) {
+  const year = /^P/.test(id) ? /^(\d{4})-01-01$/.exec(published ?? "")?.[1] : null;
+  if (!year || (note ?? "").replace(/[. ]+$/, "").endsWith(PATENT_PAGE_READ)) return published;
+  return new RegExp(`\\bpublication year:\\s*${year}(?!\\d)`).test(note ?? "") ? year : published;
+}
+
+/** The sources this tab shows by title, as source_export.js takes them. The
+ * publisher is the one shown: a paper's database is not its publisher. */
+const exportableSources = (rows) => rows.filter((row) => row.source_id.text && row.title.text).map((row) => ({
+  id: row.source_id.text, title: row.title.text, publisher: savedSourcePublisher(row),
+  date: exportedDate(row.source_id.text, row.published_date.text, row.credibility_reason.text),
+  doi: row.doi.text, url: row.href, accessed: row.accessed_date.text, credibility: row.credibility_tier.text,
+}));
+
+/** `exportControls` makes the export buttons for a list of sources (app.js). */
+export function renderSources(collection, correctedFields = [], exportControls = null) {
   const wrap = el("div", "sources sources--browser");
   const admitted = admitSavedSources(collection);
   const titleToggles = createTitleToggleTracker({ expandedClass: "source__link--expanded" });
@@ -4192,6 +4216,7 @@ export function renderSources(collection, correctedFields = []) {
   if (admitted.partial) wrap.append(el("p", "sources__warning", t("sources_incomplete")));
   const unreadPatents = unreadPatentPages(collection);
   if (unreadPatents) wrap.append(el("p", "sources__warning", unreadPatentPagesNote(unreadPatents)));
+  const exports = exportControls?.(exportableSources(admitted.rows));
 
   const controls = el("div", "sources__controls");
   const label = el("label", "sources__search-label");
@@ -4215,7 +4240,9 @@ export function renderSources(collection, correctedFields = []) {
   const next = el("button", "btn btn--secondary sources__next", t("sources_next"));
   previous.type = next.type = "button";
   pager.append(previous, next);
-  wrap.append(controls, el("p", "sources__hint", t("sources_search_hint")), status, results, pager);
+  // The export comes after the search, which is next to the way back to a citation.
+  wrap.append(controls, el("p", "sources__hint", t("sources_search_hint")), ...(exports ? [exports] : []),
+    status, results, pager);
 
   // All view state belongs to this render. An old GET can only update its
   // detached panel; there is no shared selection, storage, URL or log state.

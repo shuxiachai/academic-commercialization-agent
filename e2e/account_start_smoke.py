@@ -5,7 +5,9 @@ the shipped page to its fetch layer: it presses Start before verification,
 attaches a paper before verification, starts without keys and on a trial,
 saves keys in the Start-opened dialog, opens verification links and resends one,
 and starts from a tab whose address was verified in another one. It also opens
-a run, a comparison and the start page with a session the server no longer accepts.
+a run, a comparison and the start page with a session the server no longer accepts,
+and verification links in a browser without a session, where the sign-in card keeps
+what came of the link.
 
 All API replies are fulfilled in the browser. The loopback server exposes only
 the shipped static files, so no account or run is created, no mail is sent and
@@ -57,7 +59,10 @@ COPY = {
         "notice": f"Verify your email: a link was sent to {EMAIL}. Assessments start once it is opened.",
         "resend": "Send again",
         "correct": "Wrong address? Change it",
-        "verified_sign_in": "Email verified. Sign in to continue.",
+        "verified_sign_in": (
+            "Email verified. Sign in to continue. If you signed up in another browser "
+            "or on another device, you can also go back there."
+        ),
         "expired": "This verification link has expired. Sign in and send a new one.",
         "invalid": "This verification link is not valid. Sign in and send a new one.",
         "invalid_after_retry": (
@@ -74,6 +79,7 @@ COPY = {
         ),
         "retry": "Try again",
         "session_ended": "Your sign-in has ended. Sign in again to continue.",
+        "sign_in": "Sign in",
         "shared": "You are reading a shared assessment. Sign in to run your own.",
         "delete": "Delete",
     },
@@ -84,7 +90,7 @@ COPY = {
         "notice": f"请验证邮箱：验证链接已发到 {EMAIL}，打开后即可开始评估。",
         "resend": "重新发送",
         "correct": "邮箱写错了？修改",
-        "verified_sign_in": "邮箱已验证，请登录后继续。",
+        "verified_sign_in": "邮箱已验证，请登录后继续。如果你是在另一个浏览器或设备上注册的，也可以直接回到那里继续。",
         "expired": "这个验证链接已过期。请登录后重新发送。",
         "invalid": "这个验证链接无效。请登录后重新发送。",
         "invalid_after_retry": "这个验证链接无效，可能已经使用过了。请登录查看邮箱是否已确认，或重新发送验证链接。",
@@ -95,6 +101,7 @@ COPY = {
         "verify_retry_text": "服务器暂时没有答复，你的链接可能尚未完成验证，也可能已经验证过了。请重试以确认。",
         "retry": "重试",
         "session_ended": "你的登录已失效，请重新登录后继续。",
+        "sign_in": "登录",
         "shared": "你正在阅读一份分享的评估报告。登录后可以发起自己的评估。",
         "delete": "删除",
     },
@@ -242,9 +249,6 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 if state.get("verify_failures", 0) > 0:
                     state["verify_failures"] -= 1
                     _json(route, {"detail": "Temporarily unavailable."}, status=503)
-                elif state.get("verify_invalid_after_retry"):
-                    _json(route, {"detail": "This verification link is not valid."}, status=400,
-                          code="verification_invalid")
                 elif token == GOOD_TOKEN:
                     state["verified"] = True
                     _json(route, {"email": EMAIL, "verified": True})
@@ -447,25 +451,23 @@ def _expect_run(page: Page, base: str) -> None:
 
 def _case(browser, base: str, locale: str, name: str) -> dict:
     copy = COPY[locale]
-    signed_in = name not in {"verify_good", "verify_expired", "verify_bad", "verify_missing", "verify_retry", "verify_retry_invalid"}
     state = {
         "verified": name not in {"unverified", "unverified_upload", "verified_other_tab",
                                  "verified_elsewhere", "resend_sent",
                                  "resend_cooldown", "resend_verified", "verify_stored"},
         "keys_saved": name in {"unverified", "unverified_upload", "verified_other_tab",
                                 "verified_elsewhere", "resend_sent",
-                                "resend_cooldown", "resend_verified", "session_ended"},
+                                "resend_cooldown", "resend_verified", "session_ended",
+                                "verify_stored_used"},
         "trial_runs_left": 1 if name == "trial" else 0,
         "resend": name.removeprefix("resend_"),
-        "verify_failures": 1 if name in {"verify_retry", "verify_retry_invalid"} else 0,
-        "verify_invalid_after_retry": name == "verify_retry_invalid",
         "expired_session": name == "session_ended",
         "paper_case": name.startswith("session_ended_paper_"),
     }
     if state["paper_case"]:
         state["keys_saved"] = True
     audit = {"requests": [], "me": 0, "unexpected": [], "page_errors": []}
-    context = _context(browser, base, locale, signed_in=signed_in)
+    context = _context(browser, base, locale, signed_in=True)
     _routes(context, base, audit, state)
     page = context.new_page()
     page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
@@ -555,16 +557,6 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
             _start(page)
             wait_for_count(page, audit["requests"], 1, "trial run requests")
             _expect_run(page, base)
-        elif name in {"verify_retry", "verify_retry_invalid"}:
-            _open(page, base, f"/verify?token={GOOD_TOKEN}")
-            expect(page.locator("#boot-failure")).to_be_visible()
-            expect(page.locator("#boot-failure-title")).to_have_text(copy["verify_retry_title"])
-            expect(page.locator("#boot-failure-text")).to_have_text(copy["verify_retry_text"])
-            expect(page.locator("#boot-failure-retry")).to_have_text(copy["retry"])
-            expect(page).to_have_url(f"{base}/")
-            page.locator("#boot-failure-retry").click()
-            expect(page.locator("#boot-failure")).to_be_hidden()
-            _toast(page, copy["invalid_after_retry"] if name == "verify_retry_invalid" else copy["verified_sign_in"])
         elif state["paper_case"]:
             _open(page, base)
             expect(page.locator("html")).to_have_attribute("data-boot", "ready")
@@ -614,21 +606,12 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
             page.locator("#run-btn").click()
             wait_for_count(page, audit["requests"], 2, "sign-in and run requests")
             _expect_run(page, base)
-        elif name.startswith("verify_") and name != "verify_stored":
-            token = {
-                "verify_good": GOOD_TOKEN,
-                "verify_expired": EXPIRED_TOKEN,
-                "verify_bad": BAD_TOKEN,
-                "verify_missing": None,
-            }[name]
-            path = "/verify" if token is None else f"/verify?token={token}"
-            _open(page, base, path)
-            _toast(page, {
-                "verify_good": copy["verified_sign_in"],
-                "verify_expired": copy["expired"],
-                "verify_bad": copy["invalid"],
-                "verify_missing": copy["invalid"],
-            }[name])
+        elif name == "verify_stored_used":
+            _open(page, base, f"/verify?token={BAD_TOKEN}")
+            _toast(page, copy["invalid"])
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            expect(page.locator("#gate")).to_be_hidden()
+            expect(page.locator("#topic")).to_be_visible()
         elif name.startswith("resend_"):
             _open(page, base)
             _open_phone_sidebar(page)
@@ -698,21 +681,8 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
                     "paper_id": None, "decision_context": None,
                 }},
             ],
-            "verify_good": [{"method": "POST", "path": "/api/auth/verify",
-                             "body": {"token": GOOD_TOKEN}}],
-            "verify_expired": [{"method": "POST", "path": "/api/auth/verify",
-                                "body": {"token": EXPIRED_TOKEN}}],
-            "verify_bad": [{"method": "POST", "path": "/api/auth/verify",
-                            "body": {"token": BAD_TOKEN}}],
-            "verify_retry": [
-                {"method": "POST", "path": "/api/auth/verify", "body": {"token": GOOD_TOKEN}},
-                {"method": "POST", "path": "/api/auth/verify", "body": {"token": GOOD_TOKEN}},
-            ],
-            "verify_retry_invalid": [
-                {"method": "POST", "path": "/api/auth/verify", "body": {"token": GOOD_TOKEN}},
-                {"method": "POST", "path": "/api/auth/verify", "body": {"token": GOOD_TOKEN}},
-            ],
-            "verify_missing": [],
+            "verify_stored_used": [{"method": "POST", "path": "/api/auth/verify",
+                                    "body": {"token": BAD_TOKEN}}],
             "resend_sent": [{"method": "POST", "path": "/api/auth/verify/resend", "body": None}],
             "resend_cooldown": [{"method": "POST", "path": "/api/auth/verify/resend", "body": None}],
             "resend_verified": [{"method": "POST", "path": "/api/auth/verify/resend", "body": None}],
@@ -914,9 +884,10 @@ def _ended_case(browser, base: str, locale: str, viewport: dict, name: str) -> d
             expect(page.locator("#topic")).to_be_visible()
             expect(page).to_have_url(f"{base}/")
         elif name == "verify":
+            # Refused after the link was used: nobody is signed in here after all.
             _toast(page, copy["verified"])
-            expect(page.locator("#landing-create")).to_be_visible()
-            expect(gate).to_be_hidden()
+            expect(gate).to_be_visible()
+            expect(note).to_have_text(copy["verified_sign_in"])
             expect(sentence).to_have_count(0)
         elif name in {"visitor_start", "signed_out"}:
             if name == "signed_out":
@@ -934,6 +905,138 @@ def _ended_case(browser, base: str, locale: str, viewport: dict, name: str) -> d
     except Exception:  # noqa: BLE001 - preserve the browser's visible failure
         capture_failure(page, {"locale": locale, "case": f"ended_{name}", "viewport": viewport,
                                "asked": asked, "state": state, **audit})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
+# A verification link opened without a session: the token, the result's text and tone.
+LINK_CASES = {
+    "good": (GOOD_TOKEN, "verified_sign_in", "success"),
+    "expired": (EXPIRED_TOKEN, "expired", "error"),
+    "bad": (BAD_TOKEN, "invalid", "error"),
+    "missing": (None, "invalid", "error"),
+    "retry_good": (GOOD_TOKEN, "verified_sign_in", "success"),
+    "retry_expired": (EXPIRED_TOKEN, "expired", "error"),
+    "retry_bad": (BAD_TOKEN, "invalid_after_retry", "error"),
+    "code": (GOOD_TOKEN, "verified_sign_in", "success"),
+}
+
+
+def _code_routes(context, state: dict) -> None:
+    """Answers in front of the ones above: a stored access code lets the visit in."""
+
+    def intercept(route: Route) -> None:
+        path = urlsplit(route.request.url).path
+        if "authorization" in route.request.headers:
+            route.fallback()
+        elif path == "/api/access/check":
+            _json(route, {"ok": True, "plan_preview": False, "daily_quota": False,
+                          "accounts": {**_accounts(state), "access_codes": True}})
+        elif path == "/api/runs":
+            _json(route, {"runs": [], "total": 0, "active_runs": [], "at_capacity": False})
+        else:
+            route.fallback()
+
+    context.route("**/*", intercept)
+
+
+def _link_case(browser, base: str, locale: str, viewport: dict, name: str) -> dict:
+    """Without a session, the sign-in card holds what came of the link."""
+    copy = COPY[locale]
+    token, text, tone = LINK_CASES[name]
+    retried = name.startswith("retry_")
+    state = {
+        "verified": False, "keys_saved": True, "trial_runs_left": 0, "expired_session": False,
+        "refused": False, "outage": None, "verify_failures": 1 if retried else 0,
+    }
+    audit = {"requests": [], "me": 0, "unexpected": [], "page_errors": []}
+    context = _context(browser, base, locale, signed_in=False)
+    _routes(context, base, audit, state)
+    _ended_routes(context, state, [])
+    page = context.new_page()
+    page.set_viewport_size(viewport)
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    gate, note, email = page.locator("#gate"), page.locator("#account-note"), page.locator("#account-email-input")
+
+    def expect_result() -> None:
+        expect(gate).to_be_visible()
+        expect(note).to_have_text(copy[text])
+        expect(note).to_have_attribute("data-tone", tone)
+        expect(note).to_be_in_viewport()
+        expect(page.locator("#toasts .toast")).to_have_count(0)
+        main_button = page.locator("#gate .btn--primary:visible")
+        expect(main_button).to_have_count(1)
+        expect(main_button).to_have_text(copy["sign_in"])
+
+    def expect_gone_after_reload() -> None:
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("html")).not_to_have_attribute("data-boot", "loading")
+        expect(page.get_by_text(copy[text], exact=True)).to_have_count(0)
+
+    try:
+        page.clock.install()
+        if name == "code":
+            _code_routes(context, state)
+            page.add_init_script("localStorage.setItem('access-code', 'fixture-code')")
+        _open(page, base, "/verify" if token is None else f"/verify?token={token}")
+        if retried:
+            expect(page.locator("#boot-failure")).to_be_visible()
+            expect(page.locator("#boot-failure-title")).to_have_text(copy["verify_retry_title"])
+            expect(page.locator("#boot-failure-text")).to_have_text(copy["verify_retry_text"])
+            expect(page.locator("#boot-failure-retry")).to_have_text(copy["retry"])
+            page.locator("#boot-failure-retry").click()
+            expect(page.locator("#boot-failure")).to_be_hidden()
+        expect(page).to_have_url(f"{base}/")
+        expect_result()
+        # What a screen reader reads as the card opens: the field in focus, and this with it.
+        expect(email).to_be_focused()
+        expect(email).to_have_accessible_description(copy[text])
+        page.clock.run_for(15_000)  # A short message leaves within these.
+        expect_result()
+
+        if name in {"bad", "missing", "code"}:
+            page.locator("#account-toggle").click()  # The form for a new account does not say it...
+            expect(note).to_be_hidden()
+            page.locator("#account-toggle").click()  # ...and the way back to signing in does.
+            expect_result()
+            page.locator("#gate-back").click()
+            expect(gate).to_be_hidden()
+            if name == "code":
+                expect(page.locator("#topic")).to_be_visible()
+            else:
+                expect(page.locator("#landing-create")).to_be_visible()
+                page.locator("#landing-sign-in").click()
+                expect(gate).to_be_visible()
+                expect(note).to_be_hidden()
+                expect(email).to_have_accessible_description("")
+                expect_gone_after_reload()
+                expect(page.locator("#landing-create")).to_be_visible()
+                expect(gate).to_be_hidden()
+        else:
+            email.fill(EMAIL)
+            page.locator("#account-password").fill("secret-pass-123")
+            page.locator("#account-submit").click()
+            expect(gate).to_be_hidden()
+            expect(page.locator("#topic")).to_be_visible()
+            expect(note).to_be_hidden()
+            expect_gone_after_reload()
+            expect(page.locator("#topic")).to_be_visible()
+            expect(gate).to_be_hidden()
+            page.evaluate("document.querySelector('#account-exit').click()")
+            page.locator("#landing-sign-in").click()
+            expect(gate).to_be_visible()
+            expect(note).to_be_hidden()
+
+        sent = [request for request in audit["requests"] if request["path"] == "/api/auth/verify"]
+        assert [request["body"] for request in sent] == [{"token": token}] * (
+            0 if token is None else 2 if retried else 1), sent
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "case": f"link_{name}", "viewport": viewport,
+                               "state": state, **audit})
         raise
     finally:
         context.close()
@@ -1117,8 +1220,7 @@ def main() -> None:
         "unverified", "unverified_upload", "verified_other_tab", "verified_elsewhere",
         "keys_close", "keys_save", "trial", "session_ended",
         "session_ended_paper_same", "session_ended_paper_other",
-        "verify_good", "verify_expired", "verify_bad", "verify_retry", "verify_retry_invalid",
-        "verify_missing", "resend_sent", "resend_cooldown", "resend_verified", "verify_stored",
+        "resend_sent", "resend_cooldown", "resend_verified", "verify_stored", "verify_stored_used",
     )
     with _serve(app) as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -1135,6 +1237,11 @@ def main() -> None:
                 for locale in ("en-US", "zh-CN")
                 for viewport in (PHONE, DESKTOP)
                 for name in ENDED_CASES
+            ] + [
+                _link_case(browser, base, locale, viewport, name)
+                for locale in ("en-US", "zh-CN")
+                for viewport in (PHONE, DESKTOP)
+                for name in LINK_CASES
             ]
         finally:
             browser.close()
@@ -1147,6 +1254,7 @@ def main() -> None:
         "phone_width": PHONE["width"],
         "cases_per_language": len(cases),
         "ended_session_cases_per_language_and_width": len(ENDED_CASES),
+        "link_cases_per_language_and_width": len(LINK_CASES),
         "account_mutations": sum(len(audit["requests"]) for audit in audits),
         "api_requests_reaching_server": len(reached_server),
         "paid_provider_requests": 0,

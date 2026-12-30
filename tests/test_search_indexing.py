@@ -548,7 +548,8 @@ class SampleHeadTests(_Case):
         self.assertIn(hostile, head.tags["description"][0])
         self.assertIn('m"<x>', head.tags["description"][0])
         self.assertIn(hostile, head.tags["og:title"][0])
-        self.assertEqual(text.count("<script"), self.client.get("/samples").text.count("<script"))
+        ordinary = self.client.get(f"/samples/{samples.SAMPLES[0].slug}").text
+        self.assertEqual(text.count("<script"), ordinary.count("<script"))
         self.assertNotIn("<b>", text)
         # A backslash or a group reference in a name is text to the rewrite too.
         for name in (r"a\1b", r"\g<0>", "100% $1"):
@@ -563,6 +564,58 @@ class SampleHeadTests(_Case):
         page = (_WEB / "samples.html").read_text(encoding="utf-8")
         self.assertNotIn("rather than\n     whichever sample a shared link opens", page)
         self.assertIn("api/crawlers.py", page)
+
+
+class SampleStructuredDataTests(_Case):
+    """The JSON-LD block of a sample's page."""
+
+    @staticmethod
+    def _blocks(page: str) -> list[str]:
+        return re.findall(r'<script type="application/ld\+json">(.*?)</script>', page, re.DOTALL)
+
+    def test_each_sample_says_what_it_is_and_where_it_sits(self):
+        for sample in samples.SAMPLES:
+            with self.subTest(sample=sample.slug):
+                page = self.client.get(f"/samples/{sample.slug}").text
+                head = _head(page)
+                address = head.canonical[0]
+                (block,) = self._blocks(page.partition("</head>")[0])
+                self.assertEqual(self._blocks(page), [block])
+                data = json.loads(block)
+                article, crumbs = data["@graph"]
+                self.assertEqual(data["@context"], "https://schema.org")
+                self.assertEqual(article, {
+                    "@type": "Article",
+                    "headline": sample.title,
+                    "description": head.tags["description"][0],
+                    "inLanguage": {"English": "en", "Simplified Chinese": "zh-CN"}[sample.language],
+                    "datePublished": sample.committed,
+                    "mainEntityOfPage": address,
+                    "author": {"@type": "Organization", "name": "Academic Commercialization Assessment"},
+                })
+                origin = crawlers.origin_of(page)
+                self.assertEqual(crumbs["@type"], "BreadcrumbList")
+                self.assertEqual(
+                    [(item["position"], item["name"], item["item"]) for item in crumbs["itemListElement"]],
+                    [(1, "Academic Commercialization Assessment", f"{origin}/"),
+                     (2, "Sample reports", f"{origin}/samples"),
+                     (3, sample.title, address)])
+
+    def test_a_title_cannot_close_the_tag(self):
+        listing = (_WEB / "samples.html").read_text(encoding="utf-8")
+        entry = samples.sample_summary(samples.SAMPLES[0].slug)
+        title = "a</script><script>alert(1)</script><!-- b"
+        plain, page = (crawlers.sample_page(listing, {**entry, "title": name}) for name in ("a", title))
+        self.assertEqual(page.count("<script"), plain.count("<script"))
+        self.assertEqual(page.count("</script"), plain.count("</script"))
+        (block,) = self._blocks(page)
+        self.assertNotIn("<", block)
+        self.assertEqual(json.loads(block)["@graph"][0]["headline"], title)
+
+    def test_the_list_and_unlisted_names_have_none(self):
+        for path in ("/samples", *_UNLISTED_SAMPLES):
+            with self.subTest(path=path):
+                self.assertEqual(self._blocks(self.client.get(path).text), [])
 
 
 class CanonicalTests(_Case):

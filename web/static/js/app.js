@@ -12,6 +12,7 @@ import { modelKind } from "./model_kind.js";
 import { showToast } from "./toast.js";
 import { createLimitTracker } from "./field_limit.js";
 import { findPassage, passageAt } from "./contents.js";
+import { sourceExport } from "./source_export.js";
 const t = i18n.t;
 
 // For whoever is looking at a page that does not respond: "scripts" once
@@ -2010,7 +2011,9 @@ async function openRun(runId, { known, push = true, scroll, place, tab, focusTit
       // artifact names is how they stayed invisible while being computed,
       // stored and returned on every run.
       if (progress.artifacts.length) {
-        result.render(body, runId, progress, { tab: pendingTab, onTab, ownRun: mayModify(progress) });
+        result.render(body, runId, progress, { tab: pendingTab, onTab, ownRun: mayModify(progress),
+          exportSources: (sources) => sourceExport(
+            sources, runView.markdownDownloadName(progress.topic, runId).replace(/\.md$/, ""), t("sources_export")) });
       }
     },
     onError(err) {
@@ -3916,6 +3919,31 @@ async function consumeVerificationLink() {
   return { key: "verify_done", variant: "success" };
 }
 
+/* What came of a verification link, until the boot knows who is visiting.
+ * With a session stored it is said at once, in a short message. Without one
+ * it goes into the sign-in card, where it stays: many people open the link in
+ * another browser than the one they signed up in, and a message that leaves by
+ * itself left them on a page for newcomers. A stored session that the access
+ * check then refuses is no session, so that visit gets the card as well. */
+let linkResult = null;
+
+function noteLinkResult(key, variant) {
+  const stored = Boolean(api.getSessionToken());
+  linkResult = { key: key === "verify_done" ? "verify_done_sign_in" : key, variant, said: stored };
+  if (stored) toast(t(key), variant);
+}
+
+/* The result as showGate's options, once. Where there is no sign-in card to
+ * put it in, it is a short message after all, and this returns null. */
+function takeLinkResult({ card = Boolean(authConfig?.enabled) } = {}) {
+  const result = linkResult;
+  linkResult = null;
+  if (!result) return null;
+  if (card) return { noteKey: result.key, noteTone: result.variant };
+  if (!result.said) toast(t(result.key), result.variant);
+  return null;
+}
+
 function showEmailLinkMissing() {
   for (const id of ["#gate-form", "#byok-form", "#account-form", "#forgot-form", "#reset-form", "#account-settings", "#email-change-confirm"]) $(id).hidden = true;
   $("#landing").hidden = $("#workbench").hidden = true;
@@ -4843,12 +4871,12 @@ async function showLanding() {
   $("#landing-key-guide-trial").hidden = !(authConfig?.trial_runs > 0);
   let opening = false;
   await new Promise((resolve) => {
-    const open = (creating, noteKey = null) => async () => {
+    const open = (creating, note = {}) => async () => {
       if (opening) return;
       opening = true;
       try {
         // "back" is the card put down again: the landing stays, buttons live.
-        if (await showGate(null, { creating, back: true, noteKey }) !== "back") resolve();
+        if (await showGate(null, { creating, back: true, ...note }) !== "back") resolve();
       } finally {
         opening = false;
       }
@@ -4867,8 +4895,11 @@ async function showLanding() {
     }
     // A button pressed while the check was out is the later wish of the two.
     const wanted = landingPress ?? named;
+    const fromLink = takeLinkResult();
     // Someone whose session ended has an account: the sign-in, and why.
-    if (signInEnded()) open(false, "msg_session_ended")();
+    // So has someone who opened a verification link.
+    if (fromLink) open(false, fromLink)();
+    else if (signInEnded()) open(false, { noteKey: "msg_session_ended" })();
     else if (wanted !== undefined) open(wanted)();
   });
   landing.hidden = true;
@@ -5241,11 +5272,10 @@ async function decideAccess() {
     }
   }
   if (location.pathname === "/verify") {
-    // Said before the boot below, which waits at the gate when nobody is
-    // signed in here: a link opened in another browser must still get its
-    // answer. With a session stored, the boot reads the account's state
-    // after the token was spent, so the notice is already gone when the
-    // page appears.
+    // Noted before the boot below, which waits at the gate when nobody is
+    // signed in here: the card it opens then holds the answer. With a session
+    // stored, the boot reads the account's state after the token was spent,
+    // so the notice is already gone when the page appears.
     const verified = await consumeVerificationLink();
     if (verified.retryable) {
       bootFailure = {
@@ -5260,14 +5290,14 @@ async function decideAccess() {
             await api.verifyEmail(verified.token);
             bootFailure = null;
             $("#boot-failure").hidden = true;
-            toast(t(api.getSessionToken() ? "verify_done" : "verify_done_sign_in"), "success");
+            noteLinkResult("verify_done", "success");
             await ensureAccess();
             finishBoot();
           } catch (err) {
             if (err.code === "verification_expired" || err.code === "verification_invalid") {
               bootFailure = null;
               $("#boot-failure").hidden = true;
-              toast(t(err.code === "verification_expired" ? "verify_expired" : "verify_invalid_after_retry"), "error");
+              noteLinkResult(err.code === "verification_expired" ? "verify_expired" : "verify_invalid_after_retry", "error");
               await ensureAccess();
               finishBoot();
               return;
@@ -5279,9 +5309,10 @@ async function decideAccess() {
       };
       return;
     }
-    const key = verified.key === "verify_done" && !api.getSessionToken() ? "verify_done_sign_in" : verified.key;
-    toast(t(key), verified.variant);
+    noteLinkResult(verified.key, verified.variant);
   }
+  // Keys in this tab decide the visit without asking about accounts.
+  if (!api.getSessionToken() && keysStored()) takeLinkResult({ card: false });
   try {
     // Keys alone boot without a request, as they always have. With a session
     // stored, the access check below decides instead; on a deployment with
@@ -5319,9 +5350,14 @@ async function decideAccess() {
     }
     if (api.getAccessCode()) applyCodeMode();
     refreshQuota();
+    // Let in by an access code, or by a deployment that asks for nothing, but
+    // signed in to no account: the card, over the workbench it can go back to.
+    const fromLink = takeLinkResult();
+    if (fromLink) await showGate(null, { back: true, ...fromLink });
     return;
   } catch (err) {
     if (err.status !== 401) {
+      takeLinkResult({ card: false });
       if (typeof err?.status !== "number") throw err;
       bootFailure = err;
       return;
@@ -5338,7 +5374,7 @@ async function decideAccess() {
   if (landingWanted()) await showLanding();
   else {
     leaveLanding();
-    await showGate();
+    await showGate(null, takeLinkResult() ?? {});
   }
 }
 
@@ -5401,8 +5437,9 @@ function keyProblem(verdict, creds) {
  * resolving "back" instead of letting anyone in. Both are the landing's. */
 // `reset` is the token from a reset link: the card opens on the new-password form.
 // `opener` is the control the key form was opened from, which gets focus back.
-// `noteKey` is a sentence over the sign-in form that says why the card is there.
-function showGate(errorKey = null, { keysOnly = false, creating: startCreating = false, back = false, reset = null, reason = null, opener = null, noteKey = null } = {}) {
+// `noteKey` is a sentence over the sign-in form that says why the card is there;
+// `noteTone` ("success" or "error") marks it as the result of something.
+function showGate(errorKey = null, { keysOnly = false, creating: startCreating = false, back = false, reset = null, reason = null, opener = null, noteKey = null, noteTone = null } = {}) {
   // The card is who is visiting, as far as the page will know until it is
   // put down. What the boot asked for early is dropped: the card may stay
   // open for minutes, and the identity it ends with may be another one.
@@ -5813,6 +5850,7 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     const note = $("#account-note");
     const noted = Boolean(noteKey) && !creating;
     note.hidden = !noted;
+    note.dataset.tone = noteTone ?? "";
     if (noted) say(note, noteKey);
     // The card opens with the focus in this field: a screen reader reads the
     // sentence with it.
