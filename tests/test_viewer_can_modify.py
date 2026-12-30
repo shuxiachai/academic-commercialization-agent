@@ -10,9 +10,10 @@ theirs.
 The reads now carry `viewer_can_modify`, computed by the one rule that
 guards the mutations themselves (`_run_mutation_verdict`), so the page can
 hide what the server would refuse. Hiding is a courtesy to the reader, not
-the boundary: the mutations are guarded exactly as before, and the tests
+the boundary: mutations also require a current presented session. The tests
 below hold the field and the guard to each other, case by case, at the
-HTTP boundary.
+HTTP boundary. An invalid presented session is refused with a bare 401
+before mutation authorization; shared reads still report the ownership verdict.
 
   true   the server would accept this caller's Cancel, Delete or Resume
   false  it would not
@@ -66,8 +67,8 @@ class _Runs(_AccountsHttp):
         """Whether the server lets this caller delete, with the deletion itself stubbed out."""
         with patch.object(runs, "delete_run") as deleted:
             response = self.client.delete(f"/api/runs/{run_id}", headers=headers or {})
-        self.assertIn(response.status_code, (200, 204, 404), response.text)
-        self.assertEqual(deleted.called, response.status_code != 404)
+        self.assertIn(response.status_code, (200, 204, 401, 404), response.text)
+        self.assertEqual(deleted.called, response.status_code in (200, 204))
         return deleted.called
 
 
@@ -92,6 +93,23 @@ class AccountTests(_Runs):
                 self.assertIs(self._said(RUN_ID, headers), expected)
                 # The field is the guard's own answer: what it says is what a Delete gets.
                 self.assertIs(self._delete_accepted(RUN_ID, headers), expected)
+
+    def test_an_invalid_session_keeps_shared_reads_but_refuses_delete_before_ownership(self):
+        """The read verdict is not a replacement for mutation session admission."""
+        headers = self._bearer("garbage")
+        self.assertIs(self._said(RUN_ID, headers), False)
+        self.assertIsNone(self._said(OWNERLESS_ID, headers))
+        answers = []
+        with patch.object(runs, "owner_of") as owner, patch.object(runs, "delete_run") as deleted:
+            for run_id in (RUN_ID, OWNERLESS_ID, "20261115T010205Z-00000000000000000000000000000000"):
+                with self.subTest(run_id=run_id):
+                    response = self.client.delete(f"/api/runs/{run_id}", headers=headers)
+                    self.assertEqual(response.status_code, 401, response.text)
+                    self.assertNotIn("X-Error-Code", response.headers)
+                    answers.append((response.content, dict(response.headers)))
+            owner.assert_not_called()
+            deleted.assert_not_called()
+        self.assertTrue(all(answer == answers[0] for answer in answers))
 
     def test_a_run_with_no_owner_on_record_is_null_for_everyone_and_its_id_stays_the_credential(self):
         for name, headers in (("an account", self.bob), ("nobody signed in", None)):

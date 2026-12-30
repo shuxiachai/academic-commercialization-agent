@@ -4473,6 +4473,46 @@ const scenarios = {
     assert.equal(f.get("#attach-btn").dataset.active, "false");
     assert.equal(f.requests.length, 2, "Removing an attachment sends no request");
   },
+  async ended_session_mutations() {
+    for (const operation of ["cancel", "delete", "resume", "start", "upload"]) {
+      const f = fixture();
+      f.run(`authConfig = { enabled: true }; api.setSessionToken("old");
+        applyAccountMode({ email: "a@example.com", verified: true, keys_saved: true });
+        activeRunId = "running-one"; sidebar.rowIndex = () => -1;
+        follower = { stop() {}, poll() {} };`);
+      f.get("#gate").hidden = true;
+      f.get("#landing").hidden = true;
+      f.topic("A valid research topic");
+      let pending;
+      if (operation === "cancel") {
+        f.run('paintActions("running")');
+        pending = f.get("#run-actions").children[0].listeners.click();
+      } else if (operation === "delete") pending = f.run('handleDeleteRun("running-one", "Fixture")');
+      else if (operation === "resume") pending = paintResume(f).listeners.click();
+      else pending = operation === "start" ? f.submit() : f.upload();
+      const before = f.get("#toasts").children.length;
+      const run = f.run("activeRunId");
+      f.respond(0, { detail: "Sign in, or provide a valid access code." }, 401);
+      await pending;
+      assert.deepEqual(f.get("#toasts").children.slice(before).map(n => n.textContent),
+        [translations.msg_session_ended], operation);
+      assert.equal(f.get("#gate").hidden, false, operation);
+      assert.equal(api.getSessionToken(), null, operation);
+      assert.equal(f.run("activeRunId"), run, operation);
+      f.get("#account-email-input").value = "a@example.com";
+      f.get("#account-password").value = "a sufficiently long password";
+      const signingIn = f.get("#account-form").onsubmit({ preventDefault() {} });
+      const login = f.requests.findIndex(r => r.url === "/api/auth/login");
+      assert.ok(login >= 0, operation);
+      f.respond(login, { token: "new", email: "a@example.com", verified: true, keys_saved: true });
+      await signingIn;
+      assert.equal(f.get("#gate").hidden, true, operation);
+      assert.equal(f.run("activeRunId"), run, operation);
+      assert.equal(f.requests.filter(r => r.url !== "/api/auth/login" &&
+        (r.options.method === "POST" || r.options.method === "DELETE")).length, 1, operation);
+      assert.equal(api.getSessionToken(), "new", operation);
+    }
+  },
   async session_ended_on_start() {
     const f = fixture();
     f.run(`authConfig = { enabled: true };
@@ -4897,13 +4937,13 @@ const scenarios = {
 
     f.topic("Coded 401 keeps session");
     const pending = f.submit();
-    f.respond(0, { detail: "Sign in to use this deployment." }, 401, "sign_in_required");
+    f.respond(0, { detail: "Add your keys." }, 401, "byok_required");
     await pending;
 
     assert.equal(api.getSessionToken(), "sess-still-valid", "coded 401 must not drop session");
     assert.equal(f.get("#account-badge").hidden, false, "account badge should stay visible");
     assert.equal(f.get("#gate").hidden, true, "sign-in card should not open for coded 401");
-    assert.equal(f.get("#toasts").children.at(-1).textContent, "Sign in to continue.");
+    assert.equal(f.get("#toasts").children.at(-1).textContent, "msg_byok_required");
   },
   async focus_preservation() {
     const language = process.argv[3] || "English";
