@@ -101,6 +101,7 @@ EXPECTED = {
     "provider_output_limit": ("keys", None),
     "provider_rate_limited": ("resume", "resume"),
     "provider_unreachable": ("resume", "resume"),
+    "provider_error": ("resume", "resume"),
     "topic_not_translated": ("keys", "again"),
     "insufficient_evidence": ("again", "again"),
     "timeout": ("again", "again"),
@@ -141,6 +142,40 @@ def test_each_cause_has_its_main_action_for_each_reader(page, code):
     assert cold["primary"] == ("again" if own == "resume" else own)
     # Someone else's run: nothing here is theirs to do.
     assert guide(page, state=state, error_code=code, canModify=False) == {"primary": None, "keys": None, "suspect": None, "advice": ""}
+
+
+@pytest.mark.parametrize("language", [EN, ZH])
+@pytest.mark.parametrize("funded_by", ["deployment", "own_keys"])
+@pytest.mark.parametrize(("raw", "code", "own", "site", "english", "chinese"), [
+    ("Error code: 500 - Internal server error", "provider_error", "resume", "resume",
+     ("The model provider had a fault of its own. Nothing in your topic or keys caused this. Retry later.",
+      "Your model provider had a fault of its own. Nothing in your topic or keys caused this. Retry later."),
+     ("模型服务商暂时出错，与你的课题和 API Key 无关。请稍后重试。",
+      "你的模型服务商暂时出错，与你的课题和 API Key 无关。请稍后重试。")),
+    ("Error code: 400 - data_inspection_failed", "provider_content_blocked", "keys", "again",
+     ("The model provider's content check blocked this request. Reword the topic, then start again.",
+      "Your model provider's content check blocked this request. Reword the topic, or name another model under API keys, then start again."),
+     ("模型服务商的内容检查拦下了这次请求。请换一种说法描述课题，再重新开始。",
+      "你的模型服务商的内容检查拦下了这次请求。请换一种说法描述课题，或在 API Key 里换一个模型，再重新开始。")),
+    ("Error code: 402 - Insufficient Balance", "provider_billing", "keys", None,
+     ("The deployment's model provider account cannot be billed. Nothing in your request caused this; the operator can find it by the run ID.",
+      "Your model provider account cannot be billed. Check its balance with the provider, then start again."),
+     ("本站的模型服务商账户无法扣费。这不是你的请求造成的；运营者可以凭运行 ID 查到原因。",
+      "你的模型服务商账户无法扣费。请在服务商处检查余额，然后重新开始。")),
+])
+def test_provider_failures_reach_the_page_with_the_sentence_and_main_action(
+    page, language, funded_by, raw, code, own, site, english, chinese,
+):
+    """The provider's error reaches the real page module in both languages and funding modes."""
+    actual_code, sentence = runs._public_failure(raw, funded_by=funded_by)
+    assert actual_code == code
+    reader = int(funded_by == "own_keys")
+    assert sentence == english[reader]
+    facts = {"state": "failed", "error_code": actual_code, "error": sentence,
+             "funded_by": funded_by, "resumable": True, "canModify": True}
+    text, action = page([language, "failureText", [facts]], [language, "failureGuide", [facts]])
+    assert text == (english if language == EN else chinese)[reader]
+    assert action["primary"] == (own if reader else site)
 
 
 def test_a_cause_the_table_does_not_know_is_treated_as_unknown(page):

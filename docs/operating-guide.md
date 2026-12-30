@@ -1953,7 +1953,7 @@ where. A run under an access code is on the deployment's keys
 (`deployment`): the same causes are the operator's, and the sentence says
 that nothing in the request caused them. A run nobody owns keeps the wording
 written for whoever configured the deployment. A cause that is the server's
-alone (an unreachable provider, the run's time limit, a watchdog timeout with
+alone (an unreachable or faulty provider, the run's time limit, a watchdog timeout with
 a checkpoint) says to every reader that nothing in their topic or keys caused
 it, and leads to the resume. Where a time limit left nothing to resume from,
 the page says so in place of the API's sentence and asks for a new run; to
@@ -1962,15 +1962,32 @@ reason stays in the run's `error.log`. The page shows the API's English
 sentence as sent and words the same code in Simplified Chinese;
 `tests/test_failure_reasons.py` keeps the two lists complete.
 
+An empty model-provider balance is `provider_billing`, including an
+"Insufficient Balance", "credit balance is too low" or `billing_error`
+reply. A provider fault is `provider_error`: status phrases for 500, 502,
+503 and 529, or `overloaded_error`, ask the reader to retry later and do
+not blame the topic or keys. "503 - Service Unavailable" keeps its earlier
+`provider_unreachable` cause. These are phrases, not bare numbers in a topic
+or request ID, and an earlier recognised cause keeps its code.
+
+The provider's `DataInspectionFailed` or `data_inspection_failed` content
+check, like a model refusal, is `provider_content_blocked`: reword the topic
+and start again, or choose another model under API keys when using your own
+keys. Neither a content block nor a provider fault is an operator-alert
+cause. Recognising these causes does not change which failures give the
+day's run back: only the existing unreachable-provider rule applies here.
+
 What the page offers next also depends on the cause. One table,
 `FAILURE_NEXT` in `web/static/js/run.js`, names the main action for each
 `error_code`, for a reader whose own keys paid and for anyone else: open the
 key form (a refused key, an unpaid balance, a used-up free quota, a model the
 key cannot use, a model that ran out of room), resume from the checkpoint
-(an unreachable or rate-limited provider, an empty answer, a timeout with a
+(an unreachable, faulty or rate-limited provider, an empty answer, a timeout with a
 checkpoint, the run's time limit before a step could start, a cancellation), or start the topic again (a timeout with nothing
-saved, too little evidence). On the deployment's keys none of the provider
-causes has a main action, because the model and the key are the operator's.
+saved, too little evidence, blocked content on the deployment's keys). A
+content block on one's own keys opens the model form. On the deployment's
+keys the causes requiring a key or model setting change have no main action,
+because the model and the key are the operator's.
 The other actions stay in the row; only which one is prominent changes.
 `tests/test_failure_next_steps.py` holds a row for every code the API names.
 

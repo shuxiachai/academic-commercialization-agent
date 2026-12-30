@@ -1685,6 +1685,31 @@ class FailedRunOutcomeTests(_ApiTestCase):
                     self.assertEqual((body["error_code"], body["funded_by"], body["error"]),
                                      ("provider_auth", funded_by, sentence))
 
+    def test_new_provider_causes_reach_both_endpoints_without_raw_diagnostics(self):
+        """The status/progress models must retain each new cause, and the list must stay private."""
+        cases = (("Error code: 402 - Insufficient Balance", "provider_billing"),
+                 ("Error code: 500 - Internal server error", "provider_error"),
+                 ("Error code: 400 - data_inspection_failed", "provider_content_blocked"))
+        for number, (raw, code) in enumerate(cases):
+            for reader, (owner, funding) in enumerate(((None, None), ("code-hash", "deployment"), ("user:7", "own_keys"))):
+                with self.subTest(code=code, funding=funding):
+                    diagnostics = raw + " sk-SECRET-1515 at /private/secret-1515 with prompt CONFIDENTIAL-1515"
+                    rid = self._make_run(_run_id(f"{number}{reader}abcd1515"),
+                                         status={"done": False, "error": diagnostics})
+                    if owner:
+                        (self.tmp / rid / ".owner").write_text(owner, encoding="utf-8")
+                    expected_message = runs._public_failure(raw, funded_by=funding)[1]
+                    for body in self._both(rid):
+                        self.assertEqual((body["state"], body["error_code"], body["funded_by"], body["error"]),
+                                         ("failed", code, funding, expected_message))
+                        for secret in ("SECRET-1515", "secret-1515", "CONFIDENTIAL-1515"):
+                            self.assertNotIn(secret, json.dumps(body))
+                    listed = next(item for item in self.client.get("/api/runs").json()["runs"] if item["run_id"] == rid)
+                    self.assertEqual(listed["state"], "failed")
+                    self.assertNotIn("error", listed)
+                    for secret in ("SECRET-1515", "secret-1515", "CONFIDENTIAL-1515"):
+                        self.assertNotIn(secret, json.dumps(listed))
+
     def test_a_run_that_did_not_fail_has_no_cause_and_fixed_outcomes_have_their_own(self):
         done = self._make_run("20261105_000001_aaaaaaaa", status={"done": True})
         (self.tmp / done / ".owner").write_text("user:7", encoding="utf-8")

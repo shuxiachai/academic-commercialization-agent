@@ -175,6 +175,32 @@ class UnreachableProviderRefundTests(_Ledger):
                 self.assertEqual(runs._read_daily_charge(run_dir), "charged")
                 self.assertNotIn("refund_reason", {k: v for k, v in self._marker(run_dir).items() if v})
 
+    def test_new_provider_causes_keep_the_charge_and_old_unreachable_errors_still_refund(self):
+        """Naming a balance, provider fault or content block does not extend or reduce refunds (#1515)."""
+        cases = (
+            ("Error code: 402 - Insufficient Balance", "provider_billing", False),
+            ("Error code: 400 - Your credit balance is too low", "provider_billing", False),
+            ("Error code: 402 - billing_error", "provider_billing", False),
+            ("Error code: 500 - Internal server error", "provider_error", False),
+            ("Error code: 502 - Bad Gateway", "provider_error", False),
+            ("Error code: 503 - Server overloaded", "provider_error", False),
+            ("Error code: 529 - overloaded_error", "provider_error", False),
+            ("Error code: 400 - data_inspection_failed", "provider_content_blocked", False),
+            ("DataInspectionFailed", "provider_content_blocked", False),
+            ("Error code: 503 - Service Unavailable", "provider_unreachable", True),
+            ("Error code: 500 - APIConnectionError", "provider_unreachable", True),
+        )
+        for error, code, refunded in cases:
+            with self.subTest(error=error):
+                before = self._used()
+                run_id, run_dir = self._ended_run(error=error)
+                runs.active_count()
+                state = runs.get_state(run_id)
+                self.assertEqual(state["error_code"], code)
+                self.assertEqual(self._used(), before + (not refunded))
+                self.assertEqual(state["daily_charge"], "refunded" if refunded else "charged")
+                self.assertEqual(state["daily_charge_reason"], "provider_unreachable" if refunded else None)
+
     def test_a_run_that_was_never_charged_has_nothing_to_give_back(self):
         _, run_dir = self._ended_run(charged=False)
         self._ended_run(error="ValueError: unexpected")          # another run holds the owner's one unit
