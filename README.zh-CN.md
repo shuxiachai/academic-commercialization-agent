@@ -249,7 +249,8 @@ uv run academic_agent --topic "solid-state batteries for electric vehicles"
 
 ## 测试与基准
 
-整理前的 `0fdaa76` 基线通过 **2071 项测试、678 个子测试**。
+`5fdb885`（2026-12-30）的 CI 在 Ubuntu / Python 3.12 上通过 **13,905 项测试、6,510 个子测试**，
+另有 4 项跳过，覆盖率 94%。
 CI 包含 Linux/Windows × Python 3.11/3.12、最新版 Ruff、窄范围 Pylint、
 85% coverage 门槛、零供应商调用 Chromium 测试及 Docker。
 这些不构成真实供应商生产 SLO。
