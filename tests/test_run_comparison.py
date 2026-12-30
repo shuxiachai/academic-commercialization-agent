@@ -27,8 +27,8 @@ _COMPARE = (_ROOT / "web" / "static" / "js" / "compare.js").read_text(encoding="
 _CSS = (_ROOT / "web" / "static" / "css" / "result.css").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("scenario", ["rows", "asset_note", "unfinished", "unreadable_status", "unreadable_scorecard",
-                                      "nothing_to_compare", "drawn", "tied", "modified_clicks",
+@pytest.mark.parametrize("scenario", ["rows", "asset_note", "unfinished", "unreadable_status", "why_no_scores",
+                                      "unreadable_scorecard", "nothing_to_compare", "drawn", "tied", "modified_clicks",
                                       "decision_rows", "next_step_expand", "loads_the_decision_only_when_asked",
                                       "topics", "picker_order", "dates", "topic_language",
                                       "report_language", "next_step_label", "folded_conclusion", "citations",
