@@ -289,7 +289,8 @@ uv run uvicorn api.main:app --reload
 uv run academic_agent --topic "solid-state batteries for electric vehicles"
 ```
 
-The web client is served at `http://localhost:8000`; OpenAPI is at `/docs`.
+The web client is served at `http://localhost:8000`. `/docs` lists the API's
+routes, from `/openapi.json`.
 HTML/CSS/ES modules in `web/` have no frontend build step. The client supports
 topic/PDF submission, optional Decision Context, languages, scoring profiles,
 progress, history, scorecard/report/source views, reliability details and
