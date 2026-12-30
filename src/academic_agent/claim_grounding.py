@@ -407,11 +407,16 @@ def _reads_as_c_rate(match: re.Match, text: str, suffix: str) -> bool:
 
 
 def _figure_unit(match: re.Match, text: str) -> str:
+    return _read_unit(match, text)[0]
+
+
+def _read_unit(match: re.Match, text: str) -> tuple[str, int]:
+    """A figure's unit in its uniform form, and where the unit ends in `text`."""
     raw = (match.group("unit") or "").strip()
     tail = text[match.end():]
     extra = _UNIT_TAIL.match(tail)
     if not raw and extra and _reads_as_c_rate(match, text, extra.group()):
-        return _C_RATE
+        return _C_RATE, match.end() + extra.end()
     # Space is also legal inside a compound suffix. kg / m2 and kg m^-2
     # cannot acquire kg's meaning by dropping everything after whitespace.
     # The exponent may also be signed without a caret (m-2, g−1) or written
@@ -422,21 +427,23 @@ def _figure_unit(match: re.Match, text: str) -> str:
     # Only treat M/m/million and B/b/bn/billion as money scales when a currency
     # sign or code sits right before the number, keeping MV/cm vs mV/cm strict.
     currency = bool(_CURRENCY_LEAD.search(text[max(0, match.start() - 12): match.start()]))
+
+    def rate() -> tuple[str, int] | None:
+        unit = _parse_rate_unit(raw + tail, currency=currency)
+        if unit is None:
+            return None
+        return unit, match.end() - len(raw) + _RATE_UNIT_RE.match(raw + tail).end()
+
     if raw and (tail.lstrip().startswith(("/", "^", "²", "³", "·", "*")) or compound or extra or tail[:1].isalnum()):
-        rate = _parse_rate_unit(raw + tail, currency=currency)
-        if rate is not None:
-            return rate
-        return _UNKNOWN_UNIT + raw + tail.split()[0]
+        suffix = tail.split()[0]
+        return rate() or (_UNKNOWN_UNIT + raw + suffix, match.end() + tail.index(suffix) + len(suffix))
     if not raw and extra and extra.group().lower() not in _PROSE_AFTER_NUMBER:
-        rate = _parse_rate_unit(tail, currency=currency)
-        if rate is not None:
-            return rate
-        return _UNKNOWN_UNIT + extra.group()
+        return rate() or (_UNKNOWN_UNIT + extra.group(), match.end() + extra.end())
     if not raw and not extra:
-        rate = _parse_rate_unit(tail, currency=currency)
-        if rate is not None:
-            return rate
-    return _normalize_unit(raw)
+        found = rate()
+        if found is not None:
+            return found
+    return _normalize_unit(raw), match.end()
 
 #: Words that turn a following round number into a bound rather than a
 #: quotation. "above 100 GPa" is the analyst's threshold, and is a correct
@@ -466,6 +473,64 @@ def _ends_with_bound_qualifier(text: str) -> bool:
     return _BOUND_QUALIFIERS.search(text.rstrip()[-40:]) is not None
 
 
+#: A claim is shown whole up to this length. Of a longer one, the page gets the
+#: beginning and the words around each missing figure that stands behind the cut.
+_SHOWN_CLAIM_CHARS = 1000
+_SHOWN_CONTEXT_CHARS = 80
+
+
+def _shown_claim(claim: str, missing: list[tuple[int, int]]) -> str:
+    """`claim` as the page shows it, with "…" wherever something is left out."""
+    if len(claim) <= _SHOWN_CLAIM_CHARS:
+        return claim
+
+    def cut(start: int, end: int) -> int:
+        """The last end of a word between the two, or `end` in text without spaces."""
+        spaces = [m.start() for m in re.finditer(r"\s+", claim[start:end + 1])]
+        return start + spaces[-1] if spaces else end
+
+    kept = [(0, cut(_SHOWN_CLAIM_CHARS - _SHOWN_CONTEXT_CHARS, _SHOWN_CLAIM_CHARS))]
+    for start, end in sorted(missing):
+        if end <= kept[-1][1]:
+            continue
+        space = re.search(r"\s", claim[max(0, start - _SHOWN_CONTEXT_CHARS):start])
+        first = max(0, start - _SHOWN_CONTEXT_CHARS) + (space.end() if space else 0)
+        last = len(claim) if len(claim) - end <= _SHOWN_CONTEXT_CHARS else cut(end, end + _SHOWN_CONTEXT_CHARS)
+        if first <= kept[-1][1]:
+            kept[-1] = (kept[-1][0], last)
+        else:
+            kept.append((first, last))
+    shown = "… ".join(claim[start:end].rstrip() for start, end in kept)
+    return shown if kept[-1][1] == len(claim) else shown + "…"
+
+
+def _as_written(claim: str, span: tuple[int, int]) -> str:
+    """A figure as it stands in the claim, without the punctuation after it."""
+    start, end = span
+    written = claim[start:end].rstrip(" \t\r\n.,;:")
+    if written.count(")") > written.count("("):
+        # "(5 ± 0.2) MPa" is read from its number on; "5 foo)" only ends a remark.
+        written = f"({written}" if "±" in written else written.replace(")", "")
+    return written
+
+
+def _original_spans(claim: str, text: str, spans: dict[str, tuple[int, int]]) -> dict[str, tuple[int, int]]:
+    """Move spans from `_normalize_number_separators(claim)` back to the claim.
+
+    That function takes spaces out of numbers and turns a raised point into a
+    full stop, and changes nothing else.
+    """
+    if text == claim:
+        return spans
+    at, position = [], 0
+    for char in text:
+        while claim[position] != char and not (char == "." and claim[position] == "·"):
+            position += 1
+        at.append(position)
+        position += 1
+    return {figure: (at[start], at[end - 1] + 1) for figure, (start, end) in spans.items()}
+
+
 @dataclass(frozen=True)
 class ClaimCheck:
     """One finding's grounding result."""
@@ -480,6 +545,13 @@ class ClaimCheck:
     ungrounded: tuple[str, ...] = ()
     #: Why no verdict was possible, when there is none.
     unverifiable_reason: str | None = None
+    #: Where each figure above stands in the claim. The names above are the
+    #: uniform form used for comparing; a reader is shown the claim's own text.
+    spans: dict[str, tuple[int, int]] = field(default_factory=dict, compare=False)
+
+    def _written(self, figures: tuple[str, ...]) -> list[str]:
+        return [_as_written(self.claim, self.spans[figure]) if figure in self.spans else figure
+                for figure in figures]
 
     @property
     def status(self) -> str:
@@ -493,13 +565,13 @@ class ClaimCheck:
         data: dict[str, Any] = {
             "finding_id": self.finding_id,
             "status": self.status,
-            "claim": self.claim[:300],
+            "claim": _shown_claim(self.claim, [self.spans[f] for f in self.ungrounded if f in self.spans]),
             "source_ids": list(self.source_ids),
         }
         if self.grounded:
-            data["grounded_figures"] = list(self.grounded)
+            data["grounded_figures"] = self._written(self.grounded)
         if self.ungrounded:
-            data["ungrounded_figures"] = list(self.ungrounded)
+            data["ungrounded_figures"] = self._written(self.ungrounded)
         if self.unverifiable_reason:
             data["unverifiable_reason"] = self.unverifiable_reason
         return data
@@ -683,14 +755,22 @@ def checkable_figures(text: str) -> list[tuple[str, str]]:
 
 def _extract_figures(text: str, skip: tuple[tuple[int, int], ...] = ()) -> list[tuple[str, str]]:
     """The figures of `text`, except those that start inside a span of `skip`."""
-    found: list[tuple[str, str]] = []
+    return [(number, unit) for number, unit, _span in _read_figures(text, skip)]
+
+
+def _read_figures(
+    text: str, skip: tuple[tuple[int, int], ...] = (),
+) -> list[tuple[str, str, tuple[int, int]]]:
+    """`_extract_figures()`, each with the place in `text` where it was first read."""
+    found: list[tuple[str, str, tuple[int, int]]] = []
     seen: set[str] = set()
     for match in _FIGURE_RE.finditer(text):
         if any(start <= match.start() < end for start, end in skip):
             continue
         raw = match.group("num")
         unit_raw = (match.group("unit") or "").strip()
-        unit = _figure_unit(match, text)
+        unit, end = _read_unit(match, text)
+        span = (match.start("num"), end)
         # Structured publication dates join the source haystack too. Preserve
         # their old non-quantity exclusion instead of letting the range lexer
         # turn every dated abstract into globally unknown numeric notation.
@@ -714,9 +794,9 @@ def _extract_figures(text: str, skip: tuple[tuple[int, int], ...] = ()) -> list[
                 key = f"{range_number}|{unit}"
                 if key not in seen:
                     seen.add(key)
-                    found.append((range_number, unit))
+                    found.append((range_number, unit, span))
                 continue
-            found.append((raw, _UNKNOWN_UNIT + "numeric notation"))
+            found.append((raw, _UNKNOWN_UNIT + "numeric notation", match.span("num")))
             continue
         # A bare four-digit year is the noisiest thing this could flag. Claims
         # routinely date themselves against the analyst's present ("as of
@@ -745,7 +825,7 @@ def _extract_figures(text: str, skip: tuple[tuple[int, int], ...] = ()) -> list[
         key = f"{number}|{unit}"
         if distinctive and key not in seen:
             seen.add(key)
-            found.append((number, unit))
+            found.append((number, unit, span))
     return found
 
 
@@ -791,9 +871,8 @@ def _source_text(source: Any) -> str:
 
 
 def _render(number: str, unit: str) -> str:
-    """How a figure is shown back to a reader. The unit is part of the claim,
-    so a report saying "26.1 is absent" when the claim said "26.1%" sends the
-    reader looking for the wrong thing."""
+    """A figure's uniform form as one text. The unit is part of the claim, so
+    26.1 and 26.1% are two figures. A reader is shown `_as_written()` instead."""
     return f"{number}{unit}" if unit in {"%", ""} else f"{number} {unit}"
 
 
@@ -1183,7 +1262,8 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
         claim = str(getattr(finding, "claim", "") or "")
         cited_ids = tuple(getattr(finding, "source_ids", None) or ())
         claim_text = _normalize_number_separators(claim)
-        figures = _extract_figures(claim_text)
+        read = _read_figures(claim_text)
+        figures = [(number, unit) for number, unit, _span in read]
         word_ranges = _word_ranges(claim_text)
 
         if not figures and not word_ranges:
@@ -1203,6 +1283,13 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
             duplicates_collapsed += 1
             continue
         seen_claims.add(duplicate_key)
+
+        places = {_render(number, unit): span for number, unit, span in reversed(read)}
+        for stated in word_ranges:
+            # Its lower end has no unit of its own, so the whole range is shown for it.
+            for number, unit in (stated.figure, *stated.ends):
+                places.setdefault(_render(number, unit), stated.span)
+        spans = _original_spans(claim, claim_text, places)
 
         cited = [by_id[i] for i in cited_ids if i in by_id]
         checkable = [s for s in cited if _source_is_checkable(s)]
@@ -1265,7 +1352,7 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
         if not checkable and (miss or unreadable or source_unknown_collision):
             checks.append(ClaimCheck(
                 finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
-                source_ids=cited_ids, grounded=tuple(hit),
+                source_ids=cited_ids, grounded=tuple(hit), spans=spans,
                 unverifiable_reason=(
                     "every cited source carries only a search snippet, which is "
                     "a fragment — a figure missing from it is not evidence the "
@@ -1278,7 +1365,7 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
         if miss:
             checks.append(ClaimCheck(
                 finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
-                source_ids=cited_ids, grounded=tuple(hit), ungrounded=tuple(miss),
+                source_ids=cited_ids, grounded=tuple(hit), ungrounded=tuple(miss), spans=spans,
             ))
             checked += 1
             ungrounded += 1
@@ -1288,10 +1375,7 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
             # Unknown units cannot earn a pass or a false accusation. Keep
             # this outside the checked denominator, visible in the audit.
             if unreadable:
-                bad_figures = [
-                    number if unit == _UNKNOWN_UNIT + "numeric notation" else f"{number} {unit[len(_UNKNOWN_UNIT):]}"
-                    for number, unit in unreadable
-                ]
+                bad_figures = [_as_written(claim, spans[_render(number, unit)]) for number, unit in unreadable]
                 reason = (
                     "unrecognised numeric or unit notation prevents numeric comparison: "
                     + ", ".join(bad_figures)
@@ -1301,18 +1385,19 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
             else:
                 reason = (
                     "the cited source gives this figure only as a limit or an estimate "
-                    "(“up to”, “over”, “about”): " + ", ".join(bounded_in_source)
+                    "(“up to”, “over”, “about”): " + ", ".join(_as_written(claim, spans[figure]) for figure in bounded_in_source)
                 )
             checks.append(ClaimCheck(
                 finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
                 source_ids=cited_ids, grounded=tuple(hit), unverifiable_reason=reason,
+                spans=spans,
             ))
             unverifiable += 1
             continue
 
         checks.append(ClaimCheck(
             finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
-            source_ids=cited_ids, grounded=tuple(hit),
+            source_ids=cited_ids, grounded=tuple(hit), spans=spans,
         ))
         checked += 1
 
