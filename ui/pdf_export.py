@@ -157,7 +157,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: name, strips a colon/dash/arrow separator, ignores a label with only a
 #: bracket after it, and recognizes Milestone/Meilenstein/Hito/Marco/Этап/
 #: المرحلة/단계/里程碑 gate labels.
-DISPLAY_MARK = "report-display:v39"
+#: v40: the brief skips French, Spanish and Hindi sentences about the report itself
+#: and reads "Itinéraire principal" and a Hindi label closed by "।".
+DISPLAY_MARK = "report-display:v40"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

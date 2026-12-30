@@ -154,6 +154,9 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|diese\s+(?:bewertung|analyse)"
     + r"|(?:настоящий|данный|этот)\s+(?:отч[её]т|анализ)|(?:настоящая|данная|эта)\s+оценка"
     + r"|(?:(?:يستند|يعتمد)\s+)?هذا\s+(?:التقرير|التقييم|التحليل)"
+    + r"|le\s+corpus\s+(?:(?:validé|analysé|étudié|retenu)\s+)?(?:compte|comprend|contient|réunit|rassemble)"
+    + r"|ninguna\s+de\s+las\s+(?:tres\s+)?bases"
+    + r"|आकलन\s+(?:का\s+)?प्रकार|(?:जिम्मेदार\s+)?निर्णय-मालिक"
     + r"|(?:यह|इस)\s+(?:रिपोर्ट|आकलन|मूल्यांकन|विश्लेषण))(?=\s|[.,;:!?…—–،؛؟।]|$))"
     + r"|이\s*(?:보고서는|평가는|분석은)|評価対象は|この(?:報告書?|評価|分析|レポート)(?:は|では)"
     + r"|评估(?:仅(?:使用|基于)|基于|对象)|評估(?:僅(?:使用|基於)|基於|對象)"
@@ -273,7 +276,7 @@ _RECOMMENDATION_PREAMBLE = re.compile(
     r"|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード"
     r"|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger"
     r"|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable"
-    r"|[Рр]ежим оценки|نمط التقييم)", _AI)
+    r"|[Рр]ежим оценки|نمط التقييم|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)", _AI)
 _BARE_LABEL = re.compile(
     r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z"
     r"|^(?:首選|主要)(?:商業化|商品化|事業化)(?:路線|路徑|途徑)\Z", _AI)
@@ -290,6 +293,7 @@ _ROUTE_LABEL = (
     r"|ruta (?:primaria|principal)(?: de comercialización)?"
     r"|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
     r"|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
+    r"|itin[éÉ]raire (?:de commercialisation )?principal"
     r"|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
     r"|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
     r"|المسار(?: التجاري)? الرئيسي(?: المقترح)?"
@@ -297,8 +301,8 @@ _ROUTE_LABEL = (
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
 _LEADING_LABEL = re.compile(_js(
     "^(?:" + _ROUTE_LABEL + "|route|recommendations?|analyst inference|建议|建議)"
-    + _LABEL_REMARK + r"\s*(?:[:：.。]|は、)\s*"), _AI)
-_ROUTE_LEAD = re.compile(_js("^(?:" + _ROUTE_LABEL + ")" + _LABEL_REMARK + r"\s*(?:[:：.。]|は、)"), _AI)
+    + _LABEL_REMARK + r"\s*(?:[:：.。।]|は、)\s*"), _AI)
+_ROUTE_LEAD = re.compile(_js("^(?:" + _ROUTE_LABEL + ")" + _LABEL_REMARK + r"\s*(?:[:：.。।]|は、)"), _AI)
 _ROUTE_HEADING = re.compile(_js(
     r"^#{3,}\s+(?:\d+(?:\.\d+)*[.)]?\s+)?(?:" + _ROUTE_LABEL + ")" + _LABEL_REMARK
     + r"\s*(?:[:：]\s*(" + _DOT + r"*))?\Z"), _AI)
