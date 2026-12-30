@@ -126,6 +126,7 @@ _STAGES = {
 }
 _FAILURES = {
     "provider_auth": "模型服务商拒绝了部署方的密钥",
+    "provider_access_refused": "模型服务商拒绝了部署方的访问：密钥可能无权使用所设置的模型，或服务商不支持所在地区",
     "provider_free_quota": "部署方所用模型的免费额度已用完",
     "provider_billing": "部署方的模型服务商账户无法扣费",
     "provider_model_unavailable": "部署方的密钥不能使用所设置的模型",
