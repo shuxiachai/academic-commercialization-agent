@@ -67,7 +67,13 @@ export async function load(runId) {
   // Sources can be much larger than the scorecard. Start this read now,
   // keeping its promise separate so the rest of the comparison can render.
   const profile = api.getArtifact(runId, "sources").then(scoringProfile, () => ({ state: "unreadable" }));
-  const reading = api.getRun(runId).catch(() => null);
+  // The server answers 404 for a run that is not there (any more). Every other
+  // error leaves open whether it is.
+  let gone = false;
+  const reading = api.getRun(runId).catch(error => {
+    gone = error?.status === 404;
+    return null;
+  });
   // The report's conclusion is read only for a run that was asked for one.
   // `undefined` is a read that failed, which the row says; null is no row.
   const deciding = reading.then(status => (decisionAsked(status)
@@ -78,9 +84,12 @@ export async function load(runId) {
     api.getReport(runId).catch(() => ""),
     deciding,
   ]);
-  return { id: runId, status, decision, profile,
+  return { id: runId, gone, status, decision, profile,
     scores: record(scores) ? scores : null, markdown: typeof markdown === "string" ? markdown : "" };
 }
+
+/** Whether a run in this state may still get its scores. */
+const goingOn = state => state === "running" || state === "queued";
 
 const CONTEXT_MODES = { orientation: "compare_context_orientation", decision_context_incomplete: "compare_context_incomplete" };
 
@@ -95,7 +104,8 @@ function decisionSide(run, status) {
     const unfinished = gate.mode === "decision_support" && gate.go_no_go_allowed === true;
     return {
       context: { key: unfinished ? "compare_context_given" : CONTEXT_MODES[gate.mode] ?? "compare_context_unknown" },
-      verdict: { key: unfinished ? "compare_verdict_unfinished" : "compare_verdict_not_asked", tone: "muted" },
+      verdict: { key: !unfinished ? "compare_verdict_not_asked"
+        : goingOn(status.state) ? "compare_verdict_running" : "compare_verdict_unfinished", tone: "muted" },
     };
   }
   const view = decisionVerdict(run.decision === null ? undefined : run.decision);
@@ -127,6 +137,7 @@ function side(run) {
     topic: typeof status.topic === "string" && status.topic ? status.topic : run.id,
     // Whether `topic` is the run's topic or its id standing in for one.
     named: typeof status.topic === "string" && status.topic.trim() !== "",
+    gone: run.gone === true,
     state: typeof status.state === "string" ? status.state : "unknown",
     finished,
     hasScorecard: record(scores),
@@ -195,6 +206,12 @@ function runCard(s, letter, onOpen) {
   const card = el("div", "compare__run");
   card.dataset.side = letter.toLowerCase();
   card.append(el("span", "compare__letter", letter));
+  if (s.gone) {
+    // Nothing is left to open or to name: the run's id would say nothing, and
+    // its state is not unknown.
+    card.append(el("div", "compare__topic", t("gone_title")));
+    return card;
+  }
   const title = el("a", "compare__topic", s.topic);
   title.dir = "auto";
   // An id standing in for a missing topic is not in any language.
@@ -214,7 +231,8 @@ function runCard(s, letter, onOpen) {
   if (!s.finished) {
     // Unknown means the status read failed, the API could not project it, or
     // the record had no state. Only a confirmed other state means unfinished.
-    const message = s.state === "unknown" ? t("compare_status_unavailable") : t("compare_not_finished");
+    const message = s.state === "unknown" ? t("compare_status_unavailable")
+      : goingOn(s.state) ? t("compare_still_running") : t("compare_not_finished");
     card.append(el("p", "empty-note", message));
   } else if (!s.hasScorecard) {
     card.append(el("p", "empty-note", t("compare_scorecard_unavailable")));

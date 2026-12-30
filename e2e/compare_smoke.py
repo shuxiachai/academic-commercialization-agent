@@ -492,6 +492,46 @@ def _exercise_narrow(browser, base_url: str, a: tuple[str, str, float], b: tuple
     return checked
 
 
+def _exercise_no_scores(browser, base_url: str, a: tuple[str, str, float], other_id: str) -> list[int]:
+    """Beside a run that is gone, or still going, A is shown as ever, and the note has room on a phone."""
+    gone_id = "20260101T000000Z-" + "f" * 32
+    checked = []
+    for viewport in (WIDE, PHONE):
+        refused: list[str] = []
+        context = _context(browser, refused, viewport=viewport, language="English")
+        page = context.new_page()
+        # Only the status is made up: no run is started to have one still going.
+        page.route(f"**/api/runs/{other_id}", lambda route: route.fulfill(
+            status=200, json={"run_id": other_id, "state": "running", "topic": "Still going"}))
+        try:
+            for run_id, title, notes in (
+                    (gone_id, "This assessment can no longer be opened", []),
+                    (other_id, "Still going", ["This run is still running, so it has no scores yet."])):
+                page.goto(f"{base_url}/compare/{a[0]}/{run_id}", wait_until="domcontentloaded")
+                card = page.locator('#compare-body .compare__run[data-side="b"]')
+                expect(card.locator(".compare__topic")).to_have_text(title)
+                expect(card.locator("a, .pill")).to_have_count(0 if run_id == gone_id else 2)
+                expect(card.locator(".empty-note")).to_have_text(notes)
+                expect(card).not_to_contain_text(gone_id)
+                expect(page.locator('#compare-body .compare__run[data-side="a"] .compare__topic')).to_have_text(a[1])
+                expect(page.locator("#compare-body .compare__row--overall td").first).to_have_text(f"{a[2]:.1f}")
+                _expect_no_sideways_scroll(page, f"beside {title!r} at {viewport['width']} px", inside=True)
+            # The note may use the card's whole width inside the card's own padding.
+            room = card.evaluate("""node => {
+              const inner = box => { const s = getComputedStyle(box);
+                return box.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); };
+              return { card: inner(node), note: inner(node.querySelector(".empty-note")) }; }""")
+            assert room["note"] >= room["card"] - 1, f"The note is narrower than its card: {room}"
+            assert not refused, refused
+        except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+            capture_failure(page, {"width": viewport["width"], "refused": refused})
+            raise
+        finally:
+            context.close()
+        checked.append(viewport["width"])
+    return checked
+
+
 def _exercise_asset_note(browser, base_url: str, a_id: str, asset_id: str) -> list[int]:
     """The note about a run's asset starts where the table above it starts, at every width."""
     refused: list[str] = []
@@ -727,6 +767,7 @@ def main() -> None:
                     json.dumps({"weight_profile": "future_profile"}), encoding="utf-8")
                 _exercise_profiles(browser, base_url, runs, level_id)
                 narrow = _exercise_narrow(browser, base_url, runs[0], runs[1], (level_id, LEVEL_TOPIC, OVERALL[0]))
+                no_scores = _exercise_no_scores(browser, base_url, runs[0], runs[2][0])
                 asset_id = _write_decision_run(output_root, owner)
                 save_scores(_scores(OVERALL[1]), asset_id, output_root)
                 asset_note = _exercise_asset_note(browser, base_url, runs[0][0], asset_id)
@@ -746,7 +787,8 @@ def main() -> None:
     print(json.dumps({
         "status": "passed", "browser": "chromium", "paid_provider_requests": 0,
         "finished_runs": len(runs) + 2 + len(print_runs), "narrow_views": narrow,
-        "asset_note_widths": asset_note, "printed_comparisons": printed, "oversized_score_table_languages": 2, **audit,
+        "no_scores_widths": no_scores, "asset_note_widths": asset_note,
+        "printed_comparisons": printed, "oversized_score_table_languages": 2, **audit,
     }, sort_keys=True))
 
 
