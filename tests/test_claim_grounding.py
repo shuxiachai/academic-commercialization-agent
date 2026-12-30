@@ -2366,3 +2366,38 @@ def test_bound_qualifier_word_and_currency_boundaries():
     assert claim_grounding._ends_with_bound_qualifier("over an ") is True
     assert claim_grounding._ends_with_bound_qualifier("≥$ ") is True
     assert claim_grounding._ends_with_bound_qualifier("≥US$") is True
+
+
+@pytest.mark.parametrize(("claim", "source", "expected"), [
+    ("20 °C", "minus 20 °C", "ungrounded"),
+    ("minus 20 °C", "20 °C", "ungrounded"),
+    ("125 kg", "0,125 kg", "ungrounded"),
+    ("minus 20 °C", "-20 °C", "grounded"),
+    ("-20 °C", "minus 20 °C", "grounded"),
+    ("0,125 kg", "0.125 kg", "grounded"),
+    ("0.125 kg", "0,125 kg", "grounded"),
+    ("0,12345 kg", "0.12345 kg", "grounded"),
+    ("$2,000,000", "$2 million", "grounded"),
+    ("$2 million", "$2,000,000", "grounded"),
+    ("$3 billion", "$3,000,000,000", "grounded"),
+    ("$4,000,000,000,000", "$4 trillion", "grounded"),
+    ("1250 kg", "1,250 kg", "grounded"),
+    ("-20 °C", "20 °C", "ungrounded"),
+    ("1.5 million units", "1,700,000 units", "ungrounded"),
+    ("$2 million", "$2,400,000", "ungrounded"),
+    ("$2,400,000", "$2 million", "ungrounded"),
+    ("5 minus 3 kg is 2 kg", "2 kg and 3 kg", "grounded"),
+])
+def test_written_signs_decimals_and_scales(claim, source, expected):
+    # Put filler first so its first word cannot be read as a unit after a bare amount.
+    report = _Report(
+        findings=[_Finding("F1", f"The study reports {claim}.", ["A1"])],
+        sources=[_Source("A1", _abstract("Measurements.") + f" Results: {source}.")],
+    )
+    assert check_report(report).checks[0].status == expected
+
+
+def test_expanded_amount_with_unrecognised_unit_is_not_missing():
+    check = _single_check("1.5 million units", "1,500,000 units")
+    assert check.status in {"grounded", "unverifiable"}
+    assert not check.ungrounded

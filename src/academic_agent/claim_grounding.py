@@ -577,7 +577,12 @@ def _normalize_number(raw: str) -> str:
     """'1,250.0' -> '1250'. Thousands separators and trailing zeros are
     formatting, not content, and a claim that writes 26.10% against a source
     that writes 26.1% is quoting the same figure."""
-    raw = _DECIMAL_COMMA.sub(r"\1.\2", raw.strip())
+    raw = raw.strip()
+    # A single leading zero cannot be a thousands group, even in 0,125.
+    if re.fullmatch(r"[+\-−]?0,\d+", raw):
+        raw = raw.replace(",", ".")
+    else:
+        raw = _DECIMAL_COMMA.sub(r"\1.\2", raw)
     power = _power_of_ten(raw)
     if power is not None:
         cleaned = power
@@ -664,6 +669,8 @@ def _normalize_number_separators(text: str) -> str:
     """Read the raised point first so the thousands matcher sees 1 600.5 mg."""
     if "·" in text:
         text = _RAISED_DECIMAL.sub(r"\1.", text)
+    # A preceding digit makes "minus" subtraction rather than a sign.
+    text = re.sub(r"(?i)(\d\s+)?\bminus\s+(?=\d)", lambda m: m[0] if m[1] else "-", text)
     return _join_thousands(text)
 
 
@@ -890,6 +897,13 @@ def _same_figure_value(claim: str, source: str) -> bool:
     return _same_numeric_value(claim, source)
 
 
+def _expanded_amount(number: str, unit: str) -> str | None:
+    scale = _UNIT_SCALES.get(unit)
+    if scale and scale[0] == "amount" and "–" not in number:
+        return _scale_decimal(number, scale[1])
+    return None
+
+
 def _supported(number: str, unit: str, present: list[tuple[str, str]],
                haystack: str) -> bool:
     """Whether a cited source states this figure.
@@ -906,6 +920,14 @@ def _supported(number: str, unit: str, present: list[tuple[str, str]],
     for source_number, source_unit in present:
         if unit.startswith(_UNKNOWN_UNIT) or source_unit.startswith(_UNKNOWN_UNIT):
             continue
+        # Compare a named amount to its written-out value without rounding.
+        if not unit or not source_unit:
+            expanded = _expanded_amount(number, unit) or _expanded_amount(source_number, source_unit)
+            if expanded is not None:
+                plain = source_number if unit else number
+                if "–" not in plain and Decimal(expanded) == Decimal(plain):
+                    return True
+                continue
         candidate = source_number
         if source_unit and unit and source_unit != unit:
             candidate = _convert_source_figure(source_number, source_unit, unit)
@@ -918,7 +940,8 @@ def _supported(number: str, unit: str, present: list[tuple[str, str]],
     # hit carries no unit to compare.
     if not unit:
         for match in _FIGURE_RE.finditer(haystack):
-            if _figure_unit(match, haystack).startswith(_UNKNOWN_UNIT):
+            source_unit = _figure_unit(match, haystack)
+            if source_unit.startswith(_UNKNOWN_UNIT) or _UNIT_SCALES.get(source_unit, ("",))[0] == "amount":
                 continue
             try:
                 observed = _normalize_number(match.group(1))
@@ -1254,7 +1277,10 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
             elif "–" in number or any(
                 "–" in source_number or source_unit == _UNKNOWN_UNIT + "numeric notation"
                 for source_number, source_unit in full_figures
-            ) or _stated_with_unknown_unit(number, full_text) or _stated_as_bounded_power(
+            ) or _stated_with_unknown_unit(number, full_text) or (
+                (expanded := _expanded_amount(number, unit)) is not None
+                and _stated_with_unknown_unit(expanded, full_text)
+            ) or _stated_as_bounded_power(
                 number, haystack) or _c_unit_collision(
                 number, unit, full_figures, full_text
             ) or _year_rate_collision(number, unit, full_figures):
