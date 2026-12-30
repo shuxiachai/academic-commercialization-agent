@@ -41,7 +41,7 @@ const translations = {
 // `clock: true` gives app.js a setInterval and a performance.now that only
 // advance(ms) moves; setTimeout stays inert as it is without it.
 // `runReads: true` also lets per-run status reads (/api/runs/<id>) through.
-function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false, healthReads = false, language = null } = {}) {
+function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false, healthReads = false, language = null, narrow = false } = {}) {
   if (language) {
     globalThis.document = { querySelectorAll: () => [], documentElement: {} };
     actualI18n.setLanguage(language);
@@ -117,6 +117,15 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     : selector === '.starter' ? starters : [], createElement: () => new Element(),
     addEventListener: (type, handler) => { (documentEvents[type] ??= []).push(handler); },
     hidden: false, body: new Element(), activeElement: null };
+  const mediaListeners = [];
+  const media = {
+    matches: narrow,
+    addEventListener: (type, fn) => { if (type === "change") mediaListeners.push(fn); },
+  };
+  const setNarrow = (next) => {
+    media.matches = Boolean(next);
+    for (const fn of mediaListeners) fn();
+  };
   const context = vm.createContext({
     createPaidReceipts: () => createPaidReceipts(() => ({
       getItem: key => receiptStore.get(key) ?? null,
@@ -128,9 +137,10 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     sidebar: { paintDeleting: () => {}, refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
     result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
     i18n: { t: language ? actualI18n.t : (key) => translations[key] || key, language: () => language ?? "English", locale: () => "en-GB", apply: () => {},
-            pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
+            pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full"),
+            setLanguage: (next) => { if (language) actualI18n.setLanguage(next); } },
     document: fixtureDocument,
-    window: { matchMedia: () => ({ matches: false }), addEventListener: (name, fn) => { windowEvents[name] = fn; } },
+    window: { matchMedia: () => media, addEventListener: (name, fn) => { windowEvents[name] = fn; } },
     localStorage: globalThis.localStorage, sessionStorage: globalThis.sessionStorage, history: { pushState: () => {} },
     location: { pathname: "/", reload: () => reloads.push(true) },
     ...timing, AbortController,
@@ -172,7 +182,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     now = until;
   };
   return { get, run, topic, submit, upload, respond, requests, opened, reloads, windowEvents, documentEvents, advance,
-    document: fixtureDocument, intervals: () => intervals.size };
+    document: fixtureDocument, intervals: () => intervals.size, setNarrow };
 }
 
 // The node with this id under `node`, searched depth first; null when there is none.
@@ -5196,6 +5206,124 @@ const scenarios = {
     } finally {
       globalThis.sessionStorage = prevStorage;
     }
+  },
+  // #1384: when the sidebar is off-screen on a phone or collapsed on desktop,
+  // the verify-email notice appears on the start page and only one notice is unhidden.
+  async verify_notice_placement() {
+    const language = process.argv[3] || "English";
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    const account = { email: "newuser@example.com", verified: false, keys_saved: true, trial_runs_left: 0 };
+
+    // 1. Phone with sidebar closed: start-page notice is shown, sidebar notice is hidden.
+    const f = fixture(new Map(), { language, narrow: true });
+    f.run(`authConfig = { enabled: true, notices: true }; applyAccountMode(${JSON.stringify(account)})`);
+    const expectedText = (email, lang = language) => {
+      actualI18n.setLanguage(lang);
+      return actualI18n.t("verify_notice").replace("{email}", () => email);
+    };
+    const assertOnly = (where) => {
+      assert.equal(f.get("#verify-notice").hidden, where !== "sidebar", `sidebar hidden for ${where}`);
+      assert.equal(f.get("#compose-verify-notice").hidden, where !== "compose", `compose hidden for ${where}`);
+      assert.equal(f.get("#verify-correct").hidden, where !== "sidebar", `sidebar correct link for ${where}`);
+      assert.equal(f.get("#compose-verify-correct").hidden, where !== "compose", `compose correct link for ${where}`);
+    };
+    assertOnly("compose");
+    assert.equal(f.get("#compose-verify-text").textContent, expectedText(account.email));
+
+    // 2. Opening and closing the phone sidebar toggles which notice is active.
+    f.get("#collapse-btn").listeners.click();
+    assertOnly("sidebar");
+    f.get("#collapse-btn").listeners.click();
+    assertOnly("compose");
+
+    // 3. Resizing to desktop with open sidebar moves it to the sidebar; collapsing moves it back.
+    f.setNarrow(false);
+    assertOnly("sidebar");
+    f.get("#collapse-btn").listeners.click();
+    assertOnly("compose");
+    f.get("#collapse-btn").listeners.click();
+    assertOnly("sidebar");
+    f.setNarrow(true);
+    assertOnly("compose");
+
+    // 4. Start-page "Send again" sends one request even if clicked twice or if sidebar opens mid-flight.
+    const resent = f.get("#compose-verify-resend").listeners.click();
+    f.get("#compose-verify-resend").listeners.click();
+    f.get("#collapse-btn").listeners.click();
+    f.get("#verify-resend").listeners.click();
+    assert.deepEqual(f.requests.map(({ url }) => url), ["/api/auth/verify/resend"]);
+    assert.equal(f.get("#compose-verify-resend").disabled, true);
+    assert.equal(f.get("#verify-resend").disabled, true);
+    f.respond(0, null, 202);
+    await resent;
+    assert.equal(f.get("#compose-verify-resend").disabled, false);
+    assert.equal(f.get("#verify-resend").disabled, false);
+    f.get("#collapse-btn").listeners.click();
+    assertOnly("compose");
+
+    // 5. Start-page "Wrong address? Change it" opens Account settings focused on #settings-email.
+    f.get("#compose-verify-correct").listeners.click();
+    assert.equal(f.get("#gate").hidden, false);
+    assert.equal(f.get("#account-settings").hidden, false);
+    assert.equal(f.get("#settings-email").value, account.email);
+    assert.equal(f.document.activeElement, f.get("#settings-email"));
+    f.get("#settings-close").onclick();
+
+    // 6. Language switch and email correction update both notices together.
+    const otherLang = language === "English" ? "Simplified Chinese" : "English";
+    f.get("#ui-lang").value = otherLang;
+    f.get("#ui-lang").listeners.change();
+    assert.equal(f.get("#compose-verify-text").textContent, expectedText(account.email, otherLang));
+    assert.equal(f.get("#verify-text").textContent, expectedText(account.email, otherLang));
+    f.get("#ui-lang").value = language;
+    f.get("#ui-lang").listeners.change();
+    f.run(`syncAccountEmail(${JSON.stringify({ ...account, email: "fixed@example.com" })})`);
+    assert.equal(f.get("#compose-verify-text").textContent, expectedText("fixed@example.com"));
+    assert.equal(f.get("#verify-text").textContent, expectedText("fixed@example.com"));
+
+    // 7. Start button refusal names the Send again control, never a hidden sidebar.
+    f.topic("Solid-state battery electrolyte");
+    const blocked = f.submit();
+    const meIdx = f.requests.length - 1;
+    assert.equal(f.requests[meIdx].url, "/api/auth/me");
+    f.respond(meIdx, { ...account, email: "fixed@example.com" });
+    await blocked;
+    const refusal = f.get("#toasts").children.at(-1).textContent;
+    if (language === "English") {
+      assert.match(refusal, /Send again/);
+      assert.doesNotMatch(refusal, /sidebar/i);
+    } else {
+      assert.match(refusal, /重新发送/);
+      assert.doesNotMatch(refusal, /侧栏/);
+    }
+
+    // 8. Deployment without mail notices keeps "Wrong address? Change it" hidden on both.
+    f.run("authConfig = { enabled: true, notices: false }; paintVerifyNotice()");
+    assert.equal(f.get("#compose-verify-notice").hidden, false);
+    assert.equal(f.get("#compose-verify-correct").hidden, true);
+    assert.equal(f.get("#verify-correct").hidden, true);
+
+    // 9. Verification in another tab hides both notices without a reload.
+    f.document.hidden = false;
+    f.documentEvents.visibilitychange.forEach((handler) => handler());
+    const verifyIdx = f.requests.length - 1;
+    assert.equal(f.requests[verifyIdx].url, "/api/auth/me");
+    f.respond(verifyIdx, { ...account, email: "fixed@example.com", verified: true });
+    await turn();
+    assert.equal(f.get("#verify-notice").hidden, true);
+    assert.equal(f.get("#compose-verify-notice").hidden, true);
+
+    // 10. Session end hides both notices when unverified on a phone.
+    f.run(`authConfig = { enabled: true, notices: true }; applyAccountMode(${JSON.stringify(account)})`);
+    assertOnly("compose");
+    f.run("handleSessionEnded()");
+    assert.equal(f.get("#verify-notice").hidden, true);
+    assert.equal(f.get("#compose-verify-notice").hidden, true);
+
+    // 11. Verified account and no-account deployment show neither notice.
+    const noAccount = fixture(new Map(), { language, narrow: true });
+    assert.equal(noAccount.get("#verify-notice").hidden, true);
+    assert.equal(noAccount.get("#compose-verify-notice").hidden, true);
   },
 };
 assert.ok(scenarios[process.argv[2]], "Unknown contract scenario");
