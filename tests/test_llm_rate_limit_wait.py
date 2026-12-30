@@ -32,6 +32,8 @@ request is counted and answered here; nothing is sent, and no wait is slept.
 from __future__ import annotations
 
 import json
+import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -89,7 +91,7 @@ def provider(monkeypatch):
         return httpx.Response(429, json=refusal, headers=headers, request=request)
 
     monkeypatch.setattr(httpx.Client, "send", answer)
-    monkeypatch.setattr(llm_config.time, "sleep", Answering.waits.append)
+    monkeypatch.setattr(llm_config, "time", SimpleNamespace(monotonic=time.monotonic, sleep=Answering.waits.append))
     monkeypatch.setattr(llm_config.random, "uniform", lambda low, high: 0.0)
     for name, value in (("CREWAI_DISABLE_TELEMETRY", "true"), ("OTEL_SDK_DISABLED", "true"),
                         ("CREWAI_TRACING_ENABLED", "false")):
@@ -202,7 +204,7 @@ class TestTheWrapperItself:
     @pytest.fixture(autouse=True)
     def waits(self, monkeypatch):
         slept: list[float] = []
-        monkeypatch.setattr(llm_config.time, "sleep", slept.append)
+        monkeypatch.setattr(llm_config, "time", SimpleNamespace(monotonic=time.monotonic, sleep=slept.append))
         monkeypatch.setattr(llm_config.random, "uniform", lambda low, high: 0.0)
         return slept
 
