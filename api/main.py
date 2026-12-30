@@ -557,6 +557,10 @@ app = FastAPI(
     ),
     version="2.0.0",
     lifespan=_lifespan,
+    # FastAPI's own pages load their script from another site and start it
+    # inline, which _SECURITY_HEADERS forbids. /docs is a page of ours below.
+    docs_url=None,
+    redoc_url=None,
 )
 app.add_middleware(PaperUploadBoundary)
 
@@ -705,7 +709,7 @@ def _is_page_asset(path: str) -> bool:
     """The files a page is made of, the documents that load them, and the two
     documents a crawler reads before any of those (api/crawlers.py)."""
     return (path.startswith("/static/")
-            or path in ("/", "/history", "/privacy", "/samples", "/admin", "/verify", "/reset", "/email-change", "/robots.txt", "/sitemap.xml")
+            or path in ("/", "/history", "/privacy", "/samples", "/admin", "/docs", "/verify", "/reset", "/email-change", "/robots.txt", "/sitemap.xml")
             or path.startswith(("/run/", "/compare/", "/samples/")))
 
 
@@ -2516,6 +2520,15 @@ if _WEB_ROOT.is_dir():
         everyone keeps the page a plain file, like the others.
         """
         return FileResponse(_WEB_ROOT / "admin.html", media_type="text/html")
+
+    @app.api_route("/docs", methods=_DOCUMENT_METHODS, include_in_schema=False)
+    def _docs_page() -> FileResponse:
+        """Serve the list of the API's routes, drawn from /openapi.json.
+
+        Swagger UI's files are in web/static/vendor/swagger-ui, so the page
+        works under the same policy as every other one.
+        """
+        return FileResponse(_WEB_ROOT / "docs.html", media_type="text/html")
 
     @app.exception_handler(StarletteHTTPException)
     async def _missing_page(request: Request, exc: StarletteHTTPException) -> Response:

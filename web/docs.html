@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en" data-lang="English">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<title>API · Academic Commercialization Assessment</title>
+<link rel="icon" type="image/svg+xml" href="/static/brand/aca-mark.svg">
+<script src="/static/js/theme-early.js"></script>
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/samples.css">
+<link rel="stylesheet" href="/static/vendor/swagger-ui/swagger-ui.css">
+</head>
+<body>
+
+<!-- The API's routes and fields, drawn from /openapi.json by the copy of
+     Swagger UI in static/vendor/swagger-ui. FastAPI's own page loads Swagger UI
+     from another site and starts it with an inline script; the security policy
+     (api/main.py) blocks both, so that page stayed blank. -->
+<div class="samples">
+  <header class="samples__head">
+    <a class="brand" href="/" aria-label="Academic Commercialization Assessment" data-i18n-aria-label="brand_full">
+      <img class="brand__mark" src="/static/brand/aca-mark.svg" alt="">
+      <span class="brand__name"><span class="brand__full" data-i18n="brand_full">Academic Commercialization Assessment</span><span class="brand__short" data-i18n="brand">ACA</span></span>
+    </a>
+    <div class="samples__nav">
+      <a class="samples__back" href="/" data-docs="back">Back to the app</a>
+      <select class="bare-select" id="ui-lang" aria-label="Interface language" data-i18n-aria-label="aria_ui_language">
+        <option value="English">EN</option>
+        <option value="Simplified Chinese">中文</option>
+      </select>
+      <!-- Light or dark instead of following the system (theme.js). The label
+           and the icon are set there; the icon shown is the theme it switches to. -->
+      <button type="button" class="icon-btn" id="theme-toggle" data-theme-toggle data-theme-now="light"
+              aria-label="Switch to dark theme" title="Switch to dark theme">
+        <svg class="theme-icon theme-icon--moon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+        </svg>
+        <svg class="theme-icon theme-icon--sun" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="8" cy="8" r="2.8" stroke="currentColor" stroke-width="1.3"/>
+          <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+  <section class="samples__intro">
+    <h1>API</h1>
+    <p data-docs="intro">Every route of this service with its fields, read from <a href="/openapi.json">/openapi.json</a>. Nothing can be sent from this page.</p>
+    <noscript><p>This list needs JavaScript. The same description is at <a href="/openapi.json">/openapi.json</a>.</p>
+    <p lang="zh-CN">此列表需要 JavaScript。同样的内容见 <a href="/openapi.json">/openapi.json</a>。</p></noscript>
+  </section>
+  <div id="swagger-ui"></div>
+  </main>
+</div>
+
+<script src="/static/vendor/swagger-ui/swagger-ui-bundle.js"></script>
+<script type="module" src="/static/js/docs.js"></script>
+<script type="module" src="/static/js/theme.js"></script>
+</body>
+</html>
