@@ -567,24 +567,58 @@ _NOT_CURED_BY_WAITING = (
 )
 
 
-def _error_status_code(exc: BaseException) -> int | None:
+# Once an answer has started, its HTTP status is 200 or missing, and only the
+# error's type says what went wrong. Each type is read as the status the
+# provider sends for it before the start. A type that isn't here is left to the
+# error's words, as `timeout_error` is.
+_ERROR_TYPE_STATUS = {
+    "overloaded_error": 529,
+    "api_error": 500,
+    "server_error": 500,
+    "internal_server_error": 500,
+    "rate_limit_error": 429,
+    "rate_limit_exceeded": 429,
+    "invalid_request_error": 400,
+    "authentication_error": 401,
+    "permission_error": 403,
+}
+
+
+def _error_type_status(exc: BaseException) -> int | None:
+    """The status an SDK error's body names by type: at its top, or one level down in `error`."""
+    body = getattr(exc, "body", None)
+    if not isinstance(body, dict):
+        return None
+    for part in (body, body.get("error")):
+        if isinstance(part, dict):
+            for name in (part.get("type"), part.get("code")):
+                if isinstance(name, str) and name in _ERROR_TYPE_STATUS:
+                    return _ERROR_TYPE_STATUS[name]
+    return None
+
+
+def error_status_code(exc: BaseException) -> int | None:
     """Read the SDK's error status, including the text CrewAI keeps when wrapping it.
 
     Structured error status wins over prose. Bare digits are not statuses: request
     IDs and error details can contain 401, 429 or 503 without meaning any of them.
     """
     # Anthropic retains HTTP 200 when an error event arrives after streaming
-    # starts. That status says nothing about the error; its words must decide.
+    # starts. That status says nothing about the error; its type or its words
+    # must decide.
     for source in (exc, getattr(exc, "response", None)):
         status = getattr(source, "status_code", None)
         if isinstance(status, int) and not isinstance(status, bool) and status >= 400:
             return status
+    status = _error_type_status(exc)
+    if status is not None:
+        return status
     match = re.search(r"\bError code:\s*([4-9][0-9]{2})\b", str(exc), re.IGNORECASE)
     return int(match.group(1)) if match else None
 
 
 def _is_rate_limit(exc: BaseException) -> bool:
-    status = _error_status_code(exc)
+    status = error_status_code(exc)
     if status is not None:
         return status == 429
     text = f"{type(exc).__name__}: {exc}".lower()
@@ -618,7 +652,7 @@ def _is_retryable(exc: BaseException) -> bool:
     # it can only consume the time reserved for fallback and final persistence.
     if isinstance(exc, RunDeadlineExceeded):
         return False
-    status = _error_status_code(exc)
+    status = error_status_code(exc)
     if status is not None:
         # 429 belongs to the separate rate-limit wait policy, not this backoff.
         return status in (408, 500, 502, 503, 504, 529)

@@ -4179,6 +4179,163 @@ class CrossrefPublishedDateFallbackTests(TestCase):
         self.assertEqual(source.published_date, date(2026, 8, 1))
 
 
+class CrossrefWebTitleMatchingTests(TestCase):
+    def _client(self, *, by_doi=None, by_title=None):
+        class _FakeCR:
+            last_error = None
+
+            def lookup_doi(self, doi: str):
+                return (by_doi or {}).get(doi)
+
+            def search_title(self, title: str):
+                return list(by_title or [])
+
+        return _FakeCR()
+
+    def test_picks_exact_paper_over_earlier_subset_book(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        book = {"DOI": "10.1000/book", "title": ["Solid-state battery separators"], "is-referenced-by-count": 412}
+        paper = {
+            "DOI": "10.1000/paper",
+            "title": ["Stack pressure and dendrite growth in ceramic solid-state battery separators"],
+            "is-referenced-by-count": 2,
+        }
+        item, reason = _resolve_crossref_item(
+            {"title": "Stack pressure and dendrite growth in ceramic solid-state battery separators"},
+            self._client(by_title=[book, paper]),
+        )
+        self.assertEqual(reason, "")
+        self.assertIs(item, paper)
+
+    def test_refuses_subset_book_and_different_casting_method(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        book = {"DOI": "10.1000/book", "title": ["Solid-state battery separators"]}
+        item, reason = _resolve_crossref_item(
+            {"title": "Stack pressure and dendrite growth in ceramic solid-state battery separators"},
+            self._client(by_title=[book]),
+        )
+        self.assertIsNone(item)
+        self.assertIn("no Crossref metadata matched title", reason)
+
+        tape = {"DOI": "10.1000/tape", "title": ["Ceramic solid-state battery separators made by tape casting"]}
+        item, reason = _resolve_crossref_item(
+            {"title": "Ceramic solid-state battery separators made by freeze casting"},
+            self._client(by_title=[tape]),
+        )
+        self.assertIsNone(item)
+        self.assertIn("no Crossref metadata matched title", reason)
+
+    def test_strips_pdf_and_site_affixes_and_matches_truncated_title(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        paper = {
+            "DOI": "10.1000/paper",
+            "title": ["Stack pressure and dendrite growth in ceramic solid-state battery separators"],
+        }
+        for web_title in [
+            "Stack pressure and dendrite growth in ceramic solid-state battery separators",
+            "[PDF] Stack pressure and dendrite growth in ceramic solid-state battery separators",
+            "Stack pressure and dendrite growth in ceramic solid-state battery separators - ScienceDirect",
+            "[PDF] Stack pressure and dendrite growth in ceramic solid-state battery separators | Nature",
+            "Stack pressure and dendrite growth in ceramic solid-sta ...",
+        ]:
+            with self.subTest(web_title=web_title):
+                item, reason = _resolve_crossref_item(
+                    {"title": web_title},
+                    self._client(by_title=[paper]),
+                )
+                self.assertEqual(reason, "")
+                self.assertIs(item, paper)
+
+    def test_picks_closest_truncated_candidate_not_first(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        longer = {
+            "DOI": "10.1000/longer",
+            "title": ["Stack pressure and dendrite growth in ceramic solid-state battery separators for grid storage"],
+        }
+        closer = {
+            "DOI": "10.1000/closer",
+            "title": ["Stack pressure and dendrite growth in ceramic solid-state battery separators"],
+        }
+        item, reason = _resolve_crossref_item(
+            {"title": "Stack pressure and dendrite growth in ceramic solid-sta ..."},
+            self._client(by_title=[longer, closer]),
+        )
+        self.assertEqual(reason, "")
+        self.assertIs(item, closer)
+
+    def test_rejects_unrelated_doi_from_snippet(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        cited_other = {"DOI": "10.1000/cited", "title": ["Completely unrelated review of polymer electrolytes"]}
+        item, reason = _resolve_crossref_item(
+            {
+                "title": "Stack pressure and dendrite growth in ceramic solid-state battery separators",
+                "link": "https://example.org/paper",
+                "snippet": "Building on earlier work (https://doi.org/10.1000/cited).",
+            },
+            self._client(by_doi={"10.1000/cited": cited_other}, by_title=[]),
+        )
+        self.assertIsNone(item)
+        self.assertIn("no Crossref metadata matched title", reason)
+
+    def test_prefers_whole_title_over_shortened_and_matches_subscripts_and_two_part_sites(self) -> None:
+        from academic_agent.source_pipeline import _resolve_crossref_item
+
+        full_review = {
+            "DOI": "10.1000/review",
+            "title": ["Solid sorbents for direct air capture – a review"],
+        }
+        base_only = {
+            "DOI": "10.1000/base",
+            "title": ["Solid sorbents for direct air capture"],
+        }
+        part_one = {
+            "DOI": "10.1000/part1",
+            "title": ["Solid sorbents for direct air capture - Part I"],
+        }
+        part_two = {
+            "DOI": "10.1000/part2",
+            "title": ["Solid sorbents for direct air capture - Part II"],
+        }
+        co2_paper = {
+            "DOI": "10.1000/co2",
+            "title": ["Solid sorbents for direct air capture at high CO<sub>2</sub> loading"],
+        }
+
+        cases = [
+            ("Solid sorbents for direct air capture – a review", [full_review], full_review),
+            ("Solid sorbents for direct air capture – a review", [full_review, base_only], full_review),
+            ("Solid sorbents for direct air capture – a review", [base_only, full_review], full_review),
+            ("Solid sorbents for direct air capture - Part II", [part_one, part_two, base_only], part_two),
+            ("Solid sorbents for direct air capture at high CO2 loading", [co2_paper], co2_paper),
+            ("Solid sorbents for direct air capture | Nature Energy | Springer Nature", [base_only], base_only),
+            ("(PDF) Solid sorbents for direct air capture", [base_only], base_only),
+        ]
+        for web_title, candidates, expected in cases:
+            with self.subTest(web_title=web_title):
+                item, reason = _resolve_crossref_item(
+                    {"title": web_title},
+                    self._client(by_title=candidates),
+                )
+                self.assertEqual(reason, "")
+                self.assertIs(item, expected)
+
+        # Whole-title match from search beats shortened-title match from a cited DOI.
+        item, reason = _resolve_crossref_item(
+            {
+                "title": "Solid sorbents for direct air capture – a review",
+                "link": "https://doi.org/10.1000/base",
+            },
+            self._client(by_doi={"10.1000/base": base_only}, by_title=[full_review]),
+        )
+        self.assertEqual(reason, "")
+        self.assertIs(item, full_review)
+
+
 class AFailedWebSearchKeepsWhatTheOthersFound(TestCase):
     """One query of a pass can fail after its retries while the others are answered."""
 
@@ -4287,3 +4444,84 @@ class AFailedWebSearchKeepsWhatTheOthersFound(TestCase):
         lanes = run_lanes(collection.model_dump(mode="json"))
         self.assertEqual(lanes["market web search"], {"empty": False, "failed": True})
         self.assertFalse(lanes["patent web search"]["failed"])
+
+
+class _FailingPrimaryClient:
+    """Stub primary database client that returns no records and sets last_error."""
+
+    def __init__(self, last_error: str | None = None, *, api_key: str = "") -> None:
+        self.last_error = last_error
+        self.api_key = api_key
+
+    def search(self, *args, **kwargs):
+        return []
+
+    search_recent = search_by_topic = fetch_works_by_ids = search
+
+    def fetch_referenced_works(self, *args, **kwargs):
+        return []
+
+    def get_mesh_terms(self, *args, **kwargs):
+        return []
+
+
+class ADatabaseFailureReachesTheWriters(TestCase):
+    """Refusals or failures from primary databases reach crew_inputs()['retrieval_notice']."""
+
+    def _collect_with(self, *, openalex=None, s2=None, pubmed=None, arxiv=None, lens=None):
+        return collect_source_collection(
+            "Test commercialization topic",
+            searcher=fake_search,
+            crossref=MatchingCrossref(),
+            openalex=openalex or _NullOpenAlex(),
+            s2=s2 or _NullS2(),
+            pubmed=pubmed or _NullPubMed(),
+            arxiv=arxiv or _NullArXiv(),
+            lens=lens or _NullLens(),
+            url_checker=lambda url: (True, ""),
+            minimum_sources=3,
+            maximum_sources=3,
+            accessed_date=date(2026, 6, 30),
+        )
+
+    def test_each_academic_database_failure_reaches_retrieval_notice(self) -> None:
+        from academic_agent.source_clients import (
+            ARXIV_RATE_LIMITED,
+            OPENALEX_RATE_LIMITED,
+            PUBMED_RATE_LIMITED,
+            S2_RATE_LIMITED,
+        )
+
+        healthy = self._collect_with()
+        self.assertIn("searched successfully", healthy.crew_inputs()["retrieval_notice"])
+
+        for client_name, error in (
+            ("openalex", OPENALEX_RATE_LIMITED),
+            ("s2", S2_RATE_LIMITED),
+            ("pubmed", PUBMED_RATE_LIMITED),
+            ("arxiv", ARXIV_RATE_LIMITED),
+        ):
+            with self.subTest(client=client_name):
+                collection = self._collect_with(**{client_name: _FailingPrimaryClient(error)})
+                notice = collection.crew_inputs()["retrieval_notice"]
+                self.assertIn("PARTIAL RETRIEVAL FAILURE", notice)
+                self.assertIn("some of the searches for the academic evidence", notice)
+                self.assertNotIn("searched successfully", notice)
+
+    def test_lens_failure_with_key_reaches_notice_while_missing_key_stays_silent(self) -> None:
+        from api.retrieval_health import run_lanes
+
+        # Unconfigured Lens.org (empty api_key) must remain silent.
+        unconfigured = self._collect_with(lens=_FailingPrimaryClient(None, api_key=""))
+        self.assertIn("searched successfully", unconfigured.crew_inputs()["retrieval_notice"])
+
+        # Configured Lens.org whose search failed must warn the writers and count in retrieval health.
+        failing_lens = self._collect_with(
+            lens=_FailingPrimaryClient("HTTP 401 unauthorized", api_key="configured-key")
+        )
+        notice = failing_lens.crew_inputs()["retrieval_notice"]
+        self.assertIn("PARTIAL RETRIEVAL FAILURE", notice)
+        self.assertIn("some of the searches for the patent evidence", notice)
+        self.assertNotIn("searched successfully", notice)
+        lanes = run_lanes(failing_lens.model_dump(mode="json"))
+        self.assertEqual(lanes["Lens.org"], {"empty": True, "failed": True})

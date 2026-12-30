@@ -1617,8 +1617,17 @@ def _error_text(exc: BaseException) -> str:
     says only how many seconds were left, so a run that ran out of attempts
     on a dead path was recorded as a failure nobody could name. The cause
     beside it is what the API reads to say the provider was unreachable.
+
+    A web page sent in place of an answer, or an error after the answer has
+    started, doesn't have the status in its text. It goes on a line of its own
+    before the text, which tells the API that the provider's text lacked it.
     """
+    from academic_agent.llm_config import error_status_code
+
     text = str(exc)
+    status = error_status_code(exc)
+    if status is not None and f"error code: {status}" not in text.lower():
+        text = f"Error code: {status}\n{text}"
     cause = exc.__cause__
     if cause is not None:
         text = f"{text} (caused by {type(cause).__name__}: {cause})"

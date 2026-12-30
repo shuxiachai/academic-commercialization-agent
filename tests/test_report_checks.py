@@ -35,7 +35,11 @@ const inputs = JSON.parse(readFileSync(process.argv[2], "utf-8"));
 console.log(JSON.stringify(inputs.map(({ record, language }) => {
   setLanguage(language);
   const rows = record === null ? [] : mod.reliabilityRows(record);
-  return { rows: rows.map(row => [row.label, row.tone]), label: mod.reliabilityVerdict(rows).label };
+  return {
+    rows: rows.map(row => [row.label, row.tone]),
+    details: Object.fromEntries(rows.map(row => [row.id, row.detail])),
+    label: mod.reliabilityVerdict(rows).label,
+  };
 })));
 """
 
@@ -196,3 +200,46 @@ def test_review_fallback_note_in_all_languages_and_beside_conflict():
     _, zh_line = checks_line(both, "Simplified Chinese")
     assert "发现报告存在冲突" in zh_line
     assert zh_line.endswith(f"。{COPY['Simplified Chinese']['rel_review_fallback']}。")
+
+
+def test_zero_sources_in_one_domain_flags_source_coverage_on_page_and_pdf(tmp_path):
+    empty_patent = _read({**_CLEAR, "source_counts": {"academic": 12, "patent": 0, "market": 6}})
+    all_present = _read({**_CLEAR, "source_counts": {"academic": 12, "patent": 5, "market": 6}})
+    failed_patent = _read({
+        **_CLEAR,
+        "source_counts": {"academic": 12, "patent": 0, "market": 6},
+        "failed_domains": ["patent"],
+    })
+    pages = _page(
+        [
+            (empty_patent, "English"),
+            (empty_patent, "Simplified Chinese"),
+            (all_present, "English"),
+            (all_present, "Simplified Chinese"),
+            (failed_patent, "English"),
+        ],
+        tmp_path,
+    )
+
+    assert dict(rows(empty_patent))["rel_sources"] == "warn"
+    assert checks_line(empty_patent, "English") == (
+        "Automated checks",
+        "1 of 7 checks flagged something to read before relying on this report (Source coverage)",
+    )
+    assert checks_line(empty_patent, "Simplified Chinese") == (
+        "自动检查",
+        "7 项检查中有 1 项提出了提醒，使用本报告前建议先看一下（来源覆盖）",
+    )
+    assert pages[0]["details"]["sources"] == "Patents returned no sources"
+    assert "failed" not in pages[0]["details"]["sources"].lower()
+    assert pages[1]["details"]["sources"] == "专利未返回来源"
+    assert "失败" not in pages[1]["details"]["sources"]
+
+    assert dict(rows(all_present))["rel_sources"] == "ok"
+    assert checks_line(all_present, "English") == ("Automated checks", "All 7 checks found no problem")
+    assert checks_line(all_present, "Simplified Chinese") == ("自动检查", "7 项检查都未发现问题")
+    assert pages[2]["label"] == "All 7 checks found no problem"
+    assert pages[3]["label"] == "7 项检查都未发现问题"
+
+    # A real search failure still takes precedence over the zero-source message.
+    assert "failed" in pages[4]["details"]["sources"].lower()

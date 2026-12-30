@@ -905,7 +905,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v37`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v38`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1012,6 +1012,10 @@ Traditional Chinese report, as it does in Simplified Chinese.
 In v37, the brief reads gates labelled 门槛, フェーズ or ステージ and evidence
 labelled 必要証拠. When only the gate label is bold, the first sentence after
 it can supply the step. The summary skips sentences beginning with 本レポートは.
+In v38, the brief skips more multilingual report openings and treats the Hindi
+danda (।) as a sentence end. Genuine findings, including 评估结果显示, remain.
+Source coverage is flagged in the automated-checks summary when any evidence
+domain returned zero sources, even if no search failed.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
@@ -1965,8 +1969,12 @@ sentence as sent and words the same code in Simplified Chinese;
 An empty model-provider balance is `provider_billing`, including an
 "Insufficient Balance", "credit balance is too low" or `billing_error`
 reply. A provider fault is `provider_error`: status phrases for 500, 502,
-503 and 529, or `overloaded_error`, ask the reader to retry later and do
-not blame the topic or keys. "503 - Service Unavailable" keeps its earlier
+503, 504 and 529, or `overloaded_error`, ask the reader to retry later and do
+not blame the topic or keys. A 504 is this cause even when its text says
+"timeout". A 403 is `provider_access_refused`: the key may not be allowed to
+use the model, or the provider may not serve the region. When the provider's
+text lacks the status, because it is a web page or the error came after the
+answer had started, the worker records it on a line before the text. "503 - Service Unavailable" keeps its earlier
 `provider_unreachable` cause. These are phrases, not bare numbers in a topic
 or request ID, and an earlier recognised cause keeps its code.
 
@@ -1980,7 +1988,7 @@ day's run back: only the existing unreachable-provider rule applies here.
 What the page offers next also depends on the cause. One table,
 `FAILURE_NEXT` in `web/static/js/run.js`, names the main action for each
 `error_code`, for a reader whose own keys paid and for anyone else: open the
-key form (a refused key, an unpaid balance, a used-up free quota, a model the
+key form (a refused key, refused access, an unpaid balance, a used-up free quota, a model the
 key cannot use, a model that ran out of room), resume from the checkpoint
 (an unreachable, faulty or rate-limited provider, an empty answer, a timeout with a
 checkpoint, the run's time limit before a step could start, a cancellation), or start the topic again (a timeout with nothing
@@ -2632,9 +2640,10 @@ It reports five things and nothing else:
 | Runs on the deployment's keys kept failing because the model's answers did not have the required form (`quality_checks` with the check `analysis_format`) | After three such failures in a row on the same model, again every `ALERT_REPEAT_HOURS` while it lasts, and once when a run on that model completes. Changing the model is what helps. The count is kept in memory only: a restart, such as the one that changes the model, forgets it |
 | A run on the deployment's keys failed for an operator's reason | Per failure code, at most once every `ALERT_REPEAT_HOURS`, with the number of runs since the last message |
 
-The operator's reasons are the codes `provider_auth`, `provider_free_quota`,
-`provider_billing`, `provider_model_unavailable`, `provider_request_rejected`
-and `provider_output_limit`: the ones an access-code visitor is told were
+The operator's reasons are the codes `provider_auth`,
+`provider_access_refused`, `provider_free_quota`, `provider_billing`,
+`provider_model_unavailable`, `provider_request_rejected` and
+`provider_output_limit`: the ones an access-code visitor is told were
 not caused by their request. A run on an account's own keys is never
 reported; the page tells its owner what to change.
 

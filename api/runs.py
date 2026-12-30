@@ -2044,6 +2044,11 @@ def _failure_reason(run_dir: Path) -> str:
 
 
 _TIMEOUT_FAILURE_MARKERS = ("timed out", "timeout", "deadline exceeded")
+# A gateway in front of the provider gave up waiting for it. Its text often
+# says "timeout", which is not the run's time limit.
+_GATEWAY_TIMEOUT = re.compile(r"error code: 504(?!\d)")
+# The line pipeline_worker._error_text puts before a text that lacked its status.
+_RECORDED_STATUS = re.compile(r"error code: \d{3}\n")
 # Three readers, three wordings. A code-funded run's reader did not configure
 # the model or the key; the operator did, and telling them to "check the
 # model setting" sends them to a setting they cannot see (`deployment`). An
@@ -2232,6 +2237,18 @@ _PUBLIC_FAILURE_CATEGORIES: tuple[_FailureCategory, ...] = (
                  "provider, then start again.",
         late_markers=("insufficient balance", "credit balance is too low", "billing_error", "error code: 402"),
     ),
+    # Not "provider_auth": the key can be a good one that may not use this
+    # model, and some providers answer a whole region this way.
+    _FailureCategory(
+        "provider_access_refused",
+        (),
+        "The model provider refused access. The configured key may not be allowed to use this model, "
+        "or the provider may not serve this region. Check both with the provider, then retry.",
+        deployment="The model provider refused access to this deployment." + _OPERATOR_SIDE,
+        own_keys="Your model provider refused access. Your key may not be allowed to use this model, "
+                 "or the provider may not serve your region. Check both with the provider, then start again.",
+        late_markers=("error code: 403",),
+    ),
     _FailureCategory(
         "provider_model_unavailable",
         ("model_not_found", "does not exist or you do not have access", "model not exist"),
@@ -2339,7 +2356,8 @@ _PUBLIC_FAILURE_CATEGORIES: tuple[_FailureCategory, ...] = (
     # could not be reached; it must not acquire a refund by being named here.
     _FailureCategory(
         "provider_error",
-        ("error code: 500", "error code: 502", "error code: 503", "error code: 529", "overloaded_error"),
+        ("error code: 500", "error code: 502", "error code: 503", "error code: 504", "error code: 529",
+         "overloaded_error"),
         "The model provider had a fault of its own." + _NOT_YOURS + " Retry later.",
         own_keys="Your model provider had a fault of its own." + _NOT_YOURS + " Retry later.",
     ),
@@ -2433,7 +2451,8 @@ def models_failing_the_format() -> list[str]:
 
 def _is_timeout_failure(raw_reason: object) -> bool:
     lowered = str(raw_reason).lower()
-    return any(marker in lowered for marker in _TIMEOUT_FAILURE_MARKERS)
+    return (any(marker in lowered for marker in _TIMEOUT_FAILURE_MARKERS)
+            and not _GATEWAY_TIMEOUT.search(lowered))
 
 
 def _public_failure(raw_reason: object, *, funded_by: str | None = None) -> tuple[str, str]:
@@ -2452,6 +2471,13 @@ def _public_failure(raw_reason: object, *, funded_by: str | None = None) -> tupl
     if any(marker in lowered for marker in _TRANSPORT_CUT_MARKERS):
         unreachable = next(c for c in _PUBLIC_FAILURE_CATEGORIES if c.code == _REFUND_UNREACHABLE)
         return unreachable.code, unreachable.wording(funded_by)
+    recorded = _RECORDED_STATUS.match(lowered)
+    if recorded:
+        # The status names what the text alone leaves open. It must not take a
+        # refund away from a text that says the provider could not be reached.
+        by_text = _public_failure(lowered[recorded.end():], funded_by=funded_by)
+        if by_text[0] == _REFUND_UNREACHABLE:
+            return by_text
     for category in _PUBLIC_FAILURE_CATEGORIES:
         if category.code == "provider_error":
             # Keep every earlier cause, especially the refund-bearing one.
@@ -2461,6 +2487,8 @@ def _public_failure(raw_reason: object, *, funded_by: str | None = None) -> tupl
                 if extended.matches(lowered, late=True):
                     return extended.code, extended.wording(funded_by)
         if category.matches(lowered):
+            if category.code == "timeout" and _GATEWAY_TIMEOUT.search(lowered):
+                category = next(c for c in _PUBLIC_FAILURE_CATEGORIES if c.code == "provider_error")
             return category.code, category.wording(funded_by)
     return _UNKNOWN_FAILURE
 

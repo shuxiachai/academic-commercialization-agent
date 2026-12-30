@@ -44,11 +44,23 @@ def live(tmp_path, monkeypatch):
 
 
 def test_refusal_and_failure_notes_are_recognised():
+    prefixed_rate_limited = f"{source_pipeline._SEARCH_FAILED}{OPENALEX_RATE_LIMITED}"
+    prefixed_server_error = f"{source_pipeline._SEARCH_FAILED}OpenAlex request failed (HTTP 503)"
     audit = [SimpleNamespace(rejected_reasons=[
-        OPENALEX_RATE_LIMITED, "OpenAlex request failed (HTTP 503)", S2_RATE_LIMITED,
+        OPENALEX_RATE_LIMITED,
+        "OpenAlex request failed (HTTP 503)",
+        prefixed_rate_limited,
+        prefixed_server_error,
+        S2_RATE_LIMITED,
+        f"{source_pipeline._SEARCH_FAILED}{S2_RATE_LIMITED}",
         "OpenAlex title not relevant to topic: 'Why the request failed'",
     ])]
-    assert benchmark._openalex_refusals(audit) == sorted([OPENALEX_RATE_LIMITED, "OpenAlex request failed (HTTP 503)"])
+    assert benchmark._openalex_refusals(audit) == sorted([
+        OPENALEX_RATE_LIMITED,
+        "OpenAlex request failed (HTTP 503)",
+        prefixed_rate_limited,
+        prefixed_server_error,
+    ])
 
 
 def test_a_refused_run_is_recorded_and_never_scored(live):

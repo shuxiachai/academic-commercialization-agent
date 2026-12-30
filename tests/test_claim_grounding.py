@@ -987,7 +987,7 @@ class ScreenEdgeTests(TestCase):
         )
         shown = check_report(report).checks[0].as_dict()
         self.assertEqual(shown["status"], "grounded")
-        self.assertEqual(shown["grounded_figures"], ["500 wh/kg", "26.1%"])
+        self.assertEqual(shown["grounded_figures"], ["500 Wh/kg", "26.1%"])
 
     def test_non_finite_values_never_compare_equal(self):
         from academic_agent.claim_grounding import _same_numeric_value
@@ -1710,7 +1710,7 @@ class BoundedSourceFigureTests(TestCase):
 
     def test_issue_table_verdicts_and_reason(self):
         unverifiable_cases = (
-            ("Energy density reached 400 Wh/kg.", "The cell achieves up to 400 Wh/kg.", "400 wh/kg"),
+            ("Energy density reached 400 Wh/kg.", "The cell achieves up to 400 Wh/kg.", "400 Wh/kg"),
             ("Capacity retention was 80%.", "The cathode retained over 80% capacity.", "80%"),
             ("Cycle life reached 500 cycles.", "Cells ran stably for at least 500 cycles.", "500 cycles"),
         )
@@ -1762,14 +1762,14 @@ class BoundedSourceFigureTests(TestCase):
             "The cell achieves up to 400 Wh/kg and retained over 80% capacity.",
         ).checks[0]
         self.assertEqual(both_bounded.status, "unverifiable")
-        self.assertEqual(both_bounded.unverifiable_reason, self._REASON_PREFIX + "400 wh/kg, 80%")
+        self.assertEqual(both_bounded.unverifiable_reason, self._REASON_PREFIX + "400 Wh/kg, 80%")
 
         hit_and_bounded = self._result(
             "Efficiency reached 26.1% at 400 Wh/kg.",
             "Efficiency was 26.1% with up to 400 Wh/kg energy density.",
         ).checks[0]
         self.assertEqual((hit_and_bounded.status, hit_and_bounded.grounded), ("unverifiable", ("26.1%",)))
-        self.assertEqual(hit_and_bounded.unverifiable_reason, self._REASON_PREFIX + "400 wh/kg")
+        self.assertEqual(hit_and_bounded.unverifiable_reason, self._REASON_PREFIX + "400 Wh/kg")
 
         miss_and_bounded = self._result(
             "The cell reached 400 Wh/kg and 99% retention.",
@@ -1782,7 +1782,7 @@ class BoundedSourceFigureTests(TestCase):
             "Baseline cells gave 200–300 Wh/kg while optimized cells achieved up to 400 Wh/kg.",
         ).checks[0]
         self.assertEqual(with_source_range.status, "unverifiable")
-        self.assertEqual(with_source_range.unverifiable_reason, self._REASON_PREFIX + "400 wh/kg")
+        self.assertEqual(with_source_range.unverifiable_reason, self._REASON_PREFIX + "400 Wh/kg")
 
 
 @pytest.mark.parametrize(("source", "finding", "expected"), [
@@ -2366,3 +2366,62 @@ def test_bound_qualifier_word_and_currency_boundaries():
     assert claim_grounding._ends_with_bound_qualifier("over an ") is True
     assert claim_grounding._ends_with_bound_qualifier("≥$ ") is True
     assert claim_grounding._ends_with_bound_qualifier("≥US$") is True
+
+
+def _shown(claim, source="Nothing of the kind was measured."):
+    return check_report(_Report(
+        [_Finding("F1", claim, ["A1"])], [_Source("A1", _abstract(source))],
+    )).checks[0].as_dict()
+
+
+@pytest.mark.parametrize(("claim", "figures"), [
+    ("The plant delivers 100 MW.", ["100 MW"]),
+    ("The film held 50 MPa and stored 20 kWh.", ["50 MPa", "20 kWh"]),
+    ("The leak was 5 mW and 5.5 K.", ["5 mW", "5.5 K"]),
+    ("It costs 0.30 EUR/kWh, 1,250.0 kg at a time", ["0.30 EUR/kWh", "1,250.0 kg"]),
+    ("The dose was 1 600 mg, and the yield 26·1%.", ["1 600 mg", "26·1%"]),
+    ("The strength was (5.2 ± 0.3) MPa (at 77.4 K).", ["(5.2 ± 0.3) MPa", "77.4 K"]),
+    ("It was cycled at 0.5C for 1200 cycles.", ["0.5C", "1200 cycles"]),
+])
+def test_a_missing_figure_is_shown_as_the_claim_writes_it(claim, figures):
+    shown = _shown(claim)
+    assert (shown["status"], shown["ungrounded_figures"]) == ("ungrounded", figures)
+    assert shown["claim"] == claim
+    for figure in figures:
+        assert figure in claim
+
+
+def test_a_figure_that_cannot_be_compared_is_shown_as_the_claim_writes_it():
+    shown = _shown("The loading was 1,500 foo/bar.")
+    assert shown["status"] == "unverifiable"
+    assert shown["unverifiable_reason"].endswith(": 1,500 foo/bar")
+
+
+def test_a_long_claim_is_shown_whole_up_to_the_limit():
+    claim = "The reaction was kept for a long time under controlled conditions. " * 6 + "The yield was 81%."
+    assert 300 < len(claim) < 1000
+    assert _shown(claim)["claim"] == claim
+
+
+@pytest.mark.parametrize("tail", ["", " " + "and then left to cool for a while " * 9])
+def test_a_missing_figure_behind_the_cut_stays_visible(tail):
+    words = "The reaction was kept for a long time under controlled conditions. "
+    claim = "A first yield was 12.5%. " + words * 20 + "In the end the yield was 81%." + tail
+    shown = _shown(claim)
+    assert shown["ungrounded_figures"] == ["12.5%", "81%"]
+    beginning, rest = shown["claim"].split("… ")
+    # Cut after a whole word, near the limit.
+    assert claim.startswith(beginning + " ") and 980 < len(beginning) <= 1000
+    assert "In the end the yield was 81%." in rest
+    assert claim.endswith(rest) if not tail else (rest.endswith("…") and rest[:-1] in claim)
+    assert len(shown["claim"]) < 1200
+
+
+def test_a_figure_on_the_cut_or_in_text_without_spaces_stays_whole():
+    for lead in range(985, 1003):
+        claim = "x" * lead + " 100 MW" + " and more" * 40
+        shown = _shown(claim)
+        assert shown["ungrounded_figures"] == ["100 MW"]
+        assert "100 MW" in shown["claim"], lead
+    chinese = "该反应在受控条件下保持了很长时间" * 80 + "最终产率为81%"
+    assert _shown(chinese)["claim"].endswith("最终产率为81%")
