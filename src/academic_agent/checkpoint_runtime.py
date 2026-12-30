@@ -110,6 +110,7 @@ _ANALYSIS_MODULES: Final[tuple[str, ...]] = (
     "decision_verdict.py",
     "eu_jurisdiction.py",
     "evidence.py",
+    "evidence_answer_hint.py",
     "evidence_gap.py",
     "language.py",
     "llm_config.py",
