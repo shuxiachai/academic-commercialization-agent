@@ -65,6 +65,7 @@ its canonical address would be telling a search engine something false.
 from __future__ import annotations
 
 import html
+import json
 import re
 from urllib.parse import quote, urlsplit
 from xml.sax.saxutils import escape as _xml
@@ -276,6 +277,40 @@ def _set_meta(page: str, attribute: str, key: str, value: str) -> str:
     return pattern.sub(lambda match: match[1] + html.escape(value, quote=True) + match[2], page, count=1)
 
 
+_SITE_NAME = "Academic Commercialization Assessment"
+
+
+def _sample_json_ld(entry: dict, description: str, address: str) -> str:
+    """What the page is, said to a search engine: an article, and its place on
+    the site. `address` is the page's canonical one. The run's overall score is
+    left out: it rates a technology, and structured data would present it as a
+    rating of the article."""
+    listing = address.rpartition("/")[0]
+    home = listing.rpartition("/")[0] + "/"
+    crumbs = ((_SITE_NAME, home), ("Sample reports", listing), (entry["title"], address))
+    data = {"@context": "https://schema.org", "@graph": [
+        {
+            "@type": "Article",
+            "headline": entry["title"],
+            "description": description,
+            "inLanguage": _LANG_TAG.get(entry.get("language"), "en"),
+            "datePublished": entry["committed"],
+            "mainEntityOfPage": address,
+            "author": {"@type": "Organization", "name": _SITE_NAME},
+        },
+        {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": position, "name": name, "item": item}
+                for position, (name, item) in enumerate(crumbs, 1)
+            ],
+        },
+    ]}
+    # Escaped, so that a title cannot close the tag.
+    text = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    return f'<script type="application/ld+json">{text}</script>'
+
+
 def sample_page(page: str, entry: dict) -> str:
     """The sample reader as it is served for one listed sample.
 
@@ -285,6 +320,7 @@ def sample_page(page: str, entry: dict) -> str:
     og:description become the sample's own, and og:url and the canonical link
     each gain the sample's name after the list's address, by one function, so
     the two say the same address for a sample whenever they do for the list.
+    The sample's structured data follows that link and takes its address.
     Everything below the head is the reader as committed.
 
     A crawler that runs no script (every link-preview crawler, and several
@@ -304,4 +340,10 @@ def sample_page(page: str, entry: dict) -> str:
         return f"{match[1]}{match[2].rstrip('/')}/{slug}{match[3]}"
 
     page = _OG_URL.sub(under_the_list, page, count=1)
-    return _CANONICAL.sub(under_the_list, page, count=1)
+
+    def with_structured_data(match: re.Match[str]) -> str:
+        link = under_the_list(match)
+        address = html.unescape(link[len(match[1]):-len(match[3])])
+        return f"{link}\n{_sample_json_ld(entry, description, address)}"
+
+    return _CANONICAL.sub(with_structured_data, page, count=1)
