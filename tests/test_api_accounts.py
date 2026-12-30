@@ -418,5 +418,50 @@ class SelfServiceTests(_AccountsHttp):
         self.assertEqual(receipts.forget_owner(self.outputs, "user:999"), 1)
 
 
+class EndedSessionMutationTests(_AccountsHttp):
+    """An old page must learn sign-in ended before any run or receipt is read."""
+
+    def test_invalid_and_revoked_tokens_refuse_all_mutations_before_lookup(self):
+        session = self._signup()
+        self.client.post("/api/auth/logout", headers=self._bearer(session["token"]))
+        for token in ("not-a-session", session["token"]):
+            for receipt in ({}, {"Idempotency-Key": "fixture-session-ended-1516"}):
+                headers = {**self._bearer(token), **receipt}
+                answers = []
+                with patch.object(runs, "owner_of") as owner, \
+                        patch.object(runs, "cancel_run") as cancel, \
+                        patch.object(runs, "delete_run") as delete, \
+                        patch.object(runs, "resume_run") as resume, \
+                        patch.object(runs, "start_run") as start, \
+                        patch.object(receipts, "claim") as claim:
+                    for run_id in ("20261229T000000Z-1111111111", "20261229T000000Z-2222222222"):
+                        for intent in ("cancel", "delete"):
+                            answers.append(self.client.delete(f"/api/runs/{run_id}?intent={intent}", headers=headers))
+                        answers.append(self.client.post(f"/api/runs/{run_id}/resume", json={}, headers=headers))
+                    answers.append(self.client.post("/api/runs", json={"topic": "A valid research topic"}, headers=headers))
+                    answers.append(self.client.post("/api/papers", headers=headers,
+                        files={"file": ("fixture.pdf", b"%PDF fixture", "application/pdf")}))
+                    for response in answers:
+                        self.assertEqual(response.status_code, 401, response.text)
+                        self.assertNotIn("X-Error-Code", response.headers)
+                        self.assertEqual(response.content, answers[0].content)
+                        self.assertEqual(dict(response.headers), dict(answers[0].headers))
+                    for operation in (owner, cancel, delete, resume, start, claim):
+                        operation.assert_not_called()
+
+    def test_no_token_keeps_hidden_ownership_and_valid_code_overrides_old_token(self):
+        with patch.object(access, "ACCESS_CODE", "fixture-code"), \
+                patch.object(runs, "owner_of", return_value=access.owner_id("fixture-code")), \
+                patch.object(runs, "cancel_run") as cancel, patch.object(runs, "delete_run") as delete:
+            for intent in ("cancel", "delete"):
+                url = f"/api/runs/20261229T000000Z-1111111111?intent={intent}"
+                anonymous = self.client.delete(url)
+                self.assertEqual((anonymous.status_code, anonymous.headers.get("X-Error-Code")), (404, "run_not_found"))
+                accepted = self.client.delete(url, headers={"X-Access-Code": "fixture-code", **self._bearer("old")})
+                self.assertEqual(accepted.status_code, 200, accepted.text)
+            cancel.assert_called_once()
+            delete.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

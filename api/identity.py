@@ -85,6 +85,14 @@ def resolve(request: Request) -> Identity:
                     is_admin=admin, user=user)
 
 
+def session_ended(request: Request) -> bool:
+    """An invalid presented session, excluding the higher-priority access code.
+
+    Reads remain anonymous capabilities; only mutation callers reject this state.
+    """
+    return accounts.enabled() and _bearer(request) is not None and resolve(request).anonymous
+
+
 def label_for_owner(owner: str | None) -> str | None:
     """What the admin history view shows beside a run: the code, or the email."""
     if owner is None:
