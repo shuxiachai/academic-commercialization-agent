@@ -126,7 +126,13 @@ def rows(record: Mapping[str, Any]) -> list[Row]:
     missing result.
     """
     # A recorded count, not a number of sources: the page asks whether it is there.
-    retrieved = record.get("source_counts") is not None
+    source_counts = record.get("source_counts")
+    retrieved = source_counts is not None
+    empty_domains = (
+        [domain for domain, count in source_counts.items() if not isinstance(count, bool) and count == 0]
+        if isinstance(source_counts, Mapping)
+        else []
+    )
     absent = "muted" if retrieved else None
 
     consistency = record.get("consistency")
@@ -141,7 +147,7 @@ def rows(record: Mapping[str, Any]) -> list[Row]:
             (review or {}).get("status"), absent)),
         ("rel_grounding", absent if grounding is None else _grounding(grounding)),
         ("rel_report_audit", absent if audit is None else _report_audit(audit)),
-        ("rel_sources", "warn" if record.get("failed_domains") else "ok" if retrieved else None),
+        ("rel_sources", "warn" if (record.get("failed_domains") or empty_domains) else "ok" if retrieved else None),
         ("rel_authority", absent if authority is None else {"incomplete": "warn", "complete": "ok"}.get(
             authority.get("status"))),
         ("rel_components", {"incomplete": "warn", "complete": "ok", "partial": "muted", "unchecked": "muted"}.get(

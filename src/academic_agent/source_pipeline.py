@@ -4620,7 +4620,7 @@ def _collect_academic_primary(
         if audit is None:
             audit = SearchAudit(domain="academic", query=f"[{label}] {topic}", result_count=len(fetched))
             audits.append(audit)
-        audit.rejected_reasons.append(error)
+        audit.rejected_reasons.append(f"{_SEARCH_FAILED}{error}")
 
     if relaxed_reserve is not None:
         relaxed_reserve.append(_relaxed_top_up_factory(
@@ -5299,7 +5299,7 @@ def collect_source_collection(
             # cause here keeps a reader of the audit trail from concluding the
             # landscape was searched and found bare.
             lens_audit.rejected_reasons.append(
-                f"Lens.org unavailable ({_lens_error}); "
+                f"{_SEARCH_FAILED}Lens.org unavailable ({_lens_error}); "
                 "patent evidence for this run came from web search only"
             )
             print(

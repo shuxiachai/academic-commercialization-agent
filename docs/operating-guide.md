@@ -905,7 +905,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v37`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v38`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1012,6 +1012,8 @@ Traditional Chinese report, as it does in Simplified Chinese.
 In v37, the brief reads gates labelled 门槛, フェーズ or ステージ and evidence
 labelled 必要証拠. When only the gate label is bold, the first sentence after
 it can supply the step. The summary skips sentences beginning with 本レポートは.
+In v38, Source coverage is flagged in the automated-checks summary when any
+evidence domain returned zero sources even if no search failed.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

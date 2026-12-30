@@ -4623,9 +4623,17 @@ export function reliabilityRows(progress) {
                   .replace("{count}", reportAudit.citation_scope_checked ?? 0) });
   }
 
+  const emptyDomains = progress.source_counts && typeof progress.source_counts === "object"
+    ? Object.entries(progress.source_counts)
+        .filter(([, count]) => count === 0)
+        .map(([domain]) => domain)
+    : [];
   if (failed.length) {
     rows.push({ id: "sources", tone: "warn", label: t("rel_sources"),
                 detail: t("rel_sources_failed").replace("{domains}", domainList(failed)) });
+  } else if (emptyDomains.length) {
+    rows.push({ id: "sources", tone: "warn", label: t("rel_sources"),
+                detail: t("rel_sources_empty").replace("{domains}", domainList(emptyDomains)) });
   } else if (progress.source_counts) {
     rows.push({ id: "sources", tone: "ok",
                 label: t("rel_sources"), detail: t("rel_sources_ok") });

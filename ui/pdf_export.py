@@ -147,7 +147,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: Traditional Chinese report.
 #: v37: the brief reads more Japanese and Chinese gate labels and the step
 #: after a bold label, and skips Japanese sentences introducing the report.
-DISPLAY_MARK = "report-display:v37"
+#: v38: the automated-checks line warns on Source coverage when any evidence
+#: domain returned zero sources even though no search failed.
+DISPLAY_MARK = "report-display:v38"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

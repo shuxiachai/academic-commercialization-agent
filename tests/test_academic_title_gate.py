@@ -618,4 +618,4 @@ class OpenAlexRefusalAuditTests(TestCase):
             maximum_sources=8, pubmed=Empty(), arxiv=Empty(), user_topic="hyperloop",
         )
         cited = next(a for a in audits if a.query.startswith("[OA-Cited]"))
-        self.assertIn("OpenAlex refused the request (HTTP 429)", cited.rejected_reasons)
+        self.assertIn(f"{pipeline._SEARCH_FAILED}OpenAlex refused the request (HTTP 429)", cited.rejected_reasons)
