@@ -289,7 +289,8 @@ uv run uvicorn api.main:app --reload
 uv run academic_agent --topic "solid-state batteries for electric vehicles"
 ```
 
-The web client is served at `http://localhost:8000`; OpenAPI is at `/docs`.
+The web client is served at `http://localhost:8000`. `/docs` lists the API's
+routes, from `/openapi.json`.
 HTML/CSS/ES modules in `web/` have no frontend build step. The client supports
 topic/PDF submission, optional Decision Context, languages, scoring profiles,
 progress, history, scorecard/report/source views, reliability details and
@@ -905,7 +906,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v37`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v39`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1012,6 +1013,21 @@ Traditional Chinese report, as it does in Simplified Chinese.
 In v37, the brief reads gates labelled 门槛, フェーズ or ステージ and evidence
 labelled 必要証拠. When only the gate label is bold, the first sentence after
 it can supply the step. The summary skips sentences beginning with 本レポートは.
+In v38, the brief skips more multilingual report openings and treats the Hindi
+danda (।) as a sentence end. Genuine findings, including 评估结果显示, remain.
+Source coverage is flagged in the automated-checks summary when any evidence
+domain returned zero sources, even if no search failed.
+In v39, a conclusion, a sentence after it or a condition of more than 600
+characters is cut on the decision card at the last space in the final 60
+characters and ends with "…". With no space there, as in Chinese, Japanese or a
+long URL, it is cut at any character. Before, it stopped at the 600th character,
+often in the middle of a word, and nothing showed that text was missing. The
+report below the card has the whole text.
+Also in v39, a bracket remark right after a bold gate label stays part of the label,
+trailing dashes inside the bold label and leading colons, dashes or arrows
+before the step are stripped, a label followed only by a bracket remark names no
+step, and gates labelled Milestone, Meilenstein, Hito, Marco, Этап, المرحلة,
+단계 or 里程碑 are recognized.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
@@ -1953,7 +1969,7 @@ where. A run under an access code is on the deployment's keys
 (`deployment`): the same causes are the operator's, and the sentence says
 that nothing in the request caused them. A run nobody owns keeps the wording
 written for whoever configured the deployment. A cause that is the server's
-alone (an unreachable provider, the run's time limit, a watchdog timeout with
+alone (an unreachable or faulty provider, the run's time limit, a watchdog timeout with
 a checkpoint) says to every reader that nothing in their topic or keys caused
 it, and leads to the resume. Where a time limit left nothing to resume from,
 the page says so in place of the API's sentence and asks for a new run; to
@@ -1962,15 +1978,36 @@ reason stays in the run's `error.log`. The page shows the API's English
 sentence as sent and words the same code in Simplified Chinese;
 `tests/test_failure_reasons.py` keeps the two lists complete.
 
+An empty model-provider balance is `provider_billing`, including an
+"Insufficient Balance", "credit balance is too low" or `billing_error`
+reply. A provider fault is `provider_error`: status phrases for 500, 502,
+503, 504 and 529, or `overloaded_error`, ask the reader to retry later and do
+not blame the topic or keys. A 504 is this cause even when its text says
+"timeout". A 403 is `provider_access_refused`: the key may not be allowed to
+use the model, or the provider may not serve the region. When the provider's
+text lacks the status, because it is a web page or the error came after the
+answer had started, the worker records it on a line before the text. "503 - Service Unavailable" keeps its earlier
+`provider_unreachable` cause. These are phrases, not bare numbers in a topic
+or request ID, and an earlier recognised cause keeps its code.
+
+The provider's `DataInspectionFailed` or `data_inspection_failed` content
+check, like a model refusal, is `provider_content_blocked`: reword the topic
+and start again, or choose another model under API keys when using your own
+keys. Neither a content block nor a provider fault is an operator-alert
+cause. Recognising these causes does not change which failures give the
+day's run back: only the existing unreachable-provider rule applies here.
+
 What the page offers next also depends on the cause. One table,
 `FAILURE_NEXT` in `web/static/js/run.js`, names the main action for each
 `error_code`, for a reader whose own keys paid and for anyone else: open the
-key form (a refused key, an unpaid balance, a used-up free quota, a model the
+key form (a refused key, refused access, an unpaid balance, a used-up free quota, a model the
 key cannot use, a model that ran out of room), resume from the checkpoint
-(an unreachable or rate-limited provider, an empty answer, a timeout with a
+(an unreachable, faulty or rate-limited provider, an empty answer, a timeout with a
 checkpoint, the run's time limit before a step could start, a cancellation), or start the topic again (a timeout with nothing
-saved, too little evidence). On the deployment's keys none of the provider
-causes has a main action, because the model and the key are the operator's.
+saved, too little evidence, blocked content on the deployment's keys). A
+content block on one's own keys opens the model form. On the deployment's
+keys the causes requiring a key or model setting change have no main action,
+because the model and the key are the operator's.
 The other actions stay in the row; only which one is prominent changes.
 `tests/test_failure_next_steps.py` holds a row for every code the API names.
 
@@ -2615,9 +2652,10 @@ It reports five things and nothing else:
 | Runs on the deployment's keys kept failing because the model's answers did not have the required form (`quality_checks` with the check `analysis_format`) | After three such failures in a row on the same model, again every `ALERT_REPEAT_HOURS` while it lasts, and once when a run on that model completes. Changing the model is what helps. The count is kept in memory only: a restart, such as the one that changes the model, forgets it |
 | A run on the deployment's keys failed for an operator's reason | Per failure code, at most once every `ALERT_REPEAT_HOURS`, with the number of runs since the last message |
 
-The operator's reasons are the codes `provider_auth`, `provider_free_quota`,
-`provider_billing`, `provider_model_unavailable`, `provider_request_rejected`
-and `provider_output_limit`: the ones an access-code visitor is told were
+The operator's reasons are the codes `provider_auth`,
+`provider_access_refused`, `provider_free_quota`, `provider_billing`,
+`provider_model_unavailable`, `provider_request_rejected` and
+`provider_output_limit`: the ones an access-code visitor is told were
 not caused by their request. A run on an account's own keys is never
 reported; the page tells its owner what to change.
 

@@ -30,7 +30,7 @@ from fastapi.testclient import TestClient
 from academic_agent import decision_verdict
 from academic_agent.decision_verdict import card_text, find_verdict
 from academic_agent.report_applicability import add_applicability_block
-from academic_agent.report_display import display_parts, report_for_display
+from academic_agent.report_display import conclusion_for_display, display_parts, report_for_display
 from academic_agent.run_spec import DecisionContext, RunSpec
 from api import main, runs, samples
 from ui import pdf_export
@@ -1299,7 +1299,7 @@ def test_only_the_line_that_closes_its_paragraph_can_introduce_a_list():
     for statement, report in (("Conclusion: DEFER.", _recommendations(f"**Conclusion: DEFER.** {cut}", _FOUR)),
                               ("Conclusion: DEFER", _recommendations(_ALONE, cut, _FOUR))):
         long_line = find_verdict(report)
-        assert long_line["statement"] == statement and long_line["follows"][0].endswith(":"), statement
+        assert long_line["statement"] == statement and long_line["follows"][0].endswith(" word…"), statement
         assert (long_line["items"], long_line["listed"]) == ([], None), statement
     # A list item or a sub-heading that ends with a colon reads no list: the card says the report goes on.
     item = find_verdict(_report("- The conclusion is DEFER for these reasons [A1]:\n  - Nested reason."))
@@ -1307,6 +1307,101 @@ def test_only_the_line_that_closes_its_paragraph_can_introduce_a_list():
     # A Chinese colon counts as one.
     chinese = find_verdict(_report("本报告的结论是暂缓许可，理由如下 [A1]：\n\n1. 缺少组件数据 [A1]。\n2. 专利状态未核实 [P1]。"))
     assert (chinese["items"], chinese["ordered"]) == (["缺少组件数据 [A1]。", "专利状态未核实 [P1]。"], True)
+
+
+# ── A passage longer than the card quotes ─────────────────────────────────
+
+_LONG_ENGLISH = (
+    "The conclusion is DEFER until (i) an independent laboratory confirms the certified efficiency of the module; "
+    "(ii) damp-heat data cover at least 1,000 hours; (iii) two suppliers quote for the precursor at pilot volume; "
+    "(iv) a written freedom-to-operate opinion covers the EU and the US; (v) the lead recycling route is costed and "
+    "approved by the regulator; (vi) a module maker signs a letter of intent for the pilot line; (vii) the "
+    "encapsulated module keeps an efficiency above 25% after 2,000 hours of light soaking, measured by the office's "
+    "own contractor in the open air; and (viii) the budget stays below EUR 150,000.")
+_LONG_CHINESE = "本报告的结论是暂缓，直到以下数据齐备：" + "组件效率与湿热老化数据由独立机构核实；" * 40 + "预算不超过十五万欧元。"
+
+
+def _statement(passage: str) -> str:
+    return find_verdict(_report(passage))["statement"]
+
+
+def _sentence_after(passage: str) -> str:
+    return find_verdict(_report(f"**Conclusion: DEFER.** {passage}"))["follows"][0]
+
+
+def _next_paragraph(passage: str) -> str:
+    return find_verdict(_recommendations(_ALONE, passage))["follows"][0]
+
+
+def _list_item(passage: str) -> str:
+    return find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, f"1. {passage}"))["items"][0]
+
+
+_EVERY_PLACE = pytest.mark.parametrize("quoted", [_statement, _sentence_after, _next_paragraph, _list_item])
+
+
+@_EVERY_PLACE
+def test_a_passage_longer_than_the_card_quotes_ends_after_a_word_and_says_so(quoted):
+    """#1681: the card stopped at exactly 600 characters, in the middle of a
+    word, and nothing showed that conditions were missing."""
+    assert _LONG_ENGLISH[:600].endswith("and (viii) the budget stay")
+    assert quoted(_LONG_ENGLISH) == _LONG_ENGLISH[:_LONG_ENGLISH.index(" stays below")] + "…"
+    # No spaces between words: cut at any character, all the room used.
+    assert " " not in _LONG_CHINESE
+    assert quoted(_LONG_CHINESE) == _LONG_CHINESE[:599] + "…"
+
+
+@_EVERY_PLACE
+@pytest.mark.parametrize("opening", ["The conclusion is DEFER until ", "本报告的结论是暂缓，直到"])
+def test_a_passage_of_exactly_the_limit_is_quoted_whole(quoted, opening):
+    whole = opening + "x" * (599 - len(opening)) + "."
+    assert len(whole) == 600 and quoted(whole) == whole
+    longer = opening + "x" * (600 - len(opening)) + "."
+    assert len(longer) == 601 and quoted(longer) == longer[:599] + "…"
+
+
+def test_a_cut_falls_on_a_space_only_near_the_limit_and_leaves_no_mark_before_the_ellipsis():
+    shorten = decision_verdict._shorten
+    # The word that ends where "…" still fits is kept.
+    assert shorten("a" * 599 + " b") == "a" * 599 + "…"
+    # The last 60 characters start at the 541st; a space before them is too far back.
+    assert shorten("a" * 540 + " " + "b" * 100) == "a" * 540 + "…"
+    assert shorten("a" * 539 + " " + "b" * 100) == "a" * 539 + " " + "b" * 59 + "…"
+    for mark in (",", ";", ":", " –", " —", " -", "…"):
+        assert shorten("a" * 580 + mark + " " + "b" * 40) == "a" * 580 + "…", mark
+    for mark in "，；：、…":
+        assert shorten("数" * 598 + mark + "据" * 40) == "数" * 598 + "…", mark
+
+
+def test_the_passage_a_shortened_german_statement_came_from_is_still_found():
+    """For German and Korean, conclusion_for_display takes the needle from the
+    statement as shown. With a citation after every condition its longest
+    stretch can be the last one, and the "…" there is not in the report."""
+    conditions = ["ein Modultest über 1000 Stunden vorliegt", "die Ausbeute über 90 % bleibt",
+                  "ein Patentgutachten vorliegt", "zwei Lieferanten benannt sind", "die Kosten unter 0,30 EUR/W liegen",
+                  "das Bleirecycling belegt ist", "die Garantie versichert ist", "ein Pilotkunde schriftlich zusagt",
+                  "die Feuchteprüfung bestanden ist", "die Normprüfung IEC 61215 bestanden ist",
+                  "die Finanzierung gesichert ist", "ein Standort feststeht", "die Netzanbindung genehmigt ist",
+                  "der unabhängige Prüfbericht zur Langzeitstabilität der Module im Feld vorliegt und geprüft wurde"]
+    report = _report("Entscheidung: DEFER, bis "
+                     + "; ".join(f"{text} [A{n}]" for n, text in enumerate(conditions, 1)) + ".")
+    card = conclusion_for_display(find_verdict(report), report, "German")
+    assert card["statement"].endswith("der Module im Feld…")
+    assert card["needle"].endswith("der Module im Feld") and card["needle"] in report_for_display(report, "German")
+
+
+@pytest.mark.parametrize("language, earlier, conclusion", [
+    ("English", "Prior wording: Decision: DEFER until validation.", "Decision: DEFER…"),
+    ("German", "Frühere Fassung: Entscheidung: DEFER, bis Moduldaten vorliegen und geprüft sind.",
+     "Entscheidung: DEFER, bis Moduldaten vorliegen…"),
+])
+def test_an_ellipsis_the_report_wrote_stays_in_the_needle(language, earlier, conclusion):
+    """The page opens the first paragraph that holds the needle. Without the
+    report's own "…" that is the earlier one, which only mentions the words."""
+    assert conclusion.removesuffix("…") in earlier
+    report = _report(earlier, conclusion)
+    card = conclusion_for_display(find_verdict(report), report, language)
+    assert card["statement"] == card["needle"] == conclusion
 
 
 def test_the_pdf_card_quotes_the_list_or_says_where_it_is():

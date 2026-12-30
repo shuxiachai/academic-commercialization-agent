@@ -236,6 +236,64 @@ def test_a_sentence_naming_the_report_s_mode_is_not_the_summary():
         assert page["summary"] == lead
 
 
+def test_multilingual_report_openings_are_not_findings():
+    """#1684: the page and PDF skip an introduction but keep the actual finding."""
+    spanish = "La célula alcanzó una eficiencia del 24,1 %."
+    portuguese = "A célula atingiu eficiência de 24,1 %."
+    russian = "Пилотные испытания подтвердили эффективность."
+    arabic = "بلغت كفاءة الخلية 24٪."
+    hindi = "सेल की दक्षता 24 प्रतिशत रही।"
+    german = "Die Zelle erreichte einen Wirkungsgrad von 24 %."
+    korean = "전지는 독립 시험에서 24% 효율을 달성했다."
+    japanese = "独立試験で効率は24%に達した。"
+    chinese = "独立测试显示该涂层达到24.1%。"
+    cases = [
+        ("Esta evaluación se apoya en tres fuentes. " + spanish, spanish),
+        ("El presente informe se basa en tres fuentes. " + spanish, spanish),
+        ("Este informe evalúa la tecnología. " + spanish, spanish),
+        ("Este análisis reúne tres fuentes. " + spanish, spanish),
+        ("ESTA EVALUACIÓN revisa tres fuentes. " + spanish, spanish),
+        ("Esta avaliação baseia-se em três fontes. " + portuguese, portuguese),
+        ("Este relatório avalia a tecnologia. " + portuguese, portuguese),
+        ("Esta análise reúne três fontes. " + portuguese, portuguese),
+        ("Настоящий отчёт основан на трёх источниках. " + russian, russian),
+        ("Данная оценка рассматривает три источника. " + russian, russian),
+        ("ДАННЫЙ АНАЛИЗ рассматривает три источника. " + russian, russian),
+        ("يستند هذا التقرير إلى ثلاثة مصادر. " + arabic, arabic),
+        ("هذا التحليل يستند إلى ثلاثة مصادر. " + arabic, arabic),
+        ("यह रिपोर्ट तीन स्रोतों पर आधारित है। " + hindi, hindi),
+        ("यह विश्लेषण तीन स्रोतों पर आधारित है।" + hindi, hindi),
+        ("Diese Bewertung stützt sich auf drei Quellen. " + german, german),
+        ("Diese Analyse stützt sich auf drei Quellen. " + german, german),
+        ("이 보고서는 세 자료를 검토한다. " + korean, korean),
+        ("이 평가는 세 자료를 검토한다. " + korean, korean),
+        ("評価対象は、三つの資料である。" + japanese, japanese),
+        ("この分析では三つの資料を扱う。" + japanese, japanese),
+        ("评估仅使用三个来源。" + chinese, chinese),
+        ("評估僅使用三個來源。" + chinese, chinese),
+        ("评估对象为某项技术。" + chinese, chinese),
+        ("評估對象為某項技術。" + chinese, chinese),
+        ("评估基于三个来源。" + chinese, chinese),
+        ("評估基於三個來源。" + chinese, chinese),
+        ("This report uses three sources. Pilot lines exist.", "Pilot lines exist."),
+        ("Dieser Bericht nutzt drei Quellen. " + german, german),
+        ("본 보고서는 세 자료를 검토한다. " + korean, korean),
+        ("评估结果显示该涂层在独立测试中达到24.1%。其后再谈许可。",
+         "评估结果显示该涂层在独立测试中达到24.1%。"),
+        ("評估結果顯示塗層達到24.1%。其後再談授權。", "評估結果顯示塗層達到24.1%。"),
+        (hindi + " इसके बाद उत्पादन शुरू हुआ।", hindi),
+    ]
+    scores = {"overall_score": 61.0}
+    inputs = [{"scores": scores, "markdown": _report(summary)} for summary, _ in cases]
+    pages = _page(inputs)
+    errors = []
+    for case, page, (summary, expected) in zip(inputs, pages, cases, strict=True):
+        pdf = brief_lines(scores, case["markdown"])["summary"]
+        if pdf != expected or page["summary"] != expected:
+            errors.append((summary, expected, pdf, page["summary"]))
+    assert not errors, errors
+
+
 def test_the_summary_skips_a_restatement_of_the_approved_success_criteria():
     """The LK-99 decision brief repeated the investor's criterion ahead of its finding (#1144)."""
     chinese_finding = "核心结论：证据不支持当前投资。"
@@ -589,6 +647,43 @@ def test_first_gate_in_japanese_and_chinese_and_the_step_after_a_bold_name():
         pdf = brief_lines(scores, case["markdown"], verdict="defer")
         assert pdf["next"] == page["next"] == step, plan
         assert pdf["summary"] == page["summary"] == summary, plan
+    _same(cases)
+
+
+def test_first_gate_brackets_separators_and_multilingual_names():
+    """#1683: keep trailing brackets on bold gate labels, strip separators, and recognize more names."""
+    scores = {"overall_score": 55.0}
+    fallback = "If the decision is to proceed, the preferred route is: Out-license to a module maker."
+    expected = [
+        ("- **Phase 1** (2026–2028): Build a pilot line.", "Phase 1 (2026–2028): Build a pilot line."),
+        ("- **Phase 1** – Build a pilot line.", "Phase 1: Build a pilot line."),
+        ("- **Phase 1 –** Build a pilot line.", "Phase 1: Build a pilot line."),
+        ("- **Phase 1** → Build a pilot line.", "Phase 1: Build a pilot line."),
+        ("- **Phase 1:** Build a pilot line.", "Phase 1: Build a pilot line."),
+        ("- **阶段1**（2026–2028年）：建设中试线。", "阶段1（2026–2028年）：建设中试线。"),
+        ("- **Phase 1** (2026–2028)", fallback),
+        ("- **Phase 1** (2026–2028)\n  - Evidence needed: independent pilot data.",
+         "Phase 1 (2026–2028): independent pilot data."),
+        ("- **Milestone 1:** Validate pilot yield.", "Milestone 1: Validate pilot yield."),
+        ("- **Meilenstein 1:** Pilotanlage aufbauen.", "Meilenstein 1: Pilotanlage aufbauen."),
+        ("- **Hito 1:** Construir línea piloto.", "Hito 1: Construir línea piloto."),
+        ("- **Marco 1:** Construir linha piloto.", "Marco 1: Construir linha piloto."),
+        ("- **Этап 1:** Построить пилотную линию.", "Этап 1: Построить пилотную линию."),
+        ("- **المرحلة 1:** بناء خط تجريبي.", "المرحلة 1: بناء خط تجريبي."),
+        ("- **1단계:** 파일럿 라인 구축.", "1단계: 파일럿 라인 구축."),
+        ("- **里程碑1：** 建设中试线。", "里程碑1：建设中试线。"),
+        ("- **Milestone 1** (Q1–Q2) — Validate pilot yield.", "Milestone 1 (Q1–Q2): Validate pilot yield."),
+        ("- **1단계** (2026–2028): 파일럿 라인 구축.", "1단계 (2026–2028): 파일럿 라인 구축."),
+        ("- **Gate 1:** –20 °C cold start is shown.", "Gate 1: –20 °C cold start is shown."),
+        ("- **Gate 1:** -20 °C cold start is shown.", "Gate 1: -20 °C cold start is shown."),
+        ("- **ЭТАП 1:** Построить линию.", "ЭТАП 1: Построить линию."),
+        ("- **Phase 1** (Build a pilot line).", fallback),
+    ]
+    cases = [{"scores": scores, "verdict": "defer", "markdown": _report("Pilot lines exist [A1].", _ROUTE + "\n\n" + plan)}
+             for plan, _ in expected]
+    for case, page, (plan, step) in zip(cases, _page(cases), expected, strict=True):
+        pdf = brief_lines(scores, case["markdown"], verdict="defer")
+        assert pdf["next"] == page["next"] == step, plan
     _same(cases)
 
 

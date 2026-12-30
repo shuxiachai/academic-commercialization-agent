@@ -41,7 +41,7 @@ const translations = {
 // `clock: true` gives app.js a setInterval and a performance.now that only
 // advance(ms) moves; setTimeout stays inert as it is without it.
 // `runReads: true` also lets per-run status reads (/api/runs/<id>) through.
-function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false, healthReads = false, language = null } = {}) {
+function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false, healthReads = false, language = null, narrow = false } = {}) {
   if (language) {
     globalThis.document = { querySelectorAll: () => [], documentElement: {} };
     actualI18n.setLanguage(language);
@@ -117,6 +117,15 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     : selector === '.starter' ? starters : [], createElement: () => new Element(),
     addEventListener: (type, handler) => { (documentEvents[type] ??= []).push(handler); },
     hidden: false, body: new Element(), activeElement: null };
+  const mediaListeners = [];
+  const media = {
+    matches: narrow,
+    addEventListener: (type, fn) => { if (type === "change") mediaListeners.push(fn); },
+  };
+  const setNarrow = (next) => {
+    media.matches = Boolean(next);
+    for (const fn of mediaListeners) fn();
+  };
   const context = vm.createContext({
     createPaidReceipts: () => createPaidReceipts(() => ({
       getItem: key => receiptStore.get(key) ?? null,
@@ -128,9 +137,10 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     sidebar: { paintDeleting: () => {}, refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
     result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
     i18n: { t: language ? actualI18n.t : (key) => translations[key] || key, language: () => language ?? "English", locale: () => "en-GB", apply: () => {},
-            pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full") },
+            pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full"),
+            setLanguage: (next) => { if (language) actualI18n.setLanguage(next); } },
     document: fixtureDocument,
-    window: { matchMedia: () => ({ matches: false }), addEventListener: (name, fn) => { windowEvents[name] = fn; } },
+    window: { matchMedia: () => media, addEventListener: (name, fn) => { windowEvents[name] = fn; } },
     localStorage: globalThis.localStorage, sessionStorage: globalThis.sessionStorage, history: { pushState: () => {} },
     location: { pathname: "/", reload: () => reloads.push(true) },
     ...timing, AbortController,
@@ -172,7 +182,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     now = until;
   };
   return { get, run, topic, submit, upload, respond, requests, opened, reloads, windowEvents, documentEvents, advance,
-    document: fixtureDocument, intervals: () => intervals.size };
+    document: fixtureDocument, intervals: () => intervals.size, setNarrow };
 }
 
 // The node with this id under `node`, searched depth first; null when there is none.
@@ -1385,6 +1395,40 @@ const scenarios = {
     f.run("applyAccountMode({email: 'new@example.test', keys_saved: true})");
     assert.equal(changes(), null, "Another account cannot inherit corrections");
     assert.equal(f.get("#attachment").hidden, true);
+  },
+  async refused_paper_usage() {
+    const zero = {schema_version: 1, record_state: "recorded", coverage: "complete",
+      accounting_scope: "auxiliary_llm", end_to_end_cost_complete: false,
+      call_count: 0, provider_attempt_count: 0, total_tokens: 0,
+      observed_tokens: 0, observed_cost_usd: 0, cost_complete: true, calls: [], pdf_reference: null};
+    const textOf = el => [el.textContent, ...el.children.map(textOf)].join(" ");
+    for (const replacing of [false, true]) {
+      const f = fixture(new Map(), {language: "English"});
+      if (replacing) {
+        const first = f.upload(); f.respond(0, paper); await first;
+      }
+      for (const [usage, expected] of [
+        [{...zero, call_count: 1}, /Invocations: 1/],
+        [{...zero, coverage: "partial"}, /Incomplete/],
+        [{...zero, call_count: null}, /Invocations: —/],
+        [{...zero, call_count: undefined}, /unreadable/],
+        [{...zero, observed_tokens: true}, /unreadable/],
+        [zero, null],
+      ]) {
+        const index = f.requests.length;
+        const pending = f.upload();
+        f.respond(index, {detail: "No text", auxiliary_usage: usage}, 422, "pdf_no_text");
+        await pending;
+        assert.equal(f.get("#toasts").children.at(-1).textContent, actualI18n.t("msg_pdf_no_text"));
+        const row = f.get("#attachment");
+        assert.equal(row.hidden, !replacing && !expected);
+        assert.equal(f.run("attachedPaper?.paper_id"), replacing ? paper.paper_id : undefined);
+        const view = replacing ? byId(row, "paper-replacement-usage") : row;
+        if (expected) assert.match(textOf(view), expected);
+        else if (replacing) assert.ok(!view);
+        else assert.equal(textOf(row).trim(), "");
+      }
+    }
   },
   async paper_replacement_usage() {
     const usage = {schema_version: 1, record_state: "recorded", coverage: "partial",
@@ -4473,6 +4517,46 @@ const scenarios = {
     assert.equal(f.get("#attach-btn").dataset.active, "false");
     assert.equal(f.requests.length, 2, "Removing an attachment sends no request");
   },
+  async ended_session_mutations() {
+    for (const operation of ["cancel", "delete", "resume", "start", "upload"]) {
+      const f = fixture();
+      f.run(`authConfig = { enabled: true }; api.setSessionToken("old");
+        applyAccountMode({ email: "a@example.com", verified: true, keys_saved: true });
+        activeRunId = "running-one"; sidebar.rowIndex = () => -1;
+        follower = { stop() {}, poll() {} };`);
+      f.get("#gate").hidden = true;
+      f.get("#landing").hidden = true;
+      f.topic("A valid research topic");
+      let pending;
+      if (operation === "cancel") {
+        f.run('paintActions("running")');
+        pending = f.get("#run-actions").children[0].listeners.click();
+      } else if (operation === "delete") pending = f.run('handleDeleteRun("running-one", "Fixture")');
+      else if (operation === "resume") pending = paintResume(f).listeners.click();
+      else pending = operation === "start" ? f.submit() : f.upload();
+      const before = f.get("#toasts").children.length;
+      const run = f.run("activeRunId");
+      f.respond(0, { detail: "Sign in, or provide a valid access code." }, 401);
+      await pending;
+      assert.deepEqual(f.get("#toasts").children.slice(before).map(n => n.textContent),
+        [translations.msg_session_ended], operation);
+      assert.equal(f.get("#gate").hidden, false, operation);
+      assert.equal(api.getSessionToken(), null, operation);
+      assert.equal(f.run("activeRunId"), run, operation);
+      f.get("#account-email-input").value = "a@example.com";
+      f.get("#account-password").value = "a sufficiently long password";
+      const signingIn = f.get("#account-form").onsubmit({ preventDefault() {} });
+      const login = f.requests.findIndex(r => r.url === "/api/auth/login");
+      assert.ok(login >= 0, operation);
+      f.respond(login, { token: "new", email: "a@example.com", verified: true, keys_saved: true });
+      await signingIn;
+      assert.equal(f.get("#gate").hidden, true, operation);
+      assert.equal(f.run("activeRunId"), run, operation);
+      assert.equal(f.requests.filter(r => r.url !== "/api/auth/login" &&
+        (r.options.method === "POST" || r.options.method === "DELETE")).length, 1, operation);
+      assert.equal(api.getSessionToken(), "new", operation);
+    }
+  },
   async session_ended_on_start() {
     const f = fixture();
     f.run(`authConfig = { enabled: true };
@@ -4897,13 +4981,13 @@ const scenarios = {
 
     f.topic("Coded 401 keeps session");
     const pending = f.submit();
-    f.respond(0, { detail: "Sign in to use this deployment." }, 401, "sign_in_required");
+    f.respond(0, { detail: "Add your keys." }, 401, "byok_required");
     await pending;
 
     assert.equal(api.getSessionToken(), "sess-still-valid", "coded 401 must not drop session");
     assert.equal(f.get("#account-badge").hidden, false, "account badge should stay visible");
     assert.equal(f.get("#gate").hidden, true, "sign-in card should not open for coded 401");
-    assert.equal(f.get("#toasts").children.at(-1).textContent, "Sign in to continue.");
+    assert.equal(f.get("#toasts").children.at(-1).textContent, "msg_byok_required");
   },
   async focus_preservation() {
     const language = process.argv[3] || "English";
@@ -5196,6 +5280,124 @@ const scenarios = {
     } finally {
       globalThis.sessionStorage = prevStorage;
     }
+  },
+  // #1384: when the sidebar is off-screen on a phone or collapsed on desktop,
+  // the verify-email notice appears on the start page and only one notice is unhidden.
+  async verify_notice_placement() {
+    const language = process.argv[3] || "English";
+    const turn = () => new Promise((resolve) => setImmediate(resolve));
+    const account = { email: "newuser@example.com", verified: false, keys_saved: true, trial_runs_left: 0 };
+
+    // 1. Phone with sidebar closed: start-page notice is shown, sidebar notice is hidden.
+    const f = fixture(new Map(), { language, narrow: true });
+    f.run(`authConfig = { enabled: true, notices: true }; applyAccountMode(${JSON.stringify(account)})`);
+    const expectedText = (email, lang = language) => {
+      actualI18n.setLanguage(lang);
+      return actualI18n.t("verify_notice").replace("{email}", () => email);
+    };
+    const assertOnly = (where) => {
+      assert.equal(f.get("#verify-notice").hidden, where !== "sidebar", `sidebar hidden for ${where}`);
+      assert.equal(f.get("#compose-verify-notice").hidden, where !== "compose", `compose hidden for ${where}`);
+      assert.equal(f.get("#verify-correct").hidden, where !== "sidebar", `sidebar correct link for ${where}`);
+      assert.equal(f.get("#compose-verify-correct").hidden, where !== "compose", `compose correct link for ${where}`);
+    };
+    assertOnly("compose");
+    assert.equal(f.get("#compose-verify-text").textContent, expectedText(account.email));
+
+    // 2. Opening and closing the phone sidebar toggles which notice is active.
+    f.get("#collapse-btn").listeners.click();
+    assertOnly("sidebar");
+    f.get("#collapse-btn").listeners.click();
+    assertOnly("compose");
+
+    // 3. Resizing to desktop with open sidebar moves it to the sidebar; collapsing moves it back.
+    f.setNarrow(false);
+    assertOnly("sidebar");
+    f.get("#collapse-btn").listeners.click();
+    assertOnly("compose");
+    f.get("#collapse-btn").listeners.click();
+    assertOnly("sidebar");
+    f.setNarrow(true);
+    assertOnly("compose");
+
+    // 4. Start-page "Send again" sends one request even if clicked twice or if sidebar opens mid-flight.
+    const resent = f.get("#compose-verify-resend").listeners.click();
+    f.get("#compose-verify-resend").listeners.click();
+    f.get("#collapse-btn").listeners.click();
+    f.get("#verify-resend").listeners.click();
+    assert.deepEqual(f.requests.map(({ url }) => url), ["/api/auth/verify/resend"]);
+    assert.equal(f.get("#compose-verify-resend").disabled, true);
+    assert.equal(f.get("#verify-resend").disabled, true);
+    f.respond(0, null, 202);
+    await resent;
+    assert.equal(f.get("#compose-verify-resend").disabled, false);
+    assert.equal(f.get("#verify-resend").disabled, false);
+    f.get("#collapse-btn").listeners.click();
+    assertOnly("compose");
+
+    // 5. Start-page "Wrong address? Change it" opens Account settings focused on #settings-email.
+    f.get("#compose-verify-correct").listeners.click();
+    assert.equal(f.get("#gate").hidden, false);
+    assert.equal(f.get("#account-settings").hidden, false);
+    assert.equal(f.get("#settings-email").value, account.email);
+    assert.equal(f.document.activeElement, f.get("#settings-email"));
+    f.get("#settings-close").onclick();
+
+    // 6. Language switch and email correction update both notices together.
+    const otherLang = language === "English" ? "Simplified Chinese" : "English";
+    f.get("#ui-lang").value = otherLang;
+    f.get("#ui-lang").listeners.change();
+    assert.equal(f.get("#compose-verify-text").textContent, expectedText(account.email, otherLang));
+    assert.equal(f.get("#verify-text").textContent, expectedText(account.email, otherLang));
+    f.get("#ui-lang").value = language;
+    f.get("#ui-lang").listeners.change();
+    f.run(`syncAccountEmail(${JSON.stringify({ ...account, email: "fixed@example.com" })})`);
+    assert.equal(f.get("#compose-verify-text").textContent, expectedText("fixed@example.com"));
+    assert.equal(f.get("#verify-text").textContent, expectedText("fixed@example.com"));
+
+    // 7. Start button refusal names the Send again control, never a hidden sidebar.
+    f.topic("Solid-state battery electrolyte");
+    const blocked = f.submit();
+    const meIdx = f.requests.length - 1;
+    assert.equal(f.requests[meIdx].url, "/api/auth/me");
+    f.respond(meIdx, { ...account, email: "fixed@example.com" });
+    await blocked;
+    const refusal = f.get("#toasts").children.at(-1).textContent;
+    if (language === "English") {
+      assert.match(refusal, /Send again/);
+      assert.doesNotMatch(refusal, /sidebar/i);
+    } else {
+      assert.match(refusal, /重新发送/);
+      assert.doesNotMatch(refusal, /侧栏/);
+    }
+
+    // 8. Deployment without mail notices keeps "Wrong address? Change it" hidden on both.
+    f.run("authConfig = { enabled: true, notices: false }; paintVerifyNotice()");
+    assert.equal(f.get("#compose-verify-notice").hidden, false);
+    assert.equal(f.get("#compose-verify-correct").hidden, true);
+    assert.equal(f.get("#verify-correct").hidden, true);
+
+    // 9. Verification in another tab hides both notices without a reload.
+    f.document.hidden = false;
+    f.documentEvents.visibilitychange.forEach((handler) => handler());
+    const verifyIdx = f.requests.length - 1;
+    assert.equal(f.requests[verifyIdx].url, "/api/auth/me");
+    f.respond(verifyIdx, { ...account, email: "fixed@example.com", verified: true });
+    await turn();
+    assert.equal(f.get("#verify-notice").hidden, true);
+    assert.equal(f.get("#compose-verify-notice").hidden, true);
+
+    // 10. Session end hides both notices when unverified on a phone.
+    f.run(`authConfig = { enabled: true, notices: true }; applyAccountMode(${JSON.stringify(account)})`);
+    assertOnly("compose");
+    f.run("handleSessionEnded()");
+    assert.equal(f.get("#verify-notice").hidden, true);
+    assert.equal(f.get("#compose-verify-notice").hidden, true);
+
+    // 11. Verified account and no-account deployment show neither notice.
+    const noAccount = fixture(new Map(), { language, narrow: true });
+    assert.equal(noAccount.get("#verify-notice").hidden, true);
+    assert.equal(noAccount.get("#compose-verify-notice").hidden, true);
   },
 };
 assert.ok(scenarios[process.argv[2]], "Unknown contract scenario");

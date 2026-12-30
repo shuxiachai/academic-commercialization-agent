@@ -41,7 +41,7 @@ class FailureWordingTests(unittest.TestCase):
         codes = [category.code for category in runs._PUBLIC_FAILURE_CATEGORIES]
         self.assertEqual(len(codes), len(set(codes)))
         for category in runs._PUBLIC_FAILURE_CATEGORIES:
-            for marker in category.markers:
+            for marker in (*category.markers, *category.late_markers):
                 # The raw reason is lower-cased before matching.
                 self.assertEqual(marker, marker.lower(), category.code)
 
@@ -89,6 +89,80 @@ class FailureWordingTests(unittest.TestCase):
             for owner, expected in (("user:7", "own_keys"), ("code-hash", "deployment"), ("", "deployment")):
                 (run_dir / ".owner").write_text(owner, encoding="utf-8")
                 self.assertEqual(runs._funded_by(run_dir), expected, owner)
+
+
+class ProviderFailureTests(unittest.TestCase):
+    """Provider-format balance, fault and inspection errors used to read as unknown (#1515)."""
+
+    def test_provider_errors_have_their_cause_for_every_reader(self):
+        cases = (
+            ("Error code: 402 - Insufficient Balance", "provider_billing"),
+            ("Error code: 400 - Your credit balance is too low", "provider_billing"),
+            ("Error code: 402 - billing_error", "provider_billing"),
+            ("Error code: 500 - Internal server error", "provider_error"),
+            ("Error code: 502 - Bad Gateway", "provider_error"),
+            ("Error code: 503 - Server overloaded", "provider_error"),
+            ("Error code: 529 - overloaded_error", "provider_error"),
+            ("overloaded_error", "provider_error"),
+            ("Error code: 400 - data_inspection_failed: blocked", "provider_content_blocked"),
+            ("DataInspectionFailed", "provider_content_blocked"),
+            ("Error code: 503 - Service Unavailable", "provider_unreachable"),
+        )
+        for raw, expected in cases:
+            for funded_by in (None, "deployment", "own_keys"):
+                with self.subTest(raw=raw, funded_by=funded_by):
+                    self.assertEqual(runs._public_failure(raw, funded_by=funded_by)[0], expected)
+                    self.assertEqual(runs._public_failure(raw.upper(), funded_by=funded_by)[0], expected)
+
+    def test_numbers_and_unrelated_provider_errors_are_not_fault_markers(self):
+        for raw in (
+            "500 cycles", "402 cycles", "502 samples", "503 observations", "529 records",
+            "request_id 7f5002", "request_id 7f4022", "request_id 7f5029",
+            "context_length_exceeded", "unsupported_country_region_territory", "not_found_error",
+            "Error code: 4020", "Error code: 5000", "Error code: 5021", "Error code: 5039", "Error code: 5290",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(runs._public_failure(raw)[0], "unknown")
+
+    def test_new_provider_markers_do_not_take_an_existing_cause_or_refund(self):
+        """A 5xx or inspection phrase beside an existing cause must not change its classification."""
+        existing = (
+            ("Request timed out.", "provider_unreachable"),
+            ("APIConnectionError", "provider_unreachable"),
+            ("Service Unavailable", "provider_unreachable"),
+            ("The model declined to answer; nothing it sent was used", "provider_content_blocked"),
+            ("answer was cut at the model's output limit", "provider_output_limit"),
+            ("RunDeadlineExceeded: deadline exceeded", "timeout"),
+            ("invalid api key", "provider_auth"),
+            ("free quota", "provider_free_quota"),
+            ("overdue payment", "provider_billing"),
+            ("model_not_found", "provider_model_unavailable"),
+            ("invalid_parameter_error", "provider_request_rejected"),
+            ("rate limit", "provider_rate_limited"),
+            ("no english search phrase", "topic_not_translated"),
+            ("validated sources", "insufficient_evidence"),
+            ("invalid json", "provider_response_format"),
+            ("guardrail", "quality_checks"),
+        )
+        for raw, expected in existing:
+            for addition in ("Error code: 500", "Error code: 503", "data_inspection_failed", "DataInspectionFailed",
+                             "Insufficient Balance", "credit balance is too low", "billing_error", "Error code: 402"):
+                with self.subTest(raw=raw, addition=addition):
+                    self.assertEqual(runs._public_failure(f"{raw}; {addition}")[0], expected)
+
+    def test_provider_fault_precedes_only_the_runs_remaining_time_limit(self):
+        order = [category.code for category in runs._PUBLIC_FAILURE_CATEGORIES]
+        self.assertLess(order.index("provider_unreachable"), order.index("provider_error"))
+        self.assertEqual(order[-1], "run_time_limit")
+        for raw, expected in (("Error code: 500", "provider_error"),
+                              ("data_inspection_failed", "provider_content_blocked")):
+            self.assertEqual(runs._public_failure(f"{raw}; a bounded provider attempt requires 300s")[0], expected)
+
+    def test_provider_faults_and_content_blocks_are_not_operator_alerts(self):
+        for code in ("provider_error", "provider_content_blocked"):
+            category = next(c for c in runs._PUBLIC_FAILURE_CATEGORIES if c.code == code)
+            self.assertIsNone(category.deployment)
+            self.assertNotIn(code, runs.OPERATOR_FAILURE_CODES)
 
 
 class CutAnswerFailureTests(unittest.TestCase):

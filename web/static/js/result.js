@@ -1606,6 +1606,15 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|die\\s+vorliegende\\s+(?:bewertung|analyse)\\b"
   + "|cette\\s+(?:[éÉ]valuation|analyse)\\b|(?:ce|le\\s+pr[éÉ]sent)\\s+rapport\\b"
   + "|la\\s+pr[éÉ]sente\\s+(?:[éÉ]valuation|analyse)\\b"
+  // Explicit word boundary for the added openings, including scripts where JS \b is ASCII.
+  + "|(?:(?:este|el\\s+presente)\\s+(?:informe|análisis)|(?:esta|la\\s+presente)\\s+evaluación"
+  + "|(?:este|o\\s+presente)\\s+relatório|(?:esta|a\\s+presente)\\s+(?:avaliação|análise)"
+  + "|diese\\s+(?:bewertung|analyse)"
+  + "|(?:настоящий|данный|этот)\\s+(?:отч[её]т|анализ)|(?:настоящая|данная|эта)\\s+оценка"
+  + "|(?:(?:يستند|يعتمد)\\s+)?هذا\\s+(?:التقرير|التقييم|التحليل)"
+  + "|(?:यह|इस)\\s+(?:रिपोर्ट|आकलन|मूल्यांकन|विश्लेषण))(?=\\s|[.,;:!?…—–،؛؟।]|$)"
+  + "|이\\s*(?:보고서는|평가는|분석은)|評価対象は|この(?:報告書?|評価|分析|レポート)(?:は|では)"
+  + "|评估(?:仅(?:使用|基于)|基于|对象)|評估(?:僅(?:使用|基於)|基於|對象)"
   + ")", "iu");
 // The mode can also be stated after a clause, where the anchored pattern above
 // does not see it: "该工艺属于直接再生技术家族中的“补锂—缺陷修复”路线，本报告在决策支持模式下
@@ -1664,17 +1673,17 @@ function cleaned(text) {
   return text.replace(CITATION_GROUP, "").replace(/\*\*/g, "")
     .replace(MARK_AFTER_OPEN, "$1").replace(MARK_BEFORE_CLOSE, "$1")
     .replace(/\(\s*\)|（\s*）/g, "")
-    .replace(/\s+/g, " ").replace(/\s+([,.;:!?，。；：！？、])/gu, "$1").trim();
+    .replace(/\s+/g, " ").replace(/\s+([,.;:!?，。；：！？、।])/gu, "$1").trim();
 }
 
 function sentencesOf(text) {
   const clean = cleaned(text);
   const sentences = [];
   let start = 0;
-  for (const match of clean.matchAll(/[.!?。！？]+/gu)) {
+  for (const match of clean.matchAll(/[.!?。！？।]+/gu)) {
     let end = match.index + match[0].length;
     end += clean.slice(end).match(SENTENCE_CLOSERS)?.[0].length ?? 0;
-    // Only a lone full stop is in doubt; "?", "…" and the CJK marks always end one.
+    // Only a lone full stop is in doubt; "?", "…" and the CJK marks and danda always end one.
     if (match[0] === "." && !fullStopEnds(clean.slice(start, match.index), clean.slice(end))) continue;
     sentences.push(clean.slice(start, end).trim());
     start = end;
@@ -1912,15 +1921,19 @@ const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|�
 const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
-  "^(?:(?:gate|stage|phase|jalon|[éÉ]tape|puerta|etapa|fase|stufe|गेट|门控|关口|阶段|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*[\\d一二三四五六七八九十]+"
-  + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|階段|關[口卡]?|ゲート|门槛|フェーズ|ステージ))"
-  + LABEL_REMARK + "\\s*(?:[:：.。\\-–—]|$)", "iu");
+  "^(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
+  + "|[Ээ][Тт][Аа][Пп]|المرحلة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*[\\d一二三四五六七八九十]+"
+  + "|[\\d一二三四五六七八九十]+\\s*단계"
+  + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|階段|關[口卡]?|里程碑|ゲート|门槛|フェーズ|ステージ))"
+  + LABEL_REMARK + "\\s*(?:[:：.。\\-–—→]|$)", "iu");
 const LISTED_EVIDENCE = new RegExp(
   "(?:^|[\\s.。])(?:evidence\\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な?証拠"
   + "|evidencia\\s+(?:requerida|necesaria)|preuves\\s+(?:requises|n[éÉ]cessaires))"
   + "[^:：\\n]{0,20}[:：]\\s*(.+)$", "iu");
 const LIST_MARKER = /^\s*(?:[-*]|\d+[.)])\s+/;
-const CLOSING_PUNCT = /[:：.。\s]+$/;
+const CLOSING_PUNCT = /[:：.。\-–—→\s]+$/;
+const LEADING_REMARK = /^\s*[（(][^（()）]*[）)]/;
+const LEADING_STEP_SEP = /^(?:->|[:：—→\s]|[-–.。](?!\d))+/;
 const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map(cell => cleaned(cell.replace(/<br\s*\/?>/gi, " ")));
 const formatGate = (name, needed) => (!needed ? name : name + (/[\u3400-\u9fff]/.test(name) ? "：" : ": ") + needed);
 
@@ -1947,13 +1960,20 @@ function listedGate(lines) {
       if (!gateName) continue;
       name = cand.replace(CLOSING_PUNCT, "");
       bare = !cand.slice(gateName[0].length).trim();
-      const rest = hit[2].replace(/\*+/g, "");
+      let rest = hit[2].replace(/\*+/g, "");
+      if (bare && !/[)）]$/.test(name)) {
+        const remark = rest.match(LEADING_REMARK);
+        if (remark) {
+          name = cleaned(name + remark[0]);
+          rest = rest.slice(remark[0].length);
+        }
+      }
       const ev = rest.match(LISTED_EVIDENCE);
       if (ev) {
         const needed = sentencesOf(ev[1])[0];
         if (needed) return formatGate(name, needed);
       } else if (bare) {
-        const step = sentencesOf(rest.trim().replace(/^[:：]+/, ""))[0];
+        const step = sentencesOf(rest.trim().replace(LEADING_STEP_SEP, ""))[0];
         if (step) return formatGate(name, step);
       }
       continue;
@@ -4623,9 +4643,17 @@ export function reliabilityRows(progress) {
                   .replace("{count}", reportAudit.citation_scope_checked ?? 0) });
   }
 
+  const emptyDomains = progress.source_counts && typeof progress.source_counts === "object"
+    ? Object.entries(progress.source_counts)
+        .filter(([, count]) => count === 0)
+        .map(([domain]) => domain)
+    : [];
   if (failed.length) {
     rows.push({ id: "sources", tone: "warn", label: t("rel_sources"),
                 detail: t("rel_sources_failed").replace("{domains}", domainList(failed)) });
+  } else if (emptyDomains.length) {
+    rows.push({ id: "sources", tone: "warn", label: t("rel_sources"),
+                detail: t("rel_sources_empty").replace("{domains}", domainList(emptyDomains)) });
   } else if (progress.source_counts) {
     rows.push({ id: "sources", tone: "ok",
                 label: t("rel_sources"), detail: t("rel_sources_ok") });

@@ -790,9 +790,10 @@ class RunProgress(BaseModel):
     error_code: str | None = Field(
         default=None,
         description="The recognised cause behind `error`, the same for every reader: timeout, "
-                    "provider_auth, provider_free_quota, provider_billing, provider_model_unavailable, "
+                    "provider_auth, provider_access_refused, provider_free_quota, provider_billing, "
+                    "provider_model_unavailable, "
                     "provider_request_rejected, provider_rate_limited, topic_not_translated, insufficient_evidence, "
-                    "provider_response_format, quality_checks, provider_unreachable, "
+                    "provider_response_format, quality_checks, provider_unreachable, provider_error, "
                     "provider_content_blocked, provider_output_limit, provider_empty_answer, run_time_limit or unknown; "
                     "cancelled and timeout_resumable for those two outcomes. None when there is "
                     "nothing to explain. `error` stays the sentence to show.",
@@ -1038,9 +1039,10 @@ class RunStatus(BaseModel):
     error_code: str | None = Field(
         default=None,
         description="The recognised cause behind `error`, the same for every reader: timeout, "
-                    "provider_auth, provider_free_quota, provider_billing, provider_model_unavailable, "
+                    "provider_auth, provider_access_refused, provider_free_quota, provider_billing, "
+                    "provider_model_unavailable, "
                     "provider_request_rejected, provider_rate_limited, topic_not_translated, insufficient_evidence, "
-                    "provider_response_format, quality_checks, provider_unreachable, "
+                    "provider_response_format, quality_checks, provider_unreachable, provider_error, "
                     "provider_content_blocked, provider_output_limit, provider_empty_answer, run_time_limit or unknown; "
                     "cancelled and timeout_resumable for those two outcomes. None when there is "
                     "nothing to explain. `error` stays the sentence to show.",

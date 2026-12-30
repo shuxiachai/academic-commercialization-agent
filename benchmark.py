@@ -291,7 +291,9 @@ def _openalex_refusals(audit) -> list[str]:
     """
     return sorted({
         reason for entry in audit for reason in entry.rejected_reasons
-        if reason.startswith(("OpenAlex refused the request", "OpenAlex request failed"))
+        if reason.removeprefix("No answer. ").startswith(
+            ("OpenAlex refused the request", "OpenAlex request failed")
+        )
     })
 
 

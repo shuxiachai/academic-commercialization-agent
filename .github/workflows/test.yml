@@ -365,6 +365,11 @@ jobs:
         # Chromium; no account change or provider probe reaches the server.
         run: uv run --python 3.12 --group e2e python -m e2e.admin_smoke
 
+      - name: Open the API page at /docs
+        # Swagger UI from this repository, under the site's own policy: the
+        # smoke fails on a console message or a request to another site.
+        run: uv run --python 3.12 --group e2e python -m e2e.docs_smoke
+
       - name: Upload the failure screenshot
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

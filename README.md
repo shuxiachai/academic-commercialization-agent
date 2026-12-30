@@ -308,9 +308,10 @@ file-backed quotas are not a distributed queue. See
 
 ## Tests and benchmark
 
-The pre-consolidation baseline at `0fdaa76` passed **2071 tests and 678
-subtests**. CI covers Linux/Windows × Python 3.11/3.12, latest Ruff, narrow
-Pylint, an 85% coverage floor, zero-provider Chromium smoke, and Docker.
+At `5fdb885` (2026-12-30), CI passed **13,905 tests and 6,510 subtests** on
+Ubuntu/Python 3.12, with 4 skipped and 94% coverage. CI covers Linux/Windows ×
+Python 3.11/3.12, latest Ruff, narrow Pylint, an 85% coverage floor,
+zero-provider Chromium smoke, and Docker.
 These do not constitute a paid-provider production SLO.
 
 ```bash

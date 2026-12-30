@@ -1416,6 +1416,13 @@ def _exercise_run_print(page: Page, base_url: str, run_id: str) -> int:
             }));
         }""")
 
+    # The page folds the contents list while Chromium makes the PDF, on a sheet
+    # narrower than the window, and opens it again a moment after page.pdf()
+    # has returned. If the folded list is on screen for a frame, Chromium's scroll
+    # anchoring answers the opening by scrolling the report on by the list's
+    # height. Without anchoring, the layout has to return to exactly what it was.
+    page.locator("#run-body").evaluate("node => { node.style.overflowAnchor = 'none'; }")
+    contents = page.locator('.panel[data-view="report"] > nav.report-toc details')
     page_counts: list[int] = []
     for theme in ("light", "dark"):
         page.emulate_media(media="screen", color_scheme=theme)
@@ -1425,6 +1432,7 @@ def _exercise_run_print(page: Page, base_url: str, run_id: str) -> int:
         citation.click()
         expect(page.locator("body > .cite-card")).to_be_visible()
         before = screen_state()
+        contents_open = contents.evaluate("details => details.open")
 
         page.emulate_media(media="print", color_scheme=theme)
         printed = page.evaluate("""() => {
@@ -1512,6 +1520,8 @@ def _exercise_run_print(page: Page, base_url: str, run_id: str) -> int:
         # Clicking the chip would toggle a closed card back open.
         page.keyboard.press("Escape")
         expect(page.locator("body > .cite-card")).to_have_count(0)
+        expect(contents, f"The contents list did not return to its state before the {theme} print.").to_have_js_property(
+            "open", contents_open)
         after = screen_state()
         assert after == before, f"Run print changed the {theme} screen layout: {before!r} -> {after!r}"
 

@@ -142,20 +142,28 @@ class AuditNoteTests(unittest.TestCase):
 
     def test_a_refusal_gets_a_row_even_when_no_slot_was_open(self):
         rows = self._audits(maximum_sources=0, s2=S2_RATE_LIMITED, arxiv=ARXIV_RATE_LIMITED)
-        self.assertEqual(rows["[S2]"].rejected_reasons, [S2_RATE_LIMITED])
+        self.assertEqual(rows["[S2]"].rejected_reasons, [f"{pipeline._SEARCH_FAILED}{S2_RATE_LIMITED}"])
         self.assertEqual(rows["[S2]"].result_count, 0)
-        self.assertEqual(rows["[arXiv]"].rejected_reasons, [ARXIV_RATE_LIMITED])
+        self.assertEqual(rows["[arXiv]"].rejected_reasons, [f"{pipeline._SEARCH_FAILED}{ARXIV_RATE_LIMITED}"])
         self.assertNotIn("[PubMed]", rows)
 
     def test_a_refusal_is_noted_on_the_row_that_was_searched(self):
         rows = self._audits(maximum_sources=8, pubmed=PUBMED_RATE_LIMITED, openalex=OPENALEX_RATE_LIMITED)
-        self.assertEqual(rows["[PubMed]"].rejected_reasons, [PUBMED_RATE_LIMITED])
-        self.assertIn(OPENALEX_RATE_LIMITED, rows["[OA-Cited]"].rejected_reasons)
+        self.assertEqual(rows["[PubMed]"].rejected_reasons, [f"{pipeline._SEARCH_FAILED}{PUBMED_RATE_LIMITED}"])
+        self.assertIn(f"{pipeline._SEARCH_FAILED}{OPENALEX_RATE_LIMITED}", rows["[OA-Cited]"].rejected_reasons)
         self.assertEqual(rows["[S2]"].rejected_reasons, [])
 
     def test_the_notes_count_as_failures(self):
-        for note in (S2_RATE_LIMITED, PUBMED_RATE_LIMITED, ARXIV_RATE_LIMITED, OPENALEX_RATE_LIMITED,
-                     "OpenAlex request failed (HTTP 503)", "request failed: timed out"):
+        raw_notes = (
+            S2_RATE_LIMITED,
+            PUBMED_RATE_LIMITED,
+            ARXIV_RATE_LIMITED,
+            OPENALEX_RATE_LIMITED,
+            "OpenAlex request failed (HTTP 503)",
+            "request failed: timed out",
+            "Lens.org unavailable (HTTP 401); patent evidence for this run came from web search only",
+        )
+        for note in (*raw_notes, *(f"{pipeline._SEARCH_FAILED}{n}" for n in raw_notes)):
             self.assertTrue(retrieval_health._FAILURE_NOTE.match(note), note)
 
 

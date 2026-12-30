@@ -471,7 +471,7 @@ class WhatIsSaidAndHowOftenTests(_Case):
         # A cause added to the API with no line here would reach the group as a bare code.
         self.assertEqual(set(alerts._FAILURES), set(runs.OPERATOR_FAILURE_CODES))
         self.assertEqual(runs.OPERATOR_FAILURE_CODES, {
-            "provider_auth", "provider_free_quota", "provider_billing",
+            "provider_auth", "provider_access_refused", "provider_free_quota", "provider_billing",
             "provider_model_unavailable", "provider_request_rejected", "provider_output_limit"})
         with TestClient(main.app) as client:
             stages = {name for name in client.get("/health").json()["maintenance"]["checks"]

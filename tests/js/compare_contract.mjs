@@ -199,6 +199,68 @@ const scenarios = {
         "Neither run has a readable scorecard."],
       "neither scorecard read: the table note is true and added");
   },
+  async why_no_scores() {
+    // One run has no scores to compare: its card and the conclusion row say
+    // why, and the run beside it is shown as ever.
+    const i18n = await import("../../web/static/js/i18n.js");
+    Object.assign(globalThis.document, { querySelectorAll: () => [], documentElement: {} });
+    const gate = { decision_gate: { mode: "decision_support", go_no_go_allowed: true } };
+    const said = {
+      English: { gone: "This assessment can no longer be opened",
+        going: ["This run is still running, so it has no scores yet.", "None yet: this run is still running"],
+        ended: ["This run did not finish, so it has no scores to compare.", "None: this run did not finish"],
+        unread: "This run's status could not be read, so its scores cannot be compared." },
+      "Simplified Chinese": { gone: "这份评估已无法打开",
+        going: ["这次评估仍在运行，还没有分数。", "暂无：这次运行仍在进行"],
+        ended: ["这次评估没有完成，没有可对比的分数。", "无：这次运行没有完成"],
+        unread: "无法读取这次评估的状态，因此无法对比分数。" },
+    };
+    try {
+      for (const [language, words] of Object.entries(said)) {
+        i18n.setLanguage(language);
+        const cases = [
+          [() => response(404, { detail: "Run not found" }), { topic: words.gone, notes: [], pill: null }],
+          ...["running", "queued"].map((state) => [() => response(200, { state, topic: "Going", ...gate }),
+            { topic: "Going", notes: [words.going[0]], pill: state, verdict: words.going[1] }]),
+          ...["failed", "cancelled"].map((state) => [() => response(200, { state, topic: "Ended", ...gate }),
+            { topic: "Ended", notes: [words.ended[0]], pill: state, verdict: words.ended[1] }]),
+          [() => response(503, { detail: "temporarily unavailable" }), { topic: A, notes: [words.unread], pill: "unknown" }],
+          [() => { throw new TypeError("Failed to fetch"); }, { topic: A, notes: [words.unread], pill: "unknown" }],
+        ];
+        for (const [answer, expected] of cases) {
+          globalThis.fetch = async (url) => {
+            const path = String(url);
+            if (path.includes(A)) return path.endsWith(`/api/runs/${A}`) ? answer() : response(404, { detail: "Not found" });
+            return path.endsWith("/scores") ? response(200, SCORES_B)
+              : path.includes("/report") ? response(200, REPORT)
+              : response(200, { state: "completed", topic: "Beside it" });
+          };
+          const where = `${language}: ${JSON.stringify(expected)}`;
+          const model = compare.comparison(...await Promise.all([compare.load(A), compare.load(B)]));
+          const container = new Element("div");
+          compare.render(container, model);
+          const [card, beside] = container.all((n) => n.className === "compare__run");
+          const title = card.find((n) => n.className === "compare__topic");
+          assert.equal(title.textContent, expected.topic, where);
+          assert.deepEqual(card.all((n) => n.className === "empty-note").map((n) => n.textContent), expected.notes, where);
+          assert.equal(card.find((n) => n.className.startsWith("pill"))?.className ?? null,
+            expected.pill && `pill pill--${expected.pill}`, where);
+          if (expected.pill === null) {
+            assert.equal(card.all((n) => n.tag === "a" || n.href).length, 0, "nothing to open, so no link");
+            assert.ok(!card.text.includes(A), "the id of a run that is gone is not shown");
+          } else assert.equal(title.href, `/run/${A}`, where);
+          const verdict = container.find((n) => n.dataset.row === "compare_verdict");
+          assert.equal(verdict?.children[1].textContent, expected.verdict, where);
+          // The other run is not affected by the one that cannot be compared.
+          assert.equal(beside.find((n) => n.className === "compare__topic").textContent, "Beside it", where);
+          assert.deepEqual(beside.all((n) => n.className === "empty-note"), [], where);
+          assert.deepEqual(model.rows.map((r) => r.values), [[null, 61.2], [null, 6], [null, 5], [null, 4], [null, 3]], where);
+        }
+      }
+    } finally {
+      i18n.setLanguage("English");
+    }
+  },
   async unreadable_scorecard() {
     for (const failedSide of ["a", "b"]) {
       globalThis.fetch = async (url) => {

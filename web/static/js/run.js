@@ -1757,7 +1757,7 @@ export function timingSummary(timings, recovery = null) {
 /* Whether a helper ledger can be read: "not_recorded", "unreadable", or
  * "recorded" (which includes a record whose saving failed). Its shape is
  * checked once, here, for both ways of saying it. */
-function auxiliaryState(value) {
+export function auxiliaryState(value) {
   if (value == null || value?.record_state === "not_recorded") return "not_recorded";
   const count = v => v === null || (Number.isSafeInteger(v) && v >= 0);
   const cost = v => v === null || (typeof v === "number" && Number.isFinite(v) && v >= 0);
@@ -1837,6 +1837,9 @@ const FAILURE_STRINGS = {
     provider_auth: "上游服务商拒绝了身份验证。请检查已配置的凭据。",
     "provider_auth:deployment": "本站的模型服务商拒绝了本站的凭据。这不是你的请求造成的；运营者可以凭运行 ID 查到原因。",
     "provider_auth:own_keys": "有一个服务商拒绝了你的 Key。请在“API Key”里检查模型 Key 和检索 Key，然后重新开始。",
+    provider_access_refused: "模型服务商拒绝了访问。所配置的 Key 可能无权使用这个模型，或者服务商不支持当前地区。请向服务商确认这两点，然后重试。",
+    "provider_access_refused:deployment": "模型服务商拒绝了本站的访问。这不是你的请求造成的；运营者可以凭运行 ID 查到原因。",
+    "provider_access_refused:own_keys": "你的模型服务商拒绝了访问。你的 Key 可能无权使用这个模型，或者服务商不支持你所在的地区。请向服务商确认这两点，然后重新开始。",
     provider_free_quota: "所配置模型的免费额度已用完。请换一个模型或开通付费后重试。",
     "provider_free_quota:deployment": "本站所用模型的免费额度已用完。这不是你的请求造成的；运营者可以凭运行 ID 查到原因。",
     "provider_free_quota:own_keys": "你填写的模型的免费额度已用完。请在“API Key”里换一个模型，或在服务商处开通付费，然后重新开始。",
@@ -1859,6 +1862,8 @@ const FAILURE_STRINGS = {
     quality_checks: "模型的回答没有按要求的格式返回，因此没有通过评估的检查。",
     "quality_checks:own_keys": "你填写的模型的回答没有按要求的格式返回，因此没有通过评估的检查。如果再次出现，请在“API Key”里换一个模型。",
     provider_unreachable: "无法连接上游服务。这不是你的课题或 API Key 的问题。请稍后重试。",
+    provider_error: "模型服务商暂时出错，与你的课题和 API Key 无关。请稍后重试。",
+    "provider_error:own_keys": "你的模型服务商暂时出错，与你的课题和 API Key 无关。请稍后重试。",
     run_time_limit: "本次运行在下一步完成前到了运行时限，这一步被中途停下或没有开始。这不是你的课题或 API Key 的问题。已完成的步骤都已保存。仍用同一个模型时，从检查点续跑只做剩下的部分；如果换了模型，则只沿用检索结果。",
     server_restart: "运行期间服务器更新重启，这次运行被中断。这不是你的课题或 API Key 的问题。",
     unknown: "评估失败。请重试，或把运行 ID 发给运营者。",
@@ -1997,6 +2002,7 @@ export const FAILURE_NEXT = {
   provider_content_blocked: ["keys", "again"],
   provider_empty_answer: ["resume", "resume"],
   provider_auth: ["keys", null],
+  provider_access_refused: ["keys", null],
   provider_billing: ["keys", null],
   provider_free_quota: ["keys", null],
   provider_model_unavailable: ["keys", null],
@@ -2004,6 +2010,7 @@ export const FAILURE_NEXT = {
   provider_output_limit: ["keys", null],
   provider_rate_limited: ["resume", "resume"],
   provider_unreachable: ["resume", "resume"],
+  provider_error: ["resume", "resume"],
   // Nothing was searched. On an account's own keys it is their model that did
   // not answer; for anyone else the same topic again is what there is to do.
   topic_not_translated: ["keys", "again"],

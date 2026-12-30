@@ -987,7 +987,7 @@ class ScreenEdgeTests(TestCase):
         )
         shown = check_report(report).checks[0].as_dict()
         self.assertEqual(shown["status"], "grounded")
-        self.assertEqual(shown["grounded_figures"], ["500 wh/kg", "26.1%"])
+        self.assertEqual(shown["grounded_figures"], ["500 Wh/kg", "26.1%"])
 
     def test_non_finite_values_never_compare_equal(self):
         from academic_agent.claim_grounding import _same_numeric_value
@@ -1675,7 +1675,7 @@ class NumberAfterCjkTextTests(TestCase):
         cases = (
             ("The cell reached an efficiency of 26.1%.", "效率为26.1%。", "grounded"),
             ("The cell reached a density of 350 Wh/kg.", "能量密度为350 Wh/kg，", "grounded"),
-            ("The cell reached a life of 10^5 cycles.", "寿命约10^5 cycles，", "grounded"),
+            ("The cell reached a life of 10^5 cycles.", "寿命约10^5 cycles，", "unverifiable"),
             ("The cell reached a density of 350 Wh/kg.", "能量密度为310 Wh/kg，", "ungrounded"),
             ("It has a conductivity of 10^-2 S/cm.", "电导率为10^-3 S/cm，", "ungrounded"),
         )
@@ -1710,7 +1710,7 @@ class BoundedSourceFigureTests(TestCase):
 
     def test_issue_table_verdicts_and_reason(self):
         unverifiable_cases = (
-            ("Energy density reached 400 Wh/kg.", "The cell achieves up to 400 Wh/kg.", "400 wh/kg"),
+            ("Energy density reached 400 Wh/kg.", "The cell achieves up to 400 Wh/kg.", "400 Wh/kg"),
             ("Capacity retention was 80%.", "The cathode retained over 80% capacity.", "80%"),
             ("Cycle life reached 500 cycles.", "Cells ran stably for at least 500 cycles.", "500 cycles"),
         )
@@ -1762,14 +1762,14 @@ class BoundedSourceFigureTests(TestCase):
             "The cell achieves up to 400 Wh/kg and retained over 80% capacity.",
         ).checks[0]
         self.assertEqual(both_bounded.status, "unverifiable")
-        self.assertEqual(both_bounded.unverifiable_reason, self._REASON_PREFIX + "400 wh/kg, 80%")
+        self.assertEqual(both_bounded.unverifiable_reason, self._REASON_PREFIX + "400 Wh/kg, 80%")
 
         hit_and_bounded = self._result(
             "Efficiency reached 26.1% at 400 Wh/kg.",
             "Efficiency was 26.1% with up to 400 Wh/kg energy density.",
         ).checks[0]
         self.assertEqual((hit_and_bounded.status, hit_and_bounded.grounded), ("unverifiable", ("26.1%",)))
-        self.assertEqual(hit_and_bounded.unverifiable_reason, self._REASON_PREFIX + "400 wh/kg")
+        self.assertEqual(hit_and_bounded.unverifiable_reason, self._REASON_PREFIX + "400 Wh/kg")
 
         miss_and_bounded = self._result(
             "The cell reached 400 Wh/kg and 99% retention.",
@@ -1782,7 +1782,7 @@ class BoundedSourceFigureTests(TestCase):
             "Baseline cells gave 200–300 Wh/kg while optimized cells achieved up to 400 Wh/kg.",
         ).checks[0]
         self.assertEqual(with_source_range.status, "unverifiable")
-        self.assertEqual(with_source_range.unverifiable_reason, self._REASON_PREFIX + "400 wh/kg")
+        self.assertEqual(with_source_range.unverifiable_reason, self._REASON_PREFIX + "400 Wh/kg")
 
 
 @pytest.mark.parametrize(("source", "finding", "expected"), [
@@ -2366,3 +2366,171 @@ def test_bound_qualifier_word_and_currency_boundaries():
     assert claim_grounding._ends_with_bound_qualifier("over an ") is True
     assert claim_grounding._ends_with_bound_qualifier("≥$ ") is True
     assert claim_grounding._ends_with_bound_qualifier("≥US$") is True
+
+
+def _shown(claim, source="Nothing of the kind was measured."):
+    return check_report(_Report(
+        [_Finding("F1", claim, ["A1"])], [_Source("A1", _abstract(source))],
+    )).checks[0].as_dict()
+
+
+@pytest.mark.parametrize(("claim", "figures"), [
+    ("The plant delivers 100 MW.", ["100 MW"]),
+    ("The film held 50 MPa and stored 20 kWh.", ["50 MPa", "20 kWh"]),
+    ("The leak was 5 mW and 5.5 K.", ["5 mW", "5.5 K"]),
+    ("It costs 0.30 EUR/kWh, 1,250.0 kg at a time", ["0.30 EUR/kWh", "1,250.0 kg"]),
+    ("The dose was 1 600 mg, and the yield 26·1%.", ["1 600 mg", "26·1%"]),
+    ("The strength was (5.2 ± 0.3) MPa (at 77.4 K).", ["(5.2 ± 0.3) MPa", "77.4 K"]),
+    ("It was cycled at 0.5C for 1200 cycles.", ["0.5C", "1200 cycles"]),
+])
+def test_a_missing_figure_is_shown_as_the_claim_writes_it(claim, figures):
+    shown = _shown(claim)
+    assert (shown["status"], shown["ungrounded_figures"]) == ("ungrounded", figures)
+    assert shown["claim"] == claim
+    for figure in figures:
+        assert figure in claim
+
+
+def test_a_figure_that_cannot_be_compared_is_shown_as_the_claim_writes_it():
+    shown = _shown("The loading was 1,500 foo/bar.")
+    assert shown["status"] == "unverifiable"
+    assert shown["unverifiable_reason"].endswith(": 1,500 foo/bar")
+
+
+def test_a_long_claim_is_shown_whole_up_to_the_limit():
+    claim = "The reaction was kept for a long time under controlled conditions. " * 6 + "The yield was 81%."
+    assert 300 < len(claim) < 1000
+    assert _shown(claim)["claim"] == claim
+
+
+@pytest.mark.parametrize("tail", ["", " " + "and then left to cool for a while " * 9])
+def test_a_missing_figure_behind_the_cut_stays_visible(tail):
+    words = "The reaction was kept for a long time under controlled conditions. "
+    claim = "A first yield was 12.5%. " + words * 20 + "In the end the yield was 81%." + tail
+    shown = _shown(claim)
+    assert shown["ungrounded_figures"] == ["12.5%", "81%"]
+    beginning, rest = shown["claim"].split("… ")
+    # Cut after a whole word, near the limit.
+    assert claim.startswith(beginning + " ") and 980 < len(beginning) <= 1000
+    assert "In the end the yield was 81%." in rest
+    assert claim.endswith(rest) if not tail else (rest.endswith("…") and rest[:-1] in claim)
+    assert len(shown["claim"]) < 1200
+
+
+def test_a_figure_on_the_cut_or_in_text_without_spaces_stays_whole():
+    for lead in range(985, 1003):
+        claim = "x" * lead + " 100 MW" + " and more" * 40
+        shown = _shown(claim)
+        assert shown["ungrounded_figures"] == ["100 MW"]
+        assert "100 MW" in shown["claim"], lead
+    chinese = "该反应在受控条件下保持了很长时间" * 80 + "最终产率为81%"
+    assert _shown(chinese)["claim"].endswith("最终产率为81%")
+
+
+# #1685: words next to a round number that make it a limit or an estimate.
+_LIMITS_IN_ENGLISH = [
+    "more than 500 MW", "no less than 500 MW", "exceeded 500 MW", "surpassed 500 MW", "surpasses 500 MW",
+    "tops 500 MW", "topped 500 MW", "in excess of 500 MW", "upwards of 500 MW", "just short of 500 MW",
+    "fell short of 500 MW", "higher than 500 MW", "lower than 500 MW", "larger than 500 MW", "smaller than 500 MW",
+    "greater than or equal to 500 MW", "less than or equal to 500 MW",
+    "500 MW or more", "500 MW or less", "500 MW or higher", "500 MW or so", "500 MW or above", "500 MW (or more)",
+    "500 MW and above", "500 MW+", "500 MW+ in summer",
+]
+_LIMITS_IN_CHINESE = [
+    "超过500 MW", "超過500 MW", "超过了500 MW", "超500 MW", "突破500 MW", "逾500 MW", "至少500 MW", "至多500 MW",
+    "最多500 MW", "最高可达500 MW", "最高可達500 MW", "最低为500 MW", "约500 MW", "約500 MW", "大约500 MW", "大約500 MW",
+    "约为500 MW", "約為500 MW", "不足500 MW", "不到500 MW", "未达到500 MW", "未達500 MW", "未满500 MW", "未滿500 MW",
+    "高于500 MW", "高於500 MW", "低于500 MW", "低於500 MW", "不低于500 MW", "多于500 MW", "少於500 MW",
+    "大于等于500 MW", "小於或等於500 MW", "接近500 MW", "将近500 MW", "近500 MW", "几乎500 MW", "幾乎500 MW",
+    "大概500 MW", "大致500 MW",
+    "500 MW以上", "500 MW 以上", "500 MW及以上", "500 MW或以下", "500 MW以下", "500 MW以内", "500 MW以內",
+    "500 MW左右", "500 MW上下",
+]
+
+
+@pytest.mark.parametrize("words", _LIMITS_IN_ENGLISH + _LIMITS_IN_CHINESE)
+def test_a_limit_is_no_proof_and_needs_none(words):
+    chinese = words in _LIMITS_IN_CHINESE
+    sentence = f"该电站的容量{words}。" if chinese else f"The capacity: {words}."
+
+    as_source = _single_check("The capacity is 500 MW.", sentence)
+    assert (as_source.status, as_source.ungrounded) == ("unverifiable", ())
+    assert "only as a limit or an estimate" in (as_source.unverifiable_reason or "")
+
+    assert checkable_figures(sentence) == []
+    assert check_report(_Report(
+        [_Finding("F1", sentence, ["A1"])], [_Source("A1", _abstract("The capacity is 520 MW."))],
+    )).checks == ()
+
+
+@pytest.mark.parametrize("sentence", [
+    "The capacity is 500 MW.",
+    "The capacity reached 500 MW.",
+    "The laptops 500 MW.",
+    "It is one of the top 500 MW.",
+    "The grid is short of 500 MW.",
+    "It has 500 MW or more than 10 blocks.",
+    "It has 500 MW or over 10 blocks.",
+    "It has 500 MW or under $10 per unit.",
+    "It has 500 MW and over 10 blocks.",
+    "It has 500 MW and more storage.",
+    "It has 500 MW + 20 blocks.",
+    "It has 500 MW + storage.",
+    "It has 500 MW+20 blocks.",
+    "It has 500 MW +/- 20 blocks.",
+    "容量达到500 MW。",
+    "容量達到500 MW。",
+    "容量为500 MW。",
+    "容量等于500 MW。",
+    "节约500 MW。",
+    "節約500 MW。",
+    "签约500 MW。",
+    "簽約500 MW。",
+    "最近500 MW。",
+    "附近500 MW。",
+    "500 MW。以上为2024年数据。",
+])
+def test_a_precise_figure_next_to_similar_words_still_counts(sentence):
+    assert _single_check("The capacity is 500 MW.", sentence).status == "grounded"
+    assert _single_check(sentence, "The capacity is 520 MW.").ungrounded == ("500 mw",)
+
+
+@pytest.mark.parametrize("sentence", ["500 MW上下游企业。", "500 MW左右两侧。", "500 MW左右兩側。", "500 MW以下简称甲。"])
+def test_chinese_words_that_only_begin_like_a_limit_leave_the_unit_unread(sentence):
+    assert [unit.startswith("?unknown:") for _number, unit in checkable_figures(sentence)] == [True]
+
+
+@pytest.mark.parametrize(("sentence", "figure"), [
+    ("approximately 26.1%", ("26.1", "%")),
+    ("26.1% or more", ("26.1", "%")),
+    ("约26.1%", ("26.1", "%")),
+    ("26.1%以上", ("26.1", "%")),
+])
+def test_a_precise_decimal_stays_checkable_next_to_a_limit_word(sentence, figure):
+    assert checkable_figures(sentence) == [figure]
+
+
+@pytest.mark.parametrize("sentence", ["10^-2 S/cm or more", "约10^-2 S/cm", "10^-2 S/cm以上"])
+def test_a_power_of_ten_follows_the_same_rule(sentence):
+    assert checkable_figures(sentence) == []
+    assert _single_check("a conductivity of 10^-2 S/cm", sentence).status == "unverifiable"
+
+
+@pytest.mark.parametrize(("sentence", "expected"), [
+    ("500 Wh/kg以上", []),
+    ("500 g/cm3以上", []),
+    ("20%以上的企业", []),
+    ("5000以上", []),
+    ("超过$500 million", []),
+    ("greater than or equal to USD 500 million", []),
+    ("$500 million or more", []),
+    ("5000+ participants", [("5000", "")]),
+    ("500 MW and 600 MW以上", [("500", "mw")]),
+])
+def test_a_limit_is_seen_next_to_other_units_and_currencies(sentence, expected):
+    assert checkable_figures(sentence) == expected
+
+
+def test_the_words_after_a_figure_are_looked_for_only_next_to_it():
+    assert checkable_figures("500 MW" + " " * 60 + "or more") == [("500", "mw")]
+    assert checkable_figures("500 MW" + " " * 10 + "or more") == []

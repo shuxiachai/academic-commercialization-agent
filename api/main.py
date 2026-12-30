@@ -557,6 +557,10 @@ app = FastAPI(
     ),
     version="2.0.0",
     lifespan=_lifespan,
+    # FastAPI's own pages load their script from another site and start it
+    # inline, which _SECURITY_HEADERS forbids. /docs is a page of ours below.
+    docs_url=None,
+    redoc_url=None,
 )
 app.add_middleware(PaperUploadBoundary)
 
@@ -705,7 +709,7 @@ def _is_page_asset(path: str) -> bool:
     """The files a page is made of, the documents that load them, and the two
     documents a crawler reads before any of those (api/crawlers.py)."""
     return (path.startswith("/static/")
-            or path in ("/", "/history", "/privacy", "/samples", "/admin", "/verify", "/reset", "/email-change", "/robots.txt", "/sitemap.xml")
+            or path in ("/", "/history", "/privacy", "/samples", "/admin", "/docs", "/verify", "/reset", "/email-change", "/robots.txt", "/sitemap.xml")
             or path.startswith(("/run/", "/compare/", "/samples/")))
 
 
@@ -1056,6 +1060,16 @@ def _trial_funds(who: identity.Identity) -> bool:
     return _trial_offered(who) and accounts.trial_left(who.user) > 0
 
 
+def _require_current_session(http_request: Request) -> None:
+    """Refuse an ended sign-in before reading run ownership or paid intent.
+
+    A bare 401 is the client's existing session-ended signal. A missing token
+    retains anonymous semantics, and a valid access code still takes precedence.
+    """
+    if identity.session_ended(http_request):
+        raise HTTPException(status_code=401, detail=_ANONYMOUS_DETAIL())
+
+
 def _paid_owner(http_request: Request, *, byok: bool, detail: str, trial: bool = False) -> str | None:
     """Authorize a paid operation and name the owner tag it is recorded under.
 
@@ -1080,6 +1094,7 @@ def _paid_owner(http_request: Request, *, byok: bool, detail: str, trial: bool =
     - Anonymous requests: refused when accounts are enabled (sign in first),
       refused without keys when the gate is on, otherwise untagged.
     """
+    _require_current_session(http_request)
     who = identity.resolve(http_request)
     if who.kind == "user":
         if not who.user.verified:
@@ -2506,6 +2521,15 @@ if _WEB_ROOT.is_dir():
         """
         return FileResponse(_WEB_ROOT / "admin.html", media_type="text/html")
 
+    @app.api_route("/docs", methods=_DOCUMENT_METHODS, include_in_schema=False)
+    def _docs_page() -> FileResponse:
+        """Serve the list of the API's routes, drawn from /openapi.json.
+
+        Swagger UI's files are in web/static/vendor/swagger-ui, so the page
+        works under the same policy as every other one.
+        """
+        return FileResponse(_WEB_ROOT / "docs.html", media_type="text/html")
+
     @app.exception_handler(StarletteHTTPException)
     async def _missing_page(request: Request, exc: StarletteHTTPException) -> Response:
         """The site's own page for an address that is no page, to a browser.
@@ -3045,6 +3069,7 @@ def submit_run(request: RunRequest, http_request: Request) -> RunAccepted:
     # The receipt binds what was asked for (the request as sent), not which
     # keys paid for it: a repeat of the same request is answered from its
     # receipt even if the account's saved keys changed in between.
+    _require_current_session(http_request)
     asked = request.model_dump(mode="json")
     request = _with_account_keys(http_request, request)
     return _run_with_receipt(http_request, request, "run", asked,
@@ -3208,6 +3233,7 @@ def resume_run(
     request: ResumeRunRequest,
     http_request: Request,
 ) -> RunAccepted:
+    _require_current_session(http_request)
     asked = {"parent": run_id, **request.model_dump(mode="json")}
     request = _with_account_keys(http_request, request)
     return _run_with_receipt(http_request, request, "resume", asked,
@@ -3387,6 +3413,7 @@ def get_run(run_id: str, http_request: Request, response: Response) -> RunStatus
     "/api/runs/{run_id}",
     tags=["runs"],
     responses={
+        401: _refusal_response("The sign-in has ended; sign in again"),
         404: _refusal_response(
             "Refresh the run list; this run is unknown or is not yours", "run_not_found"),
         409: _refusal_response(
@@ -3422,6 +3449,7 @@ def delete_run(
     contract because it has no second server-side identity. Intent constrains
     the operation; it does not replace either authorization boundary.
     """
+    _require_current_session(http_request)
     _authorize_run_mutation(run_id, http_request)
 
     if intent != "delete":
@@ -4000,6 +4028,7 @@ async def upload_paper(
     Runs the extractor in a worker thread: it makes an LLM call and would
     otherwise block the event loop for several seconds.
     """
+    _require_current_session(http_request)
     credential_fields = (llm_provider, llm_api_key)
     if any(credential_fields) and not all(credential_fields):
         raise HTTPException(
