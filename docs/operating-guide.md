@@ -1016,6 +1016,11 @@ In v38, the brief skips more multilingual report openings and treats the Hindi
 danda (।) as a sentence end. Genuine findings, including 评估结果显示, remain.
 Source coverage is flagged in the automated-checks summary when any evidence
 domain returned zero sources, even if no search failed.
+In v39, a bracket remark right after a bold gate label stays part of the label,
+trailing dashes inside the bold label and leading colons, dashes or arrows
+before the step are stripped, a label followed only by a bracket remark names no
+step, and gates labelled Milestone, Meilenstein, Hito, Marco, Этап, المرحلة,
+단계 or 里程碑 are recognized.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
