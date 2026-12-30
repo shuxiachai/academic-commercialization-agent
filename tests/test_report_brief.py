@@ -1178,6 +1178,38 @@ def test_russian_and_arabic_reports_give_their_summary_route_and_first_gate():
     _same(cases)
 
 
+def test_french_spanish_and_hindi_lines_about_the_report_are_not_in_the_brief():
+    """#1731: the brief gave the size of the corpus and "assessment mode" as its two lines."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    french = "La maturité de la thérapie anti-CD19 est élevée: deux produits sont autorisés."
+    spanish = "La célula alcanzó una eficiencia del 24,1 %."
+    hindi = "साक्ष्य-आधार का सार यह है कि तकनीक प्रारंभिक चरण में है।"
+    hindi_route = "प्राथमिक व्यावसायीकरण मार्ग है — सेल निर्माता को लाइसेंस देना।"
+    vitreous = "Le corpus vitré du patient est accessible par injection."
+    expected = [
+        ("Le corpus validé compte 24 enregistrements: huit publications académiques, huit brevets. " + french,
+         "**Itinéraire de commercialisation principal (unique): adoption hospitalière d'un produit autorisé.**",
+         french, "Adoption hospitalière d'un produit autorisé."),
+        ("LE CORPUS ÉTUDIÉ réunit huit brevets. " + french,
+         "**Itinéraire principal :** adoption hospitalière d'un produit autorisé.",
+         french, "Adoption hospitalière d'un produit autorisé."),
+        ("Ninguna de las tres bases contiene datos de campo. " + spanish, "**Ruta principal:** licencia al fabricante.",
+         spanish, "Licencia al fabricante."),
+        ("आकलन का प्रकार निर्णय-सहायता (निर्णय सहायता) है, और निर्णय-मालिक निवेशक है।\n\n" + hindi,
+         "- **आकलन प्रकार।** निर्णय-सहायता।\n- **जिम्मेदार निर्णय-मालिक।** निवेशक।\n- " + hindi_route,
+         hindi, hindi_route),
+        ("जिम्मेदार निर्णय-मालिक निवेशक है।\n\n" + hindi, "**प्राथमिक मार्ग।** सेल निर्माता को लाइसेंस देना।",
+         hindi, "सेल निर्माता को लाइसेंस देना।"),
+        (vitreous, "**Itinéraire principal:** licence au fabricant.", vitreous, "Licence au fabricant."),
+    ]
+    cases = [{"scores": scores, "markdown": _report(summary, step)} for summary, step, _, _ in expected]
+    for case, page, (_, _, summary, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"])
+        assert (ours["summary"], ours["next"]) == (summary, step)
+        assert (page["summary"], page["next"]) == (summary, step)
+    _same(cases)
+
+
 def test_a_route_line_that_introduces_its_reasons_keeps_the_route():
     scores = {"overall_score": 50.0}
     en_reason = "- The industry has entered mass production."
