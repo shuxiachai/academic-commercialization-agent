@@ -436,6 +436,9 @@ _CLOSERS = re.compile(r"^[)\]\"'”’」』）*`]+")
 _LOWERCASE_WORD = re.compile(r"^[a-z][a-z'’-]*[,;:]?(?:\s|$)")
 
 _STATEMENT_LIMIT = 600
+# How near the limit a space must be for a cut to fall on it. With none there
+# (Chinese and Japanese, a long URL) the cut falls at any character.
+_SPACE_WITHIN = 60
 _FOLLOWS = 2
 _NEEDLE_LIMIT = 80
 
@@ -476,6 +479,22 @@ def _sentences(text: str) -> list[str]:
 def _plain(text: str) -> str:
     """The words as a page shows them: emphasis and code marks gone, spaces single."""
     return re.sub(r"\s+", " ", re.sub(r"\*\*|__|`", "", text)).strip()
+
+
+def _shorten(text: str) -> str:
+    """A passage as the card quotes it: whole up to _STATEMENT_LIMIT, else cut
+    at the last space near it, or at any character where there is none, with
+    "…" to say that the report goes on.
+
+    It used to stop at exactly the limit, in the middle of a word, and nothing
+    showed it: the reader of a long conditional GO could miss its last
+    conditions without knowing (#1681).
+    """
+    if len(text) <= _STATEMENT_LIMIT:
+        return text
+    space = text.rfind(" ", _STATEMENT_LIMIT - _SPACE_WITHIN, _STATEMENT_LIMIT)
+    cut = space if space != -1 else _STATEMENT_LIMIT - 1
+    return text[:cut].rstrip(" ,;:，；：、–—-…") + "…"
 
 
 def _first_token(text: str, pattern: re.Pattern[str]) -> tuple[str, re.Match[str]] | None:
@@ -743,7 +762,7 @@ def _next_paragraph(parts: list, at: int) -> list[str]:
     _, kind, text, _ = parts[at + 1]
     if kind != PARAGRAPH or _EMPHASIS_ALONE.match(text) or not re.search(r"\w", _plain(text)):
         return []
-    return [_plain(s)[:_STATEMENT_LIMIT] for s in _sentences(text)[:_FOLLOWS]]
+    return [_shorten(_plain(s)) for s in _sentences(text)[:_FOLLOWS]]
 
 
 # How a passage ends when it leads into what comes after it: a colon,
@@ -781,7 +800,7 @@ def _list_after(parts: list, at: int) -> tuple[list[str], bool, int, bool]:
     level = run[0][1]
     top = [text for text, indent in run if indent <= level]
     ordered = bool(_ORDERED_ITEM.match(run[0][0]))
-    entries = [_plain(_LIST_ITEM.sub("", text))[:_STATEMENT_LIMIT] for text in top]
+    entries = [_shorten(_plain(_LIST_ITEM.sub("", text))) for text in top]
     return entries, ordered, len(top), len(top) < len(run)
 
 
@@ -1032,12 +1051,12 @@ def find_verdict(report: str) -> dict[str, Any]:
             if own_line:
                 own_lines.append(len(statements))
             shown = _plain(_LIST_ITEM.sub("", sentence))
-            follows = [_plain(s)[:_STATEMENT_LIMIT] for s in sentences[index + 1:index + 1 + _FOLLOWS]]
+            follows = [_shorten(_plain(s)) for s in sentences[index + 1:index + 1 + _FOLLOWS]]
             # The sentence the passage ends with, as written, and the block it
             # stands in. A colon is not a stop (_STOP), so a sentence that ends
             # with one is the last of its block: the list under that block is
-            # the one it introduces. Read whole, not cut to _STATEMENT_LIMIT,
-            # where a colon could fall by chance in the middle of a sentence.
+            # the one it introduces. Read whole, not as _shorten leaves it: a
+            # long sentence would end with "…" there, not with its colon.
             last, closes = sentences[index + len(follows)], at
             if kind == PARAGRAPH and len(sentences) == 1:
                 # The conclusion is the whole paragraph; its reasons, if the
@@ -1057,7 +1076,7 @@ def find_verdict(report: str) -> dict[str, Any]:
                                                   else ([], False, 0, False))
             statements.append({
                 "verdict": code,
-                "statement": shown[:_STATEMENT_LIMIT],
+                "statement": _shorten(shown),
                 "section": section,
                 "follows": follows,
                 "needle": _needle(_LIST_ITEM.sub("", sentence)),
