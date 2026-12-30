@@ -1501,6 +1501,68 @@ def _published_date(item: dict[str, Any], *, as_of: date | None = None) -> date 
     return first_future
 
 
+_WEB_TITLE_PREFIX_RE = re.compile(r"^\s*(?:\[pdf\]|\(pdf\))\s*", re.IGNORECASE)
+_WEB_TITLE_SUFFIX_RE = re.compile(r"\s+(?:-|–|—|\|)\s+[^-|–—|]{2,40}\s*$")
+_WEB_TITLE_ELLIPSIS_RE = re.compile(r"(?:\.{3}|…)\s*$")
+_WEB_TITLE_LAST_CHUNK_RE = re.compile(r"\s+\S+\s*$")
+_WHOLE_TITLE_TIER = 2
+
+
+def _strip_web_title_candidates(title: str) -> list[tuple[int, str]]:
+    whole = _WEB_TITLE_PREFIX_RE.sub("", title.strip()).strip()
+    if not whole:
+        return []
+    candidates = [(_WHOLE_TITLE_TIER, whole)]
+    current = whole
+    for tier in (1, 0):
+        shortened = _WEB_TITLE_SUFFIX_RE.sub("", current).strip()
+        if not shortened or shortened == current:
+            break
+        candidates.append((tier, shortened))
+        current = shortened
+    return candidates
+
+
+def _crossref_web_title_rank(
+    web_title: str, candidate_title: str
+) -> tuple[int, int, float] | None:
+    cand_tokens = _WORD_PATTERN.findall(candidate_title.lower())
+    if not cand_tokens:
+        return None
+    cand_compact = "".join(cand_tokens)
+    for tier, stripped in _strip_web_title_candidates(web_title):
+        ellipsis = _WEB_TITLE_ELLIPSIS_RE.search(stripped)
+        if ellipsis:
+            before_cut = stripped[: ellipsis.start()].rstrip()
+            without_last = _WEB_TITLE_LAST_CHUNK_RE.sub("", before_cut).strip()
+            prefix_tokens = _WORD_PATTERN.findall(without_last.lower())
+            if (
+                len(prefix_tokens) >= 4
+                and cand_tokens[: len(prefix_tokens)] == prefix_tokens
+            ):
+                ratio = SequenceMatcher(
+                    None,
+                    " ".join(prefix_tokens),
+                    " ".join(cand_tokens),
+                ).ratio()
+                return (tier, 1, ratio)
+            continue
+        web_tokens = _WORD_PATTERN.findall(stripped.lower())
+        if not web_tokens:
+            continue
+        if web_tokens == cand_tokens:
+            ratio = SequenceMatcher(
+                None, stripped.lower(), candidate_title.lower()
+            ).ratio()
+            return (tier, 1, ratio)
+        if "".join(web_tokens) == cand_compact:
+            ratio = SequenceMatcher(
+                None, stripped.lower(), candidate_title.lower()
+            ).ratio()
+            return (tier, 0, ratio)
+    return None
+
+
 def _resolve_crossref_item(
     result: dict[str, Any],
     crossref: CrossrefClient,
@@ -1509,15 +1571,26 @@ def _resolve_crossref_item(
     link = str(result.get("link", ""))
     snippet = str(result.get("snippet", ""))
 
+    best_item: dict[str, Any] | None = None
+    best_rank: tuple[int, int, float] | None = None
     doi = _extract_doi(link, snippet)
     if doi:
         item = crossref.lookup_doi(doi)
-        if item and _title_similarity(title, _crossref_title(item)) >= 0.65:
-            return item, ""
+        if item:
+            rank = _crossref_web_title_rank(title, _crossref_title(item))
+            if rank is not None:
+                if rank[0] == _WHOLE_TITLE_TIER:
+                    return item, ""
+                best_item = item
+                best_rank = rank
 
     for item in crossref.search_title(title):
-        if _title_similarity(title, _crossref_title(item)) >= 0.72:
-            return item, ""
+        rank = _crossref_web_title_rank(title, _crossref_title(item))
+        if rank is not None and (best_rank is None or rank > best_rank):
+            best_item = item
+            best_rank = rank
+    if best_item is not None:
+        return best_item, ""
     last_error = getattr(crossref, "last_error", None)
     detail = f"; last Crossref error: {last_error}" if last_error else ""
     return None, f"no Crossref metadata matched title {title!r}{detail}"
