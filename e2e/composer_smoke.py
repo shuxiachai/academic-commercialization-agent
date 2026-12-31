@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -1875,7 +1875,8 @@ def main() -> None:
 
 def _composer_draft_journey(browser, base: str) -> int:
     """Unsent composer fields survive a reload in sessionStorage, clear on
-    accepted start, sign-out or account switch, and work when storage throws (#1276)."""
+    accepted start, sign-out or account switch, and work when storage throws (#1276).
+    A link fills in the same form, signed in or after registering in its tab (#1713)."""
     def run_with_accounts(initial_email: str, *, throwing_storage: bool = False):
         context = browser.new_context(locale=SMOKE_LOCALE)
         posts, unexpected, errors = [], [], []
@@ -1915,7 +1916,7 @@ def _composer_draft_journey(browser, base: str) -> int:
                 else:
                     _json(route, {
                         "detail": "Sign in required.",
-                        "accounts": {"enabled": True, "signup": "open", "notices": False},
+                        "accounts": {"enabled": True, "signup": "open", "signup_open": True, "notices": False},
                     }, status=401)
                 return
             if url.path == "/api/auth/config":
@@ -1925,7 +1926,7 @@ def _composer_draft_journey(browser, base: str) -> int:
                 signed_in[0] = False
                 _json(route, {"ok": True})
                 return
-            if url.path == "/api/auth/login" and request.method == "POST":
+            if url.path in {"/api/auth/login", "/api/auth/register"} and request.method == "POST":
                 body = request.post_data_json or {}
                 current_email[0] = body.get("email", "other@example.com")
                 signed_in[0] = True
@@ -2070,6 +2071,45 @@ def _composer_draft_journey(browser, base: str) -> int:
         assert not errors2, errors2
     finally:
         ctx2.close()
+
+    # 3. A link fills in all seven fields, at once or once its reader has registered, and starts nothing.
+    # An unexpected request here would be a preview: /api/plan is not one of the answered paths.
+    linked = {
+        "#topic": ("topic", "Hydrogen storage in <b>salt</b> caverns"), "#language": ("language", "French"),
+        "#profile": ("profile", "clean_tech"), "#decision-asset": ("asset_description", "Cavern & brine model"),
+        "#decision-application": ("target_application", "Seasonal storage"),
+        "#decision-owner": ("decision_owner", "TTO manager"), "#decision-type": ("decision_type", "License"),
+    }
+    link = f"{base}/#assess?{urlencode(dict(linked.values()))}"
+    for registers in (False, True):
+        ctx3, page3, posts3, unexpected3, errors3, _, signed_in3, _ = run_with_accounts("alice@example.com")
+        signed_in3[0] = not registers
+        try:
+            page3.goto(link, wait_until="domcontentloaded")
+            if registers:
+                expect(page3).to_have_url(f"{base}/")
+                page3.locator("#landing-create").click()
+                page3.locator("#account-email-input").fill("new@example.com")
+                page3.locator("#account-password").fill("password1234")
+                page3.locator("#account-form").evaluate("form => form.requestSubmit()")
+                expect(page3.locator("#gate")).to_be_hidden()
+            for selector, (_, value) in linked.items():
+                expect(page3.locator(selector)).to_have_value(value)
+            expect(page3.locator("#decision-asset")).to_be_visible()
+            expect(page3.locator("#rerun-note")).to_have_text("Filled in from a link. Check it before you start.")
+            expect(page3).to_have_url(f"{base}/")
+            assert page3.evaluate("() => sessionStorage.getItem('form-link') === null")
+            # A second link does not write over what the form holds by now.
+            page3.goto("about:blank")
+            page3.goto(f"{base}/#assess?topic=Another+topic", wait_until="domcontentloaded")
+            expect(page3.locator("#rerun-note")).to_have_text(
+                "The link's topic was not filled in, because this form already has text.")
+            expect(page3.locator("#topic")).to_have_value(linked["#topic"][1])
+            assert not posts3, posts3
+            assert not unexpected3, unexpected3
+            assert not errors3, errors3
+        finally:
+            ctx3.close()
     return total_posts
 
 

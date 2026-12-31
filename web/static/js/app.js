@@ -10,7 +10,8 @@ import { markTopicLanguage, needsScopeWarning } from "./topic.js";
 import { createPaidReceipts } from "./paid_receipts.js";
 import { modelKind } from "./model_kind.js";
 import { showToast } from "./toast.js";
-import { createLimitTracker } from "./field_limit.js";
+import { createLimitTracker, fieldMaxLength } from "./field_limit.js";
+import { keepFormLink, keptFormLink, readFormLink } from "./form_link.js";
 import { findPassage, passageAt } from "./contents.js";
 import { sourceExport } from "./source_export.js";
 const t = i18n.t;
@@ -2322,8 +2323,8 @@ function fillSavedOption(select, saved) {
   return false;
 }
 
-// What the form does not have of the run it was filled from, as the keys of
-// the sentences under the composer that say so.
+// What the form does not have of the run it was filled from, or that a link
+// filled it in, as the keys of the sentences under the composer that say so.
 let rerunLeftOut = [];
 const COMPOSER_DRAFT_KEY = "composer-draft";
 let draftReady = false;
@@ -2413,17 +2414,73 @@ function setSelectIfValid(select, value) {
   select.value = valid ? value : "";
 }
 
+/* The values of a link that fills in the form (form_link.js), from the
+ * moment the page opens until the form has been filled in; null without one.
+ * Only the start page takes them: a run's page and the others leave the
+ * fragment alone. */
+let formLink = null;
+
+function takeFormLink() {
+  if (location.pathname !== "/") return;
+  const given = readFormLink(location.hash);
+  if (!given) {
+    formLink = keptFormLink();
+    return;
+  }
+  // Out of the address at once, so that a reload, Back or a copied address
+  // does not carry the topic on.
+  try { history.replaceState({}, "", location.pathname + location.search); } catch { /* the form is still filled in */ }
+  formLink = given.topic ? given : null;
+  keepFormLink(formLink);
+}
+
+/* Fills in the form once it belongs to somebody, and once only. It sets
+ * values and nothing else: no preview and no start follows from a link. A
+ * value the form could not hold is left out, not cut. */
+function fillFromLink() {
+  if (!formLink) return;
+  const given = formLink;
+  formLink = null;
+  keepFormLink(null);
+  const fits = (field, value) => typeof value === "string"
+    && value.length <= (fieldMaxLength(field) || value.length);
+  if (!fits(topic, given.topic)) return;
+  const filled = !hasComposerInput();
+  if (filled) {
+    fillComposer({
+      topic: given.topic,
+      language: given.language,
+      profile: given.profile,
+      decision_context: Object.fromEntries(decisionContextInputs
+        .map((input) => [input.dataset.contextField, given[input.dataset.contextField], input])
+        .filter(([, value, input]) => value && fits(input, value))),
+    });
+    saveComposerDraft();
+  }
+  rerunLeftOut = [filled ? "form_link_filled" : "form_link_not_filled"];
+  paintRerunNote();
+}
+
 function reconcileComposerDraft() {
   draftReady = true;
+  if (!currentDraftOwner()) return;
+  restoreComposerDraft();
+  fillFromLink();
+}
+
+function restoreComposerDraft() {
   const owner = currentDraftOwner();
   const saved = readComposerDraft();
-  if (!owner) return;
   if (saved && saved.owner !== owner) {
     resetComposerForm();
     return;
   }
   if (!saved) return;
   if (hasComposerInput()) return;
+  fillComposer(saved);
+}
+
+function fillComposer(saved) {
   restoringDraft = true;
   try {
     topic.value = typeof saved.topic === "string" ? saved.topic : "";
@@ -6796,6 +6853,7 @@ document.addEventListener("visibilitychange", () => {
 // The page opens on its loading view (index.html #pane-loading) and leaves it
 // for the pane this visit is for once the access check has answered
 // (routeFromLocation). What does not wait on that answer is asked for first.
+takeFormLink();
 startBootReads();
 ensureAccess().then(() => {
   finishBoot();

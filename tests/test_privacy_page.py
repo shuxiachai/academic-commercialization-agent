@@ -403,6 +403,9 @@ class BrowserStorageClaimsTests(unittest.TestCase):
                            "account and cleared when an assessment starts, when you sign out, when another account "
                            "signs in or when you close the tab",
                            "你尚未提交的新评估表单（课题、报告语言、评分领域、决策场景以及是否附带过论文，不含论文文件本身），绑定到当前登录账号，并在评估开始、退出登录、切换其他账号或关闭标签页时清除"),
+        "form-link": ("if you opened a link that fills in the new-assessment form while signed out, the values of "
+                      "that link, until the form is filled in after you sign in or register in that tab",
+                      "你在未登录时打开过用来填写新评估表单的链接，则还有该链接带来的内容，直到你在这个标签页登录或注册、表单填好为止"),
     }
 
     def setUp(self):
