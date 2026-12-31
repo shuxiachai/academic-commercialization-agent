@@ -604,8 +604,11 @@ truncated successful paid response is explicitly an unknown acknowledgement,
 not evidence that no billable operation began; BYOK history may lack that run.
 
 Missing Decision Context does not reject a topic. The immutable RunSpec
-derives its applicability mode and carries threshold provenance. An exploratory
-report must not be presented as an owner-authorized GO/NO_GO instruction.
+derives its applicability mode and carries threshold provenance. When the
+success criteria are marked as approved by the decision owner, the writer and
+the reviewer are told to conclude NO_GO, not DEFER, if the cited sources show
+that one of them is not met. An exploratory report must not be presented as an
+owner-authorized GO/NO_GO instruction.
 At save time, the code-owned applicability paragraph is reasserted from that
 gate; a marker in model text cannot suppress it. Legacy reports with no gate
 are not relabelled. This protects the reserved metadata paragraph, not the
