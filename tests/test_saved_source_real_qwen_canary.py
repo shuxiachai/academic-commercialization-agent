@@ -736,6 +736,9 @@ def check_path(value, writing=False, directory=False):
         deny('shared_private_output_access')
     if directory and path == repository:
         return
+    # Python's macOS platform probe reads this one system file on import.
+    if not writing and path == pathlib.Path('/System/Library/CoreServices/SystemVersion.plist').resolve():
+        return
     if writing or not any(path.is_relative_to(root) for root in public_roots):
         file_events.append({'basename': path.name, 'repository_root': path == repository,
                             'writing': writing, 'caller': sys._getframe(2).f_code.co_name})
@@ -981,6 +984,9 @@ def _portable_child_path_guard():
     ("/python-link/lib/python3.11/lib-dynload", "os.scandir", False, None),
     ("/python-link/lib/../lib/python3.11/lib-dynload", "os.listdir", False, None),
     ("/runtime/lib/python3.11/lib-dynload", "open", True, "nonpublic_file_access"),
+    ("/System/Library/CoreServices/SystemVersion.plist", "open", False, None),
+    ("/System/Library/CoreServices/SystemVersion.plist", "open", True, "nonpublic_file_access"),
+    ("/System/Library/CoreServices/SystemVersion.plist.bak", "open", False, "nonpublic_file_access"),
     ("/repo/outputs/synthetic-only/new.json", "open", True, None),
     ("/repo/src/../outputs/private/report.json", "open", False, "shared_private_output_access"),
     ("/repo/src/private-link", "open", False, "shared_private_output_access"),
