@@ -1346,8 +1346,7 @@ def conclusion_for_display(conclusion: dict[str, Any], report: str,
             if not item["statement"].endswith(item["needle"]):
                 statement = statement.removesuffix("…")
             out["needle"] = _needle(statement)
-        quoted_lists = ("follows", "items") if heading_language in ("Korean", "German") else ("follows",)
-        for key in quoted_lists:
+        for key in ("follows", "items"):
             if isinstance(out.get(key), list):
                 out[key] = [text_for_display(s, heading_language) if isinstance(s, str) else s for s in out[key]]
         section = out.get("section")

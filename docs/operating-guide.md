@@ -245,7 +245,13 @@ follows it on the card, numbered as the report numbers it: every top-level
 entry, the first four at once and the rest behind one press, with how many are
 shown of how many until then. Entries nested under them are not quoted; the
 card says the report has more under them. The PDF card lists every entry, and
-the comparison row quotes them after the passage. The card never shows part of
+the comparison row quotes them after the passage. Points numbered "(1) … (2) …"
+in the conclusion's paragraph, or in the one right below a conclusion line, are
+listed on both cards too: the passage ends before the first of them, and of the
+last only the first sentence is taken. If a number is missing, or a later one
+stands in text the card would leave out, the card quotes two sentences instead
+of a list. The comparison row does not quote these points.
+The card never shows part of
 a list as if it were the whole. The rule was written against 1,797 saved
 reports of the other modes, where it finds no conclusion, and then checked on
 the one decision-support report that exists, read from production; it has not
@@ -910,7 +916,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v42`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v43`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1045,6 +1051,12 @@ in another gets a conditional GO, with the sentence that has the condition.
 In v42, a Hindi report shows the patent disclaimer line in Hindi in place of the
 exact English sentence, on the page and in the PDF, while the saved report and
 the reference list stay as written.
+In v43, points numbered "(1) … (2) …" in the paragraph of a conclusion, or in
+the one right below a conclusion line, are listed on the decision card. Before,
+the card quoted at most two sentences there and left the rest out. Of the last
+point it lists only the first sentence, because nothing shows where that point
+ends. List entries on the card are worded as the report shows them ("GO /
+NO-GO", not "GO/NO_GO") in every language, not only in Korean and German.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

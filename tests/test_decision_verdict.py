@@ -1384,6 +1384,92 @@ def test_only_the_line_that_closes_its_paragraph_can_introduce_a_list():
     assert (chinese["items"], chinese["ordered"]) == (["缺少组件数据 [A1]。", "专利状态未核实 [P1]。"], True)
 
 
+# ── Points numbered in the paragraph of a conclusion ──────────────────────
+
+def test_points_numbered_after_a_conclusion_are_the_list_and_the_passage_ends_before_them():
+    """Production, 2026-12-30 (#1730): a Japanese DEFER said "証拠条件は次の
+    とおりである。" and gave five conditions as "(1) … (5) …" in the same
+    paragraph. The card stopped before the first."""
+    found = find_verdict(_report("Conclusion: DEFER. The conditions are as follows. (1) No field data. It is lab only. "
+                                 "(2) No price. Later work may change this."))
+    assert (found["statement"], found["follows"]) == ("Conclusion: DEFER.", ["The conditions are as follows."])
+    # A point goes on to the next number; nothing shows where the last one ends.
+    assert found["items"] == ["No field data. It is lab only.", "No price."]
+    assert (found["ordered"], found["listed"], found["nested"]) == (True, 2, False)
+    # The card writes the numbers.
+    assert card_text(None, found, "English")["items"] == [("1.", "No field data. It is lab only."), ("2.", "No price.")]
+    # In the paragraph right below, after the two sentences the card quotes.
+    below = find_verdict(_recommendations("判定：DEFER", "導入は待つべきである。証拠条件は次のとおりである。（1）実地データがない。"
+                                          "実験室のみである。（2）価格がない。（3）特許を確認していない。今後変わりうる。"))
+    assert (below["statement"], below["follows"]) == ("判定：DEFER", ["導入は待つべきである。", "証拠条件は次のとおりである。"])
+    assert below["items"] == ["実地データがない。実験室のみである。", "価格がない。", "特許を確認していない。"]
+    assert (below["ordered"], below["listed"]) == (True, 3)
+
+
+@pytest.mark.parametrize("after, follows", [
+    ("(1) No field data. It is lab only.", ["(1) No field data.", "It is lab only."]),
+    ("(1) No field data. (3) No price.", ["(1) No field data.", "(3) No price."]),
+    ("(2) No field data. (3) No price.", ["(2) No field data.", "(3) No price."]),
+    ("(1). No field data. (2). No price.", ["(1).", "No field data."]),
+    ("(1) No field data. (2) [A2].", ["(1) No field data.", "(2) [A2]."]),
+    # A later number in text the card would leave out: two points would pass for all of them.
+    ("(1) No field data. (2) No price. (100) No patent.", ["(1) No field data.", "(2) No price."]),
+    ("(1) No field data. (2) No price. [see A1] (3) No patent.", ["(1) No field data.", "(2) No price."]),
+    ("(1) No field data. (2) No price.\n\n(3) No patent.", ["(1) No field data.", "(2) No price."]),
+    ("Wait. There is no budget. Two gaps remain. (1) No field data. (2) No price.", ["Wait.", "There is no budget."]),
+])
+def test_numbers_that_make_no_list_there_change_nothing(after, follows):
+    for report in (_report(f"Conclusion: DEFER. {after}"), _recommendations("Conclusion: DEFER.", after)):
+        found = find_verdict(report)
+        assert (found["follows"], found["items"], found["ordered"], found["listed"]) == (follows, [], False, None)
+
+
+@pytest.mark.parametrize("cited", ["[A1]", "[A1][P2]", "[P1–P8]", "（A1・A2）", "[A1], [P2]", "([A1]; [P2])",
+                                   "[M1] and [A2]"])
+def test_citations_before_a_number_do_not_hide_it(cited):
+    """They stay with the sentence they close. "No price. [A1], [P2] (3) ..."
+    once lost its third point, and two passed for all of them."""
+    found = find_verdict(_report(f"Conclusion: DEFER. {cited} (1) No field data. (2) No price. {cited} (3) No patent. {cited}"))
+    assert (found["statement"], found["follows"], found["bare"]) == (f"Conclusion: DEFER. {cited}", [], True)
+    assert found["items"] == ["No field data.", f"No price. {cited}", f"No patent. {cited}"]
+    assert (found["ordered"], found["listed"]) == (True, 3)
+    gap = find_verdict(_report(f"Conclusion: DEFER. (1) No field data. (2) No price. {cited} (4) No patent."))
+    assert (gap["follows"], gap["items"], gap["listed"]) == (["(1) No field data.", "(2) No price."], [], None)
+
+
+def test_where_the_numbered_points_end():
+    for after in (
+        # Before another sentence, a citation may belong to either.
+        " [A1] Later work may change this.", " Later work may change this. [A1], [P2]",
+        # The numbers of the list, named again or started again, a year, and a number in a heading.
+        " Both (1) and (2) are open.", "\n\n(1) Ask for data. (2) Ask for a price.", " This may change (2027).",
+        "\n\n### (3) Next steps",
+    ):
+        found = find_verdict(_report(f"Conclusion: DEFER. (1) No field data. See Table (4). (2) No price.{after}"))
+        assert found["items"] == ["No field data. See Table (4).", "No price."]
+    # The last point leads into a list of its own: the card says the report has more.
+    under = find_verdict(_report("Conclusion: DEFER. (1) No field data. (2) Two approvals are open:\n\n- EMA\n- FDA"))
+    assert (under["items"], under["nested"]) == (["No field data.", "Two approvals are open:"], True)
+    many = find_verdict(_report("Conclusion: DEFER. " + " ".join(f"({n}) Point {n} is open." for n in range(1, 101))))
+    assert (many["listed"], many["items"][-1]) == (100, "Point 100 is open.")
+    # A point of many sentences is cut where any long passage is, not before.
+    long = " ".join(f"Gap {n} is open." for n in range(60))
+    assert _numbered_point(long) == decision_verdict._shorten(long) and len(long) > 600
+
+
+@pytest.mark.parametrize("after", [
+    "(1) No field data for a GO/NO_GO. (2) No price; the decision stays NO_GO without one.",
+    "The conditions are:\n\n1. No field data for a GO/NO_GO.\n2. No price; the decision stays NO_GO without one.",
+])
+def test_an_entry_on_the_card_is_worded_as_the_report_shows_it(after):
+    """A numbered point used to be quoted as a sentence, "GO / NO-GO" like
+    the report tab. As an entry it kept the saved "GO/NO_GO"."""
+    saved = _report(f"Conclusion: DEFER. {after}")
+    card = conclusion_for_display(find_verdict(saved), saved)
+    assert card["items"] == ["No field data for a GO / NO-GO.", "No price; the decision stays NO-GO without one."]
+    assert all(entry in report_for_display(saved) for entry in card["items"])
+
+
 # ── A passage longer than the card quotes ─────────────────────────────────
 
 _LONG_ENGLISH = (
@@ -1412,7 +1498,12 @@ def _list_item(passage: str) -> str:
     return find_verdict(_recommendations(_ALONE + ".", _CONDITIONS, f"1. {passage}"))["items"][0]
 
 
-_EVERY_PLACE = pytest.mark.parametrize("quoted", [_statement, _sentence_after, _next_paragraph, _list_item])
+def _numbered_point(passage: str) -> str:
+    return find_verdict(_report(f"Conclusion: DEFER. (1) {passage} (2) No price."))["items"][0]
+
+
+_EVERY_PLACE = pytest.mark.parametrize("quoted", [_statement, _sentence_after, _next_paragraph, _list_item,
+                                                  _numbered_point])
 
 
 @_EVERY_PLACE
@@ -1673,6 +1764,20 @@ def test_the_pdf_card_carries_the_list_its_passage_introduces(run):
     assert "based on four evidence conditions [A1][A3]:”" in card
     assert "1. The asset's certified performance is not in the validated evidence [A1]." in card
     assert "4. The market estimates diverge widely [M3][M8]." in card
+
+
+def test_numbered_points_reach_the_endpoint_and_the_pdf_card(run):
+    run_id, directory = run(_report("Conclusion: DEFER. The conditions are as follows. (1) No field data. "
+                                    "(2) No price. [A1], [P2] (3) No patent. Later work may change this."))
+    client = TestClient(main.app)
+    conclusion = client.get(f"/api/runs/{run_id}/decision").json()["conclusion"]
+    assert conclusion["items"] == ["No field data.", "No price. [A1], [P2]", "No patent."]
+    assert client.get(f"/api/runs/{run_id}/report.pdf").status_code == 200
+    text = _pdf_text(directory / "commercialization_report.pdf")
+    # The card only: the report below it has every point too.
+    card = text[text.index("Decision conclusion"):text.index("Stated in the report")]
+    assert "1. No field data. 2. No price. [A1], [P2] 3. No patent." in card
+    assert "Later work" not in card
 
 
 _PILOT_CONTEXT = DecisionContext(
