@@ -4050,6 +4050,36 @@ class PatentTitleGateWordsTests(TestCase):
             2,
         )
 
+    def test_patent_title_score_matches_long_ing_base_without_widening_papers(self):
+        """#1839: -ing topic words with >=5 letters before -ing match their base in patent titles only."""
+        from types import SimpleNamespace
+
+        from academic_agent.source_pipeline import (
+            _patent_title_score,
+            _patent_title_score_for,
+            _relevance_score,
+            _topic_bigrams,
+            _topic_keywords,
+        )
+
+        topic = "Machine learning weather forecasting models"
+        title = "US12205029B2 - Increasing accuracy and resolution of weather forecasts using deep generative models"
+        self.assertEqual(_patent_title_score_for(title, topic), 4)
+        self.assertEqual(_patent_title_score(title, topic), 4)
+        self.assertEqual(_patent_title_score_for("Quantum computer architecture", "quantum computing"), 4)
+        # Only four letters stand before "-ing" in "coating", so "coat rack" does not match.
+        self.assertEqual(_patent_title_score_for("Coat rack assembly", "coating"), 0)
+
+        # Paper relevance scoring stays unchanged: "forecasts" does not match "forecasting".
+        paper = SimpleNamespace(
+            title="Increasing accuracy and resolution of weather forecasts",
+            evidence_summary="",
+        )
+        self.assertEqual(
+            _relevance_score(paper, _topic_keywords(topic), _topic_bigrams(topic)),
+            1,
+        )
+
 
 class OpenAlexRecencySplitTests(TestCase):
     """OpenAlex cited track recency split and leap-day cutoff handling (#1634)."""
