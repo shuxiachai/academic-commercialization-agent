@@ -2124,6 +2124,243 @@ def _assessed(first_id: str, own_id: str) -> str:
 GONE_RUN = "20260101T000000Z-" + "0" * 32
 
 
+def _assert_shared_reader_controls(browser, base_url: str, run_id: str, other_run_id: str) -> None:
+    """Shared-link visitors can change interface language and theme on any width without signing in (#1457)."""
+    def make_context(**kwargs):
+        context = browser.new_context(locale=SMOKE_LOCALE, **kwargs)
+        refused: list[str] = []
+        auth_responses: list[tuple[str, int]] = []
+        watching = {"on": False}
+
+        def guard(route: Route) -> None:
+            request = route.request
+            parsed = urlsplit(request.url)
+            if parsed.hostname not in {"127.0.0.1", "localhost"} or request.method not in {"GET", "HEAD"}:
+                refused.append(f"{request.method} {request.url}")
+                route.abort("blockedbyclient")
+                return
+            if watching["on"] and (
+                parsed.path == "/api/runs"
+                or parsed.path.startswith("/api/auth/")
+                or parsed.path.startswith("/api/access/")
+            ):
+                auth_responses.append((parsed.path, -1))
+            route.continue_()
+
+        def on_response(response) -> None:
+            if watching["on"] and response.status in {401, 403}:
+                auth_responses.append((urlsplit(response.url).path, response.status))
+
+        context.route("**/*", guard)
+        context.on("response", on_response)
+        return context, refused, auth_responses, watching
+
+    def bar_fits(page: Page, width: int, *, phone: bool, where: str) -> None:
+        info = page.evaluate("""() => {
+            const bar = document.querySelector("#mobilebar");
+            const barRect = bar.getBoundingClientRect();
+            const lang = document.querySelector("#viewer-lang").getBoundingClientRect();
+            const theme = document.querySelector("#viewer-theme-toggle").getBoundingClientRect();
+            const visibleCount = (selector) => [...document.querySelectorAll(selector)]
+                .filter(el => el.getClientRects().length > 0).length;
+            return {
+                docScroll: document.documentElement.scrollWidth,
+                docClient: document.documentElement.clientWidth,
+                barScroll: bar.scrollWidth,
+                barClient: bar.clientWidth,
+                barHeight: barRect.height,
+                lang: { left: lang.left, right: lang.right, height: lang.height, inside: lang.right <= barRect.right + 1 && lang.left >= barRect.left - 1 },
+                theme: { left: theme.left, right: theme.right, height: theme.height, inside: theme.right <= barRect.right + 1 && theme.left >= barRect.left - 1 },
+                langCount: visibleCount("#ui-lang, #landing-lang, #viewer-lang"),
+                themeCount: visibleCount("[data-theme-toggle]"),
+            };
+        }""")
+        assert info["docScroll"] <= info["docClient"], f"{where} at {width} px scrolls sideways: {info}"
+        assert info["barScroll"] <= info["barClient"], f"{where} bar at {width} px overflows: {info}"
+        assert info["lang"]["inside"] and info["theme"]["inside"], f"{where} controls leave bar at {width} px: {info}"
+        assert info["lang"]["right"] <= width + 1 and info["theme"]["right"] <= width + 1, info
+        assert info["langCount"] == 1 and info["themeCount"] == 1, f"{where} duplicate controls at {width} px: {info}"
+        if phone:
+            assert info["lang"]["height"] >= 44 and info["theme"]["height"] >= 44, (
+                f"{where} controls under 44 px tall at {width} px: {info}"
+            )
+
+    def visible_controls(page: Page) -> dict[str, int]:
+        return page.evaluate("""() => {
+            const count = (selector) => [...document.querySelectorAll(selector)]
+                .filter(el => el.getClientRects().length > 0).length;
+            return {
+                lang: count("#ui-lang, #landing-lang, #viewer-lang"),
+                theme: count("[data-theme-toggle]"),
+            };
+        }""")
+
+    # 1. Anonymous visitor across 320, 390, 1440, low window, keyboard, notice close, print and persistence.
+    context, refused, auth_requests, watching = make_context()
+    errors: list[str] = []
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        lang = page.locator("#viewer-lang")
+        theme = page.locator("#viewer-theme-toggle")
+        for where, url in (
+            ("shared run", f"{base_url}/run/{run_id}"),
+            ("shared compare", f"{base_url}/compare/{run_id}/{other_run_id}"),
+        ):
+            page.goto(url, wait_until="domcontentloaded")
+            expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+            if where == "shared run":
+                expect(page.locator("#run-pill")).to_have_text("completed")
+            else:
+                expect(page.locator(".compare__row--overall")).to_be_visible()
+            for width, height in ((320, 568), (390, 844), (1440, 900)):
+                page.set_viewport_size({"width": width, "height": height})
+                expect(page.locator("#mobilebar")).to_be_visible()
+                expect(page.locator("#mobile-menu")).to_be_hidden()
+                expect(lang).to_be_visible()
+                expect(theme).to_be_visible()
+                expect(page.locator("#ui-lang")).to_be_hidden()
+                expect(page.locator("#theme-toggle")).to_be_hidden()
+                bar_fits(page, width, phone=width <= 390, where=where)
+            # English screen-reader names.
+            expect(lang).to_have_attribute("aria-label", "Interface language")
+            expect(theme).to_have_attribute("aria-label", "Switch to dark theme")
+            # Switch at 320 px via keyboard; no auth requests, no overflow, report text unchanged.
+            page.set_viewport_size({"width": 320, "height": 568})
+            watching["on"] = True
+            auth_requests.clear()
+            lang.focus()
+            lang.select_option("Simplified Chinese")
+            expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+            expect(lang).to_be_focused()
+            expect(lang).to_have_attribute("aria-label", "界面语言")
+            expect(theme).to_have_attribute("aria-label", "切换到深色主题")
+            if where == "shared run":
+                page.locator('button.tab[data-view="report"]').click()
+                expect(page.locator("article.prose")).to_contain_text(REPORT_SENTINEL)
+            else:
+                expect(page.locator("#compare-title")).to_have_text("对比两次评估")
+            bar_fits(page, 320, phone=True, where=f"{where} (zh)")
+            lang.focus()
+            page.keyboard.press("Tab")
+            expect(theme).to_be_focused()
+            assert theme.evaluate("el => getComputedStyle(el).outlineStyle") != "none", f"{where}: no focus ring"
+            page.keyboard.press("Enter")
+            expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+            expect(theme).to_have_attribute("aria-label", "切换到浅色主题")
+            watching["on"] = False
+            assert not auth_requests, f"{where}: using visitor controls hit {auth_requests}"
+
+            # Still work after closing the sign-in notice.
+            if where == "shared run":
+                page.locator("#viewer-close").click()
+                expect(page.locator("#viewer-bar")).to_be_hidden()
+                expect(lang).to_be_visible()
+                expect(theme).to_be_visible()
+                watching["on"] = True
+                auth_requests.clear()
+                lang.select_option("English")
+                expect(page.locator("html")).to_have_attribute("lang", "en")
+                theme.click()
+                expect(page.locator("html")).to_have_attribute("data-theme", "light")
+                watching["on"] = False
+                assert not auth_requests, f"After closing notice, visitor controls hit {auth_requests}"
+                # Low window (phone held sideways) takes no more bar height than before (#1271).
+                page.set_viewport_size({"width": 844, "height": 390})
+                height = page.locator("#mobilebar").bounding_box()["height"]
+                assert height <= 48, f"Low-window bar grew to {height} px"
+                # Not printed.
+                page.emulate_media(media="print")
+                assert page.locator("#mobilebar").evaluate("el => getComputedStyle(el).display") == "none"
+                page.emulate_media(media="screen")
+            else:
+                lang.select_option("English")
+                theme.click()
+                expect(page.locator("html")).to_have_attribute("data-theme", "light")
+
+        # Choice persists to the next page.
+        page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+        expect(page.locator("html")).to_have_attribute("data-boot", "ready")
+        page.locator("#viewer-lang").select_option("Simplified Chinese")
+        expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+        assert page.evaluate("() => localStorage.getItem('ui-language')") == "Simplified Chinese"
+        page.goto(f"{base_url}/samples", wait_until="domcontentloaded")
+        expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+        assert not refused, "Visitor controls made forbidden requests: " + ", ".join(refused)
+        assert not errors, "Visitor controls page errors: " + "; ".join(errors)
+    finally:
+        context.close()
+
+    # 2. Touch phone (has_touch=True) taps theme toggle and switches language on both shared pages.
+    touch_ctx, touch_refused, touch_auth, touch_watching = make_context(
+        viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True,
+    )
+    touch_page = touch_ctx.new_page()
+    try:
+        for url in (f"{base_url}/run/{run_id}", f"{base_url}/compare/{run_id}/{other_run_id}"):
+            touch_page.goto(url, wait_until="domcontentloaded")
+            expect(touch_page.locator("html")).to_have_attribute("data-boot", "ready")
+            lang = touch_page.locator("#viewer-lang")
+            theme = touch_page.locator("#viewer-theme-toggle")
+            expect(lang).to_be_visible()
+            expect(theme).to_be_visible()
+            assert lang.bounding_box()["height"] >= 44 and theme.bounding_box()["height"] >= 44
+            touch_watching["on"] = True
+            touch_auth.clear()
+            before = touch_page.locator("html").get_attribute("data-theme") or "light"
+            theme.tap()
+            expect(touch_page.locator("html")).to_have_attribute("data-theme", "dark" if before == "light" else "light")
+            lang.select_option("Simplified Chinese")
+            expect(touch_page.locator("html")).to_have_attribute("lang", "zh-CN")
+            touch_watching["on"] = False
+            assert not touch_auth, f"Touch controls hit {touch_auth}"
+            lang.select_option("English")
+        assert not touch_refused, "Touch controls made forbidden requests: " + ", ".join(touch_refused)
+    finally:
+        touch_ctx.close()
+
+    # 3. Signing in on a shared page hides the bar controls so each control appears once.
+    signin_ctx, signin_refused, _, _ = make_context(viewport={"width": 1440, "height": 900})
+    signin_page = signin_ctx.new_page()
+    try:
+        signin_page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
+        expect(signin_page.locator("html")).to_have_attribute("data-boot", "ready")
+        expect(signin_page.locator("#viewer-lang")).to_be_visible()
+        expect(signin_page.locator("#viewer-theme-toggle")).to_be_visible()
+        assert visible_controls(signin_page) == {"lang": 1, "theme": 1}
+        signin_page.locator("#viewer-sign-in").click()
+        signin_page.locator("#gate-input").fill(ACCESS_CODE)
+        signin_page.locator("#gate-submit").click()
+        expect(signin_page.locator("#workbench")).to_have_attribute("data-viewer", "false")
+        expect(signin_page.locator("#viewer-bar")).to_be_hidden()
+        expect(signin_page.locator("#mobilebar")).to_be_hidden()
+        expect(signin_page.locator("#viewer-lang")).to_be_hidden()
+        expect(signin_page.locator("#viewer-theme-toggle")).to_be_hidden()
+        expect(signin_page.locator("#ui-lang")).to_be_visible()
+        expect(signin_page.locator("#theme-toggle")).to_be_visible()
+        assert visible_controls(signin_page) == {"lang": 1, "theme": 1}
+        signin_page.set_viewport_size({"width": 390, "height": 844})
+        expect(signin_page.locator("#mobilebar")).to_be_visible()
+        expect(signin_page.locator("#mobile-menu")).to_be_visible()
+        expect(signin_page.locator("#viewer-lang")).to_be_hidden()
+        expect(signin_page.locator("#viewer-theme-toggle")).to_be_hidden()
+        signin_page.locator("#mobile-menu").click()
+        expect(signin_page.locator("#ui-lang")).to_be_visible()
+        expect(signin_page.locator("#theme-toggle")).to_be_visible()
+        assert visible_controls(signin_page) == {"lang": 1, "theme": 1}
+        signin_page.keyboard.press("Escape")
+        signin_page.goto(f"{base_url}/compare/{run_id}/{other_run_id}", wait_until="domcontentloaded")
+        expect(signin_page.locator("html")).to_have_attribute("data-boot", "ready")
+        expect(signin_page.locator("#viewer-lang")).to_be_hidden()
+        expect(signin_page.locator("#viewer-theme-toggle")).to_be_hidden()
+        signin_page.set_viewport_size({"width": 1440, "height": 900})
+        expect(signin_page.locator("#mobilebar")).to_be_hidden()
+        assert visible_controls(signin_page) == {"lang": 1, "theme": 1}
+        assert not signin_refused, "Sign-in control check made forbidden requests: " + ", ".join(signin_refused)
+    finally:
+        signin_ctx.close()
+
+
 def _assert_notice_closes(context, base_url: str, run_id: str, other_run_id: str) -> None:
     """The bar over a shared report closes for the tab, by keyboard, and a new tab has it again."""
     def open_tab() -> Page:
@@ -2298,7 +2535,8 @@ def _exercise_shared_link_reader(browser, base_url: str, owned_pair: tuple[str, 
         assert gated.status == 401 and "detail" in gated.json(), "The gate still answers /api/ first"
 
         _assert_notice_closes(context, base_url, resumed, account_resumed)
-        pages += 1
+        _assert_shared_reader_controls(browser, base_url, resumed, account_resumed)
+        pages += 2
 
         assert not refused, "The reader's journey made a request it must not: " + ", ".join(refused)
         assert not errors, "Uncaught page errors in the reader's journey: " + "; ".join(errors)

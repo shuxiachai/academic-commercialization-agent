@@ -6762,9 +6762,22 @@ window.addEventListener("popstate", () => {
 
 const langSelect = $("#ui-lang");
 langSelect.value = i18n.language();
+function syncViewerLang() {
+  const select = $("#viewer-lang");
+  if (select) select.value = i18n.language();
+}
+const viewerLang = $("#viewer-lang");
+if (viewerLang) {
+  viewerLang.value = langSelect.value;
+  viewerLang.addEventListener("change", () => {
+    langSelect.value = viewerLang.value;
+    langSelect.dispatchEvent(new Event("change"));
+  });
+}
 langSelect.addEventListener("change", () => {
   const reading = activeRunId ? readingPlace() : null;
   i18n.setLanguage(langSelect.value);
+  syncViewerLang();
   if (langSelect.value === "English" && typeof location !== "undefined" && location.pathname === "/zh") {
     location.assign?.("/" + (location.search ?? "") + (location.hash ?? ""));
     return;

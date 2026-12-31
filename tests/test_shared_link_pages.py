@@ -207,6 +207,25 @@ class WordingTests(unittest.TestCase):
         css = (_ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
         self.assertIn('[data-viewer="true"] #mobile-menu { display: none; }', css)
 
+    def test_the_shared_bar_keeps_language_and_theme_outside_the_closable_notice(self):
+        index = (_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        notice = index[index.index('id="viewer-bar"'):index.index('id="mobilebar"')]
+        bar = index[index.index('id="mobilebar"'):index.index('id="sidebar-scrim"')]
+        self.assertNotIn('id="viewer-lang"', notice)
+        self.assertNotIn('id="viewer-theme-toggle"', notice)
+        self.assertIn('id="viewer-lang"', bar)
+        self.assertIn('data-i18n-aria-label="aria_ui_language"', bar)
+        self.assertIn('id="viewer-theme-toggle" data-theme-toggle', bar)
+        css = (_ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
+        self.assertIn(".mobilebar__actions { display: none; }", css)
+        self.assertIn('[data-viewer="true"] .mobilebar {', css)
+        self.assertIn('[data-viewer="true"] .mobilebar__actions {', css)
+        self.assertIn("min-height: 44px;", css)
+        self.assertIn('[data-viewer="true"] .mobilebar,', css.split("@media print", 1)[1])
+        app = (_ROOT / "web" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('const viewerLang = $("#viewer-lang");', app)
+        self.assertIn("syncViewerLang();", app)
+
     def test_the_polling_sentence_is_gone_from_the_page(self):
         self.assertEqual(_strings(self.I18N, "run_connection_missing"), [])
         self.assertNotIn("run_connection_missing", (_ROOT / "web" / "static" / "js" / "app.js").read_text(encoding="utf-8"))

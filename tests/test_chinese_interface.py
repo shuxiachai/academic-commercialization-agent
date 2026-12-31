@@ -175,6 +175,7 @@ PAINTED_BY_SCRIPT = {
     "index.html": {
         ("theme-toggle", "aria-label"), ("theme-toggle", "title"),        # theme.js
         ("landing-theme-toggle", "aria-label"), ("landing-theme-toggle", "title"),  # theme.js
+        ("viewer-theme-toggle", "aria-label"), ("viewer-theme-toggle", "title"),    # theme.js
         ("mobile-menu", "aria-label"),                                     # chrome.js
         ("run-btn", "title"),                                              # app.js syncComposer
         ("topic", "placeholder"),                                          # app.js, topic_placeholder
@@ -237,8 +238,8 @@ class Button{
  setAttribute(name,value){this.attributes[name]=String(value);}
  addEventListener(event,handler){this.listeners[event]=handler;}
 }
-// index.html's two: the one in the landing's menu and the one in the sidebar.
-const buttons=[new Button(), new Button()];
+// index.html's three: landing's menu, sidebar, and shared-report bar.
+const buttons=[new Button(), new Button(), new Button()];
 const language={listeners:{}, addEventListener(event,handler){this.listeners[event]=handler;}};
 const root={dataset:{}, lang:''};
 const kept={'ui-language':input.language};
@@ -266,9 +267,12 @@ out.theme=root.dataset.theme;
 vm.runInContext(`setLanguage(${JSON.stringify(input.other)})`,context);
 language.listeners.change();
 out.renamed=seen();
-// And a press on the sidebar's button repaints the landing's.
+// And a press on the sidebar's button repaints the others.
 buttons[1].listeners.click();
 out.back=seen();
+// And a press on the shared-report bar's button repaints all three.
+buttons[2].listeners.click();
+out.viewer=seen();
 process.stdout.write(JSON.stringify(out));
 """
 
@@ -291,11 +295,12 @@ def test_every_theme_button_is_named_in_the_pages_language(language, other, to_d
     )
     assert done.returncode == 0, done.stderr
     seen = json.loads(done.stdout)
-    assert seen["start"] == [["light", to_dark, to_dark]] * 2
-    assert seen["pressed"] == [["dark", to_light, to_light]] * 2
+    assert seen["start"] == [["light", to_dark, to_dark]] * 3
+    assert seen["pressed"] == [["dark", to_light, to_light]] * 3
     assert (seen["stored"], seen["theme"]) == ("dark", "dark")
-    assert seen["renamed"] == [["dark", other_to_light, other_to_light]] * 2
-    assert seen["back"] == [["light", other_to_dark, other_to_dark]] * 2
+    assert seen["renamed"] == [["dark", other_to_light, other_to_light]] * 3
+    assert seen["back"] == [["light", other_to_dark, other_to_dark]] * 3
+    assert seen["viewer"] == [["dark", other_to_light, other_to_light]] * 3
 
 
 def test_the_landing_menu_has_the_theme_button_between_the_language_and_sign_in():
@@ -314,8 +319,8 @@ def test_the_landing_menu_has_the_theme_button_between_the_language_and_sign_in(
     # Every theme button on every page carries the mark theme.js looks for.
     for path in sorted((ROOT / "web").glob("*.html")):
         html = path.read_text(encoding="utf-8")
-        assert html.count("data-theme-toggle") == len(re.findall(r'id="(?:landing-)?theme-toggle"', html)), path.name
-    assert index.count("data-theme-toggle") == 2
+        assert html.count("data-theme-toggle") == len(re.findall(r'id="(?:landing-|viewer-)?theme-toggle"', html)), path.name
+    assert index.count("data-theme-toggle") == 3
     app = (JS / "app.js").read_text(encoding="utf-8")
     painted = app[app.index("function paintLanding() {"):app.index("function themeInUse()")]
     assert 'langSelect.dispatchEvent(new Event("change"));' in painted
