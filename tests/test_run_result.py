@@ -225,6 +225,18 @@ def test_a_patent_of_which_only_the_year_is_known_has_only_the_year(root):
     assert [source["published_date"] for source in _get().json()["sources"]] == ["2018", "2018-01-01"]
 
 
+def test_a_patent_title_leaves_out_the_name_of_the_site(root):
+    _completed(root, sources={
+        "academic_sources": [_source(1, "A", title="A paper - Google Patents")],
+        "patent_sources": [_source(1, "P", title="Solid electrolyte - Google Patents"),
+                           _source(2, "P", title=" - Google Patents"), _source(3, "P", title=None)],
+        "market_sources": [_source(1, "M", title="Solid electrolyte - Google Patents")]})
+    assert [(source["id"], source["title"]) for source in _get().json()["sources"]] == [
+        ("A1", "A paper - Google Patents"), ("P1", "Solid electrolyte"), ("P2", " - Google Patents"), ("P3", None),
+        ("M1", "Solid electrolyte - Google Patents")]
+    assert "Solid electrolyte - Google Patents" in _get("/sources").text
+
+
 @pytest.mark.parametrize("language", ["Arabic", "Hindi", "Spanish"])
 def test_no_pdf_is_offered_where_the_page_offers_none(root, language):
     _completed(root, output_language=language)
