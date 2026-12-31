@@ -8,6 +8,7 @@ This checks citation identity/category, not semantic support or calibration.
 
 from collections.abc import Callable
 import json
+import re
 from typing import Any
 
 from crewai import TaskOutput
@@ -18,6 +19,26 @@ from academic_agent.evidence import (
     parse_citation_ids,
 )
 from academic_agent.market_cap_audit import capture_cap
+
+
+
+def _strip_finding_ids_from_mixed_citations(text: str) -> str:
+    """Remove finding IDs from mixed citation brackets before source validation."""
+
+    def clean_bracket(match: re.Match[str]) -> str:
+        content = match.group(1)
+        parts = re.split(r"\s*[,;]\s*", content.strip())
+        remaining = [
+            part for part in parts
+            if not re.fullmatch(r"[APM]F\d+", part)
+        ]
+
+        if len(remaining) == len(parts) or not remaining:
+            return match.group(0)
+
+        return f"[{', '.join(remaining)}]"
+
+    return re.sub(r"\[([^\[\]]*)\]", clean_bracket, text)
 
 
 def make_scoring_guardrail(
@@ -55,7 +76,8 @@ def make_scoring_guardrail(
                 score.market_rationale, score.evidence_rationale, score.scoring_rationale,
                 *score.key_risks, *score.key_opportunities,
             ])
-            cited, malformed = parse_citation_ids(prose)
+            validation_prose = _strip_finding_ids_from_mixed_citations(prose)
+            cited, malformed = parse_citation_ids(validation_prose)
             phantom = sorted(set(cited) - known_source_ids)
             if phantom:
                 errors.append(f"Score prose references IDs absent from context: {phantom}.")
