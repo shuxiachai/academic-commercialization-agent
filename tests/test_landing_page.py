@@ -142,6 +142,10 @@ SCENARIOS = (
     "nothing_stored_asks_for_no_history",
     # "Get both keys in 3 steps" where the first assessment is free.
     "the_key_guide_under_the_keys_form_knows_a_free_run_is_left",
+    # The topic typed above the landing's buttons, kept for the form (#1817).
+    "the_home_page_box_keeps_its_topic_for_the_form",
+    "the_home_page_box_forgets_only_what_it_kept",
+    "the_home_page_topic_stays_out_of_a_form_that_has_text",
 )
 
 
@@ -424,6 +428,25 @@ def test_every_landing_string_is_in_both_interface_languages():
     assert len(keys) >= 18, sorted(keys)
     for key in sorted(keys):
         assert _STRINGS.count(f"    {key}: ") == 2, key
+
+
+def test_the_box_above_the_buttons_is_a_labelled_form_that_says_why_it_refuses():
+    """The topic box's markup: a real form, so Enter does what the button does,
+    and the reason a press opened nothing is tied to the field and announced
+    (review of #1857: the note was neither)."""
+    landing = _landing_markup()
+    form = landing[landing.index('<form class="landing__ask" id="landing-ask"'):landing.index("</form>")]
+    assert 'id="landing-topic"' in form and 'maxlength="300"' in form
+    assert re.search(r'<label[^>]*for="landing-topic"[^>]*data-i18n="compose_title"', form)
+    assert re.search(r'<button type="submit"[^>]*id="landing-ask-button"', form)
+    # The field names the hint as its description, and the note is a live region
+    # whose text app.js adds to that description while it stands.
+    assert re.search(r'id="landing-topic"[^>]*aria-describedby="landing-ask-hint"', form, re.S)
+    assert re.search(r'<p[^>]*id="landing-ask-short"[^>]*role="status"[^>]*hidden', form)
+    assert 'id="landing-ask-hint"' in form
+    assert "landing-ask-hint landing-ask-short" in _APP, "app.js moves the description onto the note"
+    # A label and a hint are readable without the script, as the rest of the page is.
+    assert "What should we assess?" in form
 
 
 def test_the_landing_stylesheet_loads_with_the_page_and_the_focus_fix_covers_it():
