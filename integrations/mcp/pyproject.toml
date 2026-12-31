@@ -1,0 +1,14 @@
+[project]
+name = "aca-mcp"
+version = "0.1.0"
+requires-python = ">=3.11.5,<3.14"
+dependencies = [
+    "httpx2>=2.18.4",
+    "mcp==2.4.1",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

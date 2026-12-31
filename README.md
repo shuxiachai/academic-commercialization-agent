@@ -25,6 +25,8 @@ included.
 | **Try the keyless local demo** | Python 3.11 or 3.12 and [uv](https://docs.astral.sh/uv/); no keys or account | [Try the interface without keys](#try-the-interface-without-keys) |
 | **Run it on your machine** | Python 3.11 or 3.12, [uv](https://docs.astral.sh/uv/) and your own keys | [Quick start](#quick-start) |
 
+To read samples and assessments from Claude or Cursor, use the local [MCP server](integrations/mcp/README.md).
+
 The samples are also in [examples/](examples/README.md): five runs of
 2026-11-08 on the current pipeline with `deepseek-v4-pro`, such as
 [Continuous glucose monitoring for diabetes](examples/continuous-glucose-monitoring.md)
