@@ -1969,6 +1969,47 @@ class AccountDeleted(BaseModel):
     uploads: int = Field(description="Uploaded papers deleted with the account.")
 
 
+class AccessTokenCreate(BaseModel):
+    """Body for POST /api/auth/tokens: mint a personal access token."""
+
+    name: str = Field(min_length=1, max_length=100, description="Label chosen by the user to identify this token.")
+    permission: Literal["read", "run"] = Field(description="Allowed scope: read or run.")
+    expires_at: AwareDatetime | None = Field(
+        default=None,
+        description="Optional UTC/offset-aware expiry timestamp; omitted or null means no expiry.",
+    )
+    password: str = Field(max_length=200, description="Current account password, confirmed before minting a token.")
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _trim_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+class AccessTokenSummary(BaseModel):
+    """Stored metadata for one access token; never includes the token secret or hash."""
+
+    id: int
+    name: str
+    last_four: str
+    permission: Literal["read", "run"]
+    created_at: AwareDatetime
+    expires_at: AwareDatetime | None = None
+    last_used_at: AwareDatetime | None = None
+
+
+class AccessTokenCreated(AccessTokenSummary):
+    """Returned once when a token is created; includes the plaintext ``aca_`` token."""
+
+    token: str = Field(description="Access token shown once and never stored in readable form.")
+
+
+class AccessTokenList(BaseModel):
+    """Active access tokens belonging to the signed-in account."""
+
+    tokens: list[AccessTokenSummary]
+
+
 class KeyCheckRequest(BaseModel):
     """Body for POST /api/keys/check: one complete key set, as a run sends it."""
 

@@ -196,6 +196,8 @@ def _make_ready(path: Path, highest_number: int) -> int:
         # A backup from before the table existed has none to clear.
         if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account_keys'").fetchone():
             db.execute("DELETE FROM account_keys")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account_tokens'").fetchone():
+            db.execute("DELETE FROM account_tokens")
         accounts.keep_numbers_above(db, highest_number)
     return ended
 
