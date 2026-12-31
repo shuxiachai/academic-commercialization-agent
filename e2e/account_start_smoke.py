@@ -55,6 +55,15 @@ COPY = {
     "en-US": {
         "unverified": "Verify your email address first: open the link we sent, or press Send again.",
         "keys_title": "Use your own API keys",
+        "ask_button": "Continue with this topic",
+        "ask_hint": "Nothing starts yet. Once you have created an account or signed in, the topic is in the form.",
+        "ask_label": "What should we assess?",
+        "ask_title_create": "Create an account",
+        "ask_title_sign_in": "Sign in",
+        "ask_short": (
+            "Write at least 3 characters, and be specific: for example, "
+            "“solid-state batteries for electric vehicles”."
+        ),
         "keys_required": "Add your API keys before starting: accounts run on their own keys.",
         "notice": f"Verify your email: a link was sent to {EMAIL}. Assessments start once it is opened.",
         "resend": "Send again",
@@ -86,6 +95,12 @@ COPY = {
     "zh-CN": {
         "unverified": "请先验证邮箱：打开我们发给你的链接，或点“重新发送”。",
         "keys_title": "使用自己的 API Key",
+        "ask_button": "用这个课题继续",
+        "ask_hint": "现在不会开始评估。创建账号或登录后，课题已经填在表单里。",
+        "ask_label": "要评估什么技术？",
+        "ask_title_create": "创建账号",
+        "ask_title_sign_in": "登录",
+        "ask_short": "请至少输入 3 个字符，并写得具体一点，例如“固态电池用于电动车”。",
         "keys_required": "开始前请先添加你的 API Key：账号运行需使用自己的 Key。",
         "notice": f"请验证邮箱：验证链接已发到 {EMAIL}，打开后即可开始评估。",
         "resend": "重新发送",
@@ -198,6 +213,10 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
         url = urlsplit(request.url)
         path = url.path
         try:
+            # Every request as the page sent it, for a case that has to show
+            # that no request carried something the visitor typed (#1817).
+            if "seen" in audit:
+                audit["seen"].append(f"{request.method} {path} {request.post_data or ''}")
             if url.netloc != netloc:
                 audit["unexpected"].append(f"External request: {request.method} {request.url}")
                 route.abort()
@@ -318,6 +337,15 @@ def _routes(context, base: str, audit: dict, state: dict) -> None:
                 if state.get("paper_case"):
                     state["email"] = body["email"]
                     state["keep_paper"] = state["email"] == EMAIL
+                _json(route, {
+                    "token": SESSION_TOKEN,
+                    **_account(state),
+                })
+            elif request.method == "POST" and path == "/api/auth/register":
+                body = _body(request, audit)
+                audit["requests"].append({"method": request.method, "path": path,
+                                          "body": {"email": (body or {}).get("email")}})
+                state["verified"] = True
                 _json(route, {
                     "token": SESSION_TOKEN,
                     **_account(state),
@@ -1043,6 +1071,137 @@ def _link_case(browser, base: str, locale: str, viewport: dict, name: str) -> di
     return audit
 
 
+LANDING_CASES = ("create", "sign_in")
+# What a link that fills in the form left in this tab, before the landing is shown.
+LINK_TOPIC = "A topic the visitor opened from a link"
+
+
+def _landing_topic_case(browser, base: str, locale: str, viewport: dict, name: str) -> dict:
+    """Issue #1817: the topic typed in the box above the landing's buttons waits
+    in the tab the way a link's values do, and is in the form after signing up
+    or in. Before that, no request carries it and nothing is previewed."""
+    copy = COPY[locale]
+    state = {
+        # Verified, and this deployment checks no keys: the journey is the
+        # topic, not the two gates that would otherwise stand in the way.
+        "verified": True, "keys_saved": False, "trial_runs_left": 1, "expired_session": False,
+        "refused": False, "outage": None,
+    }
+    audit = {"requests": [], "me": 0, "unexpected": [], "page_errors": [], "seen": []}
+    context = _context(browser, base, locale, signed_in=False)
+    _routes(context, base, audit, state)
+    _ended_routes(context, state, [])
+    page = context.new_page()
+    page.set_viewport_size(viewport)
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    box, short = page.locator("#landing-topic"), page.locator("#landing-ask-short")
+    gate, landing = page.locator("#gate"), page.locator("#landing")
+    kept = "() => { const kept = sessionStorage.getItem('form-link'); return kept && JSON.parse(kept); }"
+
+    def expect_in_form() -> None:
+        expect(gate).to_be_hidden()
+        expect(page.locator("#topic")).to_have_value(TOPIC)
+        # A topic typed on the home page is not a link's: nothing says it was.
+        expect(page.locator("#rerun-note")).to_be_hidden()
+        expect(page.locator("#rerun-note")).to_have_text("")
+        expect(page.locator("#plan-panel")).to_be_hidden()
+
+    try:
+        # The tab already holds a link's topic when the landing opens.
+        page.add_init_script(
+            "sessionStorage.setItem('form-link', '"
+            + json.dumps({"topic": LINK_TOPIC}).replace("'", "\\u0027")
+            + "');"
+        )
+        _open(page, base)
+        expect(landing).to_be_visible()
+        expect(box).to_be_visible()
+        expect(page.locator("#landing-ask-label")).to_have_text(copy["ask_label"])
+        expect(page.locator("#landing-ask-button")).to_have_text(copy["ask_button"])
+        expect(page.locator("#landing-ask-hint")).to_have_text(copy["ask_hint"])
+        expect(short).to_be_hidden()
+        # The field is described by the hint, and by the reason when there is one.
+        expect(box).to_have_accessible_description(copy["ask_hint"])
+        assert box.get_attribute("aria-describedby") == "landing-ask-hint"
+        # Both themes hold at this width: the page scrolls sideways for nothing,
+        # and the main button is still on the first screen (390 × 844).
+        for theme in ("dark", "light"):
+            page.locator("#landing-theme-toggle").click()
+            expect(page.locator("html")).to_have_attribute("data-theme", theme)
+            assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), theme
+            expect(page.locator("#landing-create")).to_be_in_viewport()
+
+        # An empty box leaves the link's topic where it is.
+        page.locator("#landing-sign-in").click()
+        expect(gate).to_be_visible()
+        assert page.evaluate(kept) == {"topic": LINK_TOPIC}, page.evaluate(kept)
+        page.locator("#gate-back").click()
+        expect(gate).to_be_hidden()
+
+        # One or two characters open nothing, and the composer's sentence says why.
+        box.fill("ab")
+        box.press("Enter")
+        expect(gate).to_be_hidden()
+        expect(short).to_be_visible()
+        expect(short).to_have_text(copy["ask_short"])
+        expect(short).to_have_attribute("role", "status")
+        expect(box).to_have_accessible_description(f'{copy["ask_hint"]} {copy["ask_short"]}')
+        assert box.get_attribute("aria-describedby") == "landing-ask-hint landing-ask-short"
+        # Nothing typed so far has left the page.
+        assert [line for line in audit["seen"] if TOPIC in line] == [], audit["seen"]
+
+        # A topic: Enter does what the button does and opens the card for a new account.
+        box.fill(TOPIC)
+        box.press("Enter")
+        expect(short).to_be_hidden()
+        assert box.get_attribute("aria-describedby") == "landing-ask-hint", "the reason goes with the note"
+        expect(gate).to_be_visible()
+        expect(page.locator("#account-title")).to_have_text(copy["ask_title_create"])
+        assert page.evaluate(kept) == {"topic": TOPIC, "origin": "landing"}, page.evaluate(kept)
+
+        # Back, an emptied box forgets the topic the box kept.
+        page.locator("#gate-back").click()
+        expect(gate).to_be_hidden()
+        box.fill("   ")
+        page.locator("#landing-sign-in").click()
+        expect(gate).to_be_visible()
+        assert page.evaluate(kept) is None, page.evaluate(kept)
+        page.locator("#gate-back").click()
+        expect(gate).to_be_hidden()
+
+        # The topic again, and the account: created here, or signed into.
+        box.fill(TOPIC)
+        if name == "create":
+            box.press("Enter")
+            expect(page.locator("#account-title")).to_have_text(copy["ask_title_create"])
+        else:
+            page.locator("#landing-sign-in").click()
+            expect(page.locator("#account-title")).to_have_text(copy["ask_title_sign_in"])
+        expect(gate).to_be_visible()
+        page.locator("#account-email-input").fill(EMAIL)
+        page.locator("#account-password").fill("secret-pass-123")
+        page.locator("#account-submit").click()
+        # This deployment checks no keys (ACCOUNTS.key_check is false), so the
+        # workbench is what follows the card.
+        expect_in_form()
+
+        path = "/api/auth/register" if name == "create" else "/api/auth/login"
+        sent = [request for request in audit["requests"] if request["path"] == path]
+        assert [request["body"] for request in sent] == [{"email": EMAIL}], sent
+        # The topic never left the page, before the account or after it.
+        leaked = [line for line in audit["seen"] if TOPIC in line]
+        assert leaked == [], leaked
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "case": f"landing_topic_{name}", "viewport": viewport,
+                               "state": state, **audit})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
 def _verify_notice_case(browser, base: str, locale: str) -> dict:
     """Issue #1384: start-page verify notice on phone and collapsed desktop."""
     copy = COPY[locale]
@@ -1463,6 +1622,11 @@ def main() -> None:
                 _cross_tab_case(browser, base, locale, name)
                 for locale in ("en-US", "zh-CN")
                 for name in CROSS_TAB_CASES
+            ] + [
+                # The home page's box, at a phone's width in both languages (#1817).
+                _landing_topic_case(browser, base, locale, PHONE, name)
+                for locale in ("en-US", "zh-CN")
+                for name in LANDING_CASES
             ]
         finally:
             browser.close()
@@ -1477,6 +1641,7 @@ def main() -> None:
         "ended_session_cases_per_language_and_width": len(ENDED_CASES),
         "link_cases_per_language_and_width": len(LINK_CASES),
         "cross_tab_cases_per_language": len(CROSS_TAB_CASES),
+        "landing_topic_cases_per_language": len(LANDING_CASES),
         "account_mutations": sum(len(audit["requests"]) for audit in audits),
         "api_requests_reaching_server": len(reached_server),
         "paid_provider_requests": 0,

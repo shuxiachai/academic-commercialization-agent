@@ -2417,8 +2417,14 @@ function setSelectIfValid(select, value) {
 /* The values of a link that fills in the form (form_link.js), from the
  * moment the page opens until the form has been filled in; null without one.
  * Only the start page takes them: a run's page and the others leave the
- * fragment alone. */
+ * fragment alone. The topic typed on the home page travels the same way, and
+ * says where it came from (origin), because the form may not call it a link's
+ * (fillFromLink). */
 let formLink = null;
+
+// Where the values kept for the form came from: a link, or the home page's box.
+const LANDING_ORIGIN = "landing";
+const LANDING_TOPIC_MIN = 3;
 
 function takeFormLink() {
   if (location.pathname !== "/") return;
@@ -2434,12 +2440,64 @@ function takeFormLink() {
   keepFormLink(formLink);
 }
 
+/** Keeps the topic in the home page's box for the form, the way a link's
+ * values are kept (form_link.js): it waits in the tab until the form belongs
+ * to somebody. Nothing is sent before that. An empty box forgets what the box
+ * itself kept, and leaves a link's own values where they are. */
+function keepLandingTopic() {
+  const typed = String($("#landing-topic").value ?? "").trim();
+  if (!typed) {
+    if (formLink?.origin === LANDING_ORIGIN) {
+      formLink = null;
+      keepFormLink(null);
+    }
+    return;
+  }
+  formLink = { topic: typed, origin: LANDING_ORIGIN };
+  keepFormLink(formLink);
+}
+
+/** Whether the box says why it cannot carry a press yet: one or two
+ * characters are not a topic, and the note names the words for that. */
+function landingTopicTooShort() {
+  const typed = String($("#landing-topic").value ?? "").trim();
+  return typed.length > 0 && typed.length < LANDING_TOPIC_MIN;
+}
+
+function paintLandingTopicShort(short) {
+  const note = $("#landing-ask-short");
+  note.hidden = !short;
+  const text = note.hidden ? "" : t("topic_too_short");
+  // Written only when it changes, so a repaint is not announced again.
+  if (note.textContent !== text) note.textContent = text;
+  // The field is described by the note while it stands, as the composer's is by
+  // its own (paintTopicShort): the hint, and the reason a press opened nothing.
+  $("#landing-topic").setAttribute("aria-describedby",
+    note.hidden ? "landing-ask-hint" : "landing-ask-hint landing-ask-short");
+}
+
+/* What the box's button and Enter do, before the page knows whether sign-up
+ * is open and after: the same as "Create account", with the topic kept. */
+function pressLandingAsk(event) {
+  event.preventDefault();
+  if (landingTopicTooShort()) {
+    paintLandingTopicShort(true);
+    return false;
+  }
+  paintLandingTopicShort(false);
+  keepLandingTopic();
+  return true;
+}
+
 /* Fills in the form once it belongs to somebody, and once only. It sets
  * values and nothing else: no preview and no start follows from a link. A
- * value the form could not hold is left out, not cut. */
+ * value the form could not hold is left out, not cut. A topic typed on the
+ * home page is not a link's, so the note that says where it came from is
+ * left out, and a form that already had text says why the topic stayed out. */
 function fillFromLink() {
   if (!formLink) return;
   const given = formLink;
+  const typed = given.origin === LANDING_ORIGIN;
   formLink = null;
   keepFormLink(null);
   const fits = (field, value) => typeof value === "string"
@@ -2457,7 +2515,9 @@ function fillFromLink() {
     });
     saveComposerDraft();
   }
-  rerunLeftOut = [filled ? "form_link_filled" : "form_link_not_filled"];
+  rerunLeftOut = typed
+    ? (filled ? [] : ["landing_topic_not_filled"])
+    : [filled ? "form_link_filled" : "form_link_not_filled"];
   paintRerunNote();
 }
 
@@ -4955,9 +5015,19 @@ function paintLanding() {
     langSelect.value = lang.value;
     langSelect.dispatchEvent(new Event("change"));
   };
-  $("#landing-create").onclick = () => { landingPress = true; };
-  $("#landing-sign-in").onclick = () => { landingPress = false; };
-  $("#landing-sign-in-top").onclick = () => { landingPress = false; };
+  // The box above them takes its topic along, whichever of the three is
+  // pressed; an empty box forgets what the box kept (keepLandingTopic).
+  $("#landing-create").onclick = () => { keepLandingTopic(); landingPress = true; };
+  $("#landing-sign-in").onclick = () => { keepLandingTopic(); landingPress = false; };
+  $("#landing-sign-in-top").onclick = () => { keepLandingTopic(); landingPress = false; };
+  // Before the check answers, the box's press is kept as a button's is, and
+  // the topic waits in the tab for the form.
+  $("#landing-ask").onsubmit = (event) => {
+    if (pressLandingAsk(event)) landingPress = true;
+  };
+  $("#landing-topic").oninput = () => {
+    if (!landingTopicTooShort()) paintLandingTopicShort(false);
+  };
   $("#landing-keys-link").onclick = openLandingKeyGuide;
   paintLandingSamples();
   paintLandingRetention();
@@ -5071,9 +5141,16 @@ async function showLanding() {
         opening = false;
       }
     };
-    $("#landing-create").onclick = open(true);
-    $("#landing-sign-in").onclick = open(false);
-    $("#landing-sign-in-top").onclick = open(false);
+    // Each of the three takes the topic in the box along too, and the box's
+    // own button and Enter open the card for a new account.
+    const pressed = (creating) => () => { keepLandingTopic(); return open(creating)(); };
+    $("#landing-create").onclick = pressed(true);
+    $("#landing-sign-in").onclick = pressed(false);
+    $("#landing-sign-in-top").onclick = pressed(false);
+    $("#landing-ask").onsubmit = (event) => {
+      if (!pressLandingAsk(event)) return undefined;
+      return pressed(true)();
+    };
     // A link from elsewhere on the site that names the form it wants: the
     // sample reader's "Create account" and "Sign in". The fragment is taken
     // off the address so that Back, or a reload, does not open the form

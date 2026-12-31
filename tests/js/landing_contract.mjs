@@ -64,6 +64,12 @@ if (["signed_in", "a_signed_in_account_without_keys_reads_a_report_without_the_k
   disk.set("session-token", "fixture-token");
 }
 if (scenario === "logout_without_accounts_reloads") disk.set("access-code", "fixture-code");
+// A link that filled in the form while the visitor was signed out kept its
+// topic in this tab (form_link.js): the landing's box must leave it alone.
+const LINK_TOPIC = "a topic the visitor opened from a link";
+if (scenario === "the_home_page_box_forgets_only_what_it_kept") {
+  tab.set("form-link", JSON.stringify({ topic: LINK_TOPIC }));
+}
 
 const api = await import("../../web/static/js/api.js");
 const runView = await import("../../web/static/js/run.js");
@@ -3004,6 +3010,143 @@ const scenarios = {
     await settle();
     assert.deepEqual(f.reloads, [true], "A code deployment has no landing; sign-out reloads in place as it always did");
     assert.deepEqual(f.navigations, []);
+  },
+
+  // The box above the buttons (#1817): the topic a visitor already has in mind
+  // waits in the tab as a link's values do, and the form has it after signing
+  // up, without calling it a link's. Nothing is sent before the visitor is
+  // signed in, and nothing is previewed or started after.
+  async the_home_page_box_keeps_its_topic_for_the_form() {
+    const typed = "solid-state batteries for electric vehicles";
+    const f = fixture({ access: refused(ACCOUNTS) });
+    await settle();
+    assert.deepEqual(shown(f), { landing: true, workbench: false, gate: false });
+    const box = f.get("#landing-topic");
+    const short = f.get("#landing-ask-short");
+    const ask = f.get("#landing-ask");
+    // The hint and the button's words are the markup's and i18n's (test_landing_page.py
+    // holds both languages); here the box's behaviour is what is under test.
+    assert.equal(short.hidden, true, "Nothing is said about the box before it is used");
+
+    // One or two characters are not a topic: the card stays shut and the
+    // composer's own sentence says why.
+    box.value = "ab";
+    ask.onsubmit({ preventDefault() {} });
+    await settle();
+    assert.deepEqual(shown(f), { landing: true, workbench: false, gate: false }, "Two characters open nothing");
+    assert.equal(short.hidden, false);
+    assert.equal(short.textContent, "topic_too_short");
+    assert.equal(box.attributes["aria-describedby"], "landing-ask-hint landing-ask-short",
+      "The field is described by the reason its press opened nothing");
+    assert.equal(tab.get("form-link"), undefined, "and nothing is kept for the form");
+
+    // A topic: the card for a new account, as "Create account" opens it, and
+    // the topic kept in this tab.
+    box.value = typed;
+    ask.onsubmit({ preventDefault() {} });
+    await settle();
+    assert.equal(short.hidden, true, "A topic is worth pressing for");
+    assert.equal(box.attributes["aria-describedby"], "landing-ask-hint", "and the reason goes with the note");
+    assert.deepEqual(shown(f), { landing: true, workbench: false, gate: true });
+    assert.equal(f.get("#account-title").textContent, "account_title_create", "...in its create mode");
+    assert.deepEqual(JSON.parse(tab.get("form-link")), { topic: typed, origin: "landing" },
+      "The topic waits in the tab, marked as the home page's and not a link's");
+    assert.ok(!JSON.stringify(f.requests).includes("solid-state"),
+      "No request carried the topic before the visitor signed in");
+    assert.deepEqual(f.summaries.slice(1), [SCORES], "and nothing was previewed from it");
+    assert.equal(f.requests.filter((r) => r.url === "/api/runs").length, 0, "nor started");
+
+    // Signing up fills the form with it, once the form belongs to somebody.
+    f.get("#account-email-input").value = ACCOUNT.email;
+    f.get("#account-password").value = "a sufficiently long password";
+    f.get("#account-form").onsubmit({ preventDefault() {} });
+    await settle();
+    assert.equal(disk.get("session-token"), "fixture-token");
+    f.get("#byok-skip").onclick();
+    await settle();
+    assert.deepEqual(shown(f), { landing: false, workbench: true, gate: false }, "Signed up: the workbench");
+    assert.equal(f.get("#topic").value, typed, "The topic typed on the home page is in the form");
+    assert.equal(f.get("#rerun-note").hidden, true,
+      "A topic typed there is not a link's, so nothing says it was filled in from one");
+    assert.equal(f.get("#rerun-note").textContent, "");
+  },
+
+  // A form that already has text keeps it, and says why the home page's topic
+  // stayed out (#1817).
+  async the_home_page_topic_stays_out_of_a_form_that_has_text() {
+    const f = fixture({ access: refused(ACCOUNTS) });
+    await settle();
+    f.get("#landing-topic").value = "enzymatic recycling of PET";
+    f.get("#landing-ask").onsubmit({ preventDefault() {} });
+    await settle();
+    assert.deepEqual(shown(f), { landing: true, workbench: false, gate: true });
+    // Text the visitor had already put in the form, before signing up.
+    f.get("#topic").value = "what I was already writing";
+    f.get("#account-email-input").value = ACCOUNT.email;
+    f.get("#account-password").value = "a sufficiently long password";
+    f.get("#account-form").onsubmit({ preventDefault() {} });
+    await settle();
+    f.get("#byok-skip").onclick();
+    await settle();
+    assert.deepEqual(shown(f), { landing: false, workbench: true, gate: false });
+    assert.equal(f.get("#topic").value, "what I was already writing", "The form keeps its own text");
+    assert.equal(f.get("#rerun-note").hidden, false);
+    assert.equal(f.get("#rerun-note").textContent, "landing_topic_not_filled");
+    assert.equal(tab.get("form-link"), undefined, "and the topic is not kept for later");
+  },
+
+  // The three presses on the landing each take the box along: an empty box
+  // forgets what the box kept and leaves a link's own values alone (#1817).
+  async the_home_page_box_forgets_only_what_it_kept() {
+    const f = fixture({ access: refused(ACCOUNTS) });
+    await settle();
+    const box = f.get("#landing-topic");
+    const ask = f.get("#landing-ask");
+    assert.equal(JSON.parse(tab.get("form-link")).topic, LINK_TOPIC,
+      "The link that opened this tab is still waiting for the form");
+
+    // An empty box leaves the link's topic where it is.
+    f.get("#landing-sign-in").onclick();
+    await settle();
+    assert.deepEqual(shown(f), { landing: true, workbench: false, gate: true }, "Sign in opens the card");
+    assert.equal(JSON.parse(tab.get("form-link")).topic, LINK_TOPIC);
+    f.get("#gate-back").onclick();
+    await settle();
+
+    // A topic in the box is the later wish of the two.
+    box.value = "enzymatic recycling of PET";
+    f.get("#landing-create").onclick();
+    await settle();
+    assert.deepEqual(JSON.parse(tab.get("form-link")), { topic: "enzymatic recycling of PET", origin: "landing" },
+      "Create account takes the box's topic too");
+    f.get("#gate-back").onclick();
+    await settle();
+
+    // Emptied, the box forgets what the box kept.
+    box.value = "  ";
+    f.get("#landing-sign-in").onclick();
+    await settle();
+    assert.equal(tab.get("form-link"), undefined, "An emptied box forgets the topic it kept");
+    f.get("#gate-back").onclick();
+    await settle();
+    assert.deepEqual(shown(f), { landing: true, workbench: false, gate: false });
+
+    // A press made before the page knows whether sign-up is open is kept, as
+    // the buttons' presses are, and the topic with it.
+    const waiting = fixture({ access: refused(ACCOUNTS), hold: true });
+    await settle();
+    assert.deepEqual(shown(waiting), { landing: true, workbench: false, gate: false }, "No answer yet");
+    waiting.get("#landing-topic").value = "perovskite tandem cells";
+    waiting.get("#landing-ask").onsubmit({ preventDefault() {} });
+    await settle();
+    assert.deepEqual(shown(waiting), { landing: true, workbench: false, gate: false },
+      "Nothing opens while the check is still out");
+    waiting.answer();
+    await settle();
+    assert.deepEqual(shown(waiting), { landing: true, workbench: false, gate: true },
+      "The kept press opens the card once the answer is in");
+    assert.equal(waiting.get("#account-title").textContent, "account_title_create");
+    assert.deepEqual(JSON.parse(tab.get("form-link")), { topic: "perovskite tandem cells", origin: "landing" });
   },
 };
 

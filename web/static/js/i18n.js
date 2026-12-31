@@ -107,6 +107,7 @@ const STRINGS = {
     draft_paper_reattach: "Your attached paper was not kept across the reload. Attach it again before starting.",
     form_link_filled: "Filled in from a link. Check it before you start.",
     form_link_not_filled: "The link's topic was not filled in, because this form already has text.",
+    landing_topic_not_filled: "The topic from the home page was not filled in, because this form already has text.",
     rerun_plan_left: "The search plan confirmed for the earlier run was not carried over.",
     copy_link: "Copy link",
     msg_link_copied: "Link copied. Anyone who has it can read this run.",
@@ -1173,6 +1174,10 @@ const STRINGS = {
     landing_nav_samples: "Sample reports",
     landing_sign_in: "Sign in",
     landing_create: "Create account",
+    // The box above the buttons: the topic a visitor already has in mind, kept
+    // in the tab until the form can hold it (app.js keepLandingTopic).
+    landing_ask_button: "Continue with this topic",
+    landing_ask_hint: "Nothing starts yet. Once you have created an account or signed in, the topic is in the form.",
     landing_eyebrow: "For researchers, technology transfer offices, founders and investors",
     landing_title: "Paper in, cited commercialization triage out.",
     landing_lede: "Give it a research topic or a paper. Six AI agents assess how close the technology is to market and write a report scored for readiness, manufacturing, patents and market, with sources cited for its main conclusions, automated checks that flag figures the sources do not state, and the risks spelled out.",
@@ -1331,6 +1336,7 @@ const STRINGS = {
     draft_paper_reattach: "刷新页面不会保留已上传的论文，如需使用请重新上传。",
     form_link_filled: "内容由链接填入，开始前请核对。",
     form_link_not_filled: "表单里已有内容，链接带来的课题没有填入。",
+    landing_topic_not_filled: "表单里已有内容，你在首页输入的课题没有填入。",
     rerun_plan_left: "原评估开始前确认的检索方向没有带过来。",
     copy_link: "复制链接",
     msg_link_copied: "链接已复制。拿到链接的人都能查看这次运行。",
@@ -2310,6 +2316,8 @@ const STRINGS = {
     landing_nav_samples: "示例报告",
     landing_sign_in: "登录",
     landing_create: "创建账号",
+    landing_ask_button: "用这个课题继续",
+    landing_ask_hint: "现在不会开始评估。创建账号或登录后，课题已经填在表单里。",
     landing_eyebrow: "面向科研团队、技术转移办公室、创业者和投资人",
     // A zero-width space (\u200b) between the phrases marks the only places a
     // line may end: landing.css keeps the characters of a phrase together in

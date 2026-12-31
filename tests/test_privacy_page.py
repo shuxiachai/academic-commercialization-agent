@@ -407,9 +407,28 @@ class BrowserStorageClaimsTests(unittest.TestCase):
                            "account and cleared when an assessment starts, when you sign out, when another account "
                            "signs in or when you close the tab",
                            "你尚未提交的新评估表单（课题、报告语言、评分领域、决策场景以及是否附带过论文，不含论文文件本身），绑定到当前登录账号，并在评估开始、退出登录、切换其他账号或关闭标签页时清除"),
-        "form-link": ("if you opened a link that fills in the new-assessment form while signed out, the values of "
-                      "that link, until the form is filled in after you sign in or register in that tab",
-                      "你在未登录时打开过用来填写新评估表单的链接，则还有该链接带来的内容，直到你在这个标签页登录或注册、表单填好为止"),
+        "form-link": ("the topic you typed in the box on the home page, until the form is filled in after you "
+                      "sign in or register in that tab; and the values of a link that fills in the new-assessment "
+                      "form while signed out — the topic, the report language, the scoring profile, and the "
+                      "decision context's asset description, target application, decision owner and decision "
+                      "type — until the form is filled in after you sign in or register in that tab",
+                      "你在首页输入框里输入的课题，直到你在这个标签页登录或注册、表单填好为止；以及你在未登录时打开"
+                      "用来填写新评估表单的链接带来的内容——课题、报告语言、评分领域，以及决策场景中的资产或科研成果、"
+                      "目标应用、决策负责人和待作决策——直到你在这个标签页登录或注册、表单填好为止"),
+    }
+
+    # Every value a form link carries, in the words the page uses for it: what a
+    # link keeps in this tab is declared value by value, not called "the link's
+    # values" in one breath (review of #1857 — the topic was added and the rest
+    # stopped being named).
+    _FORM_LINK_VALUES = {
+        "topic": ("the topic", "课题"),
+        "language": ("the report language", "报告语言"),
+        "profile": ("the scoring profile", "评分领域"),
+        "asset_description": ("asset description", "资产或科研成果"),
+        "target_application": ("target application", "目标应用"),
+        "decision_owner": ("decision owner", "决策负责人"),
+        "decision_type": ("decision type", "待作决策"),
     }
 
     def setUp(self):
@@ -445,6 +464,24 @@ class BrowserStorageClaimsTests(unittest.TestCase):
         for key, (english, chinese) in self._CLAIMS.items():
             self.assertIn(english, self.browser_en, key)
             self.assertIn(chinese, self.browser_zh, key)
+
+    def test_every_value_a_form_link_carries_is_declared_in_both_languages(self):
+        """A value form_link.js reads is a value the page has to name.
+
+        The storage-key check above only sees the key. The page said "the values
+        of that link" until #1857 added the topic typed on the home page and the
+        rest of the values stopped being named, so each one is held here against
+        the list the script actually reads."""
+        source = (_ROOT / "web" / "static" / "js" / "form_link.js").read_text(encoding="utf-8")
+        listed = re.search(r"const NAMES = \[(.*?)\];", source, re.S)
+        self.assertIsNotNone(listed, "form_link.js still names the values it reads")
+        carried = re.findall(r'"([a-z_]+)"', listed[1])
+        self.assertEqual(sorted(carried), sorted(self._FORM_LINK_VALUES),
+                         "a value a link reads was added or removed: name it on the page too")
+        for name in carried:
+            english, chinese = self._FORM_LINK_VALUES[name]
+            self.assertIn(english, self.browser_en, name)
+            self.assertIn(chinese, self.browser_zh, name)
 
 
 if __name__ == "__main__":
