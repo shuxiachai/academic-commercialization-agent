@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 from academic_agent import report_checks
 from academic_agent.report_brief import brief_lines
-from academic_agent.report_display import _published_for_display
+from academic_agent.report_display import _ENTRY, _published_for_display, report_for_display
 from academic_agent.report_summary import DIMENSIONS, source_counts
 from api.models import (
     ResultCheck,
@@ -30,6 +30,10 @@ from api.models import (
     ResultSource,
     RunDecision,
     RunResult,
+    SampleDecision,
+    SampleLinks,
+    SampleResult,
+    SampleSource,
 )
 
 POLL_AFTER_SECONDS = 15
@@ -105,6 +109,20 @@ def _resumable(state: Mapping[str, Any], may_modify: bool | None) -> bool:
     return may_modify is not False and isinstance(nodes, list) and "retrieval" in nodes
 
 
+def _verdict(decision: RunDecision | SampleDecision | None) -> str | None:
+    stated = decision.conclusion if decision and decision.asked else None
+    return stated.verdict if stated and stated.status == "stated" else None
+
+
+def _brief(scores: object, numbers: ResultScores | None, shown: str | None, verdict: str | None,
+           language: str) -> dict[str, str | None]:
+    # The page draws no brief without an overall score, nor does the PDF.
+    if numbers is None or numbers.overall_score is None or shown is None:
+        return {}
+    lines = brief_lines(scores, shown, verdict=verdict, language=language)
+    return {"main_risk": lines["risk"], "first_step": lines["next_whole"] or lines["next"]}
+
+
 def build(run_id: str, state: Mapping[str, Any], *, may_modify: bool | None = None,
           decision: RunDecision | None = None, shown: str | None = None,
           scores: object = None, sources: object = None) -> RunResult:
@@ -125,13 +143,41 @@ def build(run_id: str, state: Mapping[str, Any], *, may_modify: bool | None = No
     elif name != "completed":
         facts = {"stage": state.get("stage") or None, "eta": state.get("eta"), "poll_after_seconds": POLL_AFTER_SECONDS}
     else:
-        stated = decision.conclusion if decision and decision.asked else None
-        verdict = stated.verdict if stated and stated.status == "stated" else None
+        verdict = _verdict(decision)
         numbers = _scores(scores)
         facts = {"conclusion": verdict, "scores": numbers, "sources": _sources(sources),
                  "checks": _checks(state, language), "links": _links(run_id, language, shown is not None)}
-        # The page draws no brief without an overall score, nor does the PDF.
-        if numbers and numbers.overall_score is not None and shown is not None:
-            lines = brief_lines(scores, shown, verdict=verdict, language=language)
-            facts |= {"main_risk": lines["risk"], "first_step": lines["next_whole"] or lines["next"]}
+        facts |= _brief(scores, numbers, shown, verdict, language)
     return RunResult(run_id=run_id, state=name, topic=state.get("topic") or "", language=language, **facts)
+
+
+def _listed_source(line: str) -> SampleSource | None:
+    """A line of a report's reference list; None for any other line."""
+    entry = _ENTRY.match(line)
+    if entry is None:
+        return None
+    published = _published_for_display(entry["id"], entry["published"], entry["why"])
+    return SampleSource(
+        id=entry["id"], title=entry["head"], url=entry["url"], credibility=entry["credibility"],
+        published_date=published if published[:4].isdigit() else None,    # "n.d."
+    )
+
+
+def build_sample(slug: str, topic: str, language: str, *, report: str | None = None, scores: object = None,
+                 decision: SampleDecision | None = None) -> SampleResult:
+    """The same answer for a committed sample.
+
+    `report` is the committed file, `scores` its scorecard, and `decision`
+    what /decision answers; each is None where it could not be read.
+    """
+    name = quote(slug, safe="")
+    verdict, numbers = _verdict(decision), _scores(scores)
+    shown = sources = None
+    if report is not None:
+        shown = report_for_display(report)
+        sources = [source for line in report.splitlines() if (source := _listed_source(line))]
+    return SampleResult(
+        slug=slug, topic=topic, language=language, conclusion=verdict, scores=numbers, sources=sources,
+        links=SampleLinks(report=f"/api/samples/{name}", page=f"/samples/{name}"),
+        **_brief(scores, numbers, shown, verdict, language),
+    )
