@@ -171,7 +171,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: apart from those that could not give a result.
 #: v46: the brief skips the Spanish and Arabic mode and decision-owner lines and
 #: reads "Ruta de comercialización primaria", "المسار التجاري الأساسي" and "البوابة 1".
-DISPLAY_MARK = "report-display:v46"
+#: v47: where the brief's summary sentence only repeats the reader's input, the
+#: first sentence of the summary with a citation is shown instead.
+DISPLAY_MARK = "report-display:v47"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

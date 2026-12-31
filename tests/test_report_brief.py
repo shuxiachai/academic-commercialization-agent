@@ -1248,6 +1248,53 @@ def test_a_spanish_and_an_arabic_section_that_open_with_mode_and_owner_give_the_
     _same(cases)
 
 
+def test_a_sentence_that_repeats_the_input_gives_way_to_the_first_cited_one():
+    """#1774: the brief gave the reader's own asset or decision back as the main result."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    english = ("The asset under assessment is a coating patent. The buyer wants a licence.",
+               "The coating halved corrosion in a field test.")
+    openings = [
+        english,
+        ("The asset under review is a coating patent. The buyer wants a licence.", english[1]),
+        ("L’actif évalué est un brevet de revêtement. L'acheteur veut une licence.",
+         "Le revêtement a réduit la corrosion de moitié."),
+        ("L'ACTIF ÉVALUÉ EST un brevet. L'acheteur veut une licence.", "La corrosion a baissé de moitié."),
+        ("拟许可资产为一项涂层专利。买方希望取得许可。", "该涂层在现场试验中将腐蚀减半。"),
+        ("擬授權的資產為一項塗層專利。買方希望取得授權。", "該塗層在現場試驗中將腐蝕減半。"),
+        ("対象資産は塗膜の特許である。買い手はライセンスを求めている。", "この塗膜は現場試験で腐食を半減させた。"),
+        ("評価対象資産は塗膜の特許である。買い手はライセンスを求めている。", "この塗膜は現場試験で腐食を半減させた。"),
+        ("A decisão fornecida é licenciar a patente. O comprador quer uma licença.",
+         "O revestimento reduziu a corrosão pela metade."),
+        ("يُقيّم هذا التقرير براءة طلاء. يريد المشتري ترخيصًا.", "خفّض الطلاء التآكل إلى النصف."),
+        ("يقيم هذا التقرير براءة طلاء. يريد المشتري ترخيصًا.", "خفّض الطلاء التآكل إلى النصف."),
+    ]
+    expected = []
+    for repeated, finding in openings:
+        inside, after = finding[:-1] + " [A1]" + finding[-1], finding + " [A1]"
+        expected += [(f"{repeated} {text}", finding) for text in (inside, after, after + " Market data are thin.")]
+        # In a paragraph of its own, or in a list.
+        expected += [(f"{repeated}\n\n{inside}", finding), (f"{repeated}\n\n- {after}\n- Two more [P1].", finding)]
+    repeated, finding = english
+    first = "The asset under assessment is a coating patent."
+    expected += [
+        # No citation at all: as before.
+        (f"{repeated} {finding}", first),
+        (f"{repeated}\n\n{finding}", first),
+        # A finding first: as before, with a citation further on.
+        (f"{finding} {repeated} Two rivals sell one [M1].", finding),
+        # A citation after a full stop is that sentence's, not the next one's.
+        (f"{repeated} [A1] {finding}", "The buyer wants a licence."),
+        # What is skipped today stays skipped, cited or not.
+        (f"{repeated} This report rests on 24 sources [A1].\n\n{finding} [A2]", finding),
+        (f"{repeated} This report rests on 24 sources [A1].", first),
+    ]
+    cases = [{"scores": scores, "markdown": _report(summary)} for summary, _ in expected]
+    for case, page, (summary, lead) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"])
+        assert (ours["summary"], page["summary"]) == (lead, lead), summary
+    _same(cases)
+
+
 def test_a_route_line_that_introduces_its_reasons_keeps_the_route():
     scores = {"overall_score": 50.0}
     en_reason = "- The industry has entered mass production."
