@@ -313,6 +313,17 @@ def test_the_preview_names_the_report_language_before_the_start(kind):
     assert "PASS preview_report_language" in result.stdout
 
 
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+@pytest.mark.parametrize("kind", ["read", "call_failed", "paper_not_found", "paper_lookup_failed"])
+def test_a_preview_of_an_identifier_names_the_paper_and_starts_on_its_title(kind, language):
+    node = shutil.which("node")
+    assert node, "Node is required for the identified-paper seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "preview_identified_paper", kind, language], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS preview_identified_paper" in result.stdout
+
+
 @pytest.mark.parametrize("interface", ["English", "Simplified Chinese"])
 @pytest.mark.parametrize("kind", ["offered", "simplified", "chosen", "other_answer"])
 def test_the_preview_offers_traditional_chinese_for_a_topic_typed_in_it(kind, interface):

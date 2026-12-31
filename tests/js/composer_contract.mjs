@@ -3304,6 +3304,55 @@ const scenarios = {
     assert.ok(start, 'The run is started');
     assert.equal(JSON.parse(start.options.body).language, 'German');
   },
+  async preview_identified_paper() {
+    // A DOI as the topic: which paper it is for, and a run named after the paper (#1714).
+    const [kind, language] = process.argv.slice(3);
+    const f = fixture(new Map(), { language });
+    api.setAccessCode('fixture-code');
+    f.run('planPreviewEnabled = true');
+    const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+    const doi = 'https://doi.org/10.2139/ssrn.7388871';
+    const title = 'Membranes for <b>flow</b> batteries: $& cost';
+    const missing = kind === 'paper_not_found' || kind === 'paper_lookup_failed';
+    f.topic(doi);
+    const submitted = f.submit();
+    f.respond(0, { planned: kind === 'read', resolved: !missing, no_plan_reason: kind === 'read' ? null : kind,
+      search_topic: missing ? doi : 'flow battery membranes', aliases: [], components: [],
+      identified_paper: missing ? null : { title, url: doi, source: 'crossref' } });
+    await submitted;
+    await settle();
+    const panel = f.get('#plan-panel');
+    const line = byId(panel, 'plan-paper');
+    if (missing) {
+      const said = {
+        English: { paper_not_found: "No paper was found for this DOI or arXiv ID. Check it, or type the paper's title.",
+          paper_lookup_failed: "The paper's record could not be read just now. Try again, or type the paper's title." },
+        'Simplified Chinese': { paper_not_found: '没有找到这个 DOI 或 arXiv 编号对应的论文。请核对，或直接填论文标题。',
+          paper_lookup_failed: '暂时读不到这篇论文的记录。请重试，或直接填论文标题。' },
+      }[language][kind];
+      assert.equal(panel.children[1].textContent, said);
+      assert.equal(line, null);
+      assert.equal(byId(panel, 'plan-start'), null, 'Nothing to start');
+      assert.ok(byId(panel, 'plan-edit'));
+      // "Try again" must work with the same topic; a paper that does not exist is not asked for twice.
+      const again = f.submit();
+      await settle();
+      const asked = f.requests.filter((r) => r.url === '/api/plan').length;
+      assert.equal(asked, kind === 'paper_lookup_failed' ? 2 : 1);
+      if (asked === 2) f.respond(f.requests.length - 1, { detail: 'Stop.' }, 503);
+      await again;
+      return;
+    }
+    assert.equal(line.textContent, language === 'English' ? `This link is for: ${title}` : `这个链接对应的论文：${title}`);
+    if (kind === 'read') {
+      const field = panel.children.findIndex((child) => byId(child, 'plan-topic'));
+      assert.ok(field > panel.children.indexOf(line), 'Said above the search phrase');
+    }
+    byId(panel, 'plan-start').listeners.click();
+    await settle();
+    const start = f.requests.find((r) => r.url === '/api/runs' && r.options?.method === 'POST');
+    assert.equal(JSON.parse(start.options.body).topic, title);
+  },
   async preview_offers_traditional() {
     // 電動機車換電站 on Auto gave a Simplified report, and only the report said so (#1782).
     const [kind, ui] = process.argv.slice(3);
