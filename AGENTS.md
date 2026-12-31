@@ -316,6 +316,7 @@ persistent removal returns to the gate without reloading into another identity.
 This is not global logout or transactional shared storage. Receipt recovery
 now has a separate opt-in contract below.
 See the [cross-tab identity contract](docs/results-2026-09-08-browser-access-identity.md).
+Explicit account sign-out or deletion also clears other tabs with that same sign-in; access-code selections remain document-scoped.
 
 First-party paid requests also leave a credential-free tab-session warning
 before dispatch. Refresh and uncertain replies block new paid intent until

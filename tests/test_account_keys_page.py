@@ -150,7 +150,7 @@ def test_the_page_asks_the_server_and_keeps_nothing():
         assert line in app, line
     # A copy left by the earlier design is removed at boot and at sign-out; signing out removes nothing from the account.
     assert "i18n.apply();\n// A copy of an account's keys left in this browser by the earlier design.\napi.discardBrowserKeys();" in app
-    out = app.split("async function exitCredentials() {", 1)[1].split("\n}\n", 1)[0]
+    out = app.split("async function clearCredentials(", 1)[1].split("\n}\n", 1)[0]
     assert "const rememberedCleared = api.discardBrowserKeys();" in out and "removeSavedKeys" not in out
     assert "if (byokCleared && codeCleared && sessionCleared && receiptsCleared && rememberedCleared) {" in out
     # Saved keys leave the page: not in the tab's slot, not in the fields.
