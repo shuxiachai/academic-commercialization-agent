@@ -180,8 +180,11 @@ const STRINGS = {
     // The search preview, before the start button (app.js paintPlanLanguage); names by the menu's values.
     report_language_line: "The report will be written in {language}.",
     report_language_change: "Change language",
+    report_language_use_traditional: "Use Traditional Chinese",
     report_language_English: "English",
     report_language_Chinese: "Chinese",
+    // Not a menu value: said only where the line also offers Traditional Chinese.
+    "report_language_Simplified Chinese": "Simplified Chinese",
     "report_language_Traditional Chinese": "Traditional Chinese",
     report_language_Japanese: "Japanese",
     report_language_Korean: "Korean",
@@ -1391,8 +1394,10 @@ const STRINGS = {
     auto_lang: "自动语言",
     report_language_line: "报告将用{language}撰写。",
     report_language_change: "更改语言",
+    report_language_use_traditional: "改用繁體中文",
     report_language_English: "英文",
     report_language_Chinese: "中文",
+    "report_language_Simplified Chinese": "简体中文",
     "report_language_Traditional Chinese": "繁体中文",
     report_language_Japanese: "日文",
     report_language_Korean: "韩文",

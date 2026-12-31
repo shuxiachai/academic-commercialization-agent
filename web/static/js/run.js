@@ -1499,6 +1499,8 @@ const PLAN_STRINGS = {
     quota_own: "{text}; runs on your own keys count too",
     unresolved: "No technology or research subject could be identified in this description. "
       + "Name the technology, for example “sodium-ion batteries for grid storage”.",
+    unresolved_url: "This is a web address, and the page behind it is not opened here. "
+      + "Type the title of the paper or the name of the technology instead, or attach the PDF.",
     unavailable: "The search preview is unavailable ({reason}). You can start anyway; the run will choose its own search terms.",
     limit: "Today's search previews are used up. You can start anyway; the run will choose its own search terms.",
     no_answer: "The model did not answer, so the search could not be previewed. "
@@ -1591,6 +1593,7 @@ const PLAN_STRINGS = {
     quota_unread: "使用 1 次今日额度（剩余次数暂时读不到）",
     quota_own: "{text}；自带 API Key 的运行也计入",
     unresolved: "没能从描述中识别出可评估的技术或研究对象。请写明具体技术，例如“钠离子电池用于电网储能”。",
+    unresolved_url: "这是一个网址，这里不会打开它指向的网页。请改填论文标题或技术名称，或者附加 PDF。",
     unavailable: "检索方向预览暂不可用（{reason}）。可以直接开始，由系统自动确定检索词。",
     limit: "今天的检索预览次数已用完。可以直接开始，由系统自动确定检索词。",
     no_answer: "模型没有应答，无法预览检索方向。可以直接开始，由系统自动确定检索词。",

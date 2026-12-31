@@ -3353,6 +3353,57 @@ const scenarios = {
     const start = f.requests.find((r) => r.url === '/api/runs' && r.options?.method === 'POST');
     assert.equal(JSON.parse(start.options.body).topic, title);
   },
+  async preview_offers_traditional() {
+    // 電動機車換電站 on Auto gave a Simplified report, and only the report said so (#1782).
+    const [kind, ui] = process.argv.slice(3);
+    const f = fixture(new Map(), { language: ui });
+    api.setAccessCode('fixture-code');
+    f.run('planPreviewEnabled = true');
+    const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+    const menu = f.get('#language');
+    // The fixture keeps one listener per event; a real choice in the menu is heard by all of them.
+    const heard = [];
+    menu.dispatchEvent = (event) => { heard.push([event.type, menu.value]); menu.listeners[event.type]?.(event); };
+    menu.value = kind === 'chosen' ? 'Chinese' : '';
+    f.topic({ simplified: '固态电池在电动汽车中的应用', chosen: '太陽能' }[kind] ?? '電動機車換電站');
+    const submitted = f.submit();
+    assert.equal(f.requests[0].url, '/api/plan');
+    f.respond(0, { planned: true, resolved: true, search_topic: 'battery swapping stations', aliases: [], components: [],
+      report_language: kind === 'other_answer' ? 'Japanese' : 'Simplified Chinese' });
+    await submitted;
+    await settle();
+    const panel = f.get('#plan-panel');
+    const line = () => byId(panel, 'plan-language').children[0].textContent;
+    const offer = () => byId(panel, 'plan-language-traditional');
+    const chinese = ui === 'Simplified Chinese';
+    assert.ok(byId(panel, 'plan-language-change'), 'The way to the menu stays');
+    if (kind !== 'offered') {
+      const named = kind === 'other_answer' ? ['Japanese', '日文'] : ['Chinese', '中文'];
+      assert.equal(line(), chinese ? `报告将用${named[1]}撰写。` : `The report will be written in ${named[0]}.`);
+      assert.equal(offer(), null);
+      return;
+    }
+    assert.equal(line(), chinese ? '报告将用简体中文撰写。' : 'The report will be written in Simplified Chinese.');
+    assert.equal(offer().textContent, chinese ? '改用繁體中文' : 'Use Traditional Chinese');
+    assert.equal(menu.value, '', 'Nothing is chosen without a press');
+
+    menu.disabled = true;
+    offer().listeners.click();
+    assert.equal(menu.value, '', 'Locked with the menu while a run is submitted');
+    menu.disabled = false;
+    offer().listeners.click();
+    assert.equal(menu.value, 'Traditional Chinese');
+    assert.deepEqual(heard, [['change', 'Traditional Chinese']], 'Announced as a choice in the menu is');
+    assert.equal(line(), chinese ? '报告将用繁体中文撰写。' : 'The report will be written in Traditional Chinese.');
+    assert.equal(offer(), null);
+    assert.ok(byId(panel, 'plan-language-change'), 'The way to the menu stays after the press');
+    byId(panel, 'plan-start').listeners.click();
+    await settle();
+    assert.equal(f.requests.filter((r) => r.url === '/api/plan').length, 1, 'No second preview');
+    const start = f.requests.find((r) => r.url === '/api/runs' && r.options?.method === 'POST');
+    assert.ok(start, 'The run is started');
+    assert.equal(JSON.parse(start.options.body).language, 'Traditional Chinese');
+  },
   async preview_topic_choice() {
     // Programmatic topic choices must obey the same preview ownership rule as typing.
     const kind = process.argv[3];
@@ -5635,6 +5686,49 @@ const scenarios = {
     const noAccount = fixture(new Map(), { language, narrow: true });
     assert.equal(noAccount.get("#verify-notice").hidden, true);
     assert.equal(noAccount.get("#compose-verify-notice").hidden, true);
+  },
+  async unresolved_url_preview() {
+    const language = process.argv[3] || "English";
+    const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+    const runCase = async (topic) => {
+      const f = fixture(new Map(), { language });
+      api.setAccessCode("fixture-code");
+      f.run("planPreviewEnabled = true");
+      f.topic(topic);
+      const submitted = f.submit();
+      assert.equal(f.requests[0].url, "/api/plan");
+      f.respond(0, { planned: true, resolved: false, search_topic: "", aliases: [], components: [], report_language: "English" });
+      await submitted;
+      await settle();
+      const panel = f.get("#plan-panel");
+      const lede = panel.children.find((child) => child.className === "plan-panel__lede")?.textContent;
+      return {
+        lede,
+        hasStart: byId(panel, "plan-start") !== null,
+        hasLanguage: byId(panel, "plan-language") !== null,
+      };
+    };
+
+    const expectedUrl = language === "English"
+      ? "This is a web address, and the page behind it is not opened here. Type the title of the paper or the name of the technology instead, or attach the PDF."
+      : "这是一个网址，这里不会打开它指向的网页。请改填论文标题或技术名称，或者附加 PDF。";
+    const expectedGeneric = language === "English"
+      ? "No technology or research subject could be identified in this description. Name the technology, for example “sodium-ion batteries for grid storage”."
+      : "没能从描述中识别出可评估的技术或研究对象。请写明具体技术，例如“钠离子电池用于电网储能”。";
+
+    for (const urlTopic of ["https://patents.google.com/patent/US11756744B1/en", "http://example.org/paper"]) {
+      const res = await runCase(urlTopic);
+      assert.equal(res.lede, expectedUrl, urlTopic);
+      assert.equal(res.hasStart, false, urlTopic);
+      assert.equal(res.hasLanguage, false, urlTopic);
+    }
+
+    for (const otherTopic of ["solar cells https://example.org/a", "asdf"]) {
+      const res = await runCase(otherTopic);
+      assert.equal(res.lede, expectedGeneric, otherTopic);
+      assert.equal(res.hasStart, false, otherTopic);
+      assert.equal(res.hasLanguage, false, otherTopic);
+    }
   },
 };
 assert.ok(scenarios[process.argv[2]], "Unknown contract scenario");
