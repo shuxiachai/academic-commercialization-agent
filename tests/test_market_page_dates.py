@@ -8,6 +8,7 @@ from datetime import date
 
 from academic_agent import source_pipeline
 from academic_agent.evidence import EvidenceSource
+from academic_agent.page_dates import page_publication_date
 from academic_agent.source_pipeline import _date_market_pages, collect_source_collection
 from api.retrieval_health import run_lanes
 from tests.test_source_pipeline import (
@@ -96,6 +97,19 @@ def test_a_failing_late_or_future_page_stays_undated_without_holding_up_the_run(
     assert audit.accepted_source_ids == ["M4"]
     assert audit.rejected_reasons == ["M1: page could not be read", "M2: page not read within 0.2 s",
                                       "M3: no publication date found"]
+
+
+def test_an_unread_page_and_a_page_without_a_date_get_different_notes(monkeypatch):
+    pages = {"https://e.test/no-date": "<html><body>Published on 12 March 2024</body></html>",
+             "https://e.test/read-2026-08-12": "<html></html>"}
+    monkeypatch.setattr("academic_agent.page_dates.fetch_html", pages.get)
+    sources = [source("M1", "https://e.test/refused"), source("M2", "https://e.test/no-date"),
+               source("M3", "https://e.test/refused-2026-08-12"), source("M4", "https://e.test/read-2026-08-12")]
+
+    audit = _date_market_pages(sources, ACCESSED, page_publication_date)
+    assert [s.published_date for s in sources] == [None, None, date(2026, 8, 12), date(2026, 8, 12)]
+    assert audit.accepted_source_ids == ["M3", "M4"]
+    assert audit.rejected_reasons == ["M1: page could not be read", "M2: no publication date found"]
 
 
 def _collect(**kwargs):

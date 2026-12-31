@@ -79,6 +79,14 @@ def test_malformed_markup_and_json_yield_no_date_not_an_error():
 def test_an_unreadable_page_falls_back_to_the_url_only():
     with patch.object(page_dates, "fetch_html", return_value=None):
         assert page_dates.page_publication_date("https://e.test/2024/08/09/x", TODAY) == (date(2024, 8, 9), "url_path")
+        assert page_dates.page_publication_date("https://e.test/x-2024-08-09", TODAY) == (date(2024, 8, 9), "url_path")
+        assert page_dates.page_publication_date("https://e.test/x", TODAY) == (None, "unread")
+        assert page_dates.page_publication_date("https://e.test/x-2026-10-23", TODAY) == (None, "unread")
+
+
+@pytest.mark.parametrize("page", [html(), ""])
+def test_a_page_that_was_read_and_states_no_date_is_not_called_unread(page):
+    with patch.object(page_dates, "fetch_html", return_value=page):
         assert page_dates.page_publication_date("https://e.test/x", TODAY) == (None, "none")
 
 
@@ -127,6 +135,53 @@ def test_the_date_window_and_the_iso_shape_are_exact(value, expected):
 ])
 def test_only_a_full_date_in_the_path_itself_counts(url, expected):
     assert date_from_url(url, TODAY) == expected
+
+
+@pytest.mark.parametrize("path,expected", [
+    ("/news/some-title-2026-08-12", date(2026, 8, 12)),
+    ("/news/2023-08-21", date(2023, 8, 21)),
+    ("/a-2026-05-26.html", date(2026, 5, 26)),
+    ("/news/some_title_2026-08-12", date(2026, 8, 12)),
+    ("/news/some-title-2026-08-12/", date(2026, 8, 12)),
+    ("/a-2026-05-26.html/", date(2026, 5, 26)),
+    ("/a-2026-05-26?page=2#top", date(2026, 5, 26)),        # a query or fragment is not the path
+    ("/a-1999-12-31", date(1999, 12, 31)),
+    ("/a-2026-10-22", date(2026, 10, 22)),                  # the access day itself
+    ("/a-2026-10-23", None),                                # one day later
+    ("/a-1989-12-31", None),                                # before the window
+    ("/report-2026-08", None),                              # no day: not a date
+    ("/item-2026-13-40", None),
+    ("/item-2026-12-40", None),
+    ("/item-2026-13-01", None),
+    ("/item-2026-02-30", None),                             # well formed, impossible
+    ("/item-2026-8-12", None),
+    ("/2026-08-12-some-title", None),                       # only the very end counts
+    ("/2026-08-12/some-title", None),
+    ("/a-2026-08-12-2", None),
+    ("/a-2026-08-123", None),
+    ("/a-2026-08-12.pdf", None),
+    ("/a-2026-08-12xhtml", None),
+    ("/a-2026-08-12//", None),
+    ("/item12026-08-12", None),                             # the end of a longer number
+    ("/v2026-08-12", None),
+    ("/a?d=/2026-08-12", None),
+    ("/fair-2026-08-10-2026-08-12", None),                  # a range says how long an event lasts
+    ("/fair-2026-08-10_2026-08-12", None),
+    ("/fair-2026-08-10/2026-08-12.html", None),
+    ("/fair-2026-08-10-to-2026-08-12", None),
+    ("/how-to-2026-08-12", date(2026, 8, 12)),
+])
+def test_a_full_date_at_the_very_end_of_the_path_counts(path, expected):
+    assert date_from_url("https://e.test" + path, TODAY) == (expected, "url_path" if expected else "none")
+
+
+def test_the_date_at_the_end_of_the_path_comes_after_every_other_one():
+    url = "https://e.test/2026/03/04/story-2026-05-06"
+    assert date_from_url(url, TODAY) == (date(2026, 3, 4), "url_path")
+    assert date_from_url("https://e.test/2026/02/30/story-2026-05-06", TODAY) == (date(2026, 5, 6), "url_path")
+    page = html('<meta name="pubdate" content="2025-03-15">')
+    assert date_from_html(page, "https://e.test/story-2026-05-06", TODAY) == (date(2025, 3, 15), "meta")
+    assert date_from_html(html(), "https://e.test/story-2026-05-06", TODAY) == (date(2026, 5, 6), "url_path")
 
 
 @pytest.mark.parametrize("source_type,url,expected", [
