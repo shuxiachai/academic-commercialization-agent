@@ -434,9 +434,11 @@ class SampleHeadTests(_Case):
                 # What a sample is: an old run kept as written, with its date and model.
                 self.assertIn(sample.committed, description)
                 self.assertIn(sample.model, description)
-                # Nothing else about the card moved.
-                for key in ("og:type", "og:site_name", "og:image", "og:image:width", "og:image:height",
-                            "og:image:alt", "twitter:card"):
+                # Public samples have their own manually built picture. The
+                # general card still belongs to the list and private runs.
+                self.assertEqual(head.tags["og:image"], [f"{self.origin}/static/brand/samples/{sample.slug}.png"])
+                self.assertIn(sample.title, head.tags["og:image:alt"][0])
+                for key in ("og:type", "og:site_name", "og:image:width", "og:image:height", "twitter:card"):
                     self.assertEqual(head.tags[key], list_head.tags[key], key)
                 self.assertNotIn("robots", head.tags)
                 # Below the head, only the list and the reader are the sample's own.

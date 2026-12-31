@@ -698,6 +698,16 @@ run keeps the site's general card. The list of samples, and a listed sample's
 scores, stated conclusion and report, are in the served HTML
 (`api/sample_html.py`), for a reader that runs no script.
 
+After adding a public sample or changing its title, scores or stated
+conclusion, run `uv run --group e2e python scripts/build_sample_cards.py`
+(with Chromium installed) and commit the PNGs and `manifest.json` under
+`web/static/brand/samples/`. The script names its font stack and records the
+actual fonts used; Chinese needs Heiti SC/PingFang SC, WenQuanYi Zen Hei or
+Microsoft YaHei/Noto Sans CJK SC. Check the cards at about 400 px wide.
+Only public samples use these pictures; a sample with no picture, the list,
+the home page and shared runs keep the general picture. No image is drawn
+on a request.
+
 Each indexable page also carries `<link rel="canonical">` with that same
 address, so that a search engine reading it at a second host (this
 deployment also answers at the address Railway issued) keeps one copy. The

@@ -1,0 +1,129 @@
+{
+  "size": [
+    1280,
+    640
+  ],
+  "font_stack": "Arial, \"Liberation Sans\", \"Heiti SC\", \"PingFang SC\", \"WenQuanYi Zen Hei\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", sans-serif",
+  "samples": {
+    "perovskite-silicon-tandem": {
+      "words": {
+        "brand": "Academic Commercialization Assessment",
+        "kind": "Public sample report",
+        "title": "Perovskite-silicon tandem solar cells",
+        "score_label": "Overall score",
+        "score": "69.3 / 100",
+        "readiness": "TRL 7 (score 7.3 / 9)",
+        "conclusion_label": "The report's stated conclusion",
+        "conclusion": "Decision applicability and conclusion: DEFER.",
+        "notice": "Historical sample · 2026-11-20 · Not a current market view"
+      },
+      "fonts": [
+        "Arial"
+      ],
+      "sha256": "94cd4b1b1f89b0875cb84bb35bd26163b54b66f7a603dd91e4ccc2997eff9c97"
+    },
+    "continuous-glucose-monitoring": {
+      "words": {
+        "brand": "Academic Commercialization Assessment",
+        "kind": "Public sample report",
+        "title": "Continuous glucose monitoring for diabetes",
+        "score_label": "Overall score",
+        "score": "74.0 / 100",
+        "readiness": "TRL 9",
+        "conclusion_label": "",
+        "conclusion": "",
+        "notice": "Historical sample · 2026-11-08 · Not a current market view"
+      },
+      "fonts": [
+        "Arial"
+      ],
+      "sha256": "d25dbe9f4edb130cf794e33dbdcb57d9f26cfd8fe15f79af8bf717c675cdaaff"
+    },
+    "robotic-assisted-surgery": {
+      "words": {
+        "brand": "Academic Commercialization Assessment",
+        "kind": "Public sample report",
+        "title": "Robotic-assisted surgery",
+        "score_label": "Overall score",
+        "score": "70.3 / 100",
+        "readiness": "TRL 8",
+        "conclusion_label": "",
+        "conclusion": "",
+        "notice": "Historical sample · 2026-11-08 · Not a current market view"
+      },
+      "fonts": [
+        "Arial"
+      ],
+      "sha256": "ab0635edb7fee321c31be604074187d51907d63df974137cb32981422dedef5c"
+    },
+    "pig-kidney-xenotransplantation": {
+      "words": {
+        "brand": "Academic Commercialization Assessment",
+        "kind": "Public sample report",
+        "title": "Pig kidney xenotransplantation",
+        "score_label": "Overall score",
+        "score": "60.6 / 100",
+        "readiness": "TRL 7",
+        "conclusion_label": "",
+        "conclusion": "",
+        "notice": "Historical sample · 2026-11-08 · Not a current market view"
+      },
+      "fonts": [
+        "Arial"
+      ],
+      "sha256": "921ca6ea018c4af5b33ec444bf75c0db3568b08bc72f3b171e02ab81c62709cc"
+    },
+    "space-based-solar-power": {
+      "words": {
+        "brand": "Academic Commercialization Assessment",
+        "kind": "Public sample report",
+        "title": "Space-based solar power",
+        "score_label": "Overall score",
+        "score": "49.6 / 100",
+        "readiness": "TRL 5",
+        "conclusion_label": "",
+        "conclusion": "",
+        "notice": "Historical sample · 2026-11-08 · Not a current market view"
+      },
+      "fonts": [
+        "Arial"
+      ],
+      "sha256": "ab9c2579aebab8761a3591b70304ddcde2ffe8db93ad160d50c3abd6ec11087e"
+    },
+    "uhvdc-transmission-zh": {
+      "words": {
+        "brand": "Academic Commercialization Assessment",
+        "kind": "公开示例报告",
+        "title": "特高压直流输电",
+        "score_label": "总分",
+        "score": "74.9 / 100",
+        "readiness": "TRL 9",
+        "conclusion_label": "",
+        "conclusion": "",
+        "notice": "历史示例 · 2026-11-08 · 不代表最新市场判断"
+      },
+      "fonts": [
+        "Arial",
+        "Heiti SC"
+      ],
+      "sha256": "2d59bb527d6cb57313d7429cde403131763fe9b5c1c9e194ec7df2f7b2b8fd67"
+    },
+    "hyperloop": {
+      "words": {
+        "brand": "Academic Commercialization Assessment",
+        "kind": "Public sample report",
+        "title": "Hyperloop",
+        "score_label": "Overall score",
+        "score": "48.6 / 100",
+        "readiness": "TRL 5",
+        "conclusion_label": "",
+        "conclusion": "",
+        "notice": "Historical sample · 2026-10-21 · Not a current market view"
+      },
+      "fonts": [
+        "Arial"
+      ],
+      "sha256": "a857a1942b4895c7d1fa44af489d57b39547d6ff4e972ac0d90d19f91f9392e7"
+    }
+  }
+}

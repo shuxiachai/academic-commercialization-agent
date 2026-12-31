@@ -67,6 +67,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 from xml.sax.saxutils import escape as _xml
 
@@ -315,6 +316,74 @@ def _set_meta(page: str, attribute: str, key: str, value: str) -> str:
 
 _SITE_NAME = "Academic Commercialization Assessment"
 
+# Only the manually drawn public samples have individual pictures. Neither
+# this directory nor the manifest is derived from a requested run address.
+SAMPLE_CARDS = Path(__file__).resolve().parents[1] / "web/static/brand/samples"
+SAMPLE_CARD_SIZE = (1280, 640)
+SAMPLE_CARD_FIELDS = ("brand", "kind", "title", "score_label", "score", "readiness",
+                      "conclusion_label", "conclusion", "notice")
+
+
+def sample_card_words(entry: dict) -> dict[str, str]:
+    """Drawing inputs for a public sample, also checked against its manifest.
+
+    Keep the report's language and the reader's TRL rounding. A conclusion
+    is quoted only when the same reader found one explicitly stated; a high
+    score is never permission to invent a GO recommendation.
+    """
+    overall, _, readiness = sample_facts(entry)
+    conclusion = samples.sample_decision(entry["slug"])["conclusion"]
+    stated = conclusion is not None and conclusion.get("status") == "stated"
+    chinese = entry.get("language") == "Simplified Chinese"
+    return {
+        "brand": _SITE_NAME,
+        "kind": "公开示例报告" if chinese else "Public sample report",
+        "title": entry["title"],
+        "score_label": ("总分" if chinese else "Overall score") if overall else "",
+        "score": overall or "",
+        "readiness": readiness or "",
+        "conclusion_label": ("报告明确给出的结论" if chinese else "The report's stated conclusion") if stated else "",
+        "conclusion": conclusion["statement"] if stated else "",
+        "notice": (f"历史示例 · {entry['committed']} · 不代表最新市场判断" if chinese
+                   else f"Historical sample · {entry['committed']} · Not a current market view"),
+    }
+
+
+def sample_card_alt(words: dict[str, str]) -> str:
+    """The image's visible words in reading order, without empty labels."""
+    return " · ".join(words[key] for key in SAMPLE_CARD_FIELDS if words[key])
+
+
+def _sample_picture(page: str, entry: dict) -> str:
+    """Select a committed picture, or retain the general card unchanged.
+
+    Alt comes from the drawing manifest, not newer text the old PNG might
+    not contain. Tests require regeneration when sample facts change. A
+    deployment missing an image or its metadata can still serve the sample.
+    No drawing tool is imported or invoked on a request.
+    """
+    slug = entry["slug"]
+    origin = origin_of(page)
+    if origin is None or slug not in {sample.slug for sample in samples.SAMPLES}:
+        return page
+    try:
+        manifest = json.loads((SAMPLE_CARDS / "manifest.json").read_text(encoding="utf-8"))
+        card = manifest["samples"][slug]
+        words = card["words"]
+        if (manifest["size"] != list(SAMPLE_CARD_SIZE) or not isinstance(words, dict)
+                or set(words) != set(SAMPLE_CARD_FIELDS)
+                or not all(isinstance(value, str) for value in words.values())
+                or not all(words[key] for key in ("brand", "kind", "title", "notice"))
+                or not (SAMPLE_CARDS / f"{slug}.png").is_file()):
+            return page
+    except (OSError, ValueError, KeyError, TypeError):
+        return page
+    page = _set_meta(page, "property", "og:image", f"{origin}/static/brand/samples/{quote(slug, safe='')}.png")
+    page = _set_meta(page, "property", "og:image:alt", sample_card_alt(words))
+    for dimension, value in zip(("width", "height"), SAMPLE_CARD_SIZE, strict=True):
+        page = _set_meta(page, "property", f"og:image:{dimension}", str(value))
+    return page
+
 
 def _sample_json_ld(entry: dict, description: str, address: str) -> str:
     """What the page is, said to a search engine: an article, and its place on
@@ -357,7 +426,9 @@ def sample_page(page: str, entry: dict) -> str:
     each gain the sample's name after the list's address, by one function, so
     the two say the same address for a sample whenever they do for the list.
     The sample's structured data follows that link and takes its address.
-    What is below the head is api/sample_html.py's.
+    Its image is the manually built public-sample picture when present;
+    otherwise the general card stays. What is below the head is
+    api/sample_html.py's.
 
     A crawler that runs no script (every link-preview crawler, and several
     search engines) read six pages with one title and one address before
@@ -370,6 +441,7 @@ def sample_page(page: str, entry: dict) -> str:
     page = _set_meta(page, "name", "description", description)
     page = _set_meta(page, "property", "og:title", card)
     page = _set_meta(page, "property", "og:description", description)
+    page = _sample_picture(page, entry)
     slug = html.escape(quote(entry["slug"], safe=""), quote=True)
 
     def under_the_list(match: re.Match[str]) -> str:
