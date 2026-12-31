@@ -919,7 +919,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v49`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v50`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1079,6 +1079,10 @@ that carries a citation. Without one, the sentence stays.
 In v49, simplified Chinese mode words drop a repeated bracketed copy (for example
 "决策支持（决策支持）" becomes "决策支持"), while keeping brackets that add new
 words.
+In v50, the brief keeps a group of source IDs when the sentence needs it — after
+`只有`, `仅有`, `僅有`, `来自`, `來自`, `根据`, `根據` or the English words `by`,
+`from`, `in`, `per` or `see`, or directly before `的` — while dropping all other
+source IDs as before.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

@@ -1704,9 +1704,20 @@ function fullStopEnds(before, after) {
   return !LOWERCASE_WORD.test(after.trimStart()) && !NEVER_ENDS.test(before);
 }
 
+// A citation that the sentence itself leans on ("只有 [A7] 的…", "in [A2]"):
+// dropping it would leave a grammatical hole in the brief (#1840).
+const NEEDED_BEFORE = /(?:只有|仅有|僅有|来自|來自|根据|根據|\b(?:by|from|in|per|see))\s*$/iu;
+const NEEDED_AFTER = /^\s*的/u;
+
 /** Text without its citations, bold marks and spare spaces. */
 function cleaned(text) {
-  return text.replace(CITATION_GROUP, "").replace(/\*\*/g, "")
+  return text
+    .replace(CITATION_GROUP, (match, offset, source) => (
+      NEEDED_BEFORE.test(source.slice(0, offset))
+        || NEEDED_AFTER.test(source.slice(offset + match.length))
+        ? match : ""
+    ))
+    .replace(/\*\*/g, "")
     .replace(MARK_AFTER_OPEN, "$1").replace(MARK_BEFORE_CLOSE, "$1")
     .replace(/\(\s*\)|（\s*）/g, "")
     .replace(/\s+/g, " ").replace(/\s+([,.;:!?，。；：！？、।])/gu, "$1").trim();

@@ -177,7 +177,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: "不建议许可（NO-GO）" and "建议推进（GO）".
 #: v49: simplified Chinese mode words drop a repeated bracketed copy such as
 #: "决策支持（决策支持）".
-DISPLAY_MARK = "report-display:v49"
+#: v50: the brief keeps a source ID group when the sentence depends on it
+#: (after 只有/仅有/僅有/来自/來自/根据/根據 or by/from/in/per/see, or before 的).
+DISPLAY_MARK = "report-display:v50"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

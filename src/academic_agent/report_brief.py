@@ -229,9 +229,23 @@ def _full_stop_ends(before: str, after: str) -> bool:
     return not _lowercase_word(after.lstrip(_WS_CHARS)) and not _NEVER_ENDS.search(before)
 
 
+_NEEDED_BEFORE = re.compile(
+    _js(r"(?:只有|仅有|僅有|来自|來自|根据|根據|\b(?:by|from|in|per|see))\s*\Z"),
+    _AI,
+)
+_NEEDED_AFTER = re.compile(_js(r"^\s*的"), _A)
+
+
 def _cleaned(text: str) -> str:
     """result.js cleaned(): citations, bold marks and spare spaces taken out."""
-    clean = _CITATION_RUN.sub("", text).replace("**", "")
+    clean = _CITATION_RUN.sub(
+        lambda m: (
+            m.group()
+            if _NEEDED_BEFORE.search(text[:m.start()]) or _NEEDED_AFTER.match(text[m.end():])
+            else ""
+        ),
+        text,
+    ).replace("**", "")
     clean = _MARK_AFTER_OPEN.sub(r"\1", clean)
     clean = _MARK_BEFORE_CLOSE.sub(r"\1", clean)
     clean = _EMPTY_BRACKETS.sub("", clean)
