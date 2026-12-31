@@ -643,6 +643,14 @@ _DISPLAY_LEGENDS: dict[str, str] = {
     "Arabic":     "*رموز المراجع: **A** = ورقة أكاديمية · **P** = براءة اختراع · **M** = مصدر سوقي أو صناعي*",
     "Hindi":      "*संदर्भ कोड: **A** = शैक्षणिक शोधपत्र · **P** = पेटेंट · **M** = बाज़ार/उद्योग स्रोत*",
 }
+# evidence._PATENT_DISCLAIMERS["English"]["text"]. A copy for the same reason
+# as _LEGEND_EN; tests/test_report_display.py holds it to the original.
+_PATENT_DISCLAIMER_EN = "Patent analysis is preliminary research, not legal advice or a freedom-to-operate opinion."
+# The English disclaimer line, shown in the language of the heading above it
+# for the languages evidence._PATENT_DISCLAIMERS has no entry for.
+_DISPLAY_PATENT_DISCLAIMERS: dict[str, str] = {
+    "Hindi": "पेटेंट विश्लेषण केवल प्रारंभिक शोध है; यह न तो कानूनी सलाह है और न ही स्वतंत्र संचालन (Freedom-to-Operate) संबंधी राय।",
+}
 _NOTES = "\n## Reviewer Notes\n"
 _NOTES_ZH = "\n## 自动校对记录\n"       # result.js NOTES_HEADING finds the fold by either
 
@@ -1007,6 +1015,19 @@ def _sections(body: str, language: str) -> str:
     return "\n".join(lines)
 
 
+def _patent_disclaimer(body: str, language: str) -> str:
+    """Replace only a line that is exactly the English patent disclaimer."""
+    localized = _DISPLAY_PATENT_DISCLAIMERS.get(language)
+    if localized is None:
+        return body
+    lines = body.split("\n")
+    for index, line in enumerate(lines):
+        bare = line.rstrip()
+        if bare == _PATENT_DISCLAIMER_EN:
+            lines[index] = localized + line[len(bare):]
+    return "\n".join(lines)
+
+
 def _notes_heading(report: str, language: str) -> str:
     """The last such heading is the pipeline's (evidence.py reads it with rpartition)."""
     if language != "Simplified Chinese":
@@ -1211,8 +1232,11 @@ def _after_the_scope(
         else:
             ending = "\r\n" if refs.endswith("\r\n") else ("\n" if refs.endswith("\n") else "")
             refs = refs.rstrip("\r\n") + f"\n\n{sentence}{ending}"
-    shown = (text_for_display(_sections(body, heading_language), heading_language) + refs
-             + text_for_display(notes, heading_language))
+    shown = (
+        text_for_display(_patent_disclaimer(_sections(body, heading_language), heading_language), heading_language)
+        + refs
+        + text_for_display(notes, heading_language)
+    )
     return _notes_heading(
         _references(shown, language, heading_language, unread_patent_pages),
         language,
