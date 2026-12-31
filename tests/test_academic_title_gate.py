@@ -435,6 +435,102 @@ class AcademicElementGateTests(TestCase):
         self.assertEqual(audit.accepted_source_ids, ["A1"])
 
 
+_LEVITATION_ABSTRACT = (
+    "This study measures the drag and the energy use of a capsule that travels in a low-pressure tube "
+    "at several speeds."
+)
+_NAMING_TITLES = (
+    "Aerodynamic design of the Hyperloop concept",
+    "Energy consumption of a Hyperloop capsule at subsonic speed",
+    "The economic case for building Hyperloop networks across borders",
+)
+
+
+class TopicNameTests(TestCase):
+    """#1768: a topic typed in another script leaves no user word for the gate."""
+
+    def test_a_name_is_a_word_written_with_a_capital_in_mid_sentence(self) -> None:
+        names = pipeline._topic_names
+        self.assertEqual(names(_HYPERLOOP_PLAN, _NAMING_TITLES), {"hyperloop"})
+        # Three times are needed, and the same paper from both searches counts once.
+        self.assertEqual(names(_HYPERLOOP_PLAN, [*_NAMING_TITLES[:2], *_NAMING_TITLES[:2]]), frozenset())
+        # The first word of a title has a capital whatever it is.
+        self.assertEqual(names(_HYPERLOOP_PLAN, [
+            f"Hyperloop {rest}" for rest in ("capsules under heavy crosswind", "tunnels with lower costs",
+                                             "networks across several borders")
+        ]), frozenset())
+        # As often without a capital is still a name, more often is not.
+        small = [f"modelling the hyperloop under heavy {load} loads" for load in ("wind", "heat", "snow", "seismic")]
+        self.assertEqual(names(_HYPERLOOP_PLAN, [*_NAMING_TITLES, *small[:3]]), {"hyperloop"})
+        self.assertEqual(names(_HYPERLOOP_PLAN, [*_NAMING_TITLES, *small]), frozenset())
+
+    def test_title_case_and_capitals_name_nothing(self) -> None:
+        for change in (str.title, str.upper):
+            with self.subTest(change=change.__name__):
+                self.assertEqual(
+                    pipeline._topic_names(_HYPERLOOP_PLAN, [change(title) for title in _NAMING_TITLES]), frozenset())
+
+    def test_a_form_with_a_number_is_one_name(self) -> None:
+        titles = (
+            "Absence of superconductivity in LK-99 at ambient conditions",
+            "Synthesis and magnetic properties of LK\u201199 single crystals",
+            "First-principles study of the electronic structure of LK\u201099",
+        )
+        self.assertEqual(pipeline._topic_names("LK-99 room-temperature superconductor", titles), {"lk-99"})
+
+    def test_an_ordinary_word_is_no_name(self) -> None:
+        titles = (
+            "Recent progress in solid-state battery electrolytes",
+            "Thermal runaway of a large battery pack in electric vehicles",
+            "Life cycle assessment of battery recycling",
+            "The European Battery regulation and its effect on recycling",
+            "Lessons from the Faraday Battery challenge for later programmes",
+            "What the Global Battery alliance means for smaller producers",
+        )
+        self.assertEqual(pipeline._topic_names("Battery recycling", titles[:3]), frozenset())
+        # Capitals from other names, no more often than the plain word: only then would it be one.
+        self.assertEqual(pipeline._topic_names("Battery recycling", [
+            *titles, "Costs of battery collection in rural regions"]), frozenset())
+
+    def _collected(self, titles, wanted, *, names_from_titles, user_topic="", synonyms=None, lane="cited"):
+        found = [_openalex_work(title, index=index, abstract=_LEVITATION_ABSTRACT)
+                 for index, title in enumerate(titles, start=10)]
+        target = _openalex_work(wanted, abstract=_LEVITATION_ABSTRACT)
+        openalex = Mock(spec=pipeline.OpenAlexClient, last_error=None)
+        openalex.search_recent.return_value = [*found, target] if lane == "recent" else found
+        openalex.search.side_effect = lambda query, **_: (
+            [target] if lane == ("cited" if query == _HYPERLOOP_PLAN else "alias") else [])
+        openalex.fetch_referenced_works.return_value = []
+        s2 = Mock(spec=pipeline.SemanticScholarClient, last_error=None)
+        pubmed = Mock(spec=pipeline.PubMedClient, last_error=None)
+        arxiv = Mock(spec=pipeline.ArxivClient, last_error=None)
+        # The other providers keep the gate they had.
+        s2.search.return_value = [{"title": "Hyperloop on trial", "abstract": _LEVITATION_ABSTRACT,
+                                   "externalIds": {"DOI": "10.1234/s2"}}]
+        pubmed.search.return_value = arxiv.search.return_value = []
+        sources, _ = pipeline._collect_academic_primary(
+            _HYPERLOOP_PLAN, openalex, s2, _DATE, maximum_sources=20, synonyms=synonyms,
+            pubmed=pubmed, arxiv=arxiv, user_topic=user_topic, names_from_titles=names_from_titles,
+        )
+        return [source.title for source in sources]
+
+    def test_a_title_with_only_the_name_is_kept_in_every_openalex_search(self) -> None:
+        wanted = "Hyperloop: a new mode of transport"
+        self.assertFalse(pipeline._academic_title_matches(wanted, _HYPERLOOP_PLAN))
+        for lane, synonyms in (("recent", None), ("cited", None), ("alias", ["Evacuated tube transport"])):
+            with self.subTest(lane=lane):
+                kept = self._collected(_NAMING_TITLES, wanted, names_from_titles=True, synonyms=synonyms, lane=lane)
+                self.assertIn(wanted, kept)
+                self.assertNotIn("Hyperloop on trial", kept)
+
+    def test_without_a_name_the_gate_decides_as_before(self) -> None:
+        wanted = "Hyperloop: a new mode of transport"
+        in_title_case = [title.title() for title in _NAMING_TITLES]
+        self.assertNotIn(wanted, self._collected(in_title_case, wanted, names_from_titles=True))
+        # A topic typed in Latin letters keeps the gate measured for it.
+        self.assertNotIn(wanted, self._collected(_NAMING_TITLES, wanted, names_from_titles=False))
+
+
 class AcademicLaneWiringTests(TestCase):
     def _gate_calls(self, call):
         seen = []
@@ -495,6 +591,7 @@ class AcademicLaneWiringTests(TestCase):
 
         cases = {
             "hyperloop": ("hyperloop", _HYPERLOOP_PLAN, "hyperloop"),
+            "Arabic": ("هايبرلوب", _HYPERLOOP_PLAN, ""),
             "request": (
                 "We are building an LLM for scriptwriting; assess its value",
                 "large language models for scriptwriting",
@@ -521,6 +618,7 @@ class AcademicLaneWiringTests(TestCase):
                         openalex=object(), s2=object(), accessed_date=_DATE,
                     )
                 self.assertEqual(seen["user_topic"], anchor)
+                self.assertEqual(seen["names_from_titles"], name == "Arabic")
 
 
 _FARM_USER = "vertical farming for fresh produce"
