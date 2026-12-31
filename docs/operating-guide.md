@@ -916,7 +916,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v44`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v45`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1057,7 +1057,11 @@ the card quoted at most two sentences there and left the rest out. Of the last
 point it lists only the first sentence, because nothing shows where that point
 ends. List entries on the card are worded as the report shows them ("GO /
 NO-GO", not "GO/NO_GO") in every language, not only in Korean and German.
-In v44, the automated-checks line counts the checks that do not cover the report
+In v44, the note above the reference list that counts the patent pages that could
+not be read is in the report's language for ten more languages (Spanish,
+Portuguese, French, German, Italian, Japanese, Korean, Russian, Arabic and
+Hindi). Any other language still gets the English one.
+In v45, the automated-checks line counts the checks that do not cover the report
 (two of them never read a Spanish one, for example) apart from those that could
 not give a result: "2 of 5 checks found no problem; 1 could not give a result;
 2 don't cover this report".
