@@ -603,3 +603,19 @@ def test_merge_refusal_responses_preserves_metadata_and_deduplicates_sentences()
     assert "application/json" in merged["content"]
     assert set(merged["headers"]) == {"Retry-After", "X-Error-Code"}
     assert "headers" not in main._merge_refusal_responses({404: {"description": "Missing"}})[404]
+
+
+def test_run_operations_are_described_including_paid_ones():
+    """Catch a schema that does not warn a client before it starts paid work."""
+    paths = app.openapi()["paths"]
+
+    for path, operations in paths.items():
+        if path == "/api/runs" or path.startswith("/api/runs/"):
+            for method, operation in operations.items():
+                assert operation.get("description"), f"{method.upper()} {path}"
+
+    for path, cost in (("/api/runs", "spends money"),
+                       ("/api/runs/{run_id}/resume", "pays for the rest")):
+        description = paths[path]["post"]["description"]
+        for phrase in (cost, "runs for the day", "Idempotency-Key"):
+            assert phrase in description, f"{path}: {phrase}"

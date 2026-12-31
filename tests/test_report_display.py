@@ -1257,11 +1257,59 @@ def test_unread_patent_pages_note_is_added_to_references_by_language():
                                unread_patent_pages=(("P1", "P3"), 4))
     assert "這次有 2 個專利頁面沒有讀到（共 4 個），以下專利可能缺少申請人和日期：P1, P3。" in zh_tw
 
-    fr = report_for_display(_delivered("French"), "French", unread_patent_pages=(("P2",), 5))
-    assert (
+    # Two pages of five, so that a text with the two numbers swapped fails.
+    expected = {
+        "Spanish": (
+            "Esta vez no se pudieron leer 2 de 5 páginas de patentes. "
+            "Pueden faltar solicitantes y fechas en: P1, P3."
+        ),
+        "Portuguese": (
+            "Desta vez não foi possível ler 2 de 5 páginas de patentes. "
+            "Podem faltar requerentes e datas em: P1, P3."
+        ),
+        "French": (
+            "Cette fois, 2 pages de brevets sur 5 n'ont pas pu être lues. "
+            "Des déposants et des dates peuvent manquer pour : P1, P3."
+        ),
+        "German": (
+            "Diesmal konnten 2 von 5 Patentseiten nicht gelesen werden. "
+            "Anmelder und Daten können fehlen bei: P1, P3."
+        ),
+        "Italian": (
+            "Questa volta non è stato possibile leggere 2 pagine di brevetti su 5. "
+            "Potrebbero mancare richiedenti e date per: P1, P3."
+        ),
+        "Japanese": (
+            "今回は特許ページ 5 件のうち 2 件を読み取れませんでした。"
+            "次の特許では出願人と日付が欠けている可能性があります：P1, P3。"
+        ),
+        "Korean": (
+            "이번에는 특허 페이지 5개 중 2개를 읽지 못했습니다. "
+            "다음 특허에는 출원인과 날짜가 빠져 있을 수 있습니다: P1, P3."
+        ),
+        "Russian": (
+            "В этот раз не удалось прочитать страницы патентов: 2 из 5. "
+            "Заявители и даты могут отсутствовать для: P1, P3."
+        ),
+        "Arabic": (
+            "تعذّرت هذه المرة قراءة 2 من أصل 5 من صفحات براءات الاختراع. "
+            "قد تكون أسماء مقدّمي الطلبات والتواريخ ناقصة في: P1, P3."
+        ),
+        "Hindi": (
+            "इस बार 5 में से 2 पेटेंट पृष्ठ पढ़े नहीं जा सके। "
+            "इन पेटेंटों में आवेदक और तिथियाँ छूटी हो सकती हैं: P1, P3।"
+        ),
+    }
+    for language, sentence in expected.items():
+        shown = report_for_display(_delivered(language), language, unread_patent_pages=(("P1", "P3"), 5))
+        assert sentence in shown, language
+        assert "patent pages could not be read" not in shown, language
+
+    # A language without a text still gets the English one.
+    assert report_display.unread_patent_pages_note(("P2",), 5, "Dutch") == (
         "1 of 5 patent pages could not be read this time. "
         "Applicants and dates may be missing for: P2."
-    ) in fr
+    )
 
     no_legend = "# Report\n\n## References\n\n[P1] Title. Google. Published: 2024-01-01. Accessed: 2026-10-21. Type: patent. Credibility: high. Rationale: Note. https://patents.google.com/patent/US1/en\n"
     shown_no_legend = report_for_display(no_legend, "English", unread_patent_pages=(("P1",), 1))

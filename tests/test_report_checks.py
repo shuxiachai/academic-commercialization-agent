@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from academic_agent.report_checks import COPY, checks_line, rows, verdict
+from academic_agent.report_checks import COPY, checks_line, outside, rows, verdict
 from api.audit_projection import project_audit_metadata
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +52,14 @@ _CLEAR = {
     "report_audit": {"status": "completed", "findings": 0, "citation_scope_checked": 3},
     "authority_coverage": {"status": "complete"},
     "component_coverage": {"status": "complete"},
+}
+
+# What the two checks that never read a Spanish report leave in its record.
+_SPANISH = {
+    "consistency": None,
+    "report_audit": {"status": "unavailable", "findings": 0, "reason": "unsupported_report_language"},
+    "authority_coverage": {"status": "not_applicable"},
+    "component_coverage": {"status": "not_applicable"},
 }
 
 # Every state a summary can be in, for each check: absent, each status, and a damaged one.
@@ -141,13 +149,31 @@ def test_the_words_are_the_page_s():
     ({"claim_grounding": {"status": "completed", "checked": "twelve"}},
      "6 of 7 checks found no problem; 1 could not give a result",
      "7 项检查中 6 项未发现问题，1 项无法给出结论"),
+    # #1778: a check that never reads such a report is not one that gave no result.
+    ({**_SPANISH, "claim_grounding": {"status": "partial", "checked": 5, "ungrounded": 0, "unverifiable": 0}},
+     "2 of 5 checks found no problem; 1 could not give a result; 2 don't cover this report",
+     "5 项检查中 2 项未发现问题，1 项无法给出结论，2 项不适用于本报告"),
+    (_SPANISH, "3 of 5 checks found no problem; 2 don't cover this report", "5 项检查中 3 项未发现问题，2 项不适用于本报告"),
+    ({"report_audit": {"status": "not_applicable", "findings": 0}},
+     "6 of 7 checks found no problem; 1 doesn't cover this report", "7 项检查中 6 项未发现问题，1 项不适用于本报告"),
+    ({"report_audit": {"status": "failed"}, "claim_grounding": {"status": "not_applicable"}},
+     "5 of 7 checks found no problem; 1 could not give a result; 1 doesn't cover this report",
+     "7 项检查中 5 项未发现问题，1 项无法给出结论，1 项不适用于本报告"),
+    # A summary that can't be read doesn't say that the check left the report out.
+    ({**_SPANISH, "consistency": {"blockers": "none"}},
+     "3 of 5 checks found no problem; 1 could not give a result; 1 doesn't cover this report",
+     "5 项检查中 3 项未发现问题，1 项无法给出结论，1 项不适用于本报告"),
+    # Something was flagged: the line is about that alone.
+    ({**_SPANISH, "failed_domains": ["patents"]},
+     "1 of 5 checks flagged something to read before relying on this report (Source coverage)",
+     "5 项检查中有 1 项提出了提醒，使用本报告前建议先看一下（来源覆盖）"),
 ])
 def test_the_line_says_what_the_page_says_and_names_what_was_found(tmp_path, change, english, chinese):
     record = _read({**_CLEAR, **change})
     pages = _page([(record, language) for language in _LANGUAGES], tmp_path)
     for language, page, expected, title in zip(
             _LANGUAGES, pages, (english, chinese), ("Automated checks", "自动检查"), strict=True):
-        assert verdict(rows(record), language) == page["label"]
+        assert verdict(rows(record), language, outside(record)) == page["label"]
         assert expected.startswith(page["label"])
         assert checks_line(record, language) == (title, expected)
 
@@ -164,7 +190,18 @@ def test_every_state_of_every_check_reads_as_on_the_page(tmp_path):
     for (record, language), page in zip(cases, _page(cases, tmp_path), strict=True):
         found = rows(record)
         assert sorted([COPY[language][check], tone] for check, tone in found) == sorted(page["rows"]), record
-        assert verdict(found, language) == page["label"], record
+        assert verdict(found, language, outside(record)) == page["label"], record
+
+
+def test_a_traditional_chinese_pdf_names_the_checks_that_do_not_cover_the_report():
+    record = _read({**_CLEAR, **_SPANISH})
+    assert checks_line(record, "Traditional Chinese")[1] == "5 項檢查中有 3 項未發現問題，2 項不適用於本報告"
+    # Their rows say what they said: no result, which is no pass.
+    assert {check for check, tone in rows(record) if tone == "muted"} == outside(record) == {
+        "rel_consistency", "rel_report_audit"}
+    record = _read({**_CLEAR, **_SPANISH, "claim_grounding": {"status": "failed"}})
+    assert checks_line(record, "Traditional Chinese")[1] == (
+        "5 項檢查中有 2 項未發現問題，1 項無法得出結果，2 項不適用於本報告")
 
 
 def test_no_checks_at_all_is_said_as_the_page_says_it(tmp_path):

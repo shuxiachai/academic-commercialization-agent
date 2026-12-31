@@ -1664,6 +1664,13 @@ const CONTEXT_NOTE = /上述决策背景为委托方提供的未经核实数据|
 function restatesContext(sentence) {
   return CONTEXT_NOTE.test(sentence) || new Set(sentence.match(/决策(?:方|事项|期限)为|決策(?:方|者|事項|期限)為/gu) ?? []).size >= 2;
 }
+// A sentence that repeats the asset or the decision the reader typed in, by
+// its opening words (#1774): 6 of 124 saved reports had one as their summary.
+// The sentence after it often repeats the input too, so what stands in for it
+// is a sentence that names its source.
+const RESTATES_INPUT = /^(?:the asset under (?:assessment|review) is\b|l['’]actif [éÉ]valu[éÉ] est\b|(?:拟|擬)(?:许可|投资|评估|授權|投資|評估)的?(?:资产|資產)(?:为|是|為)|(?:評価)?対象資産は|a decis[ãÃ]o fornecida [éÉ]|يقيم هذا التقرير)/iu;
+const ARABIC_VOWEL_MARKS = /[\u064b-\u0652]/gu;
+const restatesInput = sentence => RESTATES_INPUT.test(sentence.replace(ARABIC_VOWEL_MARKS, ""));
 
 // Where a full stop is not the end of a sentence. Until 2026-11-12 every one
 // was, and the brief's two quoted lines stopped wherever a report wrote a
@@ -1721,6 +1728,20 @@ function sentencesOf(text) {
   return sentences.filter(Boolean);
 }
 
+/** For each of the block's `sentences`, whether it carries a citation: inside
+ * it or directly after its full stop. sentencesOf() takes citations off, so a
+ * citation is placed by how many characters, spaces apart, come before it. */
+function citedSentences(block, sentences) {
+  const solid = text => text.replace(/\s+/g, "").length;
+  const places = [...block.matchAll(CITATION_GROUP)].map(match => solid(cleaned(block.slice(0, match.index))));
+  let end = 0;
+  return sentences.map(sentence => {
+    const start = end;
+    end += solid(sentence);
+    return places.some(place => place > start && place <= end);
+  });
+}
+
 /** The text as the brief quotes it: whole, or cut at a word with an ellipsis; null when empty. */
 function quoted(sentence) {
   if (sentence.length > BRIEF_SENTENCE_LIMIT) {
@@ -1756,10 +1777,13 @@ function quotedAtClause(sentence) {
 /** The first sentence of the report's own executive summary that is about
  * the technology, or null. Paragraphs and list items are read in the order
  * written; a summary that says nothing but what the report is shows the
- * first sentence of its first paragraph, as it always did. */
+ * first sentence of its first paragraph, as it always did. Where the sentence
+ * only repeats the reader's input, the first one with a citation is shown, if
+ * the summary has any. */
 function executiveSummaryLead(markdown) {
   let inside = false;
   let first = null;
+  let restated = null;
   for (const line of markdown.split(/\r?\n/)) {  // saved reports carry either line ending
     if (/^##\s/.test(line)) { inside = SUMMARY_HEADINGS.test(line); continue; }
     if (/^#\s/.test(line) || !inside) continue;
@@ -1773,9 +1797,17 @@ function executiveSummaryLead(markdown) {
     const sentences = sentencesOf(block);
     if (!item) first ??= sentences[0] ?? null;
     // "Key findings:" on a line of its own only leads in.
-    const at = sentences.findIndex(s => !ABOUT_THE_REPORT.test(s) && !REPORT_MODE.test(s) && !restatesContext(s)
-      && !(s.length <= LABEL_LIMIT && /[:：]$/.test(s)));
+    const says = s => !ABOUT_THE_REPORT.test(s) && !REPORT_MODE.test(s) && !restatesContext(s)
+      && !(s.length <= LABEL_LIMIT && /[:：]$/.test(s));
+    const at = sentences.findIndex(says);
     if (at < 0) continue;
+    if (restated !== null || restatesInput(sentences[at])) {
+      restated ??= sentences[at];
+      const cited = citedSentences(block, sentences);
+      const finding = sentences.find((s, i) => cited[i] && says(s));
+      if (finding) return finding;
+      continue;
+    }
     const title = at === 0 ? block.match(/^\*\*[^*]+\*\*/) : null;
     const heads = title && sentences.length > 1 && sentences[0].length <= TITLE_LIMIT
       && sentencesOf(title[0])[0] === sentences[0];
@@ -1783,7 +1815,7 @@ function executiveSummaryLead(markdown) {
     const gap = /[。！？]$/u.test(sentences[0]) ? "" : " ";
     return heads ? sentences[0] + gap + sentences[1] : sentences[at];
   }
-  return first;
+  return restated ?? first;
 }
 
 // The writer's contract opens the recommendations by saying what the section
@@ -1791,7 +1823,7 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|نمط التقييم|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -1822,13 +1854,13 @@ const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:�
   + "|(?:唯一)?(?:首選|首要|主要|主導|主)(?:商業化|商品化|事業化)?(?:路線|路徑|途徑)"
   + "|(?:(?:유일한|단일)\\s*)?주요?\\s*(?:상업화\\s*)?경로|primärer kommerzialisierungsweg"
   + "|主(?:たる)?(?:事業化|商業化)?ルート"
-  + "|ruta (?:primaria|principal)(?: de comercialización)?"
+  + "|ruta (?:(?:primaria|principal)(?: de comercialización)?|de comercialización (?:primaria|principal))"
   + "|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
   + "|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
   + "|itin[éÉ]raire (?:de commercialisation )?principal"
   + "|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
   + "|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
-  + "|المسار(?: التجاري)? الرئيسي(?: المقترح)?";
+  + "|المسار(?: التجاري)? (?:الرئيسي|الأساسي)(?: (?:المقترح|الواحد))?";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议|建議)"
   + LABEL_REMARK + "\\s*(?:[:：.。।]|は、)\\s*", "iu");
@@ -1952,7 +1984,7 @@ const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho 
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
   "^(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
-  + "|[Ээ][Тт][Аа][Пп]|المرحلة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*[\\d一二三四五六七八九十]+"
+  + "|[Ээ][Тт][Аа][Пп]|المرحلة|البوابة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*[\\d一二三四五六七八九十]+"
   + "|[\\d一二三四五六七八九十]+\\s*단계"
   + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|階段|關[口卡]?|里程碑|ゲート|门槛|フェーズ|ステージ))"
   + LABEL_REMARK + "\\s*(?:[:：.。\\-–—→]|$)", "iu");
@@ -2091,11 +2123,13 @@ const withoutSiteName = (title) => {
  * was a lower-rated source than the best one in 39, and the reference list
  * named the same source as the registry in 195.
  *
- * Equally rated sources stay in the order the scorecard cites them. Putting
- * the more recent first was measured on the same runs and not adopted: it
- * changes 78 of the 196 picks (79 on run pages), mostly swapping a cited
- * review for a paper published days before the run. */
-function pickEvidence(ids, sources, references = null) {
+ * Equally rated sources prefer the one the dimension's rationale mentions
+ * first (whole-number id match, so "A1" doesn't match "A12"), and otherwise
+ * stay in the order the scorecard cites them. Putting the more recent first
+ * was measured on the same runs and not adopted: it changes 78 of the 196
+ * picks (79 on run pages), mostly swapping a cited review for a paper
+ * published days before the run. */
+function pickEvidence(ids, sources, references = null, rationale = null) {
   if (!ids.length) return null;
   const rows = new Map();
   if (detailRecord(sources)) {
@@ -2110,8 +2144,19 @@ function pickEvidence(ids, sources, references = null) {
       if (entry) rows.set(id, { title: entry.label, credibility_tier: entry.credibility, published_date: entry.published });
     }
   }
-  const known = ids.map(id => ({ id, row: rows.get(id) }));
-  known.sort((a, b) => (TIER_RANK[a.row?.credibility_tier] ?? 3) - (TIER_RANK[b.row?.credibility_tier] ?? 3));
+  const reason = typeof rationale === "string" ? rationale : "";
+  const mentionPos = (id) => {
+    if (!reason) return Infinity;
+    const match = new RegExp(`(?<![A-Za-z0-9])${id}(?!\\d)`).exec(reason);
+    return match ? match.index : Infinity;
+  };
+  const known = ids.map(id => ({ id, row: rows.get(id), pos: mentionPos(id) }));
+  known.sort((a, b) => {
+    const rankDiff = (TIER_RANK[a.row?.credibility_tier] ?? 3) - (TIER_RANK[b.row?.credibility_tier] ?? 3);
+    if (rankDiff !== 0) return rankDiff;
+    if (a.pos !== b.pos) return a.pos - b.pos;
+    return 0;
+  });
   const { id, row } = known[0];
   if (!row) return { id };
   const tier = TIER_RANK[row.credibility_tier] !== undefined ? row.credibility_tier : null;
@@ -2333,7 +2378,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     // Cut for the brief where it is long; the whole sentence travels with it.
     summary: lead ? quotedAtClause(lead) : null,
     summaryWhole: lead && lead.length > BRIEF_SENTENCE_LIMIT ? lead : null,
-    evidence: pickEvidence(citedIds, sources, references),
+    evidence: pickEvidence(citedIds, sources, references, base ? scores[base + "_rationale"] : null),
     risk,
     // Cut like the summary, and like it the whole sentence travels along: the
     // run that prompted this showed a first step ending "may be the…" and no
@@ -4593,8 +4638,10 @@ export function reliabilityRows(progress) {
     // conclusions, so a Japanese or German report simply is not covered — and
     // reporting that as a pass would be the exact overclaim this panel exists
     // to prevent. A run with no report was not checked for a plainer reason.
-    rows.push({ id: "consistency", tone: "muted", label: t("rel_consistency"),
-                detail: t(ranWithoutReport(progress) ? "rel_consistency_no_report" : "rel_consistency_unchecked") });
+    // `outside`: the check doesn't cover this report, which the headline says.
+    const noReport = ranWithoutReport(progress);
+    rows.push({ id: "consistency", tone: "muted", outside: !noReport, label: t("rel_consistency"),
+                detail: t(noReport ? "rel_consistency_no_report" : "rel_consistency_unchecked") });
   } else if (consistency.blockers > 0) {
     rows.push({ id: "consistency", tone: "risk", label: t("rel_consistency"),
                 detail: t("rel_consistency_conflict").replace("{count}", consistency.blockers) });
@@ -4635,7 +4682,7 @@ export function reliabilityRows(progress) {
       rows.push({ id: "grounding", tone: "muted", label: t("rel_grounding"),
                   detail: t("rel_grounding_unavailable") });
     } else if (status === "not_applicable") {
-      rows.push({ id: "grounding", tone: "muted",
+      rows.push({ id: "grounding", tone: "muted", outside: true,
                   label: t("rel_grounding"), detail: t("rel_grounding_not_applicable") });
     } else if (ungrounded > 0) {
       rows.push({ id: "grounding", tone: "warn", label: t("rel_grounding"),
@@ -4676,7 +4723,7 @@ export function reliabilityRows(progress) {
   } else if (["failed", "unavailable"].includes(reportAudit?.status)) {
     const englishOnly = reportAudit.status === "unavailable"
       && reportAudit.reason === "unsupported_report_language";
-    rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
+    rows.push({ id: "report-audit", tone: "muted", outside: englishOnly, label: t("rel_report_audit"),
                 detail: t(englishOnly ? "rel_report_audit_english_only" : "rel_report_audit_unavailable") });
   } else if ((reportAudit?.findings ?? 0) > 0) {
     rows.push({ id: "report-audit", tone: "warn", label: t("rel_report_audit"),
@@ -4688,7 +4735,7 @@ export function reliabilityRows(progress) {
                   .replace("{checked}", reportAudit.citation_scope_checked ?? 0)
                   .replace("{unverifiable}", reportAudit.citation_scope_unverifiable ?? 0) });
   } else if (reportAudit?.status === "not_applicable") {
-    rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
+    rows.push({ id: "report-audit", tone: "muted", outside: true, label: t("rel_report_audit"),
                 detail: t("rel_report_audit_not_applicable") });
   } else if (reportAudit?.status === "completed") {
     rows.push({ id: "report-audit", tone: "ok", label: t("rel_report_audit"),
@@ -4791,7 +4838,9 @@ export function reliabilityRows(progress) {
  * The panel's headline: the worst row sets the tone, and the label counts the
  * rows behind it. "Too little could be checked to say" was true but gave a
  * reader nothing to act on; "3 of 5 checks found no problem; 2 could not give
- * a result" says the same with the numbers that make it checkable.
+ * a result" says the same with the numbers that make it checkable. A check
+ * that never reads such a report (`outside`: a Spanish one, say) is named
+ * apart from one that had something it could not decide.
  */
 export function reliabilityVerdict(rows) {
   if (!rows.length) return { tone: "muted", label: t("rel_verdict_none") };
@@ -4810,6 +4859,12 @@ export function reliabilityVerdict(rows) {
   if (worst === "ok") {
     return { tone: "ok", note: t("rel_verdict_clear_sub"),
              label: total === 1 ? t("rel_verdict_clear_one") : fill("rel_verdict_clear", { total }) };
+  }
+  const out = rows.filter(row => row.outside).length;
+  if (out) {
+    const muted = count("muted") - out;
+    const key = `rel_verdict_outside${muted ? "" : "_only"}${out === 1 ? "_one" : ""}`;
+    return { tone: "muted", label: fill(key, { ok: count("ok"), muted, out, total }) };
   }
   return { tone: "muted",
            label: fill("rel_verdict_unknown", { ok: count("ok"), muted: count("muted"), total }) };

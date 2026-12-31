@@ -2491,7 +2491,8 @@ def daily_quota(http_request: Request) -> DailyQuota | None:
 def preview_plan(request: PlanRequest, http_request: Request) -> PlanPreview:
     """How the planner reads a topic, before a run is started on it.
 
-    One small model call. Whoever sends a complete key set pays for it with
+    One small model call; a topic that is only a DOI or an arXiv ID is looked
+    up first, and the call is not made when no paper is found. Whoever sends a complete key set pays for it with
     that set's model key; an account must, because an account is never billed
     to the deployment. Otherwise it runs on the deployment's key, behind the
     access code. It does not take a daily run; it has its own daily cap, per
@@ -2524,8 +2525,11 @@ def preview_plan(request: PlanRequest, http_request: Request) -> PlanPreview:
             headers={"X-Error-Code": "plan_preview_limit"},
         ) from exc
     reading = plan_preview.preview(request.topic, credentials)
+    # A run started on a paper's identifier is sent the paper's title as its topic.
+    paper = reading.get("identified_paper")
+    run_topic = paper["title"] if paper else request.topic
     return PlanPreview(**reading, **_new_run_timing(request),
-                       report_language=get_lang_info(detect_language(request.topic))["name"])
+                       report_language=get_lang_info(detect_language(run_topic))["name"])
 
 
 def _new_run_timing(request: PlanRequest) -> dict:
@@ -3272,6 +3276,21 @@ def get_paid_receipt(http_request: Request, response: Response) -> PaidReceipt:
     }),
 )
 def submit_run(request: RunRequest, http_request: Request) -> RunAccepted:
+    """Start an assessment and answer at once with its `run_id`. The run itself takes minutes.
+
+    This spends money: model and search calls are billed to the keys sent with the request, or to the
+    keys saved with the account when it sends none. It also uses one of the caller's runs for the day
+    (`GET /api/quota`).
+
+    Send an `Idempotency-Key` header, a new one for each run you mean to start. If the answer is lost,
+    send the same request with the same key, or read `GET /api/receipts` with that key. Neither starts
+    a second run. A refused request stays refused under its key, so use a new key after correcting it.
+    The exception is 409 `paid_receipt_pending`: the first request is still open, so read its receipt and
+    don't send a new key. Without the header, sending the request again starts another run.
+
+    Then read `GET /api/runs/{run_id}` until `state` is no longer `running`, and the report from
+    `GET /api/runs/{run_id}/report`. The `run_id` is the permission to read the run: treat it as private.
+    """
     # The receipt binds what was asked for (the request as sent), not which
     # keys paid for it: a repeat of the same request is answered from its
     # receipt even if the account's saved keys changed in between.
@@ -3439,6 +3458,15 @@ def resume_run(
     request: ResumeRunRequest,
     http_request: Request,
 ) -> RunAccepted:
+    """Continue a run that stopped (`failed`, `cancelled` or `timeout`) as a new run, and answer with the
+    new `run_id`. The stopped run stays as it is.
+
+    The new run reuses the finished steps that are still valid and pays for the rest, on the caller's
+    keys. It uses one of the caller's runs for the day. `resume_preview` in `GET /api/runs/{run_id}`
+    says which steps it could reuse now.
+
+    An account can resume only its own runs. Send an `Idempotency-Key` header as for `POST /api/runs`.
+    """
     _require_current_session(http_request)
     asked = {"parent": run_id, **request.model_dump(mode="json")}
     request = _with_account_keys(http_request, request)

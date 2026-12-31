@@ -2676,9 +2676,11 @@ $("#compose-form").addEventListener("submit", async (e) => {
   }
   // An invalid correction must not spend even the planner's model call.
   if (confirmedPaperChanges() === false) return;
-  if (planState?.topic === submittedTopic && !planState.cancelled) {
+  if (planState?.topic === submittedTopic && !planState.cancelled
+    && planState.failure !== "paper_lookup_failed") {
     // The panel already shows this topic's reading; Enter must not re-read it.
-    // A cancelled preview has no reading: asked again, the topic is read again.
+    // A cancelled preview has no reading, nor has a paper whose record could
+    // not be read just now: asked again, the topic is read again.
     $("#plan-start")?.focus();
     return;
   }
@@ -2832,12 +2834,13 @@ async function previewPlan(submittedTopic) {
     // How long a run takes and the limit it would have, for beside the start
     // button; undefined from a server that sends neither.
     const timing = { eta: plan?.run_eta, limit: plan?.time_limit_seconds, language: plan?.report_language };
+    const paper = plan?.identified_paper?.title;
     next = plan?.planned === false
-      ? { topic: submittedTopic, failure: runView.planFailure(plan, submittedTopic, own), plan: null, ...timing }
+      ? { topic: submittedTopic, failure: runView.planFailure(plan, paper ?? submittedTopic, own), plan: null, paper, ...timing }
       : plan?.resolved
-        ? { topic: submittedTopic, failure: null, own, funded, ...timing, plan: {
+        ? { topic: submittedTopic, failure: null, own, funded, paper, ...timing, plan: {
           search_topic: plan.search_topic, aliases: [...plan.aliases], components: [...plan.components] } }
-        : { topic: submittedTopic, failure: "unresolved", plan: null };
+        : { topic: submittedTopic, failure: "unresolved", plan: null, paper };
   } catch (err) {
     if (controller.signal.aborted) {
       // Cancelled: the page stops waiting; the server's call may still finish,
@@ -2970,6 +2973,11 @@ function renderPlan() {
     ? label(planState.own ? "lede_own" : planState.funded ? "lede_funded" : "lede")
     : label(failureKey).replace("{reason}", planState.reason || "—");
   planPanel.append(planNode("p", "plan-panel__lede", message));
+  if (planState.paper) {
+    const paper = planNode("p", "plan-panel__lede", label("identified_paper").replace("{title}", () => planState.paper));
+    paper.id = "plan-paper";
+    planPanel.append(paper);
+  }
 
   if (planState.plan) {
     const field = planNode("label", "plan-panel__group");
@@ -2998,7 +3006,7 @@ function renderPlan() {
   }
 
   planLanguage = null;
-  if (planState.failure !== "unresolved" && planState.language) {
+  if (runView.planCanStart(planState.failure) && planState.language) {
     planLanguage = planNode("p", "plan-panel__language");
     planLanguage.id = "plan-language";
     planPanel.append(planLanguage);
@@ -3006,7 +3014,7 @@ function renderPlan() {
   }
 
   const actions = planNode("div", "plan-panel__actions");
-  if (planState.failure !== "unresolved") {
+  if (runView.planCanStart(planState.failure)) {
     const start = planNode("button", "btn btn--primary", label(planState.plan ? "start" : "start_without"));
     start.type = "button";
     start.id = "plan-start";
@@ -3019,7 +3027,7 @@ function renderPlan() {
   edit.addEventListener("click", () => { hidePlan(); topic.focus(); });
   actions.append(edit);
   planStartNote = null;
-  if (planState.failure !== "unresolved") {
+  if (runView.planCanStart(planState.failure)) {
     planStartNote = planNode("p", "plan-panel__note");
     planStartNote.id = "plan-start-note";
     actions.append(planStartNote);
@@ -3175,7 +3183,8 @@ async function startFromPlan() {
       return;
     }
   }
-  await submitAssessment(planState.topic, searchPlan);
+  // A run started on a DOI or an arXiv link is named after its paper.
+  await submitAssessment(planState.paper ?? planState.topic, searchPlan);
 }
 
 /* ── Attachment ─────────────────────────────────────────────────────

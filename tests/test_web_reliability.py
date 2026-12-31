@@ -598,14 +598,37 @@ class ReliabilityPanelTests(unittest.TestCase):
         panel = self._panel(**self._PRODUCTION_RUN)
         self.assertEqual(panel["verdict"]["tone"], "muted")
         self.assertEqual(panel["verdict"]["label"],
-                         "3 of 5 checks found no problem; 2 could not give a result")
+                         "3 of 5 checks found no problem; 1 could not give a result; 1 doesn't cover this report")
         self.assertEqual(panel["numbers"], "Numerical claims: 1 of 6 matched the source cited for them; "
                                            "5 could not be checked automatically")
 
     def test_the_counts_read_the_same_in_chinese(self):
         panel = self._panel(language="Simplified Chinese", **self._PRODUCTION_RUN)
-        self.assertEqual(panel["verdict"]["label"], "5 项检查中 3 项未发现问题，2 项无法给出结论")
+        self.assertEqual(panel["verdict"]["label"], "5 项检查中 3 项未发现问题，1 项无法给出结论，1 项不适用于本报告")
         self.assertEqual(panel["numbers"], "含数字的论断：6 条中有 1 条与所引来源一致；5 条无法自动核对")
+
+    def test_a_check_that_does_not_cover_the_report_is_named_apart(self):
+        """#1778: a Spanish report's line read "3 could not give a result",
+        as if three checks had failed. Two of them never read Spanish."""
+        run = {**self._PRODUCTION_RUN, "consistency": None,
+               "report_audit": {"status": "unavailable", "findings": 0, "reason": "unsupported_report_language"},
+               "claim_grounding": {"status": "partial", "checked": 5, "ungrounded": 0, "unverifiable": 0,
+                                   "unavailable_domains": ["market"]}}
+        panel = self._panel(**run)
+        self.assertEqual(panel["verdict"], {
+            "tone": "muted",
+            "label": "2 of 5 checks found no problem; 1 could not give a result; 2 don't cover this report"})
+        self.assertEqual({self._row(panel, row)["tone"] for row in ("consistency", "report-audit")}, {"muted"})
+        chinese = self._panel(language="Simplified Chinese", **run)
+        self.assertEqual(chinese["verdict"]["label"], "5 项检查中 2 项未发现问题，1 项无法给出结论，2 项不适用于本报告")
+        # A summary that could not be read is one without a result.
+        unread = self._panel(**run, audit_metadata_unreadable=["consistency"])
+        self.assertEqual(unread["verdict"]["label"], "2 of 5 checks found no problem; 2 could not give a result; "
+                                                     "1 doesn't cover this report")
+        # An English run, which every check reads, keeps its line.
+        english = self._panel(**{**run, "consistency": {"blockers": 0, "warnings": 0},
+                                 "report_audit": {"status": "completed", "findings": 0, "citation_scope_checked": 3}})
+        self.assertEqual(english["verdict"]["label"], "4 of 5 checks found no problem; 1 could not give a result")
 
     def test_nothing_checked_is_not_said_as_none_matched(self):
         """A production run of 2026-11-09 read "Numerical claims: 0 of 10

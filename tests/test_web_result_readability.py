@@ -2195,6 +2195,50 @@ class DecisionBriefTests(unittest.TestCase):
         card = self._brief()["brief_view"]["cards"]["evidence"]
         self.assertIn("All-solid-state battery system · high · 2023", card)
 
+    def test_the_strongest_evidence_prefers_the_first_best_rated_source_named_in_the_rationale(self):
+        sources = {
+            **_SOURCES,
+            "academic_sources": [
+                {"source_id": "A1", "title": "Secondary follow-up therapy study", "credibility_tier": "high", "published_date": "2024-03-01"},
+                {"source_id": "A12", "title": "Unrelated twelfth study", "credibility_tier": "high", "published_date": "2024-05-01"},
+            ],
+            "market_sources": [
+                {"source_id": "M8", "title": "European regulatory approval for CAR-T", "credibility_tier": "high", "published_date": "2025-01-15"},
+            ],
+        }
+        base_scores = {
+            **_SCORES,
+            "trl_score": 9.0,
+            "trl_source_ids": ["A1", "M8"],
+            "trl_rationale": "Commercial European approval (M8) establishes TRL 9.",
+        }
+        # Equal best-rated sources: the one mentioned first in the rationale wins.
+        picked = self._brief(scores=base_scores, sources=sources)["brief"]["evidence"]
+        self.assertEqual(picked["id"], "M8")
+
+        # Higher credibility tier still beats a lower-rated source named in the rationale.
+        lower_m8 = {
+            **sources,
+            "market_sources": [{**sources["market_sources"][0], "credibility_tier": "medium"}],
+        }
+        picked_tier = self._brief(scores=base_scores, sources=lower_m8)["brief"]["evidence"]
+        self.assertEqual(picked_tier["id"], "A1")
+
+        # Neither mentioned, or only "A12" (must not match "A1"): falls back to first in list.
+        for rationale in ("No source id is named here.", "Only A12 is discussed in this note.", ""):
+            fallback = self._brief(
+                scores={**base_scores, "trl_rationale": rationale},
+                sources=sources,
+            )["brief"]["evidence"]
+            self.assertEqual(fallback["id"], "A1", rationale)
+
+        # Whole-number boundary: "A12" appearing before "M8" must not count as a mention of "A1".
+        boundary = self._brief(
+            scores={**base_scores, "trl_rationale": "A12 is background; approval M8 proves TRL 9."},
+            sources=sources,
+        )["brief"]["evidence"]
+        self.assertEqual(boundary["id"], "M8")
+
     def test_a_patent_named_as_the_main_source_is_shown_without_the_sites_name(self):
         """Google Patents ends the title it serves with " - Google Patents", and
         the brief's main-source line showed it (production, 2026-11-20). It

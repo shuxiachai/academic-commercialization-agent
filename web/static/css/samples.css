@@ -162,6 +162,13 @@
  * sample is the first (api/samples.py). */
 @media (max-width: 767px) {
   .samples__head { margin-bottom: var(--space-6); }
+  /* Swagger UI sets the title of /docs at 36 px at every width, and the word
+   * "Commercialization" alone is then wider than a phone's box (#1787). The ID
+   * wins over its style sheet, which loads after this one. */
+  #swagger-ui .info .title { font-size: var(--text-xl); }
+  /* Swagger UI raises the version labels, which at this size would cover the
+   * letters of the line above. */
+  #swagger-ui .info .title small { top: 0; vertical-align: middle; }
   .samples__intro p { margin-bottom: var(--space-5); }
   .samples__list {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));

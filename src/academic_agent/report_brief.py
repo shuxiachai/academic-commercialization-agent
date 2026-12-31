@@ -181,6 +181,21 @@ _CONTEXT_FIELD = re.compile(r"决策(?:方|事项|期限)为|決策(?:方|者|�
 def _restates_context(sentence: str) -> bool:
     return bool(_CONTEXT_NOTE.search(sentence)) or len(set(_CONTEXT_FIELD.findall(sentence))) >= 2
 
+
+# A sentence that repeats the asset or the decision the reader typed in, by its
+# opening words (#1774). The next one often does too, so what stands in for it
+# is a sentence that names its source.
+_RESTATES_INPUT = re.compile(
+    r"^(?:the asset under (?:assessment|review) is\b|l['’]actif [éÉ]valu[éÉ] est\b"
+    r"|(?:拟|擬)(?:许可|投资|评估|授權|投資|評估)的?(?:资产|資產)(?:为|是|為)|(?:評価)?対象資産は"
+    r"|a decis[ãÃ]o fornecida [éÉ]|يقيم هذا التقرير)", _AI)
+_ARABIC_VOWEL_MARKS = re.compile(r"[\u064b-\u0652]")
+
+
+def _restates_input(sentence: str) -> bool:
+    return bool(_RESTATES_INPUT.search(_ARABIC_VOWEL_MARKS.sub("", sentence)))
+
+
 _NEVER_ENDS = re.compile(_js(
     r"(?:^|[\s(\[“\"'‘/—-])(?:e\.g|i\.e|vs|cf|et al|approx|ca|Dr|Inc|Ltd|Corp|Co|Nos?|Figs?|U\.S|U\.K)\Z"), _A)
 _LEADING_ENUMERATOR = re.compile(r"^\(?(?:\d{1,2}|[A-Za-z])\Z", _A)
@@ -242,6 +257,28 @@ def sentences_of(text: str) -> list[str]:
     return [s for s in sentences if s]
 
 
+def _solid(text: str) -> int:
+    return len(_RUN_OF_SPACE.sub("", text))
+
+
+def _cited_sentences(block: str, sentences: list[str]) -> list[bool]:
+    """result.js citedSentences(): which sentences carry a citation, in them or directly after."""
+    places = [_solid(_cleaned(block[:match.start()])) for match in _CITATION_RUN.finditer(block)]
+    cited: list[bool] = []
+    end = 0
+    for sentence in sentences:
+        start, end = end, end + _solid(sentence)
+        cited.append(any(start < place <= end for place in places))
+    return cited
+
+
+def _says_something(sentence: str) -> bool:
+    """Whether a summary sentence is about the technology, not the report, the mode or the context."""
+    return (not _ABOUT_THE_REPORT.search(sentence) and not _REPORT_MODE.search(sentence)
+            and not _restates_context(sentence)
+            and not (_length(sentence) <= _LABEL_LIMIT and re.search(r"[:：]\Z", sentence)))
+
+
 def _quoted(sentence: str) -> str | None:
     """result.js quoted(): whole, or cut at a word with an ellipsis."""
     if _length(sentence) > BRIEF_SENTENCE_LIMIT:
@@ -276,7 +313,8 @@ _RECOMMENDATION_PREAMBLE = re.compile(
     r"|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード"
     r"|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger"
     r"|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable"
-    r"|[Рр]ежим оценки|نمط التقييم|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)", _AI)
+    r"|[Рр]ежим оценки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n"
+    r"|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)", _AI)
 _BARE_LABEL = re.compile(
     r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z"
     r"|^(?:首選|主要)(?:商業化|商品化|事業化)(?:路線|路徑|途徑)\Z", _AI)
@@ -290,13 +328,13 @@ _ROUTE_LABEL = (
     r"|(?:唯一)?(?:首選|首要|主要|主導|主)(?:商業化|商品化|事業化)?(?:路線|路徑|途徑)"
     r"|(?:(?:유일한|단일)\s*)?주요?\s*(?:상업화\s*)?경로|primärer kommerzialisierungsweg"
     r"|主(?:たる)?(?:事業化|商業化)?ルート"
-    r"|ruta (?:primaria|principal)(?: de comercialización)?"
+    r"|ruta (?:(?:primaria|principal)(?: de comercialización)?|de comercialización (?:primaria|principal))"
     r"|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
     r"|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
     r"|itin[éÉ]raire (?:de commercialisation )?principal"
     r"|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
     r"|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
-    r"|المسار(?: التجاري)? الرئيسي(?: المقترح)?"
+    r"|المسار(?: التجاري)? (?:الرئيسي|الأساسي)(?: (?:المقترح|الواحد))?"
 )
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
 _LEADING_LABEL = re.compile(_js(
@@ -327,6 +365,7 @@ def _executive_summary_lead(markdown: str) -> str | None:
     """result.js executiveSummaryLead."""
     inside = False
     first: str | None = None
+    restated: str | None = None
     for line in _lines(markdown):
         if _H2.search(line):
             inside = bool(_SUMMARY_HEADINGS.search(line))
@@ -343,17 +382,22 @@ def _executive_summary_lead(markdown: str) -> str | None:
         sentences = sentences_of(block)
         if not item and first is None:
             first = sentences[0] if sentences else None
-        at = next((i for i, s in enumerate(sentences)
-                   if not _ABOUT_THE_REPORT.search(s) and not _REPORT_MODE.search(s) and not _restates_context(s)
-                   and not (_length(s) <= _LABEL_LIMIT and re.search(r"[:：]\Z", s))), -1)
+        at = next((i for i, s in enumerate(sentences) if _says_something(s)), -1)
         if at < 0:
+            continue
+        if restated is not None or _restates_input(sentences[at]):
+            restated = restated or sentences[at]
+            cited = _cited_sentences(block, sentences)
+            finding = next((s for s, its in zip(sentences, cited, strict=True) if its and _says_something(s)), None)
+            if finding:
+                return finding
             continue
         title = _LEADING_BOLD.search(block) if at == 0 else None
         heads = (title is not None and len(sentences) > 1 and _length(sentences[0]) <= _TITLE_LIMIT
                  and (sentences_of(title.group()) or [None])[0] == sentences[0])
         gap = "" if re.search(r"[。！？]\Z", sentences[0]) else " "
         return sentences[0] + gap + sentences[1] if heads else sentences[at]
-    return first
+    return restated or first
 
 
 def _heads_a_list(lines: list[str], index: int) -> bool:
@@ -443,7 +487,7 @@ _EVIDENCE_COLUMN = re.compile(
 _LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
 _LISTED_GATE_NAME = re.compile(_js(
     r"^(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
-    r"|[Ээ][Тт][Аа][Пп]|المرحلة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)"
+    r"|[Ээ][Тт][Аа][Пп]|المرحلة|البوابة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)"
     r"\s*[\d一二三四五六七八九十]+"
     r"|[\d一二三四五六七八九十]+\s*단계"
     r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|階段|關[口卡]?|里程碑|ゲート|门槛|フェーズ|ステージ))"

@@ -165,9 +165,17 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v43: the decision card lists the points that the conclusion's paragraph numbers
 #: "(1) ... (2) ...", not only the first two sentences after the conclusion, and
 #: words every list entry as the report does ("GO / NO-GO").
-#: v44: the decision card reads Chinese advice with its code in brackets, such as
+#: v44: the note that counts the unread patent pages is in the report's language
+#: for ten more languages, not only in English and Chinese.
+#: v45: the automated-checks line names the checks that do not cover the report
+#: apart from those that could not give a result.
+#: v46: the brief skips the Spanish and Arabic mode and decision-owner lines and
+#: reads "Ruta de comercialización primaria", "المسار التجاري الأساسي" and "البوابة 1".
+#: v47: where the brief's summary sentence only repeats the reader's input, the
+#: first sentence of the summary with a citation is shown instead.
+#: v48: the decision card reads Chinese advice with its code in brackets, such as
 #: "不建议许可（NO-GO）" and "建议推进（GO）".
-DISPLAY_MARK = "report-display:v44"
+DISPLAY_MARK = "report-display:v48"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

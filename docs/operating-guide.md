@@ -604,8 +604,11 @@ truncated successful paid response is explicitly an unknown acknowledgement,
 not evidence that no billable operation began; BYOK history may lack that run.
 
 Missing Decision Context does not reject a topic. The immutable RunSpec
-derives its applicability mode and carries threshold provenance. An exploratory
-report must not be presented as an owner-authorized GO/NO_GO instruction.
+derives its applicability mode and carries threshold provenance. When the
+success criteria are marked as approved by the decision owner, the writer and
+the reviewer are told to conclude NO_GO, not DEFER, if the cited sources show
+that one of them is not met. An exploratory report must not be presented as an
+owner-authorized GO/NO_GO instruction.
 At save time, the code-owned applicability paragraph is reasserted from that
 gate; a marker in model text cannot suppress it. Legacy reports with no gate
 are not relabelled. This protects the reserved metadata paragraph, not the
@@ -916,7 +919,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v44`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v48`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1057,6 +1060,22 @@ the card quoted at most two sentences there and left the rest out. Of the last
 point it lists only the first sentence, because nothing shows where that point
 ends. List entries on the card are worded as the report shows them ("GO /
 NO-GO", not "GO/NO_GO") in every language, not only in Korean and German.
+In v44, the note above the reference list that counts the patent pages that could
+not be read is in the report's language for ten more languages (Spanish,
+Portuguese, French, German, Italian, Japanese, Korean, Russian, Arabic and
+Hindi). Any other language still gets the English one.
+In v45, the automated-checks line counts the checks that do not cover the report
+(two of them never read a Spanish one, for example) apart from those that could
+not give a result: "2 of 5 checks found no problem; 1 could not give a result;
+2 don't cover this report".
+In v46, the brief passes over Spanish and Arabic lines that give the assessment
+mode or the decision owner ("Modo de evaluación", "Propietario de la decisión",
+"مالك القرار"). "Ruta de comercialización primaria" and "المسار التجاري الأساسي"
+are read as route labels, and "البوابة 1" as a gate.
+In v47, the brief no longer gives the reader's own input as the result: where its
+summary sentence only repeats the asset or the decision ("The asset under
+assessment is …", in six languages), it shows the first sentence of the summary
+that carries a citation. Without one, the sentence stays.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
