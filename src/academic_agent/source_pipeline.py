@@ -3138,6 +3138,7 @@ def _singular(word: str) -> str:
 
 
 _IZE_ENDING_RE = re.compile(r"^([a-z]{5,})i[zs](?:ation|ing|ed|es|e)$")
+_ING_ENDING_RE = re.compile(r"^([a-z]{5,})ing$")
 
 
 def _word_forms(word: str) -> tuple[str, ...]:
@@ -3156,7 +3157,13 @@ def _word_forms(word: str) -> tuple[str, ...]:
     return (word, f"{stem}z", f"{stem}s")
 
 
-def _term_matches_in(term: str, normalized: str, *, include_singular: bool = False) -> bool:
+def _term_matches_in(
+    term: str,
+    normalized: str,
+    *,
+    include_singular: bool = False,
+    include_ing_base: bool = False,
+) -> bool:
     """Whether a word or two-word phrase matches by its forms at a word start."""
     words = term.split()
     if len(words) == 1:
@@ -3165,6 +3172,10 @@ def _term_matches_in(term: str, normalized: str, *, include_singular: bool = Fal
             for f in _word_forms(_singular(term)):
                 if f not in forms:
                     forms.append(f)
+        if include_ing_base:
+            ing_match = _ING_ENDING_RE.match(term)
+            if ing_match is not None and ing_match.group(1) not in forms:
+                forms.append(ing_match.group(1))
         return any(_starts_a_word(f, normalized) for f in forms)
     word_patterns = []
     last_idx = len(words) - 1
@@ -3179,12 +3190,19 @@ def _term_matches_in(term: str, normalized: str, *, include_singular: bool = Fal
         for cand in candidates:
             wf = _word_forms(cand)
             stem_forms = set(wf[1:])
+            if include_ing_base and cand == word:
+                ing_match = _ING_ENDING_RE.match(word)
+                if ing_match is not None:
+                    base = ing_match.group(1)
+                    wf = (*wf, base)
+                    stem_forms.add(base)
             for f in wf:
                 if f in seen:
                     continue
                 seen.add(f)
-                # Keep non-final words whole unless they are -iz/-is stems, so
-                # "gas sensor" does not match "Gasoline sensor calibration" (#1125).
+                # Keep non-final words whole unless they are stem forms (-iz/-is
+                # or -ing base), so "gas sensor" does not match "Gasoline sensor
+                # calibration" (#1125).
                 if idx < last_idx and f not in stem_forms:
                     parts.append(re.escape(f))
                 else:
@@ -3237,11 +3255,11 @@ def _patent_title_score_for(title: str, topic: str) -> int:
     return (
         sum(
             1 for kw in keywords_to_check
-            if _term_matches_in(kw, normalized, include_singular=True)
+            if _term_matches_in(kw, normalized, include_singular=True, include_ing_base=True)
         )
         + sum(
             2 for bg in bigrams_to_check
-            if _term_matches_in(bg, normalized, include_singular=True)
+            if _term_matches_in(bg, normalized, include_singular=True, include_ing_base=True)
         )
         + compound_score
     )
