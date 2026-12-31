@@ -1479,3 +1479,63 @@ def test_sources_page_shows_corrected_fields_only_on_a1_in_english_and_chinese()
     }
     assert out["zhEmpty"] == {"A1": [], "A2": [], "P1": [], "M1": []}
     assert out["indexShown"] == out["indexSaved"]
+
+
+_EN_PATENT_DISCLAIMER = (
+    "Patent analysis is preliminary research, not legal advice or a freedom-to-operate opinion."
+)
+_HI_PATENT_DISCLAIMER = (
+    "पेटेंट विश्लेषण केवल प्रारंभिक शोध है; यह न तो कानूनी सलाह है और न ही स्वतंत्र संचालन (Freedom-to-Operate) संबंधी राय।"
+)
+
+
+def test_the_english_patent_disclaimer_copy_is_the_original():
+    from academic_agent import evidence
+
+    assert report_display._PATENT_DISCLAIMER_EN == evidence._PATENT_DISCLAIMERS["English"]["text"]
+    assert set(report_display._DISPLAY_PATENT_DISCLAIMERS) <= set(HEADING_TRANSLATIONS)
+    assert not (set(report_display._DISPLAY_PATENT_DISCLAIMERS) & set(evidence._PATENT_DISCLAIMERS))
+
+
+def test_hindi_report_shows_patent_disclaimer_in_hindi():
+    saved = _delivered("Hindi").replace(
+        BODY,
+        BODY + "\n" + _EN_PATENT_DISCLAIMER + "\n\n## साक्ष्य की सीमाएँ\n\nकुछ सीमाएँ।\n",
+    )
+    before = saved
+    shown = report_for_display(saved, "Hindi")
+    assert shown.count(_HI_PATENT_DISCLAIMER) == 1
+    assert _EN_PATENT_DISCLAIMER not in shown
+    head, rest = report_display.display_parts(saved, "Hindi")
+    assert head + rest == shown
+    assert saved == before and _EN_PATENT_DISCLAIMER in saved
+
+
+def test_patent_disclaimer_leaves_english_and_non_exact_lines_and_references_unchanged():
+    saved_en = _delivered("English").replace(BODY, BODY + "\n" + _EN_PATENT_DISCLAIMER + "\n")
+    shown_en = report_for_display(saved_en, "English")
+    assert shown_en.count(_EN_PATENT_DISCLAIMER) == 1
+    assert _HI_PATENT_DISCLAIMER not in shown_en
+
+    saved_unrecorded = _delivered("Hindi").replace(BODY, BODY + "\n" + _EN_PATENT_DISCLAIMER + "\n")
+    assert _EN_PATENT_DISCLAIMER in report_for_display(saved_unrecorded)
+    assert _HI_PATENT_DISCLAIMER not in report_for_display(saved_unrecorded)
+
+    longer_prefix = f"नोट: {_EN_PATENT_DISCLAIMER}"
+    longer_suffix = f"{_EN_PATENT_DISCLAIMER} अधिक जानकारी के लिए वकील से सलाह लें।"
+    indented = f"  {_EN_PATENT_DISCLAIMER}"
+    saved_hindi = (
+        _delivered("Hindi")
+        .replace(BODY, BODY + f"\n{longer_prefix}\n\n{longer_suffix}\n\n{indented}\n")
+        .replace(REFERENCES, REFERENCES + f"\n{_EN_PATENT_DISCLAIMER}\n")
+        + f"\n## Reviewer Notes\n\n{_EN_PATENT_DISCLAIMER}\n"
+    )
+    shown_hindi = report_for_display(saved_hindi, "Hindi")
+    assert _HI_PATENT_DISCLAIMER not in shown_hindi
+    assert longer_prefix in shown_hindi
+    assert longer_suffix in shown_hindi
+    assert indented in shown_hindi
+    refs_section = shown_hindi.split("\n## संदर्भ\n", 1)[1].split("\n## Reviewer Notes\n", 1)[0]
+    assert refs_section.count(_EN_PATENT_DISCLAIMER) == 1
+    notes_section = shown_hindi.split("\n## Reviewer Notes\n", 1)[1]
+    assert notes_section.count(_EN_PATENT_DISCLAIMER) == 1

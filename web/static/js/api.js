@@ -110,13 +110,57 @@ export function setAccessCode(code) {
 const SESSION_KEY = "session-token";
 const sessionSlot = credentialSlot("localStorage", SESSION_KEY, true);
 let sessionSelection = 0;
+const accountSignOutListeners = new Set();
+let removedSession = null;
 export const getSessionToken = () => sessionSlot.read();
 export const sessionClearConflict = () => sessionSlot.clearConflict();
 
 export function setSessionToken(token) {
   sessionSelection += 1;
+  // A late pulse belongs to the old sign-in, even when this page chose A again.
+  if (token) removedSession = null;
   return sessionSlot.write(token || null);
 }
+
+export function onAccountSignOut(listener) {
+  accountSignOutListeners.add(listener);
+  return () => accountSignOutListeners.delete(listener);
+}
+
+// A bare 401 also removes the session, but preserves the person's draft.
+// Only the explicit sign-out/deletion path sends this identity-free pulse.
+export function announceAccountSignOut() {
+  if (sessionSlot.degraded()) return;
+  try {
+    localStorage.setItem("signed-out", "1");
+    localStorage.removeItem("signed-out");
+  } catch { /* blocked storage keeps sign-out local to this document */ }
+}
+
+// Read the persisted selection only to compare it, never to adopt its payer.
+// This also catches events a browser did not deliver while a tab was paused.
+export function sessionChangedElsewhere() {
+  const session = getSessionToken();
+  if (!session || sessionSlot.degraded()) return false;
+  try { return localStorage.getItem(SESSION_KEY) !== session; }
+  catch { return false; }
+}
+
+globalThis.addEventListener?.("storage", (event) => {
+  // sessionStorage changes and localStorage.clear() are not explicit exits.
+  try { if (event.storageArea !== localStorage) return; }
+  catch { return; }
+  if (event.key === SESSION_KEY) {
+    removedSession = event.oldValue && event.oldValue === getSessionToken() && event.newValue === null
+      ? event.oldValue : null;
+  } else if (event.key === "signed-out" && event.newValue && removedSession) {
+    // Keep a matching removal across a concurrent 401, but not a fresh login.
+    const session = getSessionToken();
+    const matches = session === removedSession || session === null;
+    removedSession = null;
+    if (matches) for (const listener of accountSignOutListeners) listener();
+  }
+});
 
 /* ── Bring-your-own-key ───────────────────────────────────────────────
  * The open alternative to the access code: a visitor's own LLM + Serper

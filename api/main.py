@@ -75,7 +75,7 @@ from academic_agent.pdf_extractor import (  # noqa: E402
     read_paper_text,
 )
 from api import access, accounts, identity, papers, receipts, runs  # noqa: E402  — must follow load_dotenv
-from api import account_backup, account_export, account_keys, account_numbers, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, run_result, samples
+from api import account_backup, account_export, account_keys, account_numbers, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, run_result, sample_html, samples
 from api.cleanup import CleanupAudit  # noqa: E402
 from api.maintenance import MaintenanceDeferred  # noqa: E402
 from api.upload_boundary import MAX_UPLOAD_PARSERS, PaperUploadBoundary, release_upload_slot  # noqa: E402
@@ -2488,18 +2488,22 @@ if _WEB_ROOT.is_dir():
         and the point of this one is to be readable by someone who has no
         account and no code.
 
-        The list is the committed file. A listed sample gets the same reader
-        under its own title, description and address (`crawlers.sample_page`):
-        a crawler that runs no script read six pages as one before. A name
+        Every one of them carries a link to each sample. A listed sample gets
+        the same reader under its own title, description and address
+        (`crawlers.sample_page`): a crawler that runs no script read six pages
+        as one before. Its report is in the page too (`sample_html`). A name
         that is not listed, a removed sample's old address for one, still
         opens the reader, which says there is no such sample, and is marked
         noindex so that it is not kept as a copy of the list.
         """
+        page = sample_html.with_list((_WEB_ROOT / "samples.html").read_text(encoding="utf-8"), slug)
         if http_request.url.path == "/samples":
-            return FileResponse(_WEB_ROOT / "samples.html", media_type="text/html")
-        page = (_WEB_ROOT / "samples.html").read_text(encoding="utf-8")
+            return Response(page, media_type="text/html")
         entry = samples.sample_summary(slug)
-        page = crawlers.sample_page(page, entry) if entry is not None else crawlers.unlisted_page(page)
+        if entry is None:
+            page = crawlers.unlisted_page(page)
+        else:
+            page = sample_html.with_report(crawlers.sample_page(page, entry), entry)
         return Response(page, media_type="text/html")
 
     @app.api_route("/robots.txt", methods=_DOCUMENT_METHODS, include_in_schema=False)

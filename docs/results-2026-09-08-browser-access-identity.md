@@ -61,6 +61,8 @@ above provide separate evidence. CI supplies its own platform-specific counts.
 
 ## Limits and next boundary
 
+Explicit account sign-out or deletion now clears other tabs with that same sign-in; this access-code identity contract remains document-scoped.
+
 This is selected-identity protection, **not cross-tab deduplication, global
 logout, transactional browser storage, server idempotency or provider
 exactly-once delivery**. The compare-before-remove is not a cross-document

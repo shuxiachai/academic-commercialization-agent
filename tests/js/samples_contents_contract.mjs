@@ -847,6 +847,68 @@ if (scenario === "each_sample") {
   await switchLanguage("English");
   assert.deepEqual(failed().map((c) => c.textContent), ["The sample list could not be loaded.", "Try again"]);
   checks++;
+} else if (scenario === "served") {
+  // #1708: the server writes the list, and a named sample's report, into the
+  // page. Each stays until the script's own is ready: no placeholder comes between.
+  const listed = new Element("a"), report = new Element("article");
+  el("sample-list").children = [listed];
+  el("sample-list").dataset.served = "list";
+  const named = variant !== "list_failed";
+  if (named) {
+    reader().children = [report];
+    reader().dataset.served = second.slug;
+  }
+  if (variant === "ready") {
+    let release;
+    listHold = new Promise((resolve) => { release = resolve; });
+    deferReads = true;
+    Object.assign(location, { pathname: pathOf(second), hash: "" });
+    const loading = import(pathToFileURL(path.join(dir, "samples.js")).href);
+    await settle();
+    assert.deepEqual(cards(), [listed], "The served list stays while the list is read");
+    assert.deepEqual(reader().children, [report], "and the served report with it");
+    release();
+    await loading;
+    await settle();
+    assert.equal(cards().length, samples.length, "The script's list replaces it");
+    assert.deepEqual(reader().children, [report], "The served report stays while the report is read");
+    await switchLanguage("Simplified Chinese");
+    assert.deepEqual(reader().children, [report], "and through a change of language");
+    await switchLanguage("English");
+    pendingReads.at(-1).release();
+    await settle();
+    assert.deepEqual(shape(), orderFor(second), "The script's own version replaces it in one step");
+    // Gone for good: this sample again, after another, starts from the placeholder.
+    await click(first);
+    pendingReads.at(-1).release();
+    await settle();
+    await click(second);
+    assert.deepEqual(shape(), ["skeleton"]);
+  } else if (variant === "other") {
+    await start(pathOf(second));
+    deferReads = true;
+    await click(first);
+    assert.deepEqual(shape(), ["skeleton"], "Another sample's report is not left under this one's name");
+  } else if (variant === "read_failed") {
+    failReads = true;
+    await start(pathOf(second));
+    assert.deepEqual(reader().children, [report], "A failed read leaves the served report");
+    failReads = false;
+    await go(pathOf(second));
+    assert.deepEqual(shape(), orderFor(second), "The next read of it is drawn as ever");
+  } else if (variant === "all_failed") {
+    list = "refused";
+    await start(pathOf(second));
+    assert.deepEqual([cards(), reader().children], [[listed], [report]], "Neither needs the list that did not come");
+    await switchLanguage("Simplified Chinese");
+    assert.deepEqual(reader().children, [report]);
+  } else if (variant === "list_failed") {
+    list = "refused";
+    await start("/samples");
+    assert.deepEqual(cards(), [listed], "The served links still open the served reports");
+    assert.deepEqual(reader().children.map((c) => c.textContent), ["Choose a report above."]);
+  } else throw Error(`Unknown served variant ${variant}`);
+  checks++;
 } else if (scenario === "export") {
   // The sample's reference list, as citationIndex reads it, under the Markdown link.
   globalThis.referenceList = [["A1", { label: "Title. Journal", published: "2024-05-17", accessed: "2026-07-19",

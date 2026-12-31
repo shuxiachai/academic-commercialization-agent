@@ -1196,6 +1196,223 @@ def _verify_notice_case(browser, base: str, locale: str) -> dict:
     return audit
 
 
+CROSS_TAB_CASES = (
+    "form", "verified_link", "completed", "running", "delete", "unanswered", "upload", "upload_unanswered",
+    "password", "code_form", "code_report", "blocked_storage",
+)
+
+
+def _cross_tab_case(browser, base: str, locale: str, name: str) -> dict:
+    """A real peer storage event clears only the account that explicitly left."""
+    state = {"verified": True, "keys_saved": True, "trial_runs_left": 1,
+             "refused": False, "outage": None}
+    audit = {"requests": [], "me": 0, "unexpected": [], "page_errors": []}
+    uploading = name.startswith("upload")
+    context = _context(browser, base, locale, signed_in=name != "blocked_storage")
+    _routes(context, base, audit, state)
+    _ended_routes(context, state, [])
+    held_uploads: list[Route] = []
+    mutations: list[str] = []
+    progress_reads: list[str] = []
+    reads_after_exit: list[str] = []
+    other_token = "fixture-second-account-session"
+    other_email = "another@example.test"
+    code = "fixture-independent-payer"
+
+    def intercept(route: Route) -> None:
+        request = route.request
+        path = urlsplit(request.url).path
+        method = request.method
+        if urlsplit(request.url).netloc != urlsplit(base).netloc:
+            audit["unexpected"].append(f"External request: {method} {request.url}")
+            route.abort()
+            return
+        if path in {"/api/auth/logout", "/api/auth/delete-account", "/api/auth/password"} and method == "POST":
+            assert request.headers.get("authorization") == f"Bearer {SESSION_TOKEN}"
+            mutations.append(path)
+            audit["requests"].append({"method": method, "path": path})
+            if path != "/api/auth/password":
+                state["refused"] = True
+            if name == "unanswered":
+                route.abort()
+            else:
+                route.fulfill(status=204, body="")
+        elif method == "POST" and path == "/api/papers" and uploading:
+            audit["requests"].append({"method": method, "path": path})
+            held_uploads.append(route)
+        elif method == "GET" and path == "/api/quota":
+            if state["refused"] and request.headers.get("authorization") == f"Bearer {SESSION_TOKEN}":
+                reads_after_exit.append(path)
+                _json(route, {"detail": "Sign in again."}, status=401)
+            else:
+                _json(route, {"limit": 2, "used": 0, "remaining": 2})
+        elif (uploading and path == "/api/access/check"
+              and request.headers.get("authorization") == f"Bearer {SESSION_TOKEN}" and not state["refused"]):
+            _json(route, {**_access(state), "daily_quota": True})
+        elif name.startswith("code_") and path == "/api/access/check" and request.headers.get("x-access-code") == code:
+            _json(route, {"ok": True, "plan_preview": False, "daily_quota": False, "accounts": _accounts(state)})
+        elif method == "POST" and path == "/api/auth/login" and name != "blocked_storage":
+            body = json.loads(request.post_data)
+            assert body["email"] == other_email
+            audit["requests"].append({"method": method, "path": path})
+            state["email"] = other_email
+            _json(route, {"token": other_token, **_account(state)})
+        elif request.headers.get("authorization") == f"Bearer {other_token}":
+            if path == "/api/access/check":
+                _json(route, _access(state))
+            elif path == "/api/auth/me":
+                _json(route, _account(state))
+            elif path == "/api/runs":
+                _json(route, {"runs": [], "total": 0, "active_runs": [], "at_capacity": False})
+            elif path == "/api/auth/keys":
+                _json(route, _saved_keys(state))
+            elif path == "/health":
+                route.fallback()
+            else:
+                audit["unexpected"].append(f"New account: {method} {path}")
+                route.abort()
+        elif name == "running" and method == "GET" and path in {f"/api/runs/{RUN_ID}", f"/api/runs/{RUN_ID}/progress"}:
+            if path.endswith("/progress"):
+                progress_reads.append(path)
+            _json(route, {"run_id": RUN_ID, "topic": TOPIC, "state": "running", "stage": "Research",
+                          "steps": [], "steps_next_cursor": 0, "elapsed_seconds": 5,
+                          "artifacts": [], "viewer_can_modify": True})
+        else:
+            route.fallback()
+
+    context.route("**/*", intercept)
+    if name == "blocked_storage":
+        context.add_init_script("Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Blocked', 'SecurityError'); } })")
+    a, b = context.new_page(), context.new_page()
+
+    def menu_item(page: Page, selector: str) -> None:
+        _open_phone_sidebar(page)
+        page.locator("#account-menu-button").click()
+        page.locator(selector).click()
+
+    def sign_in(page: Page, email: str) -> None:
+        page.locator("#landing-sign-in").click()
+        page.locator("#account-email-input").fill(email)
+        page.locator("#account-password").fill("secret-pass-123")
+        page.locator("#account-submit").click()
+        expect(page.locator("#account-badge")).to_be_visible()
+        expect(page.locator("#gate")).to_be_hidden()
+
+    try:
+        for page in (a, b):
+            page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+        _open(a, base)
+        if name == "blocked_storage":
+            sign_in(a, EMAIL)
+        expect(a.locator("html")).to_have_attribute("data-boot", "ready")
+        if name.startswith("code_"):
+            a.evaluate("code => localStorage.setItem('access-code', code)", code)
+        path = f"/run/{RUN_ID}" if name in {"completed", "running", "code_report"} else "/"
+        if name == "verified_link":
+            path = f"/verify?token={GOOD_TOKEN}"
+        _open(b, base, path)
+        if name == "blocked_storage":
+            sign_in(b, EMAIL)
+        expect(b.locator("html")).to_have_attribute("data-boot", "ready")
+        if name.startswith("code_"):
+            expect(b.locator("#code-badge")).to_be_visible()
+        else:
+            expect(b.locator("#account-badge")).to_be_visible()
+        if name in {"completed", "code_report"}:
+            expect(b.locator("#pane-run")).to_contain_text(REPORT_SENTENCE)
+        elif name == "running":
+            expect(b.locator("#pane-run")).to_be_visible()
+            wait_for_count(b, progress_reads, 1, "first progress read")
+        else:
+            b.locator("#topic").fill(TOPIC)
+        b.evaluate("window.signOutEvents = []; addEventListener('storage', e => window.signOutEvents.push(e.key))")
+        if uploading:
+            # The next quota read would refuse the old session. Drain must win it.
+            b.locator("#pdf-input").set_input_files({"name": "fixture.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-fixture"})
+            wait_for_count(b, held_uploads, 1, "held paper upload")
+            expect(b.locator("#attachment")).to_have_attribute("data-loading", "true")
+        if name in {"delete", "password"}:
+            menu_item(a, "#account-manage")
+            if name == "delete":
+                a.locator("#settings-delete-password").fill("secret-pass-123")
+                a.once("dialog", lambda dialog: dialog.accept())
+                a.locator("#settings-delete-submit").click()
+            else:
+                a.locator("#settings-current-password").fill("secret-pass-123")
+                a.locator("#settings-new-password").fill("new-secret-pass-456")
+                a.locator("#settings-password-submit").click()
+                expect(a.locator("#gate")).to_be_hidden()
+        else:
+            menu_item(a, "#account-exit")
+        if name in {"password", "blocked_storage", "code_form", "code_report"}:
+            b.wait_for_timeout(300)
+            if name.startswith("code_"):
+                expect(b.locator("#code-badge")).to_be_visible()
+                if name == "code_report":
+                    expect(b.locator("#pane-run")).to_contain_text(REPORT_SENTENCE)
+                    expect(b).to_have_url(f"{base}/run/{RUN_ID}")
+                else:
+                    expect(b.locator("#topic")).to_have_value(TOPIC)
+                assert b.evaluate("localStorage.getItem('access-code')") == code
+            else:
+                expect(b.locator("#account-badge")).to_be_visible()
+                expect(b.locator("#topic")).to_have_value(TOPIC)
+                assert b.evaluate("window.signOutEvents") == []
+        else:
+            expect(a.locator("#account-badge")).to_be_hidden()
+            if uploading:
+                b.wait_for_function("window.signOutEvents.includes('signed-out')")
+                expect(b.locator("#topic")).to_have_value(TOPIC)
+                expect(b.locator("#account-badge")).to_be_visible()
+                expect(b.locator("#attachment")).to_have_attribute("data-loading", "true")
+                # Re-sign-in before the old paid reply arrives: B must not adopt it.
+                sign_in(a, other_email)
+                if name == "upload_unanswered":
+                    held_uploads.pop().abort()
+                else:
+                    _json(held_uploads.pop(), {"paper_id": PAPER_ID, "title": "Waiting paper", "commercialization_topic": TOPIC})
+            expect(b).to_have_url(f"{base}/")
+            expect(b.locator("#landing")).to_be_visible()
+            expect(b.locator("#account-badge")).to_be_hidden()
+            expect(b.locator("#gate")).to_be_hidden()
+            expect(b.locator("#topic")).to_have_value("")
+            expect(b.locator("#attachment")).to_be_hidden()
+            expect(b.locator("#paid-receipt-notice")).to_be_hidden()
+            expect(b.locator("#runlist")).to_be_empty()
+            expect(b.locator("#pane-run")).to_be_hidden()
+            assert not b.locator("#toasts").filter(has_text=COPY[locale]["session_ended"]).count()
+            if not uploading:
+                sign_in(a, other_email)
+            expect(a.locator("#account-email")).to_have_text(other_email)
+            b.wait_for_timeout(300)
+            expect(b.locator("#landing")).to_be_visible()
+            expect(b.locator("#account-badge")).to_be_hidden()
+            assert b.evaluate("localStorage.getItem('session-token')") == other_token
+            if name == "running":
+                before = len(progress_reads)
+                b.wait_for_timeout(1600)
+                assert len(progress_reads) == before, "The signed-out tab kept polling the run"
+            if name in {"form", "upload_unanswered"}:
+                # Signing in here must be explicit; the in-document landing is reusable.
+                sign_in(b, other_email)
+                expect(b.locator("#account-email")).to_have_text(other_email)
+                expect(b.locator("#topic")).to_have_value("")
+                expect(b.locator("#landing")).to_be_hidden()
+                b.locator("#topic").fill(TOPIC)
+                expect(b.locator("#run-btn")).to_be_enabled()
+        assert mutations == ["/api/auth/delete-account" if name == "delete" else
+                             "/api/auth/password" if name == "password" else "/api/auth/logout"], mutations
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+        assert not reads_after_exit, reads_after_exit
+    except Exception:  # noqa: BLE001 - save the real browser state before propagating the failure
+        capture_failure(b, {"case": f"account-peer-{name}", "locale": locale})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
 def main() -> None:
     app = FastAPI()
     reached_server: list[str] = []
@@ -1242,6 +1459,10 @@ def main() -> None:
                 for locale in ("en-US", "zh-CN")
                 for viewport in (PHONE, DESKTOP)
                 for name in LINK_CASES
+            ] + [
+                _cross_tab_case(browser, base, locale, name)
+                for locale in ("en-US", "zh-CN")
+                for name in CROSS_TAB_CASES
             ]
         finally:
             browser.close()
@@ -1255,6 +1476,7 @@ def main() -> None:
         "cases_per_language": len(cases),
         "ended_session_cases_per_language_and_width": len(ENDED_CASES),
         "link_cases_per_language_and_width": len(LINK_CASES),
+        "cross_tab_cases_per_language": len(CROSS_TAB_CASES),
         "account_mutations": sum(len(audit["requests"]) for audit in audits),
         "api_requests_reaching_server": len(reached_server),
         "paid_provider_requests": 0,

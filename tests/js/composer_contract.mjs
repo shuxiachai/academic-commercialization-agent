@@ -7,12 +7,17 @@ import vm from "node:vm";
 import { createPaidReceipts } from "../../web/static/js/paid_receipts.js";
 import { modelKind } from "../../web/static/js/model_kind.js";
 import { markTopicLanguage } from "../../web/static/js/topic.js";
-import { createLimitTracker } from "../../web/static/js/field_limit.js";
+import { createLimitTracker, fieldMaxLength } from "../../web/static/js/field_limit.js";
+import * as formLink from "../../web/static/js/form_link.js";
 
 process.env.TZ = "UTC";
 
 globalThis.localStorage = { getItem: () => null, removeItem: () => {} };
 globalThis.sessionStorage = { getItem: () => null };
+const apiStorageListeners = [];
+globalThis.addEventListener = (type, listener) => {
+  if (type === "storage") apiStorageListeners.push(listener);
+};
 const api = await import("../../web/static/js/api.js");
 const actualRunView = await import("../../web/static/js/run.js");
 const actualI18n = await import("../../web/static/js/i18n.js");
@@ -135,7 +140,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     api, runView: { ...actualRunView }, compareView, Event, modelKind,
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
     sidebar: { paintDeleting: () => {}, refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
-    result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
+    result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker, fieldMaxLength, ...formLink,
     i18n: { t: language ? actualI18n.t : (key) => translations[key] || key, language: () => language ?? "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full"),
             setLanguage: (next) => { if (language) actualI18n.setLanguage(next); } },
@@ -202,6 +207,109 @@ function paintResume(f) {
 
 const paper = { paper_id: "paper-one", title: "Fixture paper", commercialization_topic: "Suggested topic" };
 const scenarios = {
+  async cross_tab_sign_out() {
+    const kind = process.argv[3];
+    const local = new Map(), session = new Map();
+    const storage = map => ({ getItem: key => map.get(key) ?? null,
+      setItem: (key, value) => map.set(key, String(value)), removeItem: key => map.delete(key) });
+    globalThis.localStorage = storage(local);
+    globalThis.sessionStorage = storage(session);
+    const f = fixture();
+    api.setSessionToken('session-A');
+    f.run(`authConfig = { enabled: true }; applyAccountMode({ email: 'a@example.test', verified: true, keys_saved: true });
+      history.replaceState = (_, __, path) => { location.pathname = path; };
+      location.pathname = '/run/private';
+      showLanding = () => { $('#landing').hidden = false; $('#workbench').hidden = true; return new Promise(() => {}); };
+      $('#landing').hidden = true; $('#gate').hidden = true; activeRunId = 'private'`);
+    f.topic('Private draft before sign-out');
+    const turn = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
+    const event = (key, oldValue, newValue) => apiStorageListeners.forEach(listener =>
+      listener({ key, oldValue, newValue, storageArea: globalThis.localStorage }));
+    const removal = () => { local.delete('session-token'); event('session-token', 'session-A', null); };
+    const pulse = () => { event('signed-out', null, '1'); event('signed-out', '1', null); };
+    const cleared = () => {
+      assert.equal(f.get('#topic').value, '');
+      assert.equal(f.get('#attachment').hidden, true);
+      assert.equal(f.get('#account-badge').hidden, true);
+      assert.equal(f.get('#landing').hidden, false);
+      assert.equal(f.run('location.pathname'), '/');
+      assert.equal(api.getSessionToken(), null);
+      assert.equal(api.getByok(), null);
+      assert.equal(api.pendingReceiptKeys().length, 0);
+      assert.equal(f.run('paidReceipts.state().uncertain'), false, 'No old-account warning can block the next login');
+      assert.equal(f.run('linkResult'), null, 'An old verification result cannot reopen sign-in after explicit exit');
+      assert.equal(f.requests.filter(r => r.url === '/api/auth/logout').length, 0);
+      assert.ok(!f.get('#toasts').children.some(child => child.textContent === translations.msg_session_ended));
+    };
+    if (kind === 'form_unknown') f.run('paidReceipts.begin()(false)');
+    if (kind === 'verified_link') f.run("noteLinkResult('verify_done', 'success')");
+    if (['form', 'form_unknown', 'verified_link', 'new_selection', 'code'].includes(kind)) {
+      if (kind === 'code') {
+        f.run("accountMode = false; applyCodeMode(); api.setAccessCode('code-A')");
+        f.topic('Private draft before sign-out');
+      }
+      removal();
+      if (kind === 'new_selection') {
+        api.setSessionToken('session-B');
+        f.run("applyAccountMode({email:'b@example.test', verified:true, keys_saved:true})");
+        f.topic('New account draft');
+      }
+      pulse(); await turn();
+      if (['form', 'form_unknown', 'verified_link'].includes(kind)) cleared();
+      else {
+        assert.equal(f.get('#topic').value, kind === 'code' ? 'Private draft before sign-out' : 'New account draft');
+        assert.equal(api.getSessionToken(), kind === 'code' ? 'session-A' : 'session-B');
+        if (kind === 'code') assert.equal(api.getAccessCode(), 'code-A');
+      }
+    } else if (kind === 'verified_missing' || kind === 'verified_replaced') {
+      if (kind === 'verified_missing') local.delete('session-token');
+      else local.set('session-token', 'session-B');
+      // No storage event: deterministic replay of a browser-paused document.
+      f.documentEvents.visibilitychange.forEach(handler => handler());
+      assert.equal(f.requests[0].url, '/api/auth/me');
+      assert.equal(f.requests[0].options.headers.Authorization, 'Bearer session-A');
+      f.respond(0, {detail:'Sign in again'}, 401); await turn();
+      assert.equal(f.get('#topic').value, 'Private draft before sign-out');
+      assert.equal(f.get('#gate').hidden, false);
+      assert.equal(local.get('session-token') ?? null, kind === 'verified_missing' ? null : 'session-B');
+    } else if (kind === 'server_ended' || kind === 'late_401') {
+      const checking = api.me();
+      removal();
+      if (kind === 'late_401') { pulse(); await turn(); }
+      f.respond(0, {detail:'Sign in again'}, 401);
+      await assert.rejects(checking); await turn();
+      if (kind === 'late_401') cleared();
+      else {
+        assert.equal(f.get('#topic').value, 'Private draft before sign-out');
+        assert.equal(f.get('#gate').hidden, false);
+        pulse(); await turn(); cleared();
+      }
+    } else {
+      const operation = kind === 'upload_unanswered' ? 'upload' : kind;
+      assert.ok(['upload', 'start', 'resume'].includes(operation));
+      api.setByok({provider:'qwen', llmKey:'fixture-key', search:'tavily', searchKey:'fixture-search'});
+      f.run('quotaEnabled = true');
+      // Make any premature follow-up read end the session, as the real server would.
+      const pending = operation === 'upload' ? f.upload() : operation === 'start' ? f.submit()
+        : paintResume(f).listeners.click();
+      await turn();
+      assert.equal(f.requests.length, 1);
+      removal(); pulse(); await turn();
+      assert.equal(f.get('#topic').value, 'Private draft before sign-out', 'Wait for the paid answer');
+      assert.equal(f.get('#account-badge').hidden, false);
+      assert.equal(api.pendingReceiptKeys().length, 1);
+      assert.equal(api.getByok().llmKey, 'fixture-key');
+      // Another account may already have signed in before this paid reply arrived.
+      local.set('session-token', 'session-B');
+      if (kind === 'upload_unanswered') f.requests[0].reject(new TypeError('Lost reply'));
+      else f.respond(0, operation === 'upload' ? paper : {run_id:'accepted-run', topic:'Private draft'}, operation === 'upload' ? 200 : 202);
+      await pending; await turn();
+      cleared();
+      assert.equal(local.get('session-token'), 'session-B', 'Do not erase the next account');
+      assert.equal(f.requests.length, 1, 'No follow-up quota/view read may win the exit race');
+      assert.equal(f.opened.length, 0, 'No accepted run is reopened after explicit exit');
+    }
+  },
   async capacity_read_timeout() {
     // #818: a held second /health read must become offline, then schedule a
     // fresh read 10 seconds later instead of keeping the first reading forever.
@@ -5326,6 +5434,86 @@ const scenarios = {
       broken.run("syncComposer(); saveComposerDraft(); clearComposerDraft();");
       assert.equal(broken.get("#topic").value, "Works without storage");
       assert.equal(broken.get("#toasts").children.length, 0);
+    } finally {
+      globalThis.sessionStorage = prevStorage;
+    }
+  },
+  async form_link() {
+    // A link fills in the form and does nothing else (#1713).
+    const store = new Map();
+    const prevStorage = globalThis.sessionStorage;
+    globalThis.sessionStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const signIn = 'authConfig = { enabled: true }; applyAccountMode({ email: "a@example.com", verified: true, keys_saved: true });';
+    const open = (hash, pathname = "/") => {
+      const f = fixture(new Map(), { language: "English" });
+      f.run(`location.pathname = ${JSON.stringify(pathname)}; location.search = ""; location.hash = ${JSON.stringify(hash)};
+        history.replaceState = (_state, _title, url) => { location.replaced = url; }; takeFormLink(); authConfig = { enabled: true };`);
+      return f;
+    };
+    const filled = "Filled in from a link. Check it before you start.";
+    try {
+      const values = { topic: "Hydrogen & <b>salt</b> caverns", language: "French", profile: "clean_tech",
+        asset_description: "Cavern model", target_application: "Seasonal storage", decision_owner: "TTO", decision_type: "License" };
+      const link = `#assess?${new URLSearchParams({ ...values, paper_id: "x", constraints: "y" })}`;
+
+      // 1. Signed out: out of the address, kept in the tab, the form untouched.
+      const out = open(link);
+      assert.equal(out.run("location.replaced"), "/");
+      out.run("reconcileComposerDraft()");
+      assert.equal(out.get("#topic").value, "");
+      assert.deepEqual(JSON.parse(store.get("form-link")), values, "Only the seven names are read");
+
+      // 2. Signed in after a reload of the tab: filled in once, then forgotten.
+      const back = open("");
+      back.run(signIn);
+      assert.equal(back.get("#topic").value, values.topic);
+      assert.equal(back.get("#language").value, "French");
+      assert.equal(back.get("#profile").value, "clean_tech");
+      assert.equal(back.get("#rerun-note").textContent, filled);
+      assert.equal(store.has("form-link"), false);
+      assert.equal(JSON.parse(store.get("composer-draft")).topic, values.topic, "A form like any other from here on");
+      assert.deepEqual(back.requests.filter((r) => ["/api/plan", "/api/runs"].includes(r.url)), []);
+
+      // 3. A form that already holds something stays as it is.
+      const taken = open(`#assess?topic=Another`);
+      taken.run(signIn);
+      assert.equal(taken.get("#topic").value, values.topic);
+      assert.equal(taken.get("#rerun-note").textContent,
+        "The link's topic was not filled in, because this form already has text.");
+
+      // 4. Nothing to fill in with, or not the start page.
+      for (const [hash, path] of [["#assess", "/"], ["#assess?language=French", "/"], ["#sign-in", "/"],
+        [`#assess?topic=${"x".repeat(301)}`, "/"], ["#assess?topic=Other", "/run/one"]]) {
+        store.clear();
+        const f = open(hash, path);
+        f.get("#topic").maxLength = 300;
+        f.run(signIn);
+        assert.equal(f.get("#topic").value, "", hash);
+        assert.equal(f.get("#language").value, "", hash);
+        assert.equal(f.get("#rerun-note").hidden, true, hash);
+        assert.equal(store.has("form-link"), false, hash);
+      }
+
+      // 5. An option the menu does not have is left out; the rest is filled in.
+      store.clear();
+      const unknown = open("#assess?topic=Salt%20caverns&language=Klingon");
+      unknown.get("#language").options = [{ value: "" }, { value: "French" }];
+      unknown.run(signIn);
+      assert.equal(unknown.get("#topic").value, "Salt caverns");
+      assert.equal(unknown.get("#language").value, "");
+
+      // 6. Without storage the values last as long as the page.
+      globalThis.sessionStorage = {
+        getItem() { throw new Error("SecurityError"); }, setItem() { throw new Error("QuotaExceededError"); },
+        removeItem() { throw new Error("SecurityError"); },
+      };
+      const broken = open("#assess?topic=Salt%20caverns");
+      broken.run(signIn);
+      assert.equal(broken.get("#topic").value, "Salt caverns");
     } finally {
       globalThis.sessionStorage = prevStorage;
     }

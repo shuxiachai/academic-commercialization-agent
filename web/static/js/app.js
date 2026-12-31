@@ -10,7 +10,8 @@ import { markTopicLanguage, needsScopeWarning } from "./topic.js";
 import { createPaidReceipts } from "./paid_receipts.js";
 import { modelKind } from "./model_kind.js";
 import { showToast } from "./toast.js";
-import { createLimitTracker } from "./field_limit.js";
+import { createLimitTracker, fieldMaxLength } from "./field_limit.js";
+import { keepFormLink, keptFormLink, readFormLink } from "./form_link.js";
 import { findPassage, passageAt } from "./contents.js";
 import { sourceExport } from "./source_export.js";
 const t = i18n.t;
@@ -241,6 +242,7 @@ function toldOffline() {
 
 // `opener` is what was pressed: it gets focus back if the key form is closed.
 async function performPaidRequest(request, deliver, operation = "run", opener = null) {
+  if (pendingAccountSignOut || exitingCredentials) return false;
   if (toldOffline()) return false;
   if (accountMode && !accountVerified && !(await confirmVerified())) return false;
   // An account pays with its own keys. Ask for them here, once, rather than
@@ -249,6 +251,7 @@ async function performPaidRequest(request, deliver, operation = "run", opener = 
     await showGate(null, { keysOnly: true, opener });
     if (!accountHasKeys()) { toast(t("msg_byok_required"), "error"); return false; }
   }
+  if (pendingAccountSignOut || exitingCredentials) return false;
   // Decided before the request: whether this one, if accepted, spent a trial.
   const onTrial = operation === "run" && !accountHasKeys() && trialPays();
   // Validate locally before recording intent; invalid BYOK cannot cause a
@@ -264,6 +267,8 @@ async function performPaidRequest(request, deliver, operation = "run", opener = 
     paintPaidReceipt();
     const response = await request(receiptKey);
     received = true;
+    // Even an explicit peer exit validates the acknowledgement before its
+    // view is deliberately discarded and the caller's finally clears it.
     await deliver(response);
     // Parsing JSON is not delivery. Keep the marker until the run view or
     // extracted attachment actually receives the acknowledgement.
@@ -1231,6 +1236,7 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
           requirePaidIdentity(res, "run_id");
           accepted = true;
           rememberAcceptedRun(res);
+          if (pendingAccountSignOut) return;
           await openRun(res.run_id, { known: res });
           toast(runView.resumedToast(saved, facts?.resume_preview, models), "success");
         }, "resume", resume);
@@ -1238,21 +1244,23 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
         if (err.code !== "session_ended") toast(operationErrorMessage(err), "error");
       } finally {
         pendingResumes.delete(sourceRunId);
-        resume.disabled = paidReceipts.state().uncertain;
-        // A re-render may have replaced the element while fetch was pending.
-        // Unlock only this parent's current controls, never another operation.
-        let currentResume = null;
-        $$('[data-resume-run]').forEach((button) => {
-          if (button.dataset.resumeRun === sourceRunId) {
-            button.disabled = paidReceipts.state().uncertain;
-            if (!currentResume) currentResume = button;
-          }
-        });
-        if (!accepted && hadFocus) {
-          const active = document.activeElement;
-          if (!active || active === document.body || active === resume) {
-            const target = currentResume || resume;
-            if (!target.disabled) target.focus();
+        if (!finishAccountSignOut()) {
+          resume.disabled = paidReceipts.state().uncertain;
+          // A re-render may have replaced the element while fetch was pending.
+          // Unlock only this parent's current controls, never another operation.
+          let currentResume = null;
+          $$('[data-resume-run]').forEach((button) => {
+            if (button.dataset.resumeRun === sourceRunId) {
+              button.disabled = paidReceipts.state().uncertain;
+              if (!currentResume) currentResume = button;
+            }
+          });
+          if (!accepted && hadFocus) {
+            const active = document.activeElement;
+            if (!active || active === document.body || active === resume) {
+              const target = currentResume || resume;
+              if (!target.disabled) target.focus();
+            }
           }
         }
       }
@@ -2148,6 +2156,7 @@ function readTabRuns(entries) {
 }
 
 async function refreshSidebar() {
+  if (pendingAccountSignOut) return;
   // A reader has no identity whose history this would be; the list stays
   // behind the gate and asking would only earn a refusal.
   if (viewerMode) return;
@@ -2314,8 +2323,8 @@ function fillSavedOption(select, saved) {
   return false;
 }
 
-// What the form does not have of the run it was filled from, as the keys of
-// the sentences under the composer that say so.
+// What the form does not have of the run it was filled from, or that a link
+// filled it in, as the keys of the sentences under the composer that say so.
 let rerunLeftOut = [];
 const COMPOSER_DRAFT_KEY = "composer-draft";
 let draftReady = false;
@@ -2405,17 +2414,73 @@ function setSelectIfValid(select, value) {
   select.value = valid ? value : "";
 }
 
+/* The values of a link that fills in the form (form_link.js), from the
+ * moment the page opens until the form has been filled in; null without one.
+ * Only the start page takes them: a run's page and the others leave the
+ * fragment alone. */
+let formLink = null;
+
+function takeFormLink() {
+  if (location.pathname !== "/") return;
+  const given = readFormLink(location.hash);
+  if (!given) {
+    formLink = keptFormLink();
+    return;
+  }
+  // Out of the address at once, so that a reload, Back or a copied address
+  // does not carry the topic on.
+  try { history.replaceState({}, "", location.pathname + location.search); } catch { /* the form is still filled in */ }
+  formLink = given.topic ? given : null;
+  keepFormLink(formLink);
+}
+
+/* Fills in the form once it belongs to somebody, and once only. It sets
+ * values and nothing else: no preview and no start follows from a link. A
+ * value the form could not hold is left out, not cut. */
+function fillFromLink() {
+  if (!formLink) return;
+  const given = formLink;
+  formLink = null;
+  keepFormLink(null);
+  const fits = (field, value) => typeof value === "string"
+    && value.length <= (fieldMaxLength(field) || value.length);
+  if (!fits(topic, given.topic)) return;
+  const filled = !hasComposerInput();
+  if (filled) {
+    fillComposer({
+      topic: given.topic,
+      language: given.language,
+      profile: given.profile,
+      decision_context: Object.fromEntries(decisionContextInputs
+        .map((input) => [input.dataset.contextField, given[input.dataset.contextField], input])
+        .filter(([, value, input]) => value && fits(input, value))),
+    });
+    saveComposerDraft();
+  }
+  rerunLeftOut = [filled ? "form_link_filled" : "form_link_not_filled"];
+  paintRerunNote();
+}
+
 function reconcileComposerDraft() {
   draftReady = true;
+  if (!currentDraftOwner()) return;
+  restoreComposerDraft();
+  fillFromLink();
+}
+
+function restoreComposerDraft() {
   const owner = currentDraftOwner();
   const saved = readComposerDraft();
-  if (!owner) return;
   if (saved && saved.owner !== owner) {
     resetComposerForm();
     return;
   }
   if (!saved) return;
   if (hasComposerInput()) return;
+  fillComposer(saved);
+}
+
+function fillComposer(saved) {
   restoringDraft = true;
   try {
     topic.value = typeof saved.topic === "string" ? saved.topic : "";
@@ -2662,6 +2727,7 @@ async function submitAssessment(submittedTopic, searchPlan) {
     }, key), async (accepted) => {
       requirePaidIdentity(accepted, "run_id");
       rememberAcceptedRun(accepted);
+      if (pendingAccountSignOut) return;
       await openRun(accepted.run_id, { known: accepted });
       resetComposerForm();
     }, "run", opener);
@@ -2670,8 +2736,10 @@ async function submitAssessment(submittedTopic, searchPlan) {
     if (err.code !== "session_ended") toast(operationErrorMessage(err), "error");
   } finally {
     submitting = false;
-    syncComposer();
-    refreshQuota();
+    if (!finishAccountSignOut()) {
+      syncComposer();
+      refreshQuota();
+    }
   }
 }
 
@@ -2831,6 +2899,7 @@ function paintQuota() {
 }
 
 async function refreshQuota() {
+  if (pendingAccountSignOut) return;
   const generation = ++quotaGeneration;
   // An account has an allowance of its own; a visitor on their own keys has none.
   if (!quotaEnabled || (byokMode && !accountMode)) {
@@ -3424,6 +3493,7 @@ async function uploadPaper(file) {
   try {
     const sent = await performPaidRequest((key) => api.uploadPaper(file, key), (paper) => {
       requirePaidIdentity(paper, "paper_id");
+      if (pendingAccountSignOut) return;
       // Explicit attachment removal discards the returned selection, not
       // the knowledge that extraction finished. No automatic re-extraction.
       if (generation !== uploadGeneration) return;
@@ -3476,16 +3546,18 @@ async function uploadPaper(file) {
       : operationErrorMessage(err), "error");
   } finally {
     extracting = false;
-    // Always update the control, even when an existing topic meant that
-    // paintAttachment did not auto-fill it (and therefore did not sync it).
-    syncComposer();
-    if (focusOnAttach) {
-      const active = document.activeElement;
-      if (!active || active === document.body || active === attachBtn || active === pdfInput) {
-        if (!attachBtn.disabled) attachBtn.focus();
+    if (!finishAccountSignOut()) {
+      // Always update the control, even when an existing topic meant that
+      // paintAttachment did not auto-fill it (and therefore did not sync it).
+      syncComposer();
+      if (focusOnAttach) {
+        const active = document.activeElement;
+        if (!active || active === document.body || active === attachBtn || active === pdfInput) {
+          if (!attachBtn.disabled) attachBtn.focus();
+        }
       }
+      refreshQuota();
     }
-    refreshQuota();
   }
 }
 
@@ -3709,6 +3781,25 @@ function paintCapacityLabel() {
 
 
 let sessionEndHandled = false;
+let pendingAccountSignOut = null;
+let exitingCredentials = false;
+
+// A peer cannot abort accepted work to sign this tab out. The acknowledgement
+// settles first; its finally consumes this exit before quota/view reads start.
+function finishAccountSignOut() {
+  if (!pendingAccountSignOut) return false;
+  if (submitting || extracting || pendingResumes.size) return true;
+  const options = pendingAccountSignOut;
+  pendingAccountSignOut = null;
+  void clearCredentials(options);
+  return true;
+}
+
+api.onAccountSignOut?.(() => {
+  if (exitingCredentials || (!accountMode && endedAccountEmail === null)) return;
+  pendingAccountSignOut = { remote: true };
+  finishAccountSignOut();
+});
 // Reauthentication may use the same account or another identity. Keep the
 // paid paper in memory until that is known, even when storage is unavailable.
 let endedAccountEmail = null;
@@ -3733,6 +3824,7 @@ const openedByEmail = location.pathname === "/verify" || location.pathname === "
  * code session_ended reaches its caller later, with the reply's body, and by
  * then the person may have signed in again: no caller may end that session. */
 function handleSessionEnded() {
+  if (pendingAccountSignOut || exitingCredentials) return;
   if (!accountMode && !openedByEmail) endedBeforeBoot = true;
   if (!accountMode || sessionEndHandled) return;
   sessionEndHandled = true;
@@ -3752,6 +3844,7 @@ function handleSessionEnded() {
 api.onSessionEnded?.(handleSessionEnded);
 
 function applyAccountMode(me) {
+  pendingAccountSignOut = null;
   reconcileEndedComposer(me.email);
   sessionEndHandled = false;
   accountGeneration++;
@@ -3829,7 +3922,8 @@ function syncAccountEmail(me) {
  * page is not told: it went on refusing a start, and sending the reader to
  * look for another email, until it was reloaded (#1320). So the server is
  * asked again when the tab is shown (below) and before a refusal
- * (confirmVerified); never for a verified account, and never on a timer.
+ * (confirmVerified); a verified account is asked only if its stored session
+ * changed while it was away. Neither check runs on a timer.
  * An answer only ever lifts the refusal. One that comes after the page has
  * learned as much, or after a sign-out or another sign-in, changes nothing. */
 async function askVerified() {
@@ -3864,7 +3958,8 @@ async function confirmVerified() {
 
 let shownTabAsking = false;
 document.addEventListener("visibilitychange", async () => {
-  if (document.hidden || !accountMode || accountVerified || shownTabAsking) return;
+  if (document.hidden || !accountMode || pendingAccountSignOut || shownTabAsking) return;
+  if (accountVerified && !api.sessionChangedElsewhere?.()) return;
   shownTabAsking = true;
   await askVerified();
   shownTabAsking = false;
@@ -4057,20 +4152,33 @@ function showStorageNotice(key = "storage_unavailable") {
   notice.hidden = false;
 }
 
-async function exitCredentials() {
+async function clearCredentials({ remote = false, deleted = false } = {}) {
   // A pending paid reply may carry the only link to accepted work. Do not
   // discard it, relabel it as the next identity, or abort a provider request
   // merely to make logout immediate. This guards logout's own reload, not a
   // browser refresh, close, crash or navigation outside this handler.
   if (submitting || extracting || pendingResumes.size) {
+    if (remote || deleted) {
+      pendingAccountSignOut = { remote, deleted };
+      return;
+    }
     toast(t("logout_wait_paid"), "error");
     return;
   }
+  if (exitingCredentials) return;
+  exitingCredentials = true;
+  const wasAccount = accountMode;
   endedAccountEmail = null;
+  endedBeforeBoot = false;
+  // A verification result belongs to the visit that explicit sign-out ends.
+  linkResult = null;
   receiptViewGeneration++;
   accountGeneration++;
   $("#paid-receipt-results").innerHTML = "";
   const receiptsCleared = api.clearReceiptJournal();
+  // An explicit account exit forgets its tab warning too, after every paid
+  // reply has settled. It must not block the next account in this document.
+  if (wasAccount || remote || deleted) paidReceipts.acknowledge();
   invalidateSidebar();
   resetComposerForm();
   const byokCleared = api.setByok(null);
@@ -4079,24 +4187,28 @@ async function exitCredentials() {
   const rememberedCleared = api.discardBrowserKeys();
   accountKeysSaved = false;
   const codeCleared = api.setAccessCode(null);
-  if (accountMode) {
+  if (wasAccount && !remote && !deleted) {
     // Best effort: the token is forgotten locally either way, and the server
     // expires it on its own schedule if this request is lost.
     try { await api.logout(); } catch { /* already out, or unreachable */ }
   }
   const sessionCleared = api.setSessionToken(null);
+  if (!remote && (wasAccount || deleted)) api.announceAccountSignOut();
   if (byokCleared && codeCleared && sessionCleared && receiptsCleared && rememberedCleared) {
     // A clean sign-out starts over at the front door. On a deployment with
     // accounts that is the landing at "/"; reloading in place would reopen
     // the run or comparison just left, under the sign-in card. A code
     // deployment has no landing and reloads where it is, as it always did.
-    if (authConfig?.enabled) location.replace("/");
-    else location.reload();
-    return;
+    if (!remote) {
+      if (authConfig?.enabled) location.replace("/");
+      else location.reload();
+      exitingCredentials = false;
+      return;
+    }
   }
-  // Failed removal or a different shared selection must not be undone by
-  // reloading: that would read stale/other credentials again. End this page's
-  // session and ask for explicit login, without claiming global sign-out.
+  // A peer exit, failed removal or different shared selection must not be
+  // undone by reloading into stale/other credentials. End this document's
+  // identity before offering its anonymous landing or explicit sign-in.
   stopFollowing();
   stopClock();
   activeRunId = null;
@@ -4113,10 +4225,33 @@ async function exitCredentials() {
   $("#pane-compose").hidden = true;
   // The run that was open must not stay named in the tab behind the gate.
   document.title = currentTitle();
+  if (remote && authConfig?.enabled) {
+    // Stay in this document: a newer account may already be stored while a
+    // paid reply was draining. Reloading would silently adopt that account.
+    $("#runlist").innerHTML = "";
+    $("#toasts").innerHTML = "";
+    $("#gate").hidden = true;
+    $("#account-settings").hidden = true;
+    $("#compare-dialog").close();
+    for (const id of ["#byok-form", "#account-form", "#settings-password-form", "#settings-delete-form"]) $(id).reset();
+    setAccountMenu(false);
+    noteAccountActivity(null);
+    if (capacityTimer) clearTimeout(capacityTimer);
+    capacityTimer = null;
+    try { history.replaceState({}, "", "/"); } catch { /* anonymous even if history is unavailable */ }
+    exitingCredentials = false;
+    void showLanding().then(finishBoot);
+    return;
+  }
   showStorageNotice((api.accessCodeClearConflict() || api.sessionClearConflict()) && byokCleared
     ? "storage_other_identity" : "storage_logout_incomplete");
   await showGate();
+  exitingCredentials = false;
   showCompose();
+}
+
+async function exitCredentials() {
+  return clearCredentials();
 }
 
 $("#byok-exit").addEventListener("click", exitCredentials);
@@ -4649,11 +4784,7 @@ function showAccountSettings() {
     // The account is gone server-side. Forget everything that named it here,
     // then start over as a visitor; a failed local removal still ends up at
     // the gate, because the stored token no longer opens anything.
-    api.clearReceiptJournal();
-    api.setByok(null);
-    api.discardBrowserKeys();
-    api.setSessionToken(null);
-    location.reload();
+    await clearCredentials({ deleted: true });
   };
 }
 
@@ -6731,6 +6862,7 @@ document.addEventListener("visibilitychange", () => {
 // The page opens on its loading view (index.html #pane-loading) and leaves it
 // for the pane this visit is for once the access check has answered
 // (routeFromLocation). What does not wait on that answer is asked for first.
+takeFormLink();
 startBootReads();
 ensureAccess().then(() => {
   finishBoot();

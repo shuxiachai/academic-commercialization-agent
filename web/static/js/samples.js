@@ -123,6 +123,7 @@ function slugFromLocation() {
  * reader is not left to reload the page by hand. The button is a sibling
  * of the note, so the print sheet's rule for the note still reaches it. */
 function note(key, retry) {
+  delete reader.dataset.served;
   const text = el("p", "empty-note", t(key));
   if (!retry) { reader.replaceChildren(text); return; }
   const button = el("button", "samples__retry", t("samples_try_again"));
@@ -133,16 +134,29 @@ function note(key, retry) {
 
 /** Where the cards will be, until the list arrives, as the served markup
  * has them: until 2026-11-21 the reader said "Choose a report above." while
- * nothing was above it yet. */
+ * nothing was above it yet. The server writes the list into the page, and a
+ * named sample's report (api/sample_html.py): `data-served` says so, and what
+ * it marks stays on screen until the script's own is ready. */
 const PLACEHOLDERS = 4;
 function placeholders() {
-  listNode.setAttribute("aria-busy", "true");
-  listNode.replaceChildren(...Array.from({ length: PLACEHOLDERS }, () => {
-    const card = el("span", "sample-card sample-card--placeholder");
-    card.setAttribute("aria-hidden", "true");
-    return card;
-  }));
-  reader.replaceChildren(el("div", "skeleton", ""));
+  if (!listNode.dataset.served) {
+    listNode.setAttribute("aria-busy", "true");
+    listNode.replaceChildren(...Array.from({ length: PLACEHOLDERS }, () => {
+      const card = el("span", "sample-card sample-card--placeholder");
+      card.setAttribute("aria-hidden", "true");
+      return card;
+    }));
+  }
+  if (!reader.dataset.served) reader.replaceChildren(el("div", "skeleton", ""));
+}
+
+/** The list did not come. A served report stays, and so does a served list,
+ * whose links open the served reports; without one the page's way on is a
+ * reload, as the main page's boot failure does (#427). */
+function noteListFailed() {
+  if (reader.dataset.served) return;
+  if (listNode.dataset.served) note("samples_choose");
+  else note("samples_list_failed", () => location.reload());
 }
 
 /** The sample's commit date, in the reader's language: "20 Nov 2026" in
@@ -232,6 +246,7 @@ function focusOpenCard() {
  * at 717 px two and a half showed. */
 function paintList() {
   listNode.removeAttribute("aria-busy");
+  delete listNode.dataset.served;
   listNode.replaceChildren(...samplesInOrder(samples).map((sample) => {
     const card = el("a", "sample-card");
     card.href = `/samples/${encodeURIComponent(sample.slug)}`;
@@ -522,7 +537,12 @@ async function open(slug, focusLinkedSection = false, scroll = null, place = nul
   if (!sample) { note("samples_missing"); return; }
 
   const mine = ++generation;
-  reader.replaceChildren(el("div", "skeleton", ""));
+  // The served report of this sample stays until its own is ready, and for good if that read fails.
+  const served = reader.dataset.served === slug;
+  if (!served) {
+    delete reader.dataset.served;
+    reader.replaceChildren(el("div", "skeleton", ""));
+  }
   let markdown;
   // Asked for at the same time as the report and awaited after it; readScores
   // never rejects, nor does readDecision. A sample whose run was given no
@@ -541,7 +561,7 @@ async function open(slug, focusLinkedSection = false, scroll = null, place = nul
     // drops a slow answer for a sample the reader has since left.
     // Keep keyboard focus in the reader while the retry reads, as the run
     // page's retry keeps it in its panel; the button is about to be removed.
-    if (mine === generation) note("samples_read_failed", () => {
+    if (mine === generation && !served) note("samples_read_failed", () => {
       reader.focus({ preventScroll: true });
       open(slug, focusLinkedSection, scroll, place);
     });
@@ -574,6 +594,9 @@ async function open(slug, focusLinkedSection = false, scroll = null, place = nul
   const verdict = given ? decisionCard(decision, article, index, lang) : null;
   const beside = neighbours(sample);
   const exports = exportSources(sample, index);
+  // Someone already reading the served report goes on from the same passage.
+  if (served && typeof scroll !== "number" && window.scrollY > 0) place ??= passageAt(reader, 0, window.innerHeight);
+  delete reader.dataset.served;
   reader.replaceChildren(
     historicalNotice(sample), downloadLink(sample), ...(exports ? [exports] : []),
     ...(given ? [decisionContext(given)] : []), ...(verdict ? [verdict] : []),
@@ -629,7 +652,7 @@ langSelect.addEventListener("change", () => {
   };
   i18n.setLanguage(langSelect.value);
   applySamples();
-  if (listFailed) note("samples_list_failed", () => location.reload());
+  if (listFailed) noteListFailed();
   else if (current) open(current, false, scroll, place);
   else showTitle(null);
 });
@@ -669,8 +692,7 @@ try {
   // No placeholder is left standing for a list that will not come.
   samples = [];
   listNode.removeAttribute("aria-busy");
-  listNode.replaceChildren();
+  if (!listNode.dataset.served) listNode.replaceChildren();
   listFailed = true;
-  // The list's way on is a reload, as the main page's boot failure does (#427).
-  note("samples_list_failed", () => location.reload());
+  noteListFailed();
 }

@@ -43,7 +43,7 @@ def test_history_responses_belong_to_latest_view_and_identity(mode):
     "email_correction_late_replies", "email_correction_reconciles_unknown_reply",
     "email_change_late_replies", "email_change_unknown_reply",
     "topic_field_limit", "decision_context_field_limit", "topic_too_short",
-    "composer_draft_persistence", "paper_replacement_usage", "paper_summary_limits",
+    "composer_draft_persistence", "form_link", "paper_replacement_usage", "paper_summary_limits",
 ])
 def test_composer_delivers_one_intended_operation(scenario):
     """Input events and delayed extraction cannot duplicate or change paid intent."""
