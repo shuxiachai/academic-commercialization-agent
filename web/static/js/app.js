@@ -4540,7 +4540,7 @@ let emailChangePanel = 0;
 function emailChangeErrorKey(err) {
   return {
     invalid_credentials: "account_error_current", invalid_email: "account_error_email",
-    email_taken: "account_error_taken", email_unchanged: "email_change_same",
+    email_taken: "email_taken_other", email_unchanged: "email_change_same",
     weak_password: "email_correct_password", locked: "account_error_locked", invite_required: "email_change_invite",
     email_change_limit: "email_change_limit", email_link_limit: "email_change_link_limit",
     verification_cooldown: "email_change_wait", email_change_unverified: "email_change_unverified",
@@ -4727,7 +4727,7 @@ function showAccountSettings() {
       if (generation !== accountGeneration || !accountMode) return;
       let key = {
         invalid_credentials: "account_error_current", invalid_email: "account_error_email",
-        email_taken: "account_error_taken", email_unchanged: "email_correct_same",
+        email_taken: "email_taken_other", email_unchanged: "email_correct_same",
         address_reserved: "email_correct_reserved", weak_password: "email_correct_password", locked: "account_error_locked",
         mail_unavailable: "verify_failed", email_change_limit: "email_correct_limit",
         // Not verify_cooldown: this form also has to say that the address was not changed.
