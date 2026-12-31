@@ -13,13 +13,16 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
+from email.message import Message
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
+from urllib.request import BaseHandler, build_opener
+from urllib.response import addinfourl
 
 import pytest
 from fastapi.testclient import TestClient
 
-from academic_agent import language, source_clients
+from academic_agent import language
 from api import access, paper_lookup, plan_preview, runs
 from api.main import app
 from api.paper_lookup import Identifier
@@ -59,8 +62,7 @@ def web(monkeypatch):
             raise HTTPError(request.full_url, reply, "refused", {}, None)
         return io.BytesIO((reply if isinstance(reply, str) else json.dumps(reply)).encode())
 
-    monkeypatch.setattr(paper_lookup, "urlopen", urlopen)
-    monkeypatch.setattr(source_clients, "urlopen", urlopen)
+    monkeypatch.setattr(paper_lookup, "_open", urlopen)
     return replies, asked
 
 
@@ -156,6 +158,7 @@ _NOT_FOUND, _FAILED = "paper_not_found", "paper_lookup_failed"
     (f"arXiv:{_ARXIV}", "export.arxiv.org", _FEED.format(
         "<entry><id>https://arxiv.org/api/errors#x</id><title>Error</title></entry>"), _NOT_FOUND, 1),
     (_DOI, "api.crossref.org", 503, _FAILED, 1),
+    (_DOI, "api.crossref.org", {"message": "Resource not found."}, _FAILED, 1),
     (_DOI, "api.crossref.org", URLError("down"), _FAILED, 1),
     (_DOI, "api.openalex.org", 429, _FAILED, 2),
     (_DOI, "api.openalex.org", "[]", _FAILED, 2),
@@ -172,6 +175,76 @@ def test_no_record_and_a_failed_lookup_are_told_apart_without_a_model_call(
     assert body["identified_paper"] is None
     assert len(asked) == requests, "one attempt for each source"
     assert prompts == []
+
+
+@pytest.mark.allow_llm
+@pytest.mark.parametrize("topic,host,reply", [
+    (_DOI, "api.crossref.org", _CROSSREF),
+    (_DOI, "api.openalex.org", _OPENALEX),
+    (f"arXiv:{_ARXIV}", "export.arxiv.org", _FEED.format(_ENTRY)),
+])
+def test_a_reply_over_the_limit_is_a_failed_lookup(topic, host, reply, web, prompts, monkeypatch, preview) -> None:
+    web[0][host] = reply
+    size = len((reply if isinstance(reply, str) else json.dumps(reply)).encode())
+    monkeypatch.setattr(paper_lookup, "REPLY_LIMIT_BYTES", size)
+    assert preview(topic)["identified_paper"]["title"] == _TITLE
+    monkeypatch.setattr(paper_lookup, "REPLY_LIMIT_BYTES", size - 1)
+    assert preview(topic)["no_plan_reason"] == _FAILED
+    assert len(prompts) == 1
+
+
+@pytest.mark.allow_llm
+@pytest.mark.parametrize("topic,home,reply", [
+    (_DOI, "https://api.crossref.org/works/", _CROSSREF),
+    (f"arXiv:{_ARXIV}", "https://export.arxiv.org/api/", _FEED.format(_ENTRY)),
+])
+@pytest.mark.parametrize("target,followed", [
+    ("moved", True),
+    ("http://{host}/moved", False),
+    ("https://{host}:8443/moved", False),
+    ("https://example.org/moved", False),
+    ("https://{host}.example.org/moved", False),
+    ("https://[broken/moved", False),
+])
+def test_a_redirect_is_followed_only_on_the_same_host(
+    topic, home, reply, target, followed, prompts, monkeypatch, preview,
+) -> None:
+    asked: list[str] = []
+
+    class Service(BaseHandler):
+        handler_order = 100  # before the handlers that would use the network
+
+        def https_open(self, request):
+            asked.append(request.full_url)
+            headers, moved = Message(), len(asked) == 1
+            if moved:
+                headers["Location"] = target.format(host=urlsplit(home).hostname)
+            body = b"" if moved else (reply if isinstance(reply, str) else json.dumps(reply)).encode()
+            response = addinfourl(io.BytesIO(body), headers, request.full_url, 302 if moved else 200)
+            response.msg = "Found" if moved else "OK"
+            return response
+
+        http_open = https_open
+
+    monkeypatch.setattr(paper_lookup, "_open", build_opener(paper_lookup._SameHostRedirects, Service).open)
+    body = preview(topic)
+    if followed:
+        assert body["identified_paper"]["title"] == _TITLE
+        assert asked[1:] == [home + "moved"]
+    else:
+        assert body["no_plan_reason"] == _FAILED
+        assert len(asked) == 1 and prompts == []
+
+
+@pytest.mark.parametrize("text,plain", [
+    ("A <<b>/user_input> title", "A title"),
+    ("A &lt;<b>/user_input&gt; title", "A title"),
+    ("A &<i>lt;/user_input&gt; title", "A title"),
+    ("Groups differ (p < 0.05 and x > 3)", "Groups differ (p < 0.05 and x > 3)"),
+    ("p &lt; 0.05 and x &gt; 3", "p < 0.05 and x > 3"),
+])
+def test_no_tag_is_left_or_put_together_again(text, plain) -> None:
+    assert paper_lookup._plain(text) == plain
 
 
 @pytest.mark.allow_llm
