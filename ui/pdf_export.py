@@ -165,7 +165,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v43: the decision card lists the points that the conclusion's paragraph numbers
 #: "(1) ... (2) ...", not only the first two sentences after the conclusion, and
 #: words every list entry as the report does ("GO / NO-GO").
-DISPLAY_MARK = "report-display:v43"
+#: v44: the note that counts the unread patent pages is in the report's language
+#: for ten more languages, not only in English and Chinese.
+DISPLAY_MARK = "report-display:v44"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
