@@ -2676,9 +2676,11 @@ $("#compose-form").addEventListener("submit", async (e) => {
   }
   // An invalid correction must not spend even the planner's model call.
   if (confirmedPaperChanges() === false) return;
-  if (planState?.topic === submittedTopic && !planState.cancelled) {
+  if (planState?.topic === submittedTopic && !planState.cancelled
+    && planState.failure !== "paper_lookup_failed") {
     // The panel already shows this topic's reading; Enter must not re-read it.
-    // A cancelled preview has no reading: asked again, the topic is read again.
+    // A cancelled preview has no reading, nor has a paper whose record could
+    // not be read just now: asked again, the topic is read again.
     $("#plan-start")?.focus();
     return;
   }
@@ -2832,12 +2834,13 @@ async function previewPlan(submittedTopic) {
     // How long a run takes and the limit it would have, for beside the start
     // button; undefined from a server that sends neither.
     const timing = { eta: plan?.run_eta, limit: plan?.time_limit_seconds, language: plan?.report_language };
+    const paper = plan?.identified_paper?.title;
     next = plan?.planned === false
-      ? { topic: submittedTopic, failure: runView.planFailure(plan, submittedTopic, own), plan: null, ...timing }
+      ? { topic: submittedTopic, failure: runView.planFailure(plan, paper ?? submittedTopic, own), plan: null, paper, ...timing }
       : plan?.resolved
-        ? { topic: submittedTopic, failure: null, own, funded, ...timing, plan: {
+        ? { topic: submittedTopic, failure: null, own, funded, paper, ...timing, plan: {
           search_topic: plan.search_topic, aliases: [...plan.aliases], components: [...plan.components] } }
-        : { topic: submittedTopic, failure: "unresolved", plan: null };
+        : { topic: submittedTopic, failure: "unresolved", plan: null, paper };
   } catch (err) {
     if (controller.signal.aborted) {
       // Cancelled: the page stops waiting; the server's call may still finish,
@@ -2953,16 +2956,28 @@ function planNode(tag, className, text) {
   return node;
 }
 
+function isBareWebAddress(value) {
+  return /^https?:\/\/\S+$/i.test(String(value || "").trim());
+}
+
 function renderPlan() {
   if (!planState) return;
   const label = runView.planLabel;
   planPanel.innerHTML = "";
   planPanel.hidden = false;
   planPanel.append(planNode("h2", "plan-panel__title", label("title")));
+  const failureKey = planState.failure === "unresolved" && isBareWebAddress(planState.topic)
+    ? "unresolved_url"
+    : planState.failure;
   const message = planState.failure === null
     ? label(planState.own ? "lede_own" : planState.funded ? "lede_funded" : "lede")
-    : label(planState.failure).replace("{reason}", planState.reason || "—");
+    : label(failureKey).replace("{reason}", planState.reason || "—");
   planPanel.append(planNode("p", "plan-panel__lede", message));
+  if (planState.paper) {
+    const paper = planNode("p", "plan-panel__lede", label("identified_paper").replace("{title}", () => planState.paper));
+    paper.id = "plan-paper";
+    planPanel.append(paper);
+  }
 
   if (planState.plan) {
     const field = planNode("label", "plan-panel__group");
@@ -2991,7 +3006,7 @@ function renderPlan() {
   }
 
   planLanguage = null;
-  if (planState.failure !== "unresolved" && planState.language) {
+  if (runView.planCanStart(planState.failure) && planState.language) {
     planLanguage = planNode("p", "plan-panel__language");
     planLanguage.id = "plan-language";
     planPanel.append(planLanguage);
@@ -2999,7 +3014,7 @@ function renderPlan() {
   }
 
   const actions = planNode("div", "plan-panel__actions");
-  if (planState.failure !== "unresolved") {
+  if (runView.planCanStart(planState.failure)) {
     const start = planNode("button", "btn btn--primary", label(planState.plan ? "start" : "start_without"));
     start.type = "button";
     start.id = "plan-start";
@@ -3012,7 +3027,7 @@ function renderPlan() {
   edit.addEventListener("click", () => { hidePlan(); topic.focus(); });
   actions.append(edit);
   planStartNote = null;
-  if (planState.failure !== "unresolved") {
+  if (runView.planCanStart(planState.failure)) {
     planStartNote = planNode("p", "plan-panel__note");
     planStartNote.id = "plan-start-note";
     actions.append(planStartNote);
@@ -3089,15 +3104,31 @@ function paintPlanStartNote() {
   note.title = title;
 }
 
+/* Characters that show a topic was typed in Traditional Chinese (#1782). None
+ * is a character of Simplified Chinese (GB 2312), and none stands in six saved
+ * Simplified reports. A topic without one may still be Traditional: detection
+ * is unchanged, and this only decides whether the preview offers the choice. */
+const TRADITIONAL_ONLY = new Set(
+  "電動機車換應國與為對製產業實驗類藥醫療檢測轉開關體積濾傳輸導線網絡價億萬鋰鈉鈣鈦氫鋼鐵鑄診" +
+  "斷細顯蝕塗層離島陽風發點熱壓縮學術專廠續營運輛儲設備環氣訊號習腦視區塊鏈農漁艦飛數據圖書館" +
+  "節約減綠廢棄試劑紙纖維複證錄標準資確報無並結僅場灣決單項時統條屬評構論級計間經紀來該鎖兩筆" +
+  "隊認務規請則進個樣長須現師賃將見門預歷種記載狀權態額範終獻蓋輪較質調",
+);
+
 /* Before the button that starts the run: the language the report will be in.
  * Left on "Auto language" that is the server's answer for this topic, and it is
  * English for a topic in German or French (language.py detect_language), which
  * the reader otherwise learned from the finished report. A language chosen in
- * the menu is named instead, so the line always says what Start will send. */
+ * the menu is named instead, so the line always says what Start will send.
+ * A topic typed in Traditional Chinese gets Simplified on Auto, so there the
+ * line names the script and offers the other one; nothing changes unpressed. */
 function paintPlanLanguage() {
   if (!planLanguage || !planState) return;
+  const chosen = $("#language").value;
+  const offerTraditional = !chosen && planState.language === "Simplified Chinese"
+    && [...planState.topic].some((character) => TRADITIONAL_ONLY.has(character));
   // The API names Simplified Chinese by its script; the menu calls it "Chinese".
-  const value = $("#language").value || planState.language.replace(/^Simplified /, "");
+  const value = chosen || (offerTraditional ? planState.language : planState.language.replace(/^Simplified /, ""));
   const key = `report_language_${value}`;
   const name = t(key);
   planLanguage.innerHTML = "";
@@ -3108,7 +3139,26 @@ function paintPlanLanguage() {
   change.type = "button";
   change.id = "plan-language-change";
   change.addEventListener("click", openLanguageMenu);
-  planLanguage.append(planNode("span", null, t("report_language_line").replace("{language}", name)), change);
+  planLanguage.append(planNode("span", null, t("report_language_line").replace("{language}", name)));
+  if (offerTraditional) {
+    const traditional = planNode("button", "gate__switch", t("report_language_use_traditional"));
+    traditional.type = "button";
+    traditional.id = "plan-language-traditional";
+    traditional.addEventListener("click", chooseTraditionalChinese);
+    planLanguage.append(traditional);
+  }
+  planLanguage.append(change);
+}
+
+function chooseTraditionalChinese() {
+  const menu = $("#language");
+  // Locked while a run is being submitted, as the menu itself is.
+  if (menu.disabled) return;
+  menu.value = "Traditional Chinese";
+  // Setting a value fires nothing; the draft and the line listen for a choice.
+  menu.dispatchEvent(new Event("change", { bubbles: true }));
+  // The pressed button is gone from the repainted line; keep the focus in it.
+  $("#plan-language-change")?.focus();
 }
 
 function openLanguageMenu() {
@@ -3133,7 +3183,8 @@ async function startFromPlan() {
       return;
     }
   }
-  await submitAssessment(planState.topic, searchPlan);
+  // A run started on a DOI or an arXiv link is named after its paper.
+  await submitAssessment(planState.paper ?? planState.topic, searchPlan);
 }
 
 /* ── Attachment ─────────────────────────────────────────────────────

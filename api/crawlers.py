@@ -127,11 +127,11 @@ def public_paths() -> list[tuple[str, str | None]]:
 def indexable(path: str) -> bool:
     """Whether a response for `path` may be left without a noindex.
 
-    The public pages, the files they are made of, and the two documents a
-    crawler reads to find them. Exact matches: "/samples/" and
+    The public pages, the files they are made of, and the documents a
+    crawler or assistant reads to find them. Exact matches: "/samples/" and
     "/samples/<a name that is not listed>" are not the pages above.
     """
-    if path.startswith("/static/") or path in ("/robots.txt", "/sitemap.xml"):
+    if path.startswith("/static/") or path in ("/robots.txt", "/sitemap.xml", "/llms.txt"):
         return True
     return any(path == listed for listed, _ in public_paths())
 
@@ -168,6 +168,39 @@ def sitemap_xml(origin: str) -> str:
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
         *entries,
         "</urlset>",
+    )) + "\n"
+
+
+def llms_txt(origin: str) -> str:
+    """Short Markdown overview for AI assistants, with each sample report as plain Markdown."""
+    sample_lines = [
+        f"- [{sample.title}]({origin}/api/samples/{quote(sample.slug, safe='')}): "
+        f"finished report in {sample.language}, {sample.committed}"
+        for sample in samples.SAMPLES
+    ]
+    return "\n".join((
+        "# Academic Commercialization Assessment",
+        "",
+        "> Give it a research topic or a paper. It assesses how close the technology is to market "
+        "and writes a report scored for readiness, manufacturing, patents and market, with cited "
+        "sources and automated checks.",
+        "",
+        "A report is an automated reading of public sources. It is not investment, legal, "
+        "regulatory or patent advice. Starting an assessment needs an account and spends the "
+        "user's own API credit, so ask the user first.",
+        "",
+        "## Sample reports",
+        "",
+        *sample_lines,
+        "",
+        "## API",
+        "",
+        f"- [OpenAPI document]({origin}/openapi.json): every route, with its errors",
+        "",
+        "## About",
+        "",
+        f"- [Privacy and terms]({origin}/privacy): what is stored and for how long",
+        "- [Source code](https://github.com/shuxiachai/academic-commercialization-agent): how the assessment works",
     )) + "\n"
 
 

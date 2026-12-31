@@ -59,6 +59,27 @@ class DocsPageTests(unittest.TestCase):
         self.assertIn(f"swagger-ui-dist-{version}.tgz", (_VENDOR / "README.md").read_text(encoding="utf-8"))
         self.assertIn(version, (_VENDOR / "swagger-ui-bundle.js").read_text(encoding="utf-8"))
 
+    def test_the_groups_are_listed_runs_first_each_with_a_description(self):
+        schema = self.client.get("/openapi.json").json()
+        self.assertEqual(
+            [(group["name"], group.get("description")) for group in schema["tags"]],
+            [
+                ("runs", "Start an assessment, follow it, and read its result."),
+                ("artifacts", "The files of a finished run: report, PDF, scores and sources."),
+                ("papers", "Read a paper so that a run can use it."),
+                ("samples", "Example reports. No account needed."),
+                ("accounts", "Sign-in, saved API keys and the account's own settings."),
+                ("site", "Pages and counts of this website."),
+                ("meta", "The state of the service."),
+                ("admin", "For the operator of the service only."),
+            ],
+        )
+
+    def test_every_group_a_route_uses_is_listed_and_no_other(self):
+        schema = self.client.get("/openapi.json").json()
+        used = {tag for path in schema["paths"].values() for route in path.values() if isinstance(route, dict) for tag in route.get("tags", [])}
+        self.assertEqual(used, {group["name"] for group in schema["tags"]})
+
     def test_redoc_is_the_ordinary_missing_page(self):
         browser = self.client.get("/redoc", headers={"Accept": "text/html"})
         self.assertEqual((browser.status_code, browser.text),

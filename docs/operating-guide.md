@@ -245,7 +245,13 @@ follows it on the card, numbered as the report numbers it: every top-level
 entry, the first four at once and the rest behind one press, with how many are
 shown of how many until then. Entries nested under them are not quoted; the
 card says the report has more under them. The PDF card lists every entry, and
-the comparison row quotes them after the passage. The card never shows part of
+the comparison row quotes them after the passage. Points numbered "(1) … (2) …"
+in the conclusion's paragraph, or in the one right below a conclusion line, are
+listed on both cards too: the passage ends before the first of them, and of the
+last only the first sentence is taken. If a number is missing, or a later one
+stands in text the card would leave out, the card quotes two sentences instead
+of a list. The comparison row does not quote these points.
+The card never shows part of
 a list as if it were the whole. The rule was written against 1,797 saved
 reports of the other modes, where it finds no conclusion, and then checked on
 the one decision-support report that exists, read from production; it has not
@@ -598,8 +604,11 @@ truncated successful paid response is explicitly an unknown acknowledgement,
 not evidence that no billable operation began; BYOK history may lack that run.
 
 Missing Decision Context does not reject a topic. The immutable RunSpec
-derives its applicability mode and carries threshold provenance. An exploratory
-report must not be presented as an owner-authorized GO/NO_GO instruction.
+derives its applicability mode and carries threshold provenance. When the
+success criteria are marked as approved by the decision owner, the writer and
+the reviewer are told to conclude NO_GO, not DEFER, if the cited sources show
+that one of them is not met. An exploratory report must not be presented as an
+owner-authorized GO/NO_GO instruction.
 At save time, the code-owned applicability paragraph is reasserted from that
 gate; a marker in model text cannot suppress it. Legacy reports with no gate
 are not relabelled. This protects the reserved metadata paragraph, not the
@@ -642,6 +651,7 @@ unusual saved value can still be read and resumed.
 | GET | `/api/samples` | Committed example reports (allowlist in `api/samples.py`); no access code needed |
 | GET | `/api/samples/{slug}` | One example report as Markdown; unknown or missing samples return 404 |
 | GET | `/api/samples/{slug}/decision` | For a sample whose run was given a decision context: the owner and decision its entry records and the conclusion its report states, in the shape of `/api/runs/{id}/decision`; `asked: false` for the others. Read from the committed report on each request |
+| GET | `/api/samples/{slug}/result` | One example report in one answer, in the fields of `/api/runs/{id}/result` that a sample has: conclusion, scores, main risk, first step, sources and links. No `checks`, which a sample keeps no record of. What cannot be read is `null` |
 
 The browser reader for these samples is `/samples`. It is a separate page
 from `/` so that it renders on a gated deployment without the access gate. It
@@ -909,7 +919,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v43`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v46`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1044,7 +1054,21 @@ in another gets a conditional GO, with the sentence that has the condition.
 In v42, a Hindi report shows the patent disclaimer line in Hindi in place of the
 exact English sentence, on the page and in the PDF, while the saved report and
 the reference list stay as written.
-In v43, the brief passes over Spanish and Arabic lines that give the assessment
+In v43, points numbered "(1) … (2) …" in the paragraph of a conclusion, or in
+the one right below a conclusion line, are listed on the decision card. Before,
+the card quoted at most two sentences there and left the rest out. Of the last
+point it lists only the first sentence, because nothing shows where that point
+ends. List entries on the card are worded as the report shows them ("GO /
+NO-GO", not "GO/NO_GO") in every language, not only in Korean and German.
+In v44, the note above the reference list that counts the patent pages that could
+not be read is in the report's language for ten more languages (Spanish,
+Portuguese, French, German, Italian, Japanese, Korean, Russian, Arabic and
+Hindi). Any other language still gets the English one.
+In v45, the automated-checks line counts the checks that do not cover the report
+(two of them never read a Spanish one, for example) apart from those that could
+not give a result: "2 of 5 checks found no problem; 1 could not give a result;
+2 don't cover this report".
+In v46, the brief passes over Spanish and Arabic lines that give the assessment
 mode or the decision owner ("Modo de evaluación", "Propietario de la decisión",
 "مالك القرار"). "Ruta de comercialización primaria" and "المسار التجاري الأساسي"
 are read as route labels, and "البوابة 1" as a gate.
@@ -1611,8 +1635,8 @@ These are example policy values, not a cost/SLO guarantee.
   trust must be configured at the ASGI/deployment boundary.
 - Leaving all access-code variables unset disables the gate for local use.
   It is not a safe default for an operator-funded public demo.
-- `GET /api/samples`, `GET /api/samples/{slug}` and its `/scores` and
-  `/decision` reads stay open on a gated deployment. They serve only the allowlisted files under `examples/`, read
+- `GET /api/samples`, `GET /api/samples/{slug}` and its `/scores`,
+  `/decision` and `/result` reads stay open on a gated deployment. They serve only the allowlisted files under `examples/`, read
   no deployment state and spend nothing; other methods on those paths are gated.
 
 ### Privacy and terms page
@@ -1687,6 +1711,28 @@ turns this off; the sign-in configuration reports it as `admin_funded`, and
 the page stops asking an administrator for keys when it is on and shows them
 the plan preview on the deployment's key, as it does a code holder. Keys an
 administrator saves anyway are used instead, as for any account.
+
+Setting `ACCOUNT_TOKENS=1` turns on programmatic access tokens for accounts
+(off by default; read on demand, not at import). A signed-in browser session
+for an account that has its own saved API keys can create up to 10 tokens with
+`POST /api/auth/tokens` (re-checking the account's password; an account with no
+usable saved keys answers 409 `no_saved_keys`), list them with
+`GET /api/auth/tokens` without secrets, and revoke one with
+`DELETE /api/auth/tokens/{id}`. Each token carries the
+`aca_` prefix and at least 32 random bytes, is returned once at creation, and
+is stored only as a SHA-256 hash; an `aca_` bearer value is never checked as a
+session and a session is never checked as a token. Every `/api/` request
+carrying a token is checked before routing against a fixed allowlist (`read`:
+`GET /api/runs`, `GET /api/runs/{run_id}` and subpaths, `GET /api/quota`,
+`GET /api/receipts`; `run`: those plus `POST /api/plan`, `POST /api/runs`,
+`POST /api/runs/{run_id}/resume`, `DELETE /api/runs/{run_id}?intent=cancel`;
+public `/api/samples*` and `/api/site` remain open; anything else answers 403
+`token_not_allowed`, and an invalid/expired/revoked token answers 401
+`token_invalid` wherever a sign-in is required). A token runs only on the
+account's saved or supplied keys, never inherits administrator rights or
+operator funding, never spends free-trial runs, and is revoked whenever the
+password is changed or reset, the email address is changed, the account is
+disabled or deleted, or the account database is restored from a backup.
 
 A deployment may also pay for a newcomer's first assessment. Since sign-up
 opened, an account has had to bring a model key and a search key from two

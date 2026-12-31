@@ -1,13 +1,19 @@
 """Offline tests for deterministic source retrieval and metadata validation."""
 
+import json
+import re
 from datetime import date
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
+from academic_agent import source_pipeline
 from academic_agent.credibility_notes_zh import note_in_chinese
 from academic_agent.language import TopicSearchPlan
 
 from academic_agent.source_pipeline import (
+    EvidenceSource,
+    SearchAudit,
     SourceCollection,
     SourceCollectionError,
     _academic_source,
@@ -4525,3 +4531,67 @@ class ADatabaseFailureReachesTheWriters(TestCase):
         self.assertNotIn("searched successfully", notice)
         lanes = run_lanes(failing_lens.model_dump(mode="json"))
         self.assertEqual(lanes["Lens.org"], {"empty": True, "failed": True})
+
+
+class TheWriterIsToldWhichSearchesWereSent(TestCase):
+    PLANNED = {domain: [f"{domain} {number}" for number in range(1, 7)] for domain in ("academic", "patent", "market")}
+    INPUTS = {"A": "academic_search_queries_json", "P": "patent_search_queries_json", "M": "market_search_queries_json"}
+
+    def _told(self, **sent):
+        """The lists of a run that logged these rows, by prefix, as both functions give them."""
+        source = EvidenceSource(
+            source_id="A1", title="A study", source_type="academic_paper", publisher="Journal",
+            accessed_date=date(2026, 11, 20), credibility_tier="high",
+            credibility_reason="A record made for this test.",
+            evidence_summary="A study of a solid electrolyte, summed up in a sentence that is long enough to keep.",
+            doi="10.1000/a1",
+        )
+        collection = SourceCollection(
+            topic="solid electrolyte", collected_at="2026-11-20T00:00:00Z", academic_sources=[source],
+            **{f"{domain}_queries": queries for domain, queries in self.PLANNED.items()},
+            audit=[SearchAudit(domain=domain, query=query, result_count=1)
+                   for domain, queries in sent.items() for query in queries],
+        )
+        inputs = collection.crew_inputs()
+        told = {prefix: json.loads(inputs[name]) for prefix, name in self.INPUTS.items()}
+        self.assertEqual(told, {prefix: collection.queries_for_prefix(prefix) for prefix in told})
+        self.assertEqual(collection.patent_queries, self.PLANNED["patent"])
+        return told
+
+    def test_a_search_that_stopped_early_lists_what_it_sent(self):
+        told = self._told(patent=["patent 1", "patent 2", "patent 1"])
+        self.assertEqual(told["P"], ["patent 1", "patent 2"])
+        # No row of these domains: the plan, as before.
+        self.assertEqual((told["A"], told["M"]), (self.PLANNED["academic"], self.PLANNED["market"]))
+
+    def test_a_database_is_named(self):
+        told = self._told(
+            academic=["[OA-Recent] ion", "[OA-Cited] ion", "[OA-Syn] salt", "[S2] ion", "[PubMed] ion", "[arXiv] ion",
+                      "[PubMed-MeSH:Ions, Salts] ion", "ion site:nature.com"],
+            patent=["[Lens.org] ion"])
+        self.assertEqual(told["A"], [
+            "OpenAlex, newest first: ion", "OpenAlex, most cited first: ion", "OpenAlex, most cited first: salt",
+            "Semantic Scholar: ion", "PubMed: ion", "arXiv: ion", "PubMed, subject headings: Ions, Salts",
+            "ion site:nature.com"])
+        self.assertEqual(told["P"], ["Lens.org: ion"])
+
+    def test_a_row_that_is_no_search_is_left_out(self):
+        notes = ["[Relevance-Filter]", "[Relevance-Recovery-Filter]", "[Duplicate-Check]", "[Deferred-Promotion]",
+                 "[Page-Dates] publication date stated by each source's own page",
+                 "[Patent-Applicants] current assignee from each patent's Google Patents page",
+                 "[Patent-Dates] publication date from each patent's Google Patents page",
+                 "[Serper-Fallback]", "[Relaxed-Title-Gate] ion", "[OA-Snowball] ion", "[OA-Cluster:T123] ion",
+                 "[OA-Syn:salt] ion"]
+        self.assertEqual(self._told(market=[*notes, "ion market"])["M"], ["ion market"])
+        self.assertEqual(self._told(market=notes)["M"], self.PLANNED["market"])
+
+    def test_a_topic_that_starts_with_a_bracket_is_a_search(self):
+        self.assertEqual(self._told(market=["[18F]FDG PET market"])["M"], ["[18F]FDG PET market"])
+
+    def test_every_mark_of_the_log_is_known(self):
+        text = Path(source_pipeline.__file__).read_text(encoding="utf-8")
+        marks = set(re.findall(r'query(?:: str)? ?= ?f?"(\[[A-Z][^\]{]*)', text))
+        self.assertGreater(len(marks), 12)
+        for mark in marks:
+            with self.subTest(mark=mark):
+                self.assertIsNotNone(source_pipeline._AUDIT_MARK.match(f"{mark}] ion"))

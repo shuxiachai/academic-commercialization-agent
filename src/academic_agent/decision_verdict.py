@@ -851,6 +851,64 @@ def _list_after(parts: list, at: int) -> tuple[list[str], bool, int, bool]:
     return entries, ordered, len(top), len(top) < len(run)
 
 
+# Citations, however a report groups them: "[A1]", "[P1–P8]", "（A1・A2）",
+# "[A1], [P2]", "([A1]; [P2])", "[M1] and [A2]".
+_CITED = r"(?:[\[(（]\s*){1,2}[APM]\d+(?:\W|[APM]\d+|and|和|与|及)*"
+# The number of a point, "(1)" or "（1）". It opens a sentence, after any
+# citations that close the sentence before it ("No price. [A1] (3) ...").
+_NUMBER = r"[(（]\s*(?P<number>\d{1,3})\s*[)）]"
+_POINT = re.compile(rf"(?P<cited>(?:{_CITED})?){_NUMBER}\s*")
+
+
+def _numbered_points(statement: str, rest: list[str], below: list[str]) -> tuple[list[str], list[str]]:
+    """(the statement and what is quoted after it, the numbered points) where
+    the sentences after a statement go on "(1) ... (2) ...", else ([], []).
+
+    A production DEFER (2026-12-30) said "証拠条件は次のとおりである。" and gave
+    its five conditions that way in the same paragraph; the card stopped
+    before the first (#1730). "(1)" has to open a sentence the card would
+    quote or the one right after them. A point goes on to the next number.
+    The last is its first sentence only, because nothing shows where it ends;
+    a citation between that sentence and another may belong to either, so it
+    is left out.
+
+    A part of the list must not pass for all of it. The numbers have to go up
+    by one from 1, two at least, with words after each, and no higher one may
+    stand where the card would not show it: in the rest of the last point, or
+    at the start of `below`, the sentences quoted from the next paragraph.
+    """
+    quoted = [statement]
+    points: list[str] = []
+    left_out: list[str] = []
+    first = ""
+    for sentence in map(_plain, rest):
+        point = _POINT.match(sentence)
+        if point:
+            before = points or quoted
+            if point["cited"]:
+                before[-1] = joined([before[-1], point["cited"].strip()])
+            first, left_out = sentence[point.end():], []
+            if int(point["number"]) != len(points) + 1 or not re.search(r"\w", re.sub(_CITED, "", first)):
+                return [], []
+            points.append(first)
+        elif points:
+            if not left_out and re.fullmatch(_CITED, sentence):
+                first = joined([first, sentence])
+            else:
+                left_out.append(sentence)
+            if len(points[-1]) <= _STATEMENT_LIMIT:  # the card shows no more of it
+                points[-1] = joined([points[-1], sentence])
+        elif len(quoted) <= _FOLLOWS:
+            quoted.append(sentence)
+        else:
+            return [], []
+    if below and (opens := _POINT.match(below[0])):
+        left_out.append(opens.group())
+    if len(points) < 2 or any(int(number) > len(points) for number in re.findall(_NUMBER, " ".join(left_out))):
+        return [], []
+    return quoted, [*points[:-1], first]
+
+
 #: The card's words where no interface language applies: the PDF, which is in
 #: the report's language. The page words the same card from i18n.js;
 #: tests/test_decision_verdict.py holds the two to the same statements.
@@ -1015,10 +1073,11 @@ def card_text(question: dict[str, Any] | None, conclusion: dict[str, Any], langu
     """The card as lines of text, in the report's language (English otherwise).
 
     `tone` is the verdict code, or the status when there is no single verdict.
-    `items` is the list a quoted passage ending with a colon introduces, as
-    (marker, entry) pairs, every top-level entry (a PDF has no press to
-    show the rest); `listed_note` says where to read on when that list is
-    not quoted (not a list at all) or has more nested under its entries.
+    `items` is the list a quoted passage ending with a colon introduces, or
+    the points numbered in its paragraph, as (marker, entry) pairs, every
+    top-level entry (a PDF has no press to show the rest); `listed_note`
+    says where to read on when that list is not quoted (not a list at all)
+    or has more nested under its entries.
     """
     copy = _CARD_COPY.get(language, _CARD_COPY["English"])
     # A quick pick's label in the report's language (#1029).
@@ -1079,8 +1138,10 @@ def find_verdict(report: str) -> dict[str, Any]:
     entries of the list right under it, quoted, `ordered`, whether that list
     is numbered, `listed`, how many entries it has (0: no list is right
     under it; None: the passage does not end with a colon), and `nested`,
-    whether entries are nested under them that are not quoted. `statements`
-    lists every one found, so a disagreement can be shown rather than hidden.
+    whether entries are nested under them that are not quoted. Points the
+    paragraph numbers "(1) ... (2) ..." come the same way, and `follows` ends
+    before them (see _numbered_points). `statements` lists every one found,
+    so a disagreement can be shown rather than hidden.
     """
     text = _OWNED_BLOCK.sub("", report or "")
     statements: list[dict[str, Any]] = []
@@ -1099,7 +1160,8 @@ def find_verdict(report: str) -> dict[str, Any]:
             if own_line:
                 own_lines.append(len(statements))
             shown = _plain(_LIST_ITEM.sub("", sentence))
-            follows = [_shorten(_plain(s)) for s in sentences[index + 1:index + 1 + _FOLLOWS]]
+            rest = sentences[index + 1:]
+            follows = [_shorten(_plain(s)) for s in rest[:_FOLLOWS]]
             # The sentence the passage ends with, as written, and the block it
             # stands in. A colon is not a stop (_STOP), so a sentence that ends
             # with one is the last of its block: the list under that block is
@@ -1111,7 +1173,8 @@ def find_verdict(report: str) -> dict[str, Any]:
                 # writer gave them, open the next one.
                 follows = _next_paragraph(parts, at)
                 if follows:
-                    last, closes = _sentences(parts[at + 1][2])[len(follows) - 1], at + 1
+                    rest = _sentences(parts[at + 1][2])
+                    last, closes = rest[len(follows) - 1], at + 1
             items: list[str] = []
             ordered = False
             listed: int | None = None
@@ -1122,9 +1185,15 @@ def find_verdict(report: str) -> dict[str, Any]:
                 # colon), and then the card says the report goes on.
                 items, ordered, listed, nested = (_list_after(parts, closes) if kind == PARAGRAPH
                                                   else ([], False, 0, False))
+            quoted, points = _numbered_points(shown, rest, _next_paragraph(parts, closes))
+            if points:
+                follows = [_shorten(s) for s in quoted[1:]]
+                items, ordered, listed = [_shorten(point) for point in points], True, len(points)
+                # A list under the last point is not quoted.
+                nested = leads_in(points[-1]) and bool(_list_after(parts, closes)[0])
             statements.append({
                 "verdict": code,
-                "statement": _shorten(shown),
+                "statement": _shorten(quoted[0] if points else shown),
                 "section": section,
                 "follows": follows,
                 "needle": _needle(_LIST_ITEM.sub("", sentence)),

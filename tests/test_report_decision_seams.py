@@ -17,7 +17,11 @@ from pydantic import ValidationError
 from academic_agent.checkpoint_runtime import retrieval_identity
 from academic_agent.report_applicability import add_applicability_block
 from academic_agent.run_output import save_report
-from academic_agent.run_spec import DecisionContext, RunSpec
+from academic_agent.run_spec import (
+    _MISSED_CRITERION_GUIDANCE,
+    DecisionContext,
+    RunSpec,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,6 +157,48 @@ def test_prompt_contract_names_threshold_authority_without_inferring_it(
 
     assert expected_phrase in guidance
     assert "cited external benchmark" in guidance.lower()
+
+
+@pytest.mark.parametrize(
+    ("context_kind", "core_fields"),
+    [
+        ("none", {}),
+        ("partial", {"asset_description": CORE_CONTEXT["asset_description"]}),
+        ("complete", CORE_CONTEXT),
+    ],
+)
+@pytest.mark.parametrize(
+    ("criteria_kind", "criteria_fields"),
+    [
+        ("none", {}),
+        ("unapproved", {"success_criteria": "Removal efficiency must exceed 90%."}),
+        (
+            "approved",
+            {
+                "success_criteria": "Removal efficiency must exceed 90%.",
+                "success_criteria_authority": "owner_approved",
+            },
+        ),
+    ],
+)
+def test_missed_criterion_guidance_applies_only_to_approved_decision_support(
+    context_kind: str,
+    core_fields: dict[str, str],
+    criteria_kind: str,
+    criteria_fields: dict[str, str],
+) -> None:
+    context = DecisionContext(**core_fields, **criteria_fields)
+    guidance = context.crew_inputs()["decision_mode_guidance"]
+    expected_present = context_kind == "complete" and criteria_kind == "approved"
+
+    if expected_present:
+        assert (
+            f"do not add or silently tighten them. {_MISSED_CRITERION_GUIDANCE}"
+            in guidance
+        )
+    else:
+        assert _MISSED_CRITERION_GUIDANCE not in guidance
+        assert "conclude NO_GO, not DEFER" not in guidance
 
 
 def test_save_report_inserts_code_owned_applicability_after_the_title() -> None:

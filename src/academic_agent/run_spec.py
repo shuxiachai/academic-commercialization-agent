@@ -55,6 +55,26 @@ _DECISION_CONTEXT_FIELDS = (
 )
 _DECISION_CONTEXT_CORE_FIELDS = _DECISION_CONTEXT_FIELDS[:4]
 
+#: Given only with owner-approved criteria in decision-support mode, so the
+#: prompt of every other run stays as it was.
+_MISSED_CRITERION_GUIDANCE = (
+    "Check each owner-approved criterion against the cited sources as things "
+    "stand now, also when the criterion says it must be met before the "
+    "decision, the purchase, or the investment. If the cited sources show that "
+    "a criterion is not met, because the best measured result they report falls "
+    "short of it or because a source says that something it requires has not "
+    "happened yet, conclude NO_GO, not DEFER. One such criterion is enough, "
+    "whatever the others show. That it could be met later is not a reason for "
+    "DEFER. In a separate sentence after the conclusion, name the evidence that "
+    "would justify a new assessment, and roughly when it could exist if a "
+    "source supports a date. Not finding a source is not a missed criterion: "
+    "when no cited source settles a criterion, DEFER stays available. A figure "
+    "for another place, or an old count of something that keeps growing, such "
+    "as installations, does not settle one. None of this applies to a criterion "
+    "that asks for a result to be delivered by a later date. State the same "
+    "conclusion everywhere in the report."
+)
+
 
 class DecisionContext(BaseModel):
     """Optional actor-and-gate context for one commercialization decision.
@@ -189,6 +209,10 @@ class DecisionContext(BaseModel):
                 "owner-approved. Preserve their meaning exactly and identify "
                 "them as owner-approved; do not add or silently tighten them."
             )
+            if mode == "decision_support":
+                threshold_guidance = (
+                    f"{threshold_guidance} {_MISSED_CRITERION_GUIDANCE}"
+                )
         elif self.threshold_provenance == "user_supplied_unapproved":
             threshold_guidance = (
                 "Success criteria were supplied without an owner-approval "

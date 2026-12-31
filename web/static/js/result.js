@@ -1513,9 +1513,34 @@ export function passageIn(blocks, needle, section) {
  * called: a reader who has thirty seconds gets the same facts a reader of
  * the whole report gets, in the order a decision needs them. */
 
-// Half- or full-width: "（A2）" and "（P4，M1）" are common in Chinese scorecards (#872).
-const CITATION_RUN = /[[(（]\s*([APM]\d+(?:\s*[,;，；、]\s*[APM]\d+)*)\s*[\])）]/g;
-const CITATION_SEPARATOR = /\s*[,;，；、]\s*/;
+// Half- or full-width: "（A2）" and "（P4，M1）" are common in Chinese scorecards (#872),
+// "(A1، A2)" in Arabic ones, "（A1・A2）" in Japanese ones, and "(P1–P8)" in several
+// languages (#1776). An entry of the list is one code or a range of two.
+const CITATION_ENTRY_SOURCE = String.raw`[APM]\d+(?:\s*[–—\-〜~]\s*[APM]\d+)?`;
+const CITATION_RUN = new RegExp(
+  String.raw`[[(（]\s*(${CITATION_ENTRY_SOURCE}(?:\s*[,;，；、،・]\s*${CITATION_ENTRY_SOURCE})*)\s*[\])）]`, "g");
+const CITATION_SEPARATOR = /\s*[,;，；、،・]\s*/;
+const CITATION_RANGE = /\s*[–—\-〜~]\s*/;
+const CITATION_RANGE_LIMIT = 40;
+
+/** Every code of a CITATION_RUN's list, with a range written out: "A1, P1–P3"
+ * is A1, P1, P2, P3. Null when a range isn't one: two kinds, a last number that
+ * isn't larger than the first, or more than CITATION_RANGE_LIMIT codes. */
+function citedIds(group) {
+  const ids = [];
+  for (const entry of group.split(CITATION_SEPARATOR)) {
+    const [first, last] = entry.split(CITATION_RANGE);
+    if (last === undefined) {
+      ids.push(first);
+      continue;
+    }
+    const from = Number(first.slice(1));
+    const to = Number(last.slice(1));
+    if (first[0] !== last[0] || to <= from || to - from >= CITATION_RANGE_LIMIT) return null;
+    for (let n = from; n <= to; n += 1) ids.push(first[0] + n);
+  }
+  return ids;
+}
 
 // A whole group of codes goes at once, so that no sign is left between them:
 // one bracket pair around the group ("([A1]; [P2])", "（[A1]、[A2]）"), the codes
@@ -1537,9 +1562,10 @@ const MARK_BEFORE_CLOSE = /\s*[,;，；、]\s*([\])）])/gu;
 
 /** Report text with every run of three or more consecutive ids written as the
  * chips write it, "[P1–P8]", for a place that quotes the report without chips.
- * Any other citation stays as the report has it. */
+ * Any other citation, a range included, stays as the report has it. */
 export function shortCitations(text) {
   return text.replace(CITATION_RUN, (written, group) => {
+    if (CITATION_RANGE.test(group)) return written;
     const ids = group.split(CITATION_SEPARATOR);
     const label = citeLabel(ids);
     return label === ids.join(", ") ? written : `[${label}]`;
@@ -1556,15 +1582,15 @@ const BRIEF_SENTENCE_LIMIT = 240;
 
 // Text with its citation markers turned into the buttons the report uses.
 // `known` is the run's source ids, when its registry was read: an id outside
-// it opens nothing, so it stays text, and a marker with none known stays as
-// written. `into` is filled instead of a new span.
+// it opens nothing, so it stays text, and a marker with none known, or with a
+// range that isn't one, stays as written. `into` is filled instead of a new span.
 function citedText(text, className = "brief__text", reportLang = null, { known = null, into = null } = {}) {
   const span = markReportText(into ?? el("span", className), reportLang);
   const interfaceTag = reportLang ? reportLanguageTag(language()) : null;
   let last = 0;
   for (const match of text.matchAll(CITATION_RUN)) {
-    const ids = match[1].split(CITATION_SEPARATOR).filter((id) => !known || known.has(id));
-    if (!ids.length) continue;
+    const ids = citedIds(match[1])?.filter((id) => !known || known.has(id));
+    if (!ids?.length) continue;
     if (match.index > last) span.append(text.slice(last, match.index));
     const chip = citeButton(ids);
     if (interfaceTag) {
@@ -4567,8 +4593,10 @@ export function reliabilityRows(progress) {
     // conclusions, so a Japanese or German report simply is not covered — and
     // reporting that as a pass would be the exact overclaim this panel exists
     // to prevent. A run with no report was not checked for a plainer reason.
-    rows.push({ id: "consistency", tone: "muted", label: t("rel_consistency"),
-                detail: t(ranWithoutReport(progress) ? "rel_consistency_no_report" : "rel_consistency_unchecked") });
+    // `outside`: the check doesn't cover this report, which the headline says.
+    const noReport = ranWithoutReport(progress);
+    rows.push({ id: "consistency", tone: "muted", outside: !noReport, label: t("rel_consistency"),
+                detail: t(noReport ? "rel_consistency_no_report" : "rel_consistency_unchecked") });
   } else if (consistency.blockers > 0) {
     rows.push({ id: "consistency", tone: "risk", label: t("rel_consistency"),
                 detail: t("rel_consistency_conflict").replace("{count}", consistency.blockers) });
@@ -4609,7 +4637,7 @@ export function reliabilityRows(progress) {
       rows.push({ id: "grounding", tone: "muted", label: t("rel_grounding"),
                   detail: t("rel_grounding_unavailable") });
     } else if (status === "not_applicable") {
-      rows.push({ id: "grounding", tone: "muted",
+      rows.push({ id: "grounding", tone: "muted", outside: true,
                   label: t("rel_grounding"), detail: t("rel_grounding_not_applicable") });
     } else if (ungrounded > 0) {
       rows.push({ id: "grounding", tone: "warn", label: t("rel_grounding"),
@@ -4650,7 +4678,7 @@ export function reliabilityRows(progress) {
   } else if (["failed", "unavailable"].includes(reportAudit?.status)) {
     const englishOnly = reportAudit.status === "unavailable"
       && reportAudit.reason === "unsupported_report_language";
-    rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
+    rows.push({ id: "report-audit", tone: "muted", outside: englishOnly, label: t("rel_report_audit"),
                 detail: t(englishOnly ? "rel_report_audit_english_only" : "rel_report_audit_unavailable") });
   } else if ((reportAudit?.findings ?? 0) > 0) {
     rows.push({ id: "report-audit", tone: "warn", label: t("rel_report_audit"),
@@ -4662,7 +4690,7 @@ export function reliabilityRows(progress) {
                   .replace("{checked}", reportAudit.citation_scope_checked ?? 0)
                   .replace("{unverifiable}", reportAudit.citation_scope_unverifiable ?? 0) });
   } else if (reportAudit?.status === "not_applicable") {
-    rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
+    rows.push({ id: "report-audit", tone: "muted", outside: true, label: t("rel_report_audit"),
                 detail: t("rel_report_audit_not_applicable") });
   } else if (reportAudit?.status === "completed") {
     rows.push({ id: "report-audit", tone: "ok", label: t("rel_report_audit"),
@@ -4765,7 +4793,9 @@ export function reliabilityRows(progress) {
  * The panel's headline: the worst row sets the tone, and the label counts the
  * rows behind it. "Too little could be checked to say" was true but gave a
  * reader nothing to act on; "3 of 5 checks found no problem; 2 could not give
- * a result" says the same with the numbers that make it checkable.
+ * a result" says the same with the numbers that make it checkable. A check
+ * that never reads such a report (`outside`: a Spanish one, say) is named
+ * apart from one that had something it could not decide.
  */
 export function reliabilityVerdict(rows) {
   if (!rows.length) return { tone: "muted", label: t("rel_verdict_none") };
@@ -4784,6 +4814,12 @@ export function reliabilityVerdict(rows) {
   if (worst === "ok") {
     return { tone: "ok", note: t("rel_verdict_clear_sub"),
              label: total === 1 ? t("rel_verdict_clear_one") : fill("rel_verdict_clear", { total }) };
+  }
+  const out = rows.filter(row => row.outside).length;
+  if (out) {
+    const muted = count("muted") - out;
+    const key = `rel_verdict_outside${muted ? "" : "_only"}${out === 1 ? "_one" : ""}`;
+    return { tone: "muted", label: fill(key, { ok: count("ok"), muted, out, total }) };
   }
   return { tone: "muted",
            label: fill("rel_verdict_unknown", { ok: count("ok"), muted: count("muted"), total }) };

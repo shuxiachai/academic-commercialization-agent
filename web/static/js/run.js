@@ -1464,6 +1464,10 @@ const PLAN_STRINGS = {
     lede_funded: "Papers, patents and market sources will be searched with these terms. "
       + "Edit them if the topic was read wrongly. "
       + "This check was paid for by this site, not with a key of yours, and does not use a daily run.",
+    // Above the search phrase, when the topic is only a DOI or an arXiv ID (#1714).
+    identified_paper: "This link is for: {title}",
+    paper_not_found: "No paper was found for this DOI or arXiv ID. Check it, or type the paper's title.",
+    paper_lookup_failed: "The paper's record could not be read just now. Try again, or type the paper's title.",
     search_topic: "Search phrase",
     aliases: "Also searched as",
     components: "Parts searched separately",
@@ -1495,6 +1499,8 @@ const PLAN_STRINGS = {
     quota_own: "{text}; runs on your own keys count too",
     unresolved: "No technology or research subject could be identified in this description. "
       + "Name the technology, for example “sodium-ion batteries for grid storage”.",
+    unresolved_url: "This is a web address, and the page behind it is not opened here. "
+      + "Type the title of the paper or the name of the technology instead, or attach the PDF.",
     unavailable: "The search preview is unavailable ({reason}). You can start anyway; the run will choose its own search terms.",
     limit: "Today's search previews are used up. You can start anyway; the run will choose its own search terms.",
     no_answer: "The model did not answer, so the search could not be previewed. "
@@ -1561,6 +1567,9 @@ const PLAN_STRINGS = {
     lede: "系统将用以下检索词查找论文、专利和市场资料。如果理解有误，可以直接修改；这一步不占用每日运行次数。",
     lede_own: "系统将用以下检索词查找论文、专利和市场资料。如果理解有误，可以直接修改。这一步用你的模型 Key 发了一次很小的请求。",
     lede_funded: "系统将用以下检索词查找论文、专利和市场资料。如果理解有误，可以直接修改。这一步的费用由本站承担，没有使用你的 API Key，也不占用每日运行次数。",
+    identified_paper: "这个链接对应的论文：{title}",
+    paper_not_found: "没有找到这个 DOI 或 arXiv 编号对应的论文。请核对，或直接填论文标题。",
+    paper_lookup_failed: "暂时读不到这篇论文的记录。请重试，或直接填论文标题。",
     search_topic: "检索词",
     aliases: "同时检索",
     components: "分别检索的组成部分",
@@ -1584,6 +1593,7 @@ const PLAN_STRINGS = {
     quota_unread: "使用 1 次今日额度（剩余次数暂时读不到）",
     quota_own: "{text}；自带 API Key 的运行也计入",
     unresolved: "没能从描述中识别出可评估的技术或研究对象。请写明具体技术，例如“钠离子电池用于电网储能”。",
+    unresolved_url: "这是一个网址，这里不会打开它指向的网页。请改填论文标题或技术名称，或者附加 PDF。",
     unavailable: "检索方向预览暂不可用（{reason}）。可以直接开始，由系统自动确定检索词。",
     limit: "今天的检索预览次数已用完。可以直接开始，由系统自动确定检索词。",
     no_answer: "模型没有应答，无法预览检索方向。可以直接开始，由系统自动确定检索词。",
@@ -1716,6 +1726,7 @@ const NON_ENGLISH_SCRIPT_RE = /[\u0400-\u052F\u0600-\u06FF\u0750-\u077F\u08A0-\u
  * preview was made on the account's own keys. */
 export function planFailure(plan, topic, own = false) {
   const reason = plan?.no_plan_reason;
+  if (reason === "paper_not_found" || reason === "paper_lookup_failed") return reason;
   if (reason === "key_refused" || reason === "content_blocked" || reason === "balance_empty") {
     return own ? `${reason}_own` : reason;
   }
@@ -1724,6 +1735,11 @@ export function planFailure(plan, topic, own = false) {
   }
   const unsearched = NON_ENGLISH_SCRIPT_RE.test(String(topic ?? "")) ? "_unsearched" : "";
   return `${reason}${own ? "_own" : ""}${unsearched}`;
+}
+
+/** Whether a run can be started from the panel: not when nothing says what the topic is. */
+export function planCanStart(failure) {
+  return !["unresolved", "paper_not_found", "paper_lookup_failed"].includes(failure);
 }
 
 /** Why a confirmed search phrase cannot start a run: a planLabel key, or null. */
