@@ -4028,7 +4028,7 @@ class OpenAlexRecencySplitTests(TestCase):
         from academic_agent import source_pipeline
 
         class _FakeOA:
-            def search_recent(self, topic, since_year, rows):
+            def search_recent(self, topic, since_year, rows, *, in_abstract=False):
                 return []
 
             def search(self, topic, rows):
@@ -4566,11 +4566,12 @@ class TheWriterIsToldWhichSearchesWereSent(TestCase):
 
     def test_a_database_is_named(self):
         told = self._told(
-            academic=["[OA-Recent] ion", "[OA-Cited] ion", "[OA-Syn] salt", "[S2] ion", "[PubMed] ion", "[arXiv] ion",
+            academic=["[OA-Recent] ion", "[OA-Recent-Abstract] ion", "[OA-Cited] ion", "[OA-Syn] salt", "[S2] ion", "[PubMed] ion", "[arXiv] ion",
                       "[PubMed-MeSH:Ions, Salts] ion", "ion site:nature.com"],
             patent=["[Lens.org] ion"])
         self.assertEqual(told["A"], [
-            "OpenAlex, newest first: ion", "OpenAlex, most cited first: ion", "OpenAlex, most cited first: salt",
+            "OpenAlex, newest first: ion", "OpenAlex, title and abstract, newest first: ion",
+            "OpenAlex, most cited first: ion", "OpenAlex, most cited first: salt",
             "Semantic Scholar: ion", "PubMed: ion", "arXiv: ion", "PubMed, subject headings: Ions, Salts",
             "ion site:nature.com"])
         self.assertEqual(told["P"], ["Lens.org: ion"])
@@ -4595,3 +4596,142 @@ class TheWriterIsToldWhichSearchesWereSent(TestCase):
         for mark in marks:
             with self.subTest(mark=mark):
                 self.assertIsNotNone(source_pipeline._AUDIT_MARK.match(f"{mark}] ion"))
+
+
+class OpenAlexRecentAbstractFallbackTests(TestCase):
+    """When title-only recent search leaves recent slots free, fall back once to title+abstract."""
+
+    @staticmethod
+    def _work(idx: int, title: str, pub_date: str, citations: int = 20) -> dict:
+        abstract = (
+            _LONG_ACADEMIC_ABSTRACT
+            + f" Solid-state battery electrolyte study {idx} covering ionic conductivity."
+        )
+        inverted: dict[str, list[int]] = {}
+        for pos, word in enumerate(abstract.split()):
+            inverted.setdefault(word, []).append(pos)
+        return {
+            "id": f"https://openalex.org/W9{idx:06d}",
+            "title": title,
+            "doi": f"https://doi.org/10.5555/recent-fallback-{idx}",
+            "publication_year": int(pub_date[:4]),
+            "publication_date": pub_date,
+            "cited_by_count": citations,
+            "type": "article",
+            "authorships": [{"author": {"display_name": f"Author {idx}"}}],
+            "primary_location": {"source": {"display_name": "Journal of Power Sources"}},
+            "abstract_inverted_index": inverted,
+        }
+
+    def _run(self, *, title_recent: list[dict], abstract_recent: list[dict] | Exception, cited: list[dict], max_sources: int = 8):
+        from academic_agent import source_pipeline
+
+        calls: list[dict] = []
+
+        class _FakeOA:
+            last_error = None
+
+            def search_recent(self, topic, since_year=2023, rows=15, *, in_abstract=False):
+                calls.append({"topic": topic, "since_year": since_year, "rows": rows, "in_abstract": in_abstract})
+                if in_abstract:
+                    if isinstance(abstract_recent, Exception):
+                        raise abstract_recent
+                    return list(abstract_recent)
+                return list(title_recent)
+
+            def search(self, topic, rows=15):
+                return list(cited)
+
+            def fetch_referenced_works(self, *args, **kwargs):
+                return []
+
+        class _Empty:
+            last_error = None
+
+            def search(self, *args, **kwargs):
+                return []
+
+        accepted, audits = source_pipeline._collect_academic_primary(
+            "solid-state battery electrolyte",
+            _FakeOA(),
+            _Empty(),
+            date(2026, 12, 31),
+            maximum_sources=max_sources,
+            pubmed=_Empty(),
+            arxiv=_Empty(),
+        )
+        return accepted, audits, calls
+
+    def test_empty_title_recent_sends_abstract_fallback_once_and_caps_at_four(self) -> None:
+        abstract_recent = [
+            self._work(i, f"Solid-state battery electrolyte ceramic interface {i}", f"2026-0{i}-01", citations=10)
+            for i in range(1, 7)
+        ]
+        cited = [
+            self._work(10 + i, f"Solid-state battery electrolyte sulfide transport {i}", "2020-05-01", citations=500 - i * 10)
+            for i in range(1, 7)
+        ]
+        accepted, audits, calls = self._run(
+            title_recent=[],
+            abstract_recent=abstract_recent,
+            cited=cited,
+            max_sources=8,
+        )
+        self.assertEqual([c["in_abstract"] for c in calls], [False, True])
+        abstract_audits = [a for a in audits if a.query.startswith("[OA-Recent-Abstract]")]
+        self.assertEqual(len(abstract_audits), 1)
+        self.assertEqual(len(abstract_audits[0].accepted_source_ids), 4)
+        self.assertEqual(len(accepted), 8)
+        self.assertEqual([s.published_date.year for s in accepted[:4]], [2026, 2026, 2026, 2026])
+        self.assertEqual([s.published_date.year for s in accepted[4:]], [2020, 2020, 2020, 2020])
+
+    def test_four_papers_from_first_search_sends_no_second_request(self) -> None:
+        title_recent = [
+            self._work(i, f"Solid-state battery electrolyte oxide garnet {i}", f"2026-0{i}-01", citations=15)
+            for i in range(1, 5)
+        ]
+        cited = [
+            self._work(10 + i, f"Solid-state battery electrolyte polymer membrane {i}", "2020-05-01", citations=300 - i * 10)
+            for i in range(1, 5)
+        ]
+        accepted, audits, calls = self._run(
+            title_recent=title_recent,
+            abstract_recent=[self._work(99, "Solid-state battery electrolyte backup paper", "2026-09-01")],
+            cited=cited,
+            max_sources=8,
+        )
+        self.assertEqual([c["in_abstract"] for c in calls], [False])
+        self.assertFalse(any(a.query.startswith("[OA-Recent-Abstract]") for a in audits))
+        self.assertEqual(len(accepted), 8)
+
+    def test_abstract_fallback_respects_title_gate(self) -> None:
+        off_topic = self._work(1, "Medieval European cathedral stone masonry", "2026-08-01", citations=5)
+        on_topic = self._work(2, "Solid-state battery electrolyte halide stability", "2026-07-01", citations=5)
+        accepted, audits, _calls = self._run(
+            title_recent=[],
+            abstract_recent=[off_topic, on_topic],
+            cited=[],
+            max_sources=8,
+        )
+        self.assertEqual([s.title for s in accepted], [on_topic["title"]])
+        abstract_audit = next(a for a in audits if a.query.startswith("[OA-Recent-Abstract]"))
+        self.assertTrue(abstract_audit.rejected_reasons)
+
+    def test_abstract_fallback_error_still_keeps_most_cited_papers(self) -> None:
+        from urllib.error import URLError
+
+        cited = [
+            self._work(10 + i, f"Solid-state battery electrolyte dendrite modeling {i}", "2021-04-01", citations=400 - i * 10)
+            for i in range(1, 5)
+        ]
+        accepted, audits, calls = self._run(
+            title_recent=[],
+            abstract_recent=URLError("network down"),
+            cited=cited,
+            max_sources=8,
+        )
+        self.assertEqual([c["in_abstract"] for c in calls], [False, True])
+        self.assertEqual(len(accepted), 4)
+        self.assertTrue(all(s.published_date.year == 2021 for s in accepted))
+        abstract_audit = next(a for a in audits if a.query.startswith("[OA-Recent-Abstract]"))
+        self.assertTrue(any("request failed" in r for r in abstract_audit.rejected_reasons))

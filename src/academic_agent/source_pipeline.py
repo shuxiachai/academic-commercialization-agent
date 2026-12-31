@@ -798,12 +798,14 @@ class SearchAudit(BaseModel):
 # The search log's own marks. Only these are read as one: a query a person typed
 # can start with a bracket too ("[18F]FDG PET imaging").
 _AUDIT_MARK = re.compile(
-    r"^\[(?P<mark>OA-Recent|OA-Cited|OA-Syn|S2|PubMed|PubMed-MeSH: ?(?P<terms>[^\]]*)|arXiv|Lens\.org"
+    r"^\[(?P<mark>OA-Recent-Abstract|OA-Recent|OA-Cited|OA-Syn|S2|PubMed|PubMed-MeSH: ?(?P<terms>[^\]]*)|arXiv|Lens\.org"
     r"|OA-Syn:.*|OA-Cluster:[^\]]*|OA-Snowball|Relaxed-Title-Gate|Serper-Fallback"
     r"|Relevance-Filter|Relevance-Recovery-Filter|Duplicate-Check|Deferred-Promotion"
     r"|Page-Dates|Patent-Applicants|Patent-Dates)\](?: (?P<phrase>.*))?$", re.S)
 _SEARCHED_IN = {
-    "OA-Recent": "OpenAlex, newest first", "OA-Cited": "OpenAlex, most cited first",
+    "OA-Recent": "OpenAlex, newest first",
+    "OA-Recent-Abstract": "OpenAlex, title and abstract, newest first",
+    "OA-Cited": "OpenAlex, most cited first",
     "OA-Syn": "OpenAlex, most cited first", "S2": "Semantic Scholar", "PubMed": "PubMed",
     "arXiv": "arXiv", "Lens.org": "Lens.org",
 }
@@ -4696,10 +4698,37 @@ def _collect_academic_primary(
         query=f"[OA-Cited] {topic}",
         result_count=len(cited_works),
     )
-    audits.extend([recent_audit, cited_audit])
+    audits.append(recent_audit)
 
-    # Recent-slots first, then age-split cited track
+    # Recent-slots first, falling back once to title+abstract if title-only
+    # left recent slots free, then age-split cited track.
     _fill_oa(recent_works, recent_audit, limit=recent_slots)
+
+    if len(accepted) < recent_slots:
+        try:
+            recent_abstract_works = openalex.search_recent(
+                topic,
+                since_year=date.today().year - 3,
+                rows=fetch_rows,
+                in_abstract=True,
+            )
+        except (OSError, URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
+            audits.append(SearchAudit(
+                domain="academic",
+                query=f"[OA-Recent-Abstract] {topic}",
+                result_count=0,
+                rejected_reasons=[f"request failed: {exc}"],
+            ))
+        else:
+            recent_abstract_audit = SearchAudit(
+                domain="academic",
+                query=f"[OA-Recent-Abstract] {topic}",
+                result_count=len(recent_abstract_works),
+            )
+            audits.append(recent_abstract_audit)
+            _fill_oa(recent_abstract_works, recent_abstract_audit, limit=recent_slots)
+
+    audits.append(cited_audit)
 
     _today = date.today()
     _cited_cutoff = _years_ago(_today, 7)

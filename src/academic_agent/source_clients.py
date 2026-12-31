@@ -1022,11 +1022,19 @@ class OpenAlexClient:
                 time.sleep(0.75 * (attempt + 1))
         return []
 
-    def search_recent(self, topic: str, since_year: int = 2023, rows: int = 15) -> list[dict[str, Any]]:
+    def search_recent(
+        self,
+        topic: str,
+        since_year: int = 2023,
+        rows: int = 15,
+        *,
+        in_abstract: bool = False,
+    ) -> list[dict[str, Any]]:
         """Search OpenAlex for papers published since_year or later, sorted by date desc."""
         core = _topic_core_phrase(topic)
+        field = "title_and_abstract.search" if in_abstract else "title.search"
         params = urlencode({
-            "filter": f"title.search:{core},publication_year:>{since_year - 1}",
+            "filter": f"{field}:{core},publication_year:>{since_year - 1}",
             "sort": "publication_date:desc",
             "per-page": min(rows, 50),
             "select": self._SELECT,
