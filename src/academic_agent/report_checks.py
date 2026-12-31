@@ -15,7 +15,7 @@ could not run is counted as one without a result, never as a passed one.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 #: (the check's key in COPY, its tone), as the page's rows have them:
@@ -40,6 +40,10 @@ COPY: dict[str, dict[str, str]] = {
         "rel_verdict_clear": "All {total} checks found no problem",
         "rel_verdict_clear_one": "The only check found no problem",
         "rel_verdict_unknown": "{ok} of {total} checks found no problem; {muted} could not give a result",
+        "rel_verdict_outside": "{ok} of {total} checks found no problem; {muted} could not give a result; {out} don't cover this report",
+        "rel_verdict_outside_one": "{ok} of {total} checks found no problem; {muted} could not give a result; 1 doesn't cover this report",
+        "rel_verdict_outside_only": "{ok} of {total} checks found no problem; {out} don't cover this report",
+        "rel_verdict_outside_only_one": "{ok} of {total} checks found no problem; 1 doesn't cover this report",
         "rel_verdict_none": "No automated check ran for this run",
         "list_sep": ", ",
     },
@@ -59,6 +63,10 @@ COPY: dict[str, dict[str, str]] = {
         "rel_verdict_clear": "{total} 项检查都未发现问题",
         "rel_verdict_clear_one": "唯一一项检查未发现问题",
         "rel_verdict_unknown": "{total} 项检查中 {ok} 项未发现问题，{muted} 项无法给出结论",
+        "rel_verdict_outside": "{total} 项检查中 {ok} 项未发现问题，{muted} 项无法给出结论，{out} 项不适用于本报告",
+        "rel_verdict_outside_one": "{total} 项检查中 {ok} 项未发现问题，{muted} 项无法给出结论，{out} 项不适用于本报告",
+        "rel_verdict_outside_only": "{total} 项检查中 {ok} 项未发现问题，{out} 项不适用于本报告",
+        "rel_verdict_outside_only_one": "{total} 项检查中 {ok} 项未发现问题，{out} 项不适用于本报告",
         "rel_verdict_none": "本次运行没有执行自动检查",
         "list_sep": "、",
     },
@@ -79,6 +87,10 @@ COPY: dict[str, dict[str, str]] = {
         "rel_verdict_clear": "{total} 項檢查都未發現問題",
         "rel_verdict_clear_one": "唯一一項檢查未發現問題",
         "rel_verdict_unknown": "{total} 項檢查中有 {ok} 項未發現問題，{muted} 項無法得出結果",
+        "rel_verdict_outside": "{total} 項檢查中有 {ok} 項未發現問題，{muted} 項無法得出結果，{out} 項不適用於本報告",
+        "rel_verdict_outside_one": "{total} 項檢查中有 {ok} 項未發現問題，{muted} 項無法得出結果，{out} 項不適用於本報告",
+        "rel_verdict_outside_only": "{total} 項檢查中有 {ok} 項未發現問題，{out} 項不適用於本報告",
+        "rel_verdict_outside_only_one": "{total} 項檢查中有 {ok} 項未發現問題，{out} 項不適用於本報告",
         "rel_verdict_none": "這次執行沒有進行自動檢查",
         "list_sep": "、",
     },
@@ -164,7 +176,27 @@ def rows(record: Mapping[str, Any]) -> list[Row]:
     return list(tones.items())
 
 
-def verdict(found: Sequence[Row], language: str | None) -> str:
+def outside(record: Mapping[str, Any]) -> set[str]:
+    """The checks that never read a report like this one, as the page's `outside` rows.
+
+    Their rows stay "muted", which is no pass; only the headline names them
+    apart from a check that had something it could not decide. An unreadable
+    summary doesn't say why it has no result, so it isn't one of these. Both
+    callers have a report: without one the page says that no check ran.
+    """
+    grounding = record.get("claim_grounding") or {}
+    audit = record.get("report_audit") or {}
+    found = {
+        "rel_consistency": record.get("consistency") is None,
+        "rel_grounding": grounding.get("status") == "not_applicable",
+        "rel_report_audit": audit.get("status") == "not_applicable"
+        or (audit.get("status"), audit.get("reason")) == ("unavailable", "unsupported_report_language"),
+    }
+    unreadable = {_FAULT_ROWS.get(field) for field in record.get("audit_metadata_unreadable") or ()}
+    return {check for check, its in found.items() if its} - unreadable
+
+
+def verdict(found: Sequence[Row], language: str | None, outside: Collection[str] = ()) -> str:
     """The page's headline over these rows: the worst of them decides which."""
     copy = COPY.get(language or "", COPY["English"])
     if not found:
@@ -175,6 +207,10 @@ def verdict(found: Sequence[Row], language: str | None) -> str:
         return copy["rel_verdict_risk"].format(count=count["risk"], total=total)
     if count["warn"]:
         return copy["rel_verdict_review"].format(count=count["warn"], total=total)
+    if out := sum(1 for check, _ in found if check in outside):
+        muted = count["muted"] - out
+        key = "rel_verdict_outside" + ("" if muted else "_only") + ("_one" if out == 1 else "")
+        return copy[key].format(ok=count["ok"], muted=muted, out=out, total=total)
     if count["muted"]:
         return copy["rel_verdict_unknown"].format(ok=count["ok"], muted=count["muted"], total=total)
     return copy["rel_verdict_clear_one"] if total == 1 else copy["rel_verdict_clear"].format(total=total)
@@ -197,7 +233,7 @@ def checks_line(record: Mapping[str, Any], language: str | None) -> tuple[str, s
         return f"{sentence}（{names}）" if chinese else f"{sentence} ({names})"
 
     tones = {tone for _, tone in found}
-    line = verdict(found, language)
+    line = verdict(found, language, outside(record))
     if "risk" in tones:
         line = named(line, "risk")
         if "warn" in tones:

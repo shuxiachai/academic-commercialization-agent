@@ -162,7 +162,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v41: the decision card finds the conclusion of a Hindi report and of a French one
 #: that names the mode, and takes a GO beside a conditional GO as a conditional GO.
 #: v42: a Hindi report shows the patent disclaimer in Hindi instead of English.
-DISPLAY_MARK = "report-display:v42"
+#: v43: the automated-checks line names the checks that do not cover the report
+#: apart from those that could not give a result.
+DISPLAY_MARK = "report-display:v43"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
