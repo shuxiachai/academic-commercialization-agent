@@ -6,7 +6,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { createPaidReceipts } from "../../web/static/js/paid_receipts.js";
 import { modelKind } from "../../web/static/js/model_kind.js";
-import { markTopicLanguage } from "../../web/static/js/topic.js";
+import { markTopicLanguage, needsScopeWarning } from "../../web/static/js/topic.js";
 import { createLimitTracker, fieldMaxLength } from "../../web/static/js/field_limit.js";
 import * as formLink from "../../web/static/js/form_link.js";
 
@@ -140,7 +140,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     api, runView: { ...actualRunView }, compareView, Event, modelKind,
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
     sidebar: { paintDeleting: () => {}, refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
-    result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker, fieldMaxLength, ...formLink,
+    result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning, markTopicLanguage, createLimitTracker, fieldMaxLength, ...formLink,
     i18n: { t: language ? actualI18n.t : (key) => translations[key] || key, language: () => language ?? "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full"),
             setLanguage: (next) => { if (language) actualI18n.setLanguage(next); } },
@@ -2988,6 +2988,47 @@ const scenarios = {
       assert.ok(texts.includes('hyperloop transportation system'));
     }
     assert.equal(f.requests.length, 1, 'Nothing is started until the reading is confirmed');
+  },
+  async topic_scope() {
+    const language = process.argv[3];
+    const warning = language === "English"
+      ? "This topic may be too broad. A specific technology and use case give a stronger report."
+      : "这个课题可能范围过宽。写明具体技术和应用场景，报告会更可靠。";
+    const setup = (topic, preview, fields = {}) => {
+      const f = fixture(new Map(), { language });
+      api.setAccessCode("fixture-code");
+      f.run(`planPreviewEnabled = ${preview};
+        globalThis.dialogs = [];
+        confirm = (message) => { dialogs.push(message); return false; };
+        for (const [contextField, value] of Object.entries(${JSON.stringify(fields)})) {
+          decisionContextInputs.push({ dataset: { contextField }, value });
+        }`);
+      f.topic(topic);
+      return f;
+    };
+    const scenario = { asset_description: "Selective membrane", target_application: "Uranium recovery" };
+    for (const [topic, fields, expected] of [
+      ["graphene", {}, true],
+      ["海水提铀", scenario, false],
+      ["海水提铀", { ...scenario, target_application: "  " }, true],
+      ["Write an essay about graphene", scenario, true],
+    ]) {
+      const f = setup(topic, true, fields);
+      const submitted = f.submit();
+      assert.equal(f.run("dialogs.length"), 0, topic);
+      assert.equal(f.requests[0].url, "/api/plan");
+      f.respond(0, { planned: true, resolved: true, search_topic: topic, aliases: [], components: [] });
+      await submitted;
+      const panel = f.get("#plan-panel");
+      assert.equal(panel.children.some((child) => child.textContent === warning), expected, topic);
+      assert.equal(f.requests.length, 1);
+    }
+
+    const direct = setup("graphene", false);
+    await direct.submit();
+    assert.equal(direct.run("dialogs.length"), 1);
+    assert.equal(direct.run("dialogs[0]"), actualI18n.t("confirm_broad_topic"));
+    assert.equal(direct.requests.length, 0, "Cancel must not start a paid run");
   },
   async preview_waiting() {
     // The waiting panel must not outlive the question it was waiting on.

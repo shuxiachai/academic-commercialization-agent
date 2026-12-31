@@ -102,6 +102,19 @@ class TopicScopeTests(unittest.TestCase):
     def test_attached_paper_does_not_hide_an_explicit_non_research_request(self):
         self.assertTrue(self._warns("Write me a birthday poem", has_paper=True))
 
+    def test_scope_warning_in_the_composer(self):
+        for language in ("English", "Simplified Chinese"):
+            with self.subTest(language=language):
+                result = subprocess.run(
+                    [_node(), str(_REPO / "tests/js/composer_contract.mjs"), "topic_scope", language],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("PASS topic_scope", result.stdout)
+
     def test_warning_is_wired_before_the_paid_request(self):
         """A correct helper that never reaches submit protects no quota."""
         source = _APP_JS.read_text(encoding="utf-8")
