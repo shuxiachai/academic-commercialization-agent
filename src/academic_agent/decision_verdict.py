@@ -224,7 +224,7 @@ _OTHER_LABEL = re.compile(
     r"|entscheidung|schlussfolgerung|fazit"
     r"|итог(?:\s+решения)?|решение|вывод"
     r"|(?:最終)?(?:結論|判断)"
-    r"|(?:최종\s*)?(?:결론|판단|결정))"
+    r"|(?:최종\s*|의사\s*결정\s*)?(?:결론|판단|결정))"
     rf"\s*[:：]\s*{_OTHER_VERDICT}\s*[.。]?$",
     re.IGNORECASE,
 )
