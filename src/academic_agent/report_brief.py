@@ -313,7 +313,8 @@ _RECOMMENDATION_PREAMBLE = re.compile(
     r"|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード"
     r"|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger"
     r"|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable"
-    r"|[Рр]ежим оценки|نمط التقييم|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)", _AI)
+    r"|[Рр]ежим оценки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n"
+    r"|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)", _AI)
 _BARE_LABEL = re.compile(
     r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z"
     r"|^(?:首選|主要)(?:商業化|商品化|事業化)(?:路線|路徑|途徑)\Z", _AI)
@@ -327,13 +328,13 @@ _ROUTE_LABEL = (
     r"|(?:唯一)?(?:首選|首要|主要|主導|主)(?:商業化|商品化|事業化)?(?:路線|路徑|途徑)"
     r"|(?:(?:유일한|단일)\s*)?주요?\s*(?:상업화\s*)?경로|primärer kommerzialisierungsweg"
     r"|主(?:たる)?(?:事業化|商業化)?ルート"
-    r"|ruta (?:primaria|principal)(?: de comercialización)?"
+    r"|ruta (?:(?:primaria|principal)(?: de comercialización)?|de comercialización (?:primaria|principal))"
     r"|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
     r"|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
     r"|itin[éÉ]raire (?:de commercialisation )?principal"
     r"|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
     r"|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
-    r"|المسار(?: التجاري)? الرئيسي(?: المقترح)?"
+    r"|المسار(?: التجاري)? (?:الرئيسي|الأساسي)(?: (?:المقترح|الواحد))?"
 )
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
 _LEADING_LABEL = re.compile(_js(
@@ -486,7 +487,7 @@ _EVIDENCE_COLUMN = re.compile(
 _LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
 _LISTED_GATE_NAME = re.compile(_js(
     r"^(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
-    r"|[Ээ][Тт][Аа][Пп]|المرحلة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)"
+    r"|[Ээ][Тт][Аа][Пп]|المرحلة|البوابة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)"
     r"\s*[\d一二三四五六七八九十]+"
     r"|[\d一二三四五六七八九十]+\s*단계"
     r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|階段|關[口卡]?|里程碑|ゲート|门槛|フェーズ|ステージ))"

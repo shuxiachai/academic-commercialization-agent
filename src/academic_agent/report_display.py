@@ -1091,6 +1091,46 @@ _UNREAD_PATENTS_NOTE: dict[str, str] = {
     "Traditional Chinese": (
         "這次有 {n} 個專利頁面沒有讀到（共 {total} 個），以下專利可能缺少申請人和日期：{ids}。"
     ),
+    "Spanish": (
+        "Esta vez no se pudieron leer {n} de {total} páginas de patentes. "
+        "Pueden faltar solicitantes y fechas en: {ids}."
+    ),
+    "Portuguese": (
+        "Desta vez não foi possível ler {n} de {total} páginas de patentes. "
+        "Podem faltar requerentes e datas em: {ids}."
+    ),
+    "French": (
+        "Cette fois, {n} pages de brevets sur {total} n'ont pas pu être lues. "
+        "Des déposants et des dates peuvent manquer pour : {ids}."
+    ),
+    "German": (
+        "Diesmal konnten {n} von {total} Patentseiten nicht gelesen werden. "
+        "Anmelder und Daten können fehlen bei: {ids}."
+    ),
+    "Italian": (
+        "Questa volta non è stato possibile leggere {n} pagine di brevetti su {total}. "
+        "Potrebbero mancare richiedenti e date per: {ids}."
+    ),
+    "Japanese": (
+        "今回は特許ページ {total} 件のうち {n} 件を読み取れませんでした。"
+        "次の特許では出願人と日付が欠けている可能性があります：{ids}。"
+    ),
+    "Korean": (
+        "이번에는 특허 페이지 {total}개 중 {n}개를 읽지 못했습니다. "
+        "다음 특허에는 출원인과 날짜가 빠져 있을 수 있습니다: {ids}."
+    ),
+    "Russian": (
+        "В этот раз не удалось прочитать страницы патентов: {n} из {total}. "
+        "Заявители и даты могут отсутствовать для: {ids}."
+    ),
+    "Arabic": (
+        "تعذّرت هذه المرة قراءة {n} من أصل {total} من صفحات براءات الاختراع. "
+        "قد تكون أسماء مقدّمي الطلبات والتواريخ ناقصة في: {ids}."
+    ),
+    "Hindi": (
+        "इस बार {total} में से {n} पेटेंट पृष्ठ पढ़े नहीं जा सके। "
+        "इन पेटेंटों में आवेदक और तिथियाँ छूटी हो सकती हैं: {ids}।"
+    ),
 }
 
 
@@ -1346,8 +1386,7 @@ def conclusion_for_display(conclusion: dict[str, Any], report: str,
             if not item["statement"].endswith(item["needle"]):
                 statement = statement.removesuffix("…")
             out["needle"] = _needle(statement)
-        quoted_lists = ("follows", "items") if heading_language in ("Korean", "German") else ("follows",)
-        for key in quoted_lists:
+        for key in ("follows", "items"):
             if isinstance(out.get(key), list):
                 out[key] = [text_for_display(s, heading_language) if isinstance(s, str) else s for s in out[key]]
         section = out.get("section")

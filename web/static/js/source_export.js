@@ -29,6 +29,34 @@ const bibtexVerbatim = (value) => oneLine(value).replace(/[\\{}]/g, encodeURICom
 /** What an entry's key can hold in both formats. */
 const keyOf = (id) => oneLine(id).replace(/[^\w:-]/g, "");
 
+/** The publisher of a paper is mostly its journal. These are not one. */
+const PUBLISHERS = /^(?:Zenodo|arXiv|IEEE)$|Elsevier|Springer Science|Publishing|Preprints/;
+/** Nor did these databases publish what they list. */
+const DATABASES = ["OpenAlex", "Semantic Scholar"];
+/** The same pattern as result.js PATENT_SITE_SUFFIX (the test compares the two). */
+const PATENT_SITE_SUFFIX = /\s+-\s+Google Patents(?=\.\s|\.?$)/u;
+/** "US9876543B2 - " before the title of a patent. */
+const PATENT_NUMBER = /^([A-Z]{2}\d+(?:[A-Z]\d?)?)\s+-\s+/;
+
+/** A patent's title without the site's name, and the number it started with. */
+function patentTitle(saved) {
+  const title = saved.replace(PATENT_SITE_SUFFIX, "");
+  const number = PATENT_NUMBER.exec(title);
+  const rest = number ? title.slice(number[0].length) : title;
+  return rest.trim() ? { title: rest, number: number?.[1] } : { title: saved };
+}
+
+/** What a reference manager is told of a source: { title, number, journal, publisher }. */
+function described(source) {
+  const title = oneLine(source.title);
+  const publisher = oneLine(source.publisher);
+  if (source.id[0] === "P") {
+    return { ...patentTitle(title), publisher: publisher === "Google Patents" ? "" : publisher };
+  }
+  if (source.id[0] !== "A" || PUBLISHERS.test(publisher)) return { title, publisher };
+  return { title, journal: DATABASES.includes(publisher) ? "" : publisher };
+}
+
 /** "2024", "2024-05" or "2024-05-17", or null for anything else. */
 const readDate = (value) => /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.exec(oneLine(value))?.[0] ?? null;
 /** RIS writes a date as YYYY/MM/DD/, with nothing between the slashes for what is unknown. */
@@ -40,9 +68,12 @@ const risDate = (date) => {
 export function toBibtex(sources) {
   return sources.map((source) => {
     const date = readDate(source.date);
+    const { title, number, journal, publisher } = described(source);
     const fields = [
-      ["title", bibtexText(source.title)],
-      ["publisher", bibtexText(source.publisher)],
+      ["title", bibtexText(title)],
+      ["number", bibtexText(number)],
+      ["journal", bibtexText(journal)],
+      ["publisher", bibtexText(publisher)],
       ["date", date],
       ["year", date?.slice(0, 4)],
       ["doi", bibtexVerbatim(source.doi)],
@@ -59,11 +90,14 @@ export function toRis(sources) {
   return sources.map((source) => {
     const date = readDate(source.date);
     const accessed = readDate(source.accessed);
+    const { title, number, journal, publisher } = described(source);
     const fields = [
       ["TY", kindOf(source.id).ris],
       ["ID", keyOf(source.id)],
-      ["TI", oneLine(source.title)],
-      ["PB", oneLine(source.publisher)],
+      ["TI", title],
+      ["SN", number],
+      ["T2", journal],
+      ["PB", publisher],
       ["PY", date?.slice(0, 4)],
       ["DA", date && risDate(date)],
       ["DO", oneLine(source.doi)],

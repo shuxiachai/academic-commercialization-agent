@@ -54,6 +54,7 @@ const input = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 if (input.language) i18n.setLanguage?.(input.language);
 const out = {};
 if (input.render !== undefined) out.html = mod.renderMarkdown(input.render);
+if (input.short_citations) out.short_citations = input.short_citations.map((text) => mod.shortCitations(text));
 if (input.checks_tab) {
   // The panel of the one "Automated checks" tab, with stand-ins for the three
   // detail renderers and for the artifact reads behind them.
@@ -1402,6 +1403,47 @@ class ResultReadabilityTests(unittest.TestCase):
         # Without a registry (a sample page) every marker is still a chip, as before.
         bare = self._run(scorecard_cites={"scores": scores, "sources": None})["scorecard_cites"]
         self.assertEqual(bare["reasons"][2], ["One review is cited ", {"cite": "A99"}, "."])
+
+    def test_citations_with_other_separators_and_ranges_are_one_button(self):
+        """#1776: "(A1، A2)", "（A1・A2）" and "(P1–P8)" stayed plain text."""
+        registry = {"academic_sources": [{"source_id": f"A{n}"} for n in range(1, 4)],
+                    "patent_sources": [{"source_id": f"P{n}"} for n in range(1, 42) if n != 6],
+                    "market_sources": [{"source_id": "M3"}]}
+        chips = {
+            "(A1, A2)": "A1 A2",
+            "（A1、A2）": "A1 A2",
+            "(A1، A2، A3)": "A1 A2 A3",
+            "（A1・A2・M3）": "A1 A2 M3",
+            "(P1–P4)": "P1 P2 P3 P4",
+            "（P1〜P4）": "P1 P2 P3 P4",
+            "[P1—P4]": "P1 P2 P3 P4",
+            "(P1 - P4)": "P1 P2 P3 P4",
+            "(P1~P2)": "P1 P2",
+            "(A2, P1–P3; M3)": "A2 P1 P2 P3 M3",
+            # P6 isn't in the registry, so the button leaves it out.
+            "(P5–P7)": "P5 P7",
+            "(P2–P41)": " ".join(f"P{n}" for n in range(2, 42) if n != 6),
+        }
+        # Two kinds, a last number that isn't larger, 41 codes, and a list with one of these.
+        text_only = ["(A1–P3)", "(P4–P1)", "(P2–P2)", "(P1–P41)", "(A1, P4–P1)", "(A8–A9)"]
+        written = [*chips, *text_only]
+        scores = {"overall_score": 61.0, "trl_score": 5, "mrl_score": 4, "patent_strength": 3,
+                  "market_accessibility": 2.5, "evidence_confidence": 3,
+                  "key_risks": [f"Costs are unproven {group}." for group in written]}
+        notes = self._run(scorecard_cites={"scores": scores, "sources": registry})["scorecard_cites"]["notes"]
+        self.assertEqual(dict(zip(written, notes, strict=True)), {
+            **{group: ["Costs are unproven ", {"cite": ids}, "."] for group, ids in chips.items()},
+            **{group: [f"Costs are unproven {group}."] for group in text_only},
+        })
+
+    def test_a_quoted_range_stays_as_the_report_wrote_it(self):
+        quoted = {
+            "Patents cover it (P1–P4).": "Patents cover it (P1–P4).",
+            "特許で保護（P1〜P8、A1）。": "特許で保護（P1〜P8、A1）。",
+            "Two papers (A1، A2).": "Two papers (A1، A2).",
+            "Three papers (A1・A2・A3).": "Three papers [A1–A3].",
+        }
+        self.assertEqual(self._run(short_citations=list(quoted))["short_citations"], list(quoted.values()))
 
     def test_a_support_label_without_permission_is_not_upgraded(self):
         gate = {"mode": "decision_support", "go_no_go_allowed": False,

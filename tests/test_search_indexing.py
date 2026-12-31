@@ -162,6 +162,7 @@ class RobotsTests(_Case):
         # site as closed until it can read it again.
         self.assertTrue(_is_page_asset("/robots.txt"))
         self.assertTrue(_is_page_asset("/sitemap.xml"))
+        self.assertTrue(_is_page_asset("/llms.txt"))
 
     def test_the_public_pages_may_be_fetched(self):
         for path in ("/", "/samples", "/privacy", "/static/js/samples.js", "/static/brand/social-preview.png",
@@ -343,7 +344,7 @@ class NoindexTests(_Case):
     def test_every_route_but_the_listed_public_ones_says_noindex(self):
         """The rule, not the instances: what may be indexed is a list, and a
         route added later is closed until someone puts it on that list."""
-        public = {path for path, _ in crawlers.public_paths()} | {"/robots.txt", "/sitemap.xml"}
+        public = {path for path, _ in crawlers.public_paths()} | {"/robots.txt", "/sitemap.xml", "/llms.txt"}
         asked = 0
         for route in app.routes:
             methods = getattr(route, "methods", None) or ()
@@ -356,7 +357,7 @@ class NoindexTests(_Case):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).headers.get("x-robots-tag"), _NOINDEX)
         self.assertGreater(asked, 30, "the walk must reach the API")
-        for path in ("/static/js/app.js", "/static/brand/social-preview.png", "/robots.txt", "/sitemap.xml",
+        for path in ("/static/js/app.js", "/static/brand/social-preview.png", "/robots.txt", "/sitemap.xml", "/llms.txt",
                      *public):
             with self.subTest(path=path):
                 self.assertIsNone(self.client.get(path).headers.get("x-robots-tag"))
@@ -722,7 +723,7 @@ class CanonicalTests(_Case):
         """The rule, not the instances: every route that is not on the list
         answers noindex, and an answer that says noindex names no page to be
         kept in its place."""
-        public = {path for path, _ in crawlers.public_paths()} | {"/robots.txt", "/sitemap.xml"}
+        public = {path for path, _ in crawlers.public_paths()} | {"/robots.txt", "/sitemap.xml", "/llms.txt"}
         asked = 0
         for route in app.routes:
             if "GET" not in (getattr(route, "methods", None) or ()):
@@ -764,6 +765,66 @@ class CanonicalTests(_Case):
         self.assertEqual(head.canonical, [])
         self.assertEqual(head.tags["og:url"], [f"{self.origin}/samples/{samples.SAMPLES[0].slug}"])
         self.assertEqual(_head(crawlers.unlisted_page(without)).canonical, [])
+
+
+class LlmsTxtTests(_Case):
+    """The /llms.txt Markdown index for AI assistants."""
+
+    def _links(self, text: str) -> list[tuple[str, str]]:
+        return re.findall(r"^- \[([^\]]+)\]\(([^)]+)\):", text, flags=re.M)
+
+    def test_lists_the_samples_in_allowlist_order_and_never_private_or_docs_routes(self):
+        response = self.client.get("/llms.txt")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "text/plain; charset=utf-8")
+        self.assertIsNone(response.headers.get("x-robots-tag"))
+        self.assertTrue(crawlers.indexable("/llms.txt"))
+        self.assertTrue(_is_page_asset("/llms.txt"))
+
+        text = response.text
+        self.assertTrue(text.startswith("# Academic Commercialization Assessment\n"))
+        self.assertNotIn("/run/", text)
+        self.assertNotIn("/docs", text)
+
+        sample_section = text.split("## Sample reports\n\n", 1)[1].split("\n\n## API", 1)[0]
+        expected_lines = [
+            f"- [{sample.title}]({self.origin}/api/samples/{sample.slug}): "
+            f"finished report in {sample.language}, {sample.committed}"
+            for sample in samples.SAMPLES
+        ]
+        self.assertEqual(len(samples.SAMPLES), 7)
+        self.assertEqual(sample_section.splitlines(), expected_lines)
+
+        added = samples.Sample("a-new-one", "a-new-one.md", "A new one", "a new one", "2026-12-30", "0000000", "model-x")
+        with patch.object(samples, "SAMPLES", (*samples.SAMPLES, added)):
+            updated = self.client.get("/llms.txt").text
+            self.assertIn(
+                f"- [A new one]({self.origin}/api/samples/a-new-one): finished report in English, 2026-12-30",
+                updated,
+            )
+
+    def test_every_on_site_address_answers_200_anonymously_and_is_allowed_by_robots(self):
+        text = self.client.get("/llms.txt").text
+        on_site = [url for _, url in self._links(text) if url.startswith(f"{self.origin}/")]
+        self.assertEqual(len(on_site), len(samples.SAMPLES) + 2)
+        for url in on_site:
+            path = urlsplit(url).path
+            with self.subTest(path=path):
+                self.assertTrue(self._allowed(path))
+                answer = self.client.get(path)
+                self.assertEqual(answer.status_code, 200)
+
+    def test_get_and_head_answer_and_missing_public_origin_returns_404(self):
+        got = self.client.get("/llms.txt")
+        head = self.client.head("/llms.txt")
+        self.assertEqual((got.status_code, head.status_code), (200, 200))
+        self.assertEqual(head.headers["content-type"], got.headers["content-type"])
+        self.assertEqual(int(head.headers["content-length"]), len(got.content))
+        self.assertIsNone(head.headers.get("x-robots-tag"))
+
+        with patch.object(crawlers, "origin_of", lambda _page: None):
+            self.assertEqual(self.client.get("/llms.txt").status_code, 404)
+            self.assertEqual(self.client.head("/llms.txt").status_code, 404)
 
 
 if __name__ == "__main__":

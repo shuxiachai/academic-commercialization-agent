@@ -313,6 +313,33 @@ def test_the_preview_names_the_report_language_before_the_start(kind):
     assert "PASS preview_report_language" in result.stdout
 
 
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+@pytest.mark.parametrize("kind", ["read", "call_failed", "paper_not_found", "paper_lookup_failed"])
+def test_a_preview_of_an_identifier_names_the_paper_and_starts_on_its_title(kind, language):
+    node = shutil.which("node")
+    assert node, "Node is required for the identified-paper seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "preview_identified_paper", kind, language], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS preview_identified_paper" in result.stdout
+
+
+@pytest.mark.parametrize("interface", ["English", "Simplified Chinese"])
+@pytest.mark.parametrize("kind", ["offered", "simplified", "chosen", "other_answer"])
+def test_the_preview_offers_traditional_chinese_for_a_topic_typed_in_it(kind, interface):
+    """`offered`: 電動機車換電站 on Auto gave a Simplified report unannounced (#1782); the
+    line now names the script, and one press sends Traditional Chinese with the start.
+    No such button for a Simplified topic (`simplified`), for 太陽能 with Chinese chosen
+    in the menu (`chosen`), or where the server names another language (`other_answer`).
+    """
+    node = shutil.which("node")
+    assert node, "Node is required for the report-language seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "preview_offers_traditional", kind, interface], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS preview_offers_traditional" in result.stdout
+
+
 def test_every_language_of_the_menu_has_a_name_in_both_interface_languages():
     root = Path(__file__).resolve().parents[1] / "web"
     index = (root / "index.html").read_text(encoding="utf-8")
@@ -630,3 +657,16 @@ def test_start_page_verify_notice_markup_styles_and_refusal_wording():
     assert '.workbench[data-collapsed="true"] .verify-notice { display: none; }' not in css
     assert 'msg_email_unverified: "Verify your email address first: open the link we sent, or press Send again."' in i18n
     assert 'msg_email_unverified: "请先验证邮箱：打开我们发给你的链接，或点“重新发送”。"' in i18n
+
+
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+def test_unresolved_url_topic_says_page_is_not_opened(language):
+    """Issue #1715: An unresolved preview for a bare http(s) URL explains that
+    the page is not opened, hides Start, and leaves mixed or non-URL topics unchanged."""
+    node = shutil.which("node")
+    assert node, "Node is required for the unresolved-url seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+                             "unresolved_url_preview", language], capture_output=True, text=True,
+                            encoding="utf-8", timeout=30, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS unresolved_url_preview" in result.stdout

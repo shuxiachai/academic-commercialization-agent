@@ -20,7 +20,7 @@ from typing import Literal
 
 from fastapi import Request
 
-from api import access, accounts
+from api import access, account_tokens, accounts
 
 Kind = Literal["code", "user", "none"]
 
@@ -36,10 +36,15 @@ class Identity:
     owner: str | None
     is_admin: bool
     user: accounts.User | None = None
+    token_permission: account_tokens.Permission | None = None
 
     @property
     def anonymous(self) -> bool:
         return self.kind == "none"
+
+    @property
+    def is_token(self) -> bool:
+        return self.token_permission is not None
 
 
 ANONYMOUS = Identity(kind="none", tag=None, owner=None, is_admin=False)
@@ -56,6 +61,21 @@ def _bearer(request: Request) -> str | None:
     return token.strip() if scheme.lower() == "bearer" and token.strip() else None
 
 
+def _matching_access_code(request: Request) -> str | None:
+    try:
+        return access.matching_code(request.headers.get("x-access-code"))
+    except (TypeError, ValueError):
+        return None
+
+
+def presented_access_token(request: Request) -> str | None:
+    """Return the presented ``aca_`` bearer value when no valid access code wins."""
+    if _matching_access_code(request) is not None:
+        return None
+    token = _bearer(request)
+    return token if account_tokens.is_token_value(token) else None
+
+
 def resolve(request: Request) -> Identity:
     """Identify the request from its headers; never raises for bad input.
 
@@ -63,10 +83,7 @@ def resolve(request: Request) -> Identity:
     what anonymity means on its path (a 401, or nothing at all when neither
     system is configured).
     """
-    try:
-        matched = access.matching_code(request.headers.get("x-access-code"))
-    except (TypeError, ValueError):
-        matched = None
+    matched = _matching_access_code(request)
     if matched is not None:
         tag = access.owner_id(matched)
         admin = access.is_admin(matched)
@@ -74,6 +91,19 @@ def resolve(request: Request) -> Identity:
     token = _bearer(request)
     if token is None:
         return ANONYMOUS
+    if account_tokens.is_token_value(token):
+        auth = account_tokens.authenticate(token)
+        if auth is None:
+            return ANONYMOUS
+        # A token never inherits administrator rights or sees other accounts' runs.
+        return Identity(
+            kind="user",
+            tag=auth.user.owner,
+            owner=auth.user.owner,
+            is_admin=False,
+            user=auth.user,
+            token_permission=auth.permission,
+        )
     try:
         user = accounts.session_user(token)
     except accounts.AccountError:
