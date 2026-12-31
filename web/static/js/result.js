@@ -2123,11 +2123,13 @@ const withoutSiteName = (title) => {
  * was a lower-rated source than the best one in 39, and the reference list
  * named the same source as the registry in 195.
  *
- * Equally rated sources stay in the order the scorecard cites them. Putting
- * the more recent first was measured on the same runs and not adopted: it
- * changes 78 of the 196 picks (79 on run pages), mostly swapping a cited
- * review for a paper published days before the run. */
-function pickEvidence(ids, sources, references = null) {
+ * Equally rated sources prefer the one the dimension's rationale mentions
+ * first (whole-number id match, so "A1" doesn't match "A12"), and otherwise
+ * stay in the order the scorecard cites them. Putting the more recent first
+ * was measured on the same runs and not adopted: it changes 78 of the 196
+ * picks (79 on run pages), mostly swapping a cited review for a paper
+ * published days before the run. */
+function pickEvidence(ids, sources, references = null, rationale = null) {
   if (!ids.length) return null;
   const rows = new Map();
   if (detailRecord(sources)) {
@@ -2142,8 +2144,19 @@ function pickEvidence(ids, sources, references = null) {
       if (entry) rows.set(id, { title: entry.label, credibility_tier: entry.credibility, published_date: entry.published });
     }
   }
-  const known = ids.map(id => ({ id, row: rows.get(id) }));
-  known.sort((a, b) => (TIER_RANK[a.row?.credibility_tier] ?? 3) - (TIER_RANK[b.row?.credibility_tier] ?? 3));
+  const reason = typeof rationale === "string" ? rationale : "";
+  const mentionPos = (id) => {
+    if (!reason) return Infinity;
+    const match = new RegExp(`(?<![A-Za-z0-9])${id}(?!\\d)`).exec(reason);
+    return match ? match.index : Infinity;
+  };
+  const known = ids.map(id => ({ id, row: rows.get(id), pos: mentionPos(id) }));
+  known.sort((a, b) => {
+    const rankDiff = (TIER_RANK[a.row?.credibility_tier] ?? 3) - (TIER_RANK[b.row?.credibility_tier] ?? 3);
+    if (rankDiff !== 0) return rankDiff;
+    if (a.pos !== b.pos) return a.pos - b.pos;
+    return 0;
+  });
   const { id, row } = known[0];
   if (!row) return { id };
   const tier = TIER_RANK[row.credibility_tier] !== undefined ? row.credibility_tier : null;
@@ -2365,7 +2378,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     // Cut for the brief where it is long; the whole sentence travels with it.
     summary: lead ? quotedAtClause(lead) : null,
     summaryWhole: lead && lead.length > BRIEF_SENTENCE_LIMIT ? lead : null,
-    evidence: pickEvidence(citedIds, sources, references),
+    evidence: pickEvidence(citedIds, sources, references, base ? scores[base + "_rationale"] : null),
     risk,
     // Cut like the summary, and like it the whole sentence travels along: the
     // run that prompted this showed a first step ending "may be the…" and no

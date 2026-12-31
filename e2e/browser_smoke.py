@@ -825,6 +825,17 @@ def _exercise_run_title_toggle(
         }""")
         assert abs(gap) <= 1, f"Hidden run title toggle left {gap} px of empty space."
 
+    def assert_line_height(node) -> None:
+        ratio = node.evaluate("""el => {
+            const style = getComputedStyle(el);
+            const size = parseFloat(style.fontSize);
+            const line = parseFloat(style.lineHeight);
+            return Number.isFinite(line) && size > 0 ? line / size : 0;
+        }""")
+        assert ratio >= 1.4, (
+            f"Run title line-height ratio {ratio:.3f} is below 1.4; tall scripts can clip at the top."
+        )
+
     page: Page | None = None
     contexts = []
     try:
@@ -848,6 +859,7 @@ def _exercise_run_title_toggle(
         expect(toggle).to_have_attribute("aria-controls", "run-title")
         compact_height = title.evaluate("node => node.clientHeight")
         assert title.evaluate("node => node.scrollHeight > node.clientHeight + 1")
+        assert_line_height(title)
 
         page.locator('button.tab[data-view="report"]').click()
         expect(page.locator("article.prose")).to_be_visible()
@@ -858,6 +870,7 @@ def _exercise_run_title_toggle(
         expect(toggle).to_have_attribute("aria-expanded", "true")
         expect(toggle).to_be_focused()
         expect(title).to_have_class(re.compile(r"\bpane__title--expanded\b"))
+        assert_line_height(title)
         assert title.evaluate("node => node.clientHeight >= node.scrollHeight - 1")
         assert title.evaluate("node => node.clientHeight") > compact_height
         assert body.bounding_box()["height"] >= 900 / 2
@@ -972,6 +985,7 @@ def _exercise_run_title_toggle(
         expect(t_title).to_have_text(topics["english_long"])
         page.evaluate(settle)
         expect(t_toggle).to_be_visible()
+        assert_line_height(t_title)
         compact_h = t_title.evaluate("node => node.clientHeight")
         title_top = t_title.bounding_box()["y"]
         body_top = page.locator("#run-body").bounding_box()["y"]
