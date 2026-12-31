@@ -562,6 +562,16 @@ app = FastAPI(
         "scorecard. The web client and CLI execute the same six-agent pipeline."
     ),
     version="2.0.0",
+    openapi_tags=[
+        {"name": "runs", "description": "Start an assessment, follow it, and read its result."},
+        {"name": "artifacts", "description": "The files of a finished run: report, PDF, scores and sources."},
+        {"name": "papers", "description": "Read a paper so that a run can use it."},
+        {"name": "samples", "description": "Example reports. No account needed."},
+        {"name": "accounts", "description": "Sign-in, saved API keys and the account's own settings."},
+        {"name": "site", "description": "Pages and counts of this website."},
+        {"name": "meta", "description": "The state of the service."},
+        {"name": "admin", "description": "For the operator of the service only."},
+    ],
     lifespan=_lifespan,
     # FastAPI's own pages load their script from another site and start it
     # inline, which _SECURITY_HEADERS forbids. /docs is a page of ours below.
