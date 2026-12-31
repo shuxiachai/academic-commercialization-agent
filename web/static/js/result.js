@@ -1765,7 +1765,7 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|نمط التقييم|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -1796,13 +1796,13 @@ const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:�
   + "|(?:唯一)?(?:首選|首要|主要|主導|主)(?:商業化|商品化|事業化)?(?:路線|路徑|途徑)"
   + "|(?:(?:유일한|단일)\\s*)?주요?\\s*(?:상업화\\s*)?경로|primärer kommerzialisierungsweg"
   + "|主(?:たる)?(?:事業化|商業化)?ルート"
-  + "|ruta (?:primaria|principal)(?: de comercialización)?"
+  + "|ruta (?:(?:primaria|principal)(?: de comercialización)?|de comercialización (?:primaria|principal))"
   + "|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
   + "|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
   + "|itin[éÉ]raire (?:de commercialisation )?principal"
   + "|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
   + "|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
-  + "|المسار(?: التجاري)? الرئيسي(?: المقترح)?";
+  + "|المسار(?: التجاري)? (?:الرئيسي|الأساسي)(?: (?:المقترح|الواحد))?";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议|建議)"
   + LABEL_REMARK + "\\s*(?:[:：.。।]|は、)\\s*", "iu");
@@ -1926,7 +1926,7 @@ const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho 
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
   "^(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
-  + "|[Ээ][Тт][Аа][Пп]|المرحلة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*[\\d一二三四五六七八九十]+"
+  + "|[Ээ][Тт][Аа][Пп]|المرحلة|البوابة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*[\\d一二三四五六七八九十]+"
   + "|[\\d一二三四五六七八九十]+\\s*단계"
   + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|階段|關[口卡]?|里程碑|ゲート|门槛|フェーズ|ステージ))"
   + LABEL_REMARK + "\\s*(?:[:：.。\\-–—→]|$)", "iu");

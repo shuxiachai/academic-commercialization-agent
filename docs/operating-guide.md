@@ -909,7 +909,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v42`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v43`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1044,6 +1044,10 @@ in another gets a conditional GO, with the sentence that has the condition.
 In v42, a Hindi report shows the patent disclaimer line in Hindi in place of the
 exact English sentence, on the page and in the PDF, while the saved report and
 the reference list stay as written.
+In v43, the brief passes over Spanish and Arabic lines that give the assessment
+mode or the decision owner ("Modo de evaluación", "Propietario de la decisión",
+"مالك القرار"). "Ruta de comercialización primaria" and "المسار التجاري الأساسي"
+are read as route labels, and "البوابة 1" as a gate.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
