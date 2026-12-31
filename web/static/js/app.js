@@ -2953,15 +2953,22 @@ function planNode(tag, className, text) {
   return node;
 }
 
+function isBareWebAddress(value) {
+  return /^https?:\/\/\S+$/i.test(String(value || "").trim());
+}
+
 function renderPlan() {
   if (!planState) return;
   const label = runView.planLabel;
   planPanel.innerHTML = "";
   planPanel.hidden = false;
   planPanel.append(planNode("h2", "plan-panel__title", label("title")));
+  const failureKey = planState.failure === "unresolved" && isBareWebAddress(planState.topic)
+    ? "unresolved_url"
+    : planState.failure;
   const message = planState.failure === null
     ? label(planState.own ? "lede_own" : planState.funded ? "lede_funded" : "lede")
-    : label(planState.failure).replace("{reason}", planState.reason || "—");
+    : label(failureKey).replace("{reason}", planState.reason || "—");
   planPanel.append(planNode("p", "plan-panel__lede", message));
 
   if (planState.plan) {
