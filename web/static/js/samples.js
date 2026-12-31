@@ -467,8 +467,9 @@ readAccounts().then((answer) => { accounts = answer; updateNextLink(); });
 function updateNextLink() {
   if (!nextLink) return;
   const offer = !accounts?.enabled ? "open" : accounts.signup_open ? "create" : "signin";
+  const home = location.pathname === "/zh/samples" ? "/zh" : "/";
   nextLink.textContent = t(`samples_next_${offer}`);
-  nextLink.href = { create: "/#create-account", signin: "/#sign-in", open: "/" }[offer];
+  nextLink.href = { create: `${home}#create-account`, signin: `${home}#sign-in`, open: home }[offer];
 }
 
 /** Where a reader goes next. Until 2026-11-13 the page ended with the
@@ -651,6 +652,10 @@ langSelect.addEventListener("change", () => {
     place: window.scrollY > 0 ? passageAt(reader, 0, window.innerHeight) : null,
   };
   i18n.setLanguage(langSelect.value);
+  if (langSelect.value === "English" && location.pathname === "/zh/samples") {
+    location.assign?.("/samples" + (location.search ?? "") + (location.hash ?? ""));
+    return;
+  }
   applySamples();
   if (listFailed) noteListFailed();
   else if (current) open(current, false, scroll, place);
