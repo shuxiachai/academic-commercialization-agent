@@ -152,7 +152,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         # No ended run on record here, so no estimate; the limit is the default one.
         self.assertEqual(r.json(), {"planned": True, "no_plan_reason": None, "resolved": True, **_PLAN,
-                                    "run_eta": None, "time_limit_seconds": runs.TIMEOUT_SECONDS,
+                                    "identified_paper": None, "run_eta": None, "time_limit_seconds": runs.TIMEOUT_SECONDS,
                                     "report_language": "Simplified Chinese"})
 
     def test_a_preview_names_the_language_a_run_left_on_auto_would_write_in(self):

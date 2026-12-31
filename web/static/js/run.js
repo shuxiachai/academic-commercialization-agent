@@ -1464,6 +1464,10 @@ const PLAN_STRINGS = {
     lede_funded: "Papers, patents and market sources will be searched with these terms. "
       + "Edit them if the topic was read wrongly. "
       + "This check was paid for by this site, not with a key of yours, and does not use a daily run.",
+    // Above the search phrase, when the topic is only a DOI or an arXiv ID (#1714).
+    identified_paper: "This link is for: {title}",
+    paper_not_found: "No paper was found for this DOI or arXiv ID. Check it, or type the paper's title.",
+    paper_lookup_failed: "The paper's record could not be read just now. Try again, or type the paper's title.",
     search_topic: "Search phrase",
     aliases: "Also searched as",
     components: "Parts searched separately",
@@ -1561,6 +1565,9 @@ const PLAN_STRINGS = {
     lede: "系统将用以下检索词查找论文、专利和市场资料。如果理解有误，可以直接修改；这一步不占用每日运行次数。",
     lede_own: "系统将用以下检索词查找论文、专利和市场资料。如果理解有误，可以直接修改。这一步用你的模型 Key 发了一次很小的请求。",
     lede_funded: "系统将用以下检索词查找论文、专利和市场资料。如果理解有误，可以直接修改。这一步的费用由本站承担，没有使用你的 API Key，也不占用每日运行次数。",
+    identified_paper: "这个链接对应的论文：{title}",
+    paper_not_found: "没有找到这个 DOI 或 arXiv 编号对应的论文。请核对，或直接填论文标题。",
+    paper_lookup_failed: "暂时读不到这篇论文的记录。请重试，或直接填论文标题。",
     search_topic: "检索词",
     aliases: "同时检索",
     components: "分别检索的组成部分",
@@ -1716,6 +1723,7 @@ const NON_ENGLISH_SCRIPT_RE = /[\u0400-\u052F\u0600-\u06FF\u0750-\u077F\u08A0-\u
  * preview was made on the account's own keys. */
 export function planFailure(plan, topic, own = false) {
   const reason = plan?.no_plan_reason;
+  if (reason === "paper_not_found" || reason === "paper_lookup_failed") return reason;
   if (reason === "key_refused" || reason === "content_blocked" || reason === "balance_empty") {
     return own ? `${reason}_own` : reason;
   }
@@ -1724,6 +1732,11 @@ export function planFailure(plan, topic, own = false) {
   }
   const unsearched = NON_ENGLISH_SCRIPT_RE.test(String(topic ?? "")) ? "_unsearched" : "";
   return `${reason}${own ? "_own" : ""}${unsearched}`;
+}
+
+/** Whether a run can be started from the panel: not when nothing says what the topic is. */
+export function planCanStart(failure) {
+  return !["unresolved", "paper_not_found", "paper_lookup_failed"].includes(failure);
 }
 
 /** Why a confirmed search phrase cannot start a run: a planLabel key, or null. */

@@ -215,6 +215,14 @@ class PlanRequest(BaseModel):
         return self.llm_provider is not None
 
 
+class IdentifiedPaper(BaseModel):
+    """The paper a topic names when the whole topic is a DOI or an arXiv ID."""
+
+    title: str = Field(description="The paper's title. Send it as the topic of a run started on this preview.")
+    url: str = Field(description="The paper's address at doi.org or arxiv.org.")
+    source: Literal["crossref", "openalex", "arxiv"] = Field(description="Where the record was read.")
+
+
 class PlanPreview(BaseModel):
     """How the planner reads a topic, for the user to confirm or edit."""
 
@@ -223,6 +231,7 @@ class PlanPreview(BaseModel):
                                                     "plain translation), not a reading of it.")
     no_plan_reason: Literal[
         "call_failed", "key_refused", "provider_fault", "content_blocked", "balance_empty", "no_search_phrase",
+        "paper_not_found", "paper_lookup_failed",
     ] | None = Field(
         default=None,
         description="Why there is no reading when planned is false: key_refused when the provider "
@@ -230,11 +239,17 @@ class PlanPreview(BaseModel):
                     "refusal or HTTP 400 data_inspection_failed), balance_empty on HTTP 402 or HTTP 400 "
                     "empty-balance refusal, provider_fault on HTTP 408/429/5xx or timeout, call_failed "
                     "for any other failed request, no_search_phrase when it answered without a "
-                    "usable search phrase. null when planned is true.")
+                    "usable search phrase. For a topic that is one DOI or arXiv ID, without a call to the "
+                    "model: paper_not_found when no record has it, paper_lookup_failed when the record "
+                    "could not be read. null when planned is true.")
     resolved: bool = Field(description="False when no technology or research subject could be identified.")
     search_topic: str = Field(description="English phrase sent to every retrieval backend.")
     aliases: list[str] = Field(description="Equivalent phrasings searched alongside it.")
     components: list[str] = Field(description="Building blocks searched separately for a combined system.")
+    identified_paper: IdentifiedPaper | None = Field(
+        default=None,
+        description="The paper that was looked up when the whole topic is a DOI, a doi.org link, an arXiv "
+                    "ID or an arXiv link. null for any other topic, and when no paper was found.")
     run_eta: RunEta | None = Field(
         default=None,
         description="What a run started now would take, stage by stage from recent runs of any model "

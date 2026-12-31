@@ -2335,7 +2335,8 @@ def daily_quota(http_request: Request) -> DailyQuota | None:
 def preview_plan(request: PlanRequest, http_request: Request) -> PlanPreview:
     """How the planner reads a topic, before a run is started on it.
 
-    One small model call. Whoever sends a complete key set pays for it with
+    One small model call; a topic that is only a DOI or an arXiv ID is looked
+    up first, and the call is not made when no paper is found. Whoever sends a complete key set pays for it with
     that set's model key; an account must, because an account is never billed
     to the deployment. Otherwise it runs on the deployment's key, behind the
     access code. It does not take a daily run; it has its own daily cap, per
@@ -2368,8 +2369,11 @@ def preview_plan(request: PlanRequest, http_request: Request) -> PlanPreview:
             headers={"X-Error-Code": "plan_preview_limit"},
         ) from exc
     reading = plan_preview.preview(request.topic, credentials)
+    # A run started on a paper's identifier is sent the paper's title as its topic.
+    paper = reading.get("identified_paper")
+    run_topic = paper["title"] if paper else request.topic
     return PlanPreview(**reading, **_new_run_timing(request),
-                       report_language=get_lang_info(detect_language(request.topic))["name"])
+                       report_language=get_lang_info(detect_language(run_topic))["name"])
 
 
 def _new_run_timing(request: PlanRequest) -> dict:
