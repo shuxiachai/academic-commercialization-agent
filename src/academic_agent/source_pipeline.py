@@ -8,10 +8,11 @@ import sys
 import time
 import unicodedata
 import warnings
+from collections import Counter
 from datetime import date, datetime, UTC
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, Literal
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from urllib.error import URLError
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
@@ -1519,6 +1520,49 @@ def _academic_anchor_topic(
         return ""
     planned = set(_academic_content_words(" ".join((search_topic, *aliases))))
     return display_topic if 2 * len(core & planned) >= len(core) else ""
+
+
+# "LK-99" is one word: a hyphen followed by a digit does not end it.
+_TITLE_WORD = re.compile(r"[^\W_]+(?:[-\u2010\u2011]\d[^\W_]*)*")
+_NAME_MIN_LENGTH = 4
+_NAME_MIN_CAPITALS = 3
+
+
+def _name_key(word: str) -> str:
+    return word.replace("\u2010", "-").replace("\u2011", "-").lower()
+
+
+def _is_sentence_case(words: Sequence[str]) -> bool:
+    """Whether a title without its first word is written as a sentence.
+
+    In Title Case, or in capitals, a capital letter says nothing about a word.
+    """
+    long_words = [word for word in words if sum(letter.isalpha() for letter in word) >= 4]
+    return len(long_words) >= 3 and 3 * sum(word[0].islower() for word in long_words) >= 2 * len(long_words)
+
+
+def _topic_names(topic: str, titles: Iterable[str]) -> frozenset[str]:
+    """The proper names among the words of the planned phrase ("Hyperloop", "LK-99").
+
+    A topic typed in another script leaves no user word for the title gate
+    (_academic_anchor_topic), so a title needed two words of the planned
+    phrase, and "Hyperloop: a new mode of transport" has one. One ordinary
+    word ("battery") would let anything in. The titles that came back tell
+    the two apart: they write a name with a capital in mid-sentence.
+    """
+    wanted = {key for word in _TITLE_WORD.findall(topic) if len(key := _name_key(word)) >= _NAME_MIN_LENGTH}
+    capital: Counter[str] = Counter()
+    small: Counter[str] = Counter()
+    # Both searches often return the same paper, which counts once.
+    for title in dict.fromkeys(titles):
+        words = _TITLE_WORD.findall(title)[1:]
+        if not _is_sentence_case(words):
+            continue
+        for word in words:
+            (capital if word[0].isupper() else small)[_name_key(word)] += 1
+    return frozenset(
+        word for word in wanted if capital[word] >= _NAME_MIN_CAPITALS and capital[word] >= small[word]
+    )
 
 
 def _legacy_academic_title_gate(title: str, topic: str, user_topic: str = "") -> bool:
@@ -4506,10 +4550,15 @@ def _collect_academic_primary(
     pubmed: "PubMedClient | None" = None,
     arxiv: "ArxivClient | None" = None,
     user_topic: str = "",
+    names_from_titles: bool = False,
     relaxed_reserve: list[Callable[..., tuple[list[EvidenceSource], SearchAudit]]] | None = None,
 ) -> tuple[list[EvidenceSource], list[SearchAudit]]:
     """Collect academic sources via concurrent multi-API fetch with synonym,
     topic-cluster, MeSH, and citation-snowball expansion.
+
+    ``names_from_titles`` is for a topic typed in another script: an OpenAlex
+    title with a proper name of the topic then passes the title gate, see
+    _topic_names.
 
     When ``relaxed_reserve`` is a list, a top-up function is appended to it;
     see _relaxed_top_up_factory.
@@ -4565,13 +4614,19 @@ def _collect_academic_primary(
         title_gate: Callable[[str, str, str], bool] | None = None,
     ) -> None:
         """Convert and dedup OpenAlex works into accepted up to limit."""
+        gate = title_gate or _academic_title_matches
+
+        def names_or_gate(title: str, planned_topic: str, gate_user_topic: str) -> bool:
+            words = map(_name_key, _TITLE_WORD.findall(title))
+            return not names.isdisjoint(words) or gate(title, planned_topic, gate_user_topic)
+
         for work in works:
             if len(accepted) >= limit:
                 break
             src_id = f"A{len(accepted) + 1}"
             source, reason = _academic_source_from_openalex(
                 work, src_id, accessed_date, match_topic, s2_client=s2,
-                user_topic=user_topic, title_gate=title_gate,
+                user_topic=user_topic, title_gate=names_or_gate,
             )
             if source is None:
                 audit.rejected_reasons.append(reason)
@@ -4625,6 +4680,10 @@ def _collect_academic_primary(
     pm_papers     = _safe(f_pubmed, "PubMed")
     ax_papers     = _safe(f_arxiv,  "arXiv")
     syn_works_map = {syn: _safe(f, f"OA-Syn:{syn[:20]}") for syn, f in syn_futures.items()}
+
+    names = _topic_names(
+        topic, (_clean_text(str(work.get("title") or "")) for work in recent_works + cited_works),
+    ) if names_from_titles else frozenset()
 
     # ── Phase 2: fill in priority order ───────────────────────────────────────
     recent_audit = SearchAudit(
@@ -5311,6 +5370,7 @@ def collect_source_collection(
         pubmed=pubmed,
         arxiv=arxiv,
         user_topic=academic_anchor,
+        names_from_titles=is_native,
         relaxed_reserve=relaxed_reserve,
     )
     all_audits.extend(oa_audits)
