@@ -181,6 +181,21 @@ _CONTEXT_FIELD = re.compile(r"决策(?:方|事项|期限)为|決策(?:方|者|�
 def _restates_context(sentence: str) -> bool:
     return bool(_CONTEXT_NOTE.search(sentence)) or len(set(_CONTEXT_FIELD.findall(sentence))) >= 2
 
+
+# A sentence that repeats the asset or the decision the reader typed in, by its
+# opening words (#1774). The next one often does too, so what stands in for it
+# is a sentence that names its source.
+_RESTATES_INPUT = re.compile(
+    r"^(?:the asset under (?:assessment|review) is\b|l['’]actif [éÉ]valu[éÉ] est\b"
+    r"|(?:拟|擬)(?:许可|投资|评估|授權|投資|評估)的?(?:资产|資產)(?:为|是|為)|(?:評価)?対象資産は"
+    r"|a decis[ãÃ]o fornecida [éÉ]|يقيم هذا التقرير)", _AI)
+_ARABIC_VOWEL_MARKS = re.compile(r"[\u064b-\u0652]")
+
+
+def _restates_input(sentence: str) -> bool:
+    return bool(_RESTATES_INPUT.search(_ARABIC_VOWEL_MARKS.sub("", sentence)))
+
+
 _NEVER_ENDS = re.compile(_js(
     r"(?:^|[\s(\[“\"'‘/—-])(?:e\.g|i\.e|vs|cf|et al|approx|ca|Dr|Inc|Ltd|Corp|Co|Nos?|Figs?|U\.S|U\.K)\Z"), _A)
 _LEADING_ENUMERATOR = re.compile(r"^\(?(?:\d{1,2}|[A-Za-z])\Z", _A)
@@ -240,6 +255,28 @@ def sentences_of(text: str) -> list[str]:
         start = end
     sentences.append(_trim(clean[start:]))
     return [s for s in sentences if s]
+
+
+def _solid(text: str) -> int:
+    return len(_RUN_OF_SPACE.sub("", text))
+
+
+def _cited_sentences(block: str, sentences: list[str]) -> list[bool]:
+    """result.js citedSentences(): which sentences carry a citation, in them or directly after."""
+    places = [_solid(_cleaned(block[:match.start()])) for match in _CITATION_RUN.finditer(block)]
+    cited: list[bool] = []
+    end = 0
+    for sentence in sentences:
+        start, end = end, end + _solid(sentence)
+        cited.append(any(start < place <= end for place in places))
+    return cited
+
+
+def _says_something(sentence: str) -> bool:
+    """Whether a summary sentence is about the technology, not the report, the mode or the context."""
+    return (not _ABOUT_THE_REPORT.search(sentence) and not _REPORT_MODE.search(sentence)
+            and not _restates_context(sentence)
+            and not (_length(sentence) <= _LABEL_LIMIT and re.search(r"[:：]\Z", sentence)))
 
 
 def _quoted(sentence: str) -> str | None:
@@ -327,6 +364,7 @@ def _executive_summary_lead(markdown: str) -> str | None:
     """result.js executiveSummaryLead."""
     inside = False
     first: str | None = None
+    restated: str | None = None
     for line in _lines(markdown):
         if _H2.search(line):
             inside = bool(_SUMMARY_HEADINGS.search(line))
@@ -343,17 +381,22 @@ def _executive_summary_lead(markdown: str) -> str | None:
         sentences = sentences_of(block)
         if not item and first is None:
             first = sentences[0] if sentences else None
-        at = next((i for i, s in enumerate(sentences)
-                   if not _ABOUT_THE_REPORT.search(s) and not _REPORT_MODE.search(s) and not _restates_context(s)
-                   and not (_length(s) <= _LABEL_LIMIT and re.search(r"[:：]\Z", s))), -1)
+        at = next((i for i, s in enumerate(sentences) if _says_something(s)), -1)
         if at < 0:
+            continue
+        if restated is not None or _restates_input(sentences[at]):
+            restated = restated or sentences[at]
+            cited = _cited_sentences(block, sentences)
+            finding = next((s for s, its in zip(sentences, cited, strict=True) if its and _says_something(s)), None)
+            if finding:
+                return finding
             continue
         title = _LEADING_BOLD.search(block) if at == 0 else None
         heads = (title is not None and len(sentences) > 1 and _length(sentences[0]) <= _TITLE_LIMIT
                  and (sentences_of(title.group()) or [None])[0] == sentences[0])
         gap = "" if re.search(r"[。！？]\Z", sentences[0]) else " "
         return sentences[0] + gap + sentences[1] if heads else sentences[at]
-    return first
+    return restated or first
 
 
 def _heads_a_list(lines: list[str], index: int) -> bool:

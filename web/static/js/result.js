@@ -1638,6 +1638,13 @@ const CONTEXT_NOTE = /上述决策背景为委托方提供的未经核实数据|
 function restatesContext(sentence) {
   return CONTEXT_NOTE.test(sentence) || new Set(sentence.match(/决策(?:方|事项|期限)为|決策(?:方|者|事項|期限)為/gu) ?? []).size >= 2;
 }
+// A sentence that repeats the asset or the decision the reader typed in, by
+// its opening words (#1774): 6 of 124 saved reports had one as their summary.
+// The sentence after it often repeats the input too, so what stands in for it
+// is a sentence that names its source.
+const RESTATES_INPUT = /^(?:the asset under (?:assessment|review) is\b|l['’]actif [éÉ]valu[éÉ] est\b|(?:拟|擬)(?:许可|投资|评估|授權|投資|評估)的?(?:资产|資產)(?:为|是|為)|(?:評価)?対象資産は|a decis[ãÃ]o fornecida [éÉ]|يقيم هذا التقرير)/iu;
+const ARABIC_VOWEL_MARKS = /[\u064b-\u0652]/gu;
+const restatesInput = sentence => RESTATES_INPUT.test(sentence.replace(ARABIC_VOWEL_MARKS, ""));
 
 // Where a full stop is not the end of a sentence. Until 2026-11-12 every one
 // was, and the brief's two quoted lines stopped wherever a report wrote a
@@ -1695,6 +1702,20 @@ function sentencesOf(text) {
   return sentences.filter(Boolean);
 }
 
+/** For each of the block's `sentences`, whether it carries a citation: inside
+ * it or directly after its full stop. sentencesOf() takes citations off, so a
+ * citation is placed by how many characters, spaces apart, come before it. */
+function citedSentences(block, sentences) {
+  const solid = text => text.replace(/\s+/g, "").length;
+  const places = [...block.matchAll(CITATION_GROUP)].map(match => solid(cleaned(block.slice(0, match.index))));
+  let end = 0;
+  return sentences.map(sentence => {
+    const start = end;
+    end += solid(sentence);
+    return places.some(place => place > start && place <= end);
+  });
+}
+
 /** The text as the brief quotes it: whole, or cut at a word with an ellipsis; null when empty. */
 function quoted(sentence) {
   if (sentence.length > BRIEF_SENTENCE_LIMIT) {
@@ -1730,10 +1751,13 @@ function quotedAtClause(sentence) {
 /** The first sentence of the report's own executive summary that is about
  * the technology, or null. Paragraphs and list items are read in the order
  * written; a summary that says nothing but what the report is shows the
- * first sentence of its first paragraph, as it always did. */
+ * first sentence of its first paragraph, as it always did. Where the sentence
+ * only repeats the reader's input, the first one with a citation is shown, if
+ * the summary has any. */
 function executiveSummaryLead(markdown) {
   let inside = false;
   let first = null;
+  let restated = null;
   for (const line of markdown.split(/\r?\n/)) {  // saved reports carry either line ending
     if (/^##\s/.test(line)) { inside = SUMMARY_HEADINGS.test(line); continue; }
     if (/^#\s/.test(line) || !inside) continue;
@@ -1747,9 +1771,17 @@ function executiveSummaryLead(markdown) {
     const sentences = sentencesOf(block);
     if (!item) first ??= sentences[0] ?? null;
     // "Key findings:" on a line of its own only leads in.
-    const at = sentences.findIndex(s => !ABOUT_THE_REPORT.test(s) && !REPORT_MODE.test(s) && !restatesContext(s)
-      && !(s.length <= LABEL_LIMIT && /[:：]$/.test(s)));
+    const says = s => !ABOUT_THE_REPORT.test(s) && !REPORT_MODE.test(s) && !restatesContext(s)
+      && !(s.length <= LABEL_LIMIT && /[:：]$/.test(s));
+    const at = sentences.findIndex(says);
     if (at < 0) continue;
+    if (restated !== null || restatesInput(sentences[at])) {
+      restated ??= sentences[at];
+      const cited = citedSentences(block, sentences);
+      const finding = sentences.find((s, i) => cited[i] && says(s));
+      if (finding) return finding;
+      continue;
+    }
     const title = at === 0 ? block.match(/^\*\*[^*]+\*\*/) : null;
     const heads = title && sentences.length > 1 && sentences[0].length <= TITLE_LIMIT
       && sentencesOf(title[0])[0] === sentences[0];
@@ -1757,7 +1789,7 @@ function executiveSummaryLead(markdown) {
     const gap = /[。！？]$/u.test(sentences[0]) ? "" : " ";
     return heads ? sentences[0] + gap + sentences[1] : sentences[at];
   }
-  return first;
+  return restated ?? first;
 }
 
 // The writer's contract opens the recommendations by saying what the section
