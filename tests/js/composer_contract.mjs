@@ -91,7 +91,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
   globalThis.fetch = (url, options) => {
     // Access boot deliberately waits; it cannot start history/capacity timers.
     if (url === "/api/access/check") return new Promise(() => {});
-    assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/me", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/runs/running-one?intent=delete", "/api/quota"].includes(url)
+    assert.ok(["/api/runs", "/api/papers", "/api/runs/parent/resume", "/api/receipts", "/api/keys/check", "/api/plan", "/api/auth/login", "/api/auth/register", "/api/auth/me", "/api/auth/logout", "/api/auth/keys", "/api/auth/keys/check", "/api/runs/running-one?intent=cancel", "/api/runs/running-one?intent=delete", "/api/quota"].includes(url)
       || url === "/api/auth/email/correct" || url === "/api/auth/verify/resend"
       || url === "/api/auth/email-change" || url === "/api/auth/email-change/resend"
       || (healthReads && url === "/health")
@@ -5101,6 +5101,55 @@ const scenarios = {
       assert.equal(f.get("#settings-change-submit").disabled, false);
     }
   },
+  async email_taken_message() {
+    const [form, language] = process.argv.slice(3);
+    const said = {
+      English: {
+        other: "Another account already uses this email address. Choose a different one. Your address was not changed.",
+        signup: "An account with this email already exists. Sign in instead.",
+      },
+      "Simplified Chinese": {
+        other: "这个邮箱已被其他账号使用，请换一个。邮箱没有更改。",
+        signup: "该邮箱已注册，请直接登录。",
+      },
+    }[language];
+    const taken = (f, index) => f.respond(index, {detail: "The server's own words."}, 409, "email_taken");
+    const account = {email: "old@example.com", verified: true, keys_saved: true};
+    const f = fixture(new Map(), {language});
+    if (form === "signup") {
+      f.run('authConfig = {enabled: true, signup_open: true, signup: "open", access_codes: false}; showGate()');
+      await new Promise((resolve) => setImmediate(resolve));
+      f.get("#account-toggle").onclick();
+      f.get("#account-email-input").value = "taken@example.com";
+      f.get("#account-password").value = "a long enough password";
+      f.get("#account-password").select = () => {};
+      const sending = f.get("#account-form").onsubmit({preventDefault() {}});
+      assert.equal(f.requests[0].url, "/api/auth/register");
+      taken(f, 0); await sending;
+      assert.equal(f.get("#account-error").textContent, said.signup, "Creating an account keeps its sentence");
+      assert.equal(f.get("#account-email-input").value, "taken@example.com");
+    } else if (form === "change") {
+      f.run(`authConfig = {enabled: true, notices: true}; applyAccountMode(${JSON.stringify(account)}); showAccountSettings()`);
+      f.get("#settings-change-email").value = "taken@example.com";
+      f.get("#settings-change-password").value = "fixture-password";
+      const sending = f.get("#settings-change-form").onsubmit({preventDefault() {}});
+      assert.equal(f.requests[1].url, "/api/auth/email-change");
+      taken(f, 1); await sending;
+      assert.equal(f.get("#settings-change-error").textContent, said.other);
+      assert.equal(f.get("#settings-change-error").hidden, false);
+      assert.equal(f.get("#settings-change-email").value, "taken@example.com", "The typed address stays");
+    } else {
+      const unverified = {...account, verified: false};
+      f.run(`authConfig = {enabled: true, notices: true}; applyAccountMode(${JSON.stringify(unverified)}); showAccountSettings()`);
+      f.respond(0, unverified); await new Promise((resolve) => setImmediate(resolve));
+      f.get("#settings-email").value = "taken@example.com";
+      f.get("#settings-email-password").value = "fixture-password";
+      const sending = f.get("#settings-email-form").onsubmit({preventDefault() {}});
+      taken(f, 1); await sending;
+      assert.equal(f.get("#settings-email-error").textContent, said.other);
+      assert.equal(f.get("#settings-email").value, "taken@example.com", "The typed address stays");
+    }
+  },
   async email_correction_next_step() {
     const [kind, language] = process.argv.slice(3);
     const said = {
@@ -5171,7 +5220,7 @@ const scenarios = {
         ["invalid_credentials", 401, "account_error_current"], ["locked", 429, "account_error_locked"],
         ["email_change_limit", 429, "email_correct_limit"], ["invalid_email", 422, "account_error_email"],
         ["address_reserved", 403, "email_correct_reserved"], ["weak_password", 422, "email_correct_password"],
-        ["email_taken", 409, "account_error_taken"], ["mail_unavailable", 503, "verify_failed"], ["rate_limited", 429, null],
+        ["email_taken", 409, "email_taken_other"], ["mail_unavailable", 503, "verify_failed"], ["rate_limited", 429, null],
       ]) {
         const {error, resend} = await refused(code, {status, headers: {"Retry-After": "58"}});
         assert.equal(error.textContent, key ? actualI18n.t(key) : "The server's own words.", code);

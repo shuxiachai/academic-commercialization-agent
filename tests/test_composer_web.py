@@ -71,6 +71,22 @@ def test_ended_session_keeps_paper_corrections_only_for_the_same_account(identit
 
 
 @pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+@pytest.mark.parametrize("form", ["change", "correct", "signup"])
+def test_a_taken_email_says_that_the_address_was_not_changed(form, language):
+    """A signed-in person told to "sign in instead" for an address another account has (#1449).
+
+    Changing and correcting the address say that the address stays as it was; creating an
+    account keeps its own sentence. The typed address stays in the field.
+    """
+    node = shutil.which("node")
+    assert node, "Node is required for the email seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "email_taken_message", form, language], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS email_taken_message" in result.stdout
+
+
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
 @pytest.mark.parametrize("kind", ["same_address", "wait", "wait_unknown", "other_refusals"])
 def test_a_refused_email_correction_says_what_to_do_next(kind, language):
     """The form named a button it had hidden, or a wait without saying that nothing was changed (#1385).
