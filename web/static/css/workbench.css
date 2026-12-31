@@ -636,7 +636,7 @@
   line-clamp: 2;
   white-space: normal;
   overflow-wrap: anywhere;
-  line-height: var(--leading-tight);
+  line-height: var(--leading-normal);
 }
 #pane-run .pane__title--expanded {
   display: block;
