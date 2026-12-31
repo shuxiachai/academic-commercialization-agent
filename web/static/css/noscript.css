@@ -6,7 +6,7 @@
  * in or operate would still render under them: the workbench on the main
  * page, and on the sample page the placeholder cards, the loading skeleton,
  * the language menu and the theme button. Hide those; the notices, the
- * sample page's brand and "Back to the app" links, and its heading stay.
+ * sample page's links, its heading, its list and a sample's report stay.
  */
 
 #workbench,

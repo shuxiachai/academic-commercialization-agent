@@ -684,7 +684,9 @@ self-hosted copy changes that tag in `web/index.html` and `web/samples.html`,
 and the rest follows; with no such tag, `/sitemap.xml` answers 404 and
 `/robots.txt` names no sitemap. `/samples/{slug}` is served with the sample's
 own title, description and address, in the language of its report; a shared
-run keeps the site's general card.
+run keeps the site's general card. The list of samples, and a listed sample's
+scores, stated conclusion and report, are in the served HTML
+(`api/sample_html.py`), for a reader that runs no script.
 
 Each indexable page also carries `<link rel="canonical">` with that same
 address, so that a search engine reading it at a second host (this

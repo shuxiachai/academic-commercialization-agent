@@ -77,9 +77,9 @@
        its report starts on the first screen (samples.js, samples.css). -->
   <button type="button" class="samples__others" id="sample-others" aria-expanded="false" aria-controls="sample-list" hidden></button>
 
-  <!-- Placeholders until /api/samples answers (samples.js replaces them):
-       the reader used to say "Choose a report above." while there was
-       nothing above to choose from. -->
+  <!-- Served with a link to every sample in place of these placeholders, and
+       a listed sample's report in place of what the reader holds below
+       (api/sample_html.py). samples.js replaces both with its own. -->
   <nav class="samples__list" id="sample-list" aria-label="Sample reports" aria-busy="true">
     <span class="sample-card sample-card--placeholder" aria-hidden="true"></span>
     <span class="sample-card sample-card--placeholder" aria-hidden="true"></span>
@@ -98,8 +98,8 @@
   <main class="samples__reader" id="sample-reader" aria-live="polite" tabindex="-1">
     <noscript class="noscript-notice">
       <div class="noscript-notice__languages">
-        <p lang="en">This sample-report reader needs JavaScript. You can also read the sample reports in the repository's <a href="https://github.com/shuxiachai/academic-commercialization-agent/tree/main/examples">examples/ folder</a>.</p>
-        <p lang="zh-CN">此示例报告阅读器需要启用 JavaScript。你也可以前往项目仓库的 <a href="https://github.com/shuxiachai/academic-commercialization-agent/tree/main/examples">examples/ 文件夹</a>阅读示例报告。</p>
+        <p lang="en">Without JavaScript this page shows only the list. Choose a report above to read it on its own page, or read the reports in the repository's <a href="https://github.com/shuxiachai/academic-commercialization-agent/tree/main/examples">examples/ folder</a>.</p>
+        <p lang="zh-CN">未启用 JavaScript 时，本页只显示列表。请在上方选择一份报告，在单独的页面中阅读，也可以前往项目仓库的 <a href="https://github.com/shuxiachai/academic-commercialization-agent/tree/main/examples">examples/ 文件夹</a>阅读示例报告。</p>
       </div>
     </noscript>
     <div class="skeleton"></div>

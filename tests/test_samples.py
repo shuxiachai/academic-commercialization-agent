@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import textwrap
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -21,7 +22,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from academic_agent.report_display import report_for_display
-from api import access, samples
+from api import access, sample_html, samples
 from api.main import app
 
 _REPO = Path(__file__).resolve().parent.parent
@@ -837,6 +838,139 @@ class SampleRenderingTests(unittest.TestCase):
                 self.assertEqual(shown["why"], 5, "each dimension says why")
                 self.assertEqual(len(shown["lists"]), 2, "risks and opportunities")
                 self.assertTrue(all(shown["lists"]))
+
+
+class _Served(HTMLParser):
+    """The text, the tags and the addresses of served HTML, as a program that runs no script reads them."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.words, self.tags, self.links = [], [], []
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, sorted(name for name, _ in attrs)))
+        if tag == "a":
+            self.links.append(dict(attrs).get("href"))
+
+    def handle_data(self, data):
+        self.words.append(data)
+
+    @property
+    def text(self):
+        return _squeezed("".join(self.words))
+
+
+def _squeezed(text):
+    """Text without its spaces and without Markdown's marks."""
+    return re.sub(r"[\s*`\\]", "", text)
+
+
+class ServedSampleTests(unittest.TestCase):
+    """What /samples and /samples/<slug> hold before any script runs (#1708)."""
+
+    def setUp(self):
+        self.client = TestClient(app)
+
+    def _reader(self, slug):
+        page = self.client.get(f"/samples/{slug}").text
+        return page[page.index("<main "):page.index("</main>")]
+
+    def test_each_sample_is_served_with_its_scores_and_its_whole_report(self):
+        listed = {entry["slug"]: entry for entry in self.client.get("/api/samples").json()}
+        for sample in samples.SAMPLES:
+            with self.subTest(sample=sample.slug):
+                reader = self._reader(sample.slug)
+                served = _Served(reader)
+                self.assertIn(f'data-served="{sample.slug}"', reader)
+                self.assertNotIn("noscript", reader)
+                self.assertNotIn("skeleton", reader)
+                self.assertIn(_squeezed(f"{listed[sample.slug]['overall_score']:.1f} / 100"), served.text)
+                self.assertEqual(reader[reader.index('class="samples__scores"'):reader.index("<article")].count("<li>"), 5)
+                self.assertIn(sample.committed, served.text)
+                self.assertIn(sample.model, served.text)
+                # Every line of the displayed report is there, so its first and last paragraph and its references are.
+                report = self.client.get(f"/api/samples/{sample.slug}").text
+                references = 0
+                for line in report.splitlines():
+                    if re.fullmatch(r"[\s|:-]*", line):
+                        continue
+                    for cell in line.split("|") if line.startswith("|") else [line]:
+                        words = re.sub(r"^\s*(#+|>|[-*]|\d+\.)\s+", "", cell)
+                        words = re.sub(r"\[([^\]]+)\]\((https?://[^\s)]+)\)", r"\1", words)
+                        self.assertIn(_squeezed(words), served.text)
+                    address = re.search(r"^\[[APM]\d+\].*(https?://\S+)$", line)
+                    if address:
+                        references += 1
+                        self.assertIn(address[1], served.links)
+                self.assertGreater(references, 5)
+
+    def test_the_stated_conclusion_is_served_where_the_run_was_asked_for_one(self):
+        for sample in samples.SAMPLES:
+            with self.subTest(sample=sample.slug):
+                self.assertEqual("verdict-card" in self._reader(sample.slug), sample.decision is not None)
+        conclusion = self.client.get("/api/samples/perovskite-silicon-tandem/decision").json()["conclusion"]
+        card = _Served(self._reader("perovskite-silicon-tandem").split("<article", 1)[0]).text
+        self.assertIn("DEFER", card)
+        self.assertIn(_squeezed(conclusion["statement"]), card)
+
+    def test_markup_in_a_report_is_served_as_text(self):
+        hostile = textwrap.dedent("""\
+            # Report <script>alert(0)</script>
+
+            <script>alert(1)</script>
+
+            <div onclick="alert(2)">
+
+            A <img src=x onerror=alert(3)> and ![picture](https://example.org/a.png) and <b>bold</b>.
+
+            [one](javascript:alert(4)) [two](JaVaScRiPt:alert(5)) <javascript:alert(6)> [three](data:text/html,x)
+            [four](//example.org/x) [five][ref] [six](https://example.org/six "onmouseover=alert(7)")
+
+            [ref]: javascript:alert(8)
+
+            | a |
+            |--:|
+            | <iframe src=x></iframe> https://example.org/a_b_c). |
+
+            ```html
+            <script>alert(9)</script>
+            ```
+
+            [A1] A "><script>alert(10)</script> title. https://example.org/"><script>alert(11)</script>
+            """)
+        entry = samples.sample_summary("hyperloop")
+        page = (_REPO / "web/samples.html").read_text(encoding="utf-8")
+        with patch.object(samples, "read_sample", return_value=hostile):
+            page = sample_html.with_report(page, entry)
+        served = _Served(page[page.index("<article"):page.index("</article>")])
+        self.assertFalse({tag for tag, _ in served.tags} - _ALLOWED_TAGS - {"article", "pre"})
+        self.assertFalse({name for _, names in served.tags for name in names} - {"class", "lang", "href", "target", "rel"})
+        self.assertEqual(served.links, ["https://example.org/a.png", "https://example.org/six",
+                                        "https://example.org/a_b_c", "https://example.org/"])
+        # What was markup is read as text. The addresses of links that are none (4, 5) and a link's title (7) are gone.
+        for number in (0, 1, 2, 3, 6, 8, 9, 10, 11):
+            self.assertIn(f"alert({number})", served.text)
+
+    def test_a_report_is_rendered_once_and_not_on_every_request(self):
+        self._reader("hyperloop")
+        with patch.object(sample_html, "_report_html", side_effect=AssertionError("rendered again")):
+            self._reader("hyperloop")
+
+    def test_an_unlisted_name_and_a_run_hold_no_report(self):
+        for path in ("/samples", "/samples/no-such-sample"):
+            page = self.client.get(path).text
+            self.assertNotIn("<article", page)
+            self.assertIn('<div class="skeleton"></div>', page)
+            self.assertEqual(page.count('<a class="sample-card"'), len(samples.SAMPLES))
+        run = self.client.get("/run/20261106T000000Z-" + "a" * 32).text
+        self.assertNotIn("data-served", run)
+
+    def test_a_deployment_without_the_reports_serves_the_reader_as_before(self):
+        with TemporaryDirectory() as tmp, patch.object(samples, "_EXAMPLES_ROOT", Path(tmp)):
+            page = self.client.get("/samples/hyperloop").text
+        self.assertIn('<div class="skeleton"></div>', page)
+        self.assertIn('href="/samples/hyperloop"', page)
 
 
 class SampleProvenanceTests(unittest.TestCase):
