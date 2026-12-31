@@ -375,6 +375,34 @@ def test_a_group_of_citations_goes_off_in_one_piece():
         assert brief_lines(scores, case["markdown"])["summary"] == page["summary"] == expected
 
 
+def test_source_id_stays_when_sentence_depends_on_it():
+    """#1840: keep source IDs that are part of the sentence, drop others as before."""
+    cases = [
+        ("只有 [A7] 的黄海浸没提供了地理信号。", "只有 [A7] 的黄海浸没提供了地理信号。"),
+        ("仅有[A3]报告了中试数据。", "仅有[A3]报告了中试数据。"),
+        ("僅有 [A3] 報告了中試數據。", "僅有 [A3] 報告了中試數據。"),
+        ("数据来自 [A2] 的实验室报告。", "数据来自 [A2] 的实验室报告。"),
+        ("數據來自 [A2] 的實驗室報告。", "數據來自 [A2] 的實驗室報告。"),
+        ("根据 [A4]，该工艺可行。", "根据 [A4]，该工艺可行。"),
+        ("根據 [A4]，該工藝可行。", "根據 [A4]，該工藝可行。"),
+        ("报告中 [A7] 的数据较新。", "报告中 [A7] 的数据较新。"),
+        ("Deployment projections in [A2] are based on pilot lines.", "Deployment projections in [A2] are based on pilot lines."),
+        ("Results reported by [A1] and [P2] confirm yield gains.", "Results reported by [A1] and [P2] confirm yield gains."),
+        ("Estimates from [M1] show strong demand [A1].", "Estimates from [M1] show strong demand."),
+        ("Costs per [M2] remain high.", "Costs per [M2] remain high."),
+        ("See [A3] for details.", "See [A3] for details."),
+        # End-of-sentence IDs and words outside the short list still drop.
+        ("The coating lasts longer [A1].", "The coating lasts longer."),
+        ("数据[A1]。", "数据。"),
+        ("意见[A1]。", "意见。"),
+        ("Results remain within [A1] tolerance.", "Results remain within tolerance."),
+    ]
+    scores = {"overall_score": 61.0}
+    inputs = [{"scores": scores, "markdown": _report(summary)} for summary, _ in cases]
+    for case, page, (_, expected) in zip(inputs, _page(inputs), cases, strict=True):
+        assert brief_lines(scores, case["markdown"])["summary"] == page["summary"] == expected
+
+
 def test_a_first_step_cut_from_behind_its_label_starts_with_a_capital():
     """The public sample perovskite-silicon-tandem (2026-11-21) showed its first
     step as "out-license to an established crystalline-silicon module
