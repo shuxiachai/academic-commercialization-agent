@@ -66,6 +66,7 @@ class _Head(HTMLParser):
         self.tags: dict[str, list[str]] = {}
         self.titles: list[str] = []
         self.canonical: list[str | None] = []
+        self.alternates: list[tuple[str | None, str | None]] = []
         self._in_title = False
 
     def handle_starttag(self, tag, attrs):
@@ -75,8 +76,11 @@ class _Head(HTMLParser):
         attributes = dict(attrs)
         # rel is a list of words and is matched without regard to case; a
         # link with no href is still counted, as None, so it cannot pass as absent.
-        if tag == "link" and "canonical" in (attributes.get("rel") or "").lower().split():
+        rels = (attributes.get("rel") or "").lower().split()
+        if tag == "link" and "canonical" in rels:
             self.canonical.append(attributes.get("href"))
+        if tag == "link" and "alternate" in rels and "hreflang" in attributes:
+            self.alternates.append((attributes.get("hreflang"), attributes.get("href")))
         if tag != "meta":
             return
         key = attributes.get("property") or attributes.get("name")
@@ -246,9 +250,14 @@ class SitemapTests(_Case):
         return [(url.findtext(f"{_SITEMAP_NS}loc"), url.findtext(f"{_SITEMAP_NS}lastmod")) for url in root]
 
     def test_it_lists_the_home_page_the_samples_and_the_privacy_page(self):
-        expected = [(f"{self.origin}/", None), (f"{self.origin}/samples", None),
-                    *((f"{self.origin}/samples/{sample.slug}", sample.committed) for sample in samples.SAMPLES),
-                    (f"{self.origin}/privacy", None)]
+        expected = [
+            (f"{self.origin}/", None),
+            (f"{self.origin}/zh", None),
+            (f"{self.origin}/samples", None),
+            (f"{self.origin}/zh/samples", None),
+            *((f"{self.origin}/samples/{sample.slug}", sample.committed) for sample in samples.SAMPLES),
+            (f"{self.origin}/privacy", None),
+        ]
         self.assertEqual(self._entries(), expected)
         self.assertEqual(len(samples.SAMPLES), 7, "the walk must reach the samples")
 
@@ -262,7 +271,8 @@ class SitemapTests(_Case):
             self.assertIsNone(self.client.get("/samples/a-new-one").headers.get("x-robots-tag"))
         with patch.object(samples, "SAMPLES", ()), patch.object(samples, "_BY_SLUG", {}):
             self.assertEqual([loc for loc, _ in self._entries()],
-                             [f"{self.origin}/", f"{self.origin}/samples", f"{self.origin}/privacy"])
+                             [f"{self.origin}/", f"{self.origin}/zh", f"{self.origin}/samples",
+                              f"{self.origin}/zh/samples", f"{self.origin}/privacy"])
 
     def test_every_address_it_lists_is_a_page_a_crawler_may_fetch_and_index(self):
         """A sitemap that names a page robots.txt closes, or one that answers
@@ -318,14 +328,20 @@ class NoindexTests(_Case):
                 for key in ("og:title", "og:description", "og:image", "description"):
                     self.assertEqual(head.tags[key], _head(home).tags[key])
                 self.assertNotIn(_RUN, served, "the run's address is not written into the page")
-                # Exactly that: the robots tag after the charset, the two address lines gone.
-                address_lines = (f'<meta property="og:url" content="{self.origin}/">\n',
-                                 f'<link rel="canonical" href="{self.origin}/">\n')
+                # Exactly that: the robots tag after the charset, the address and hreflang lines gone.
+                address_lines = (
+                    f'<meta property="og:url" content="{self.origin}/">\n',
+                    f'<link rel="canonical" href="{self.origin}/">\n',
+                    f'<link rel="alternate" hreflang="en" href="{self.origin}/">\n',
+                    f'<link rel="alternate" hreflang="zh-CN" href="{self.origin}/zh">\n',
+                    f'<link rel="alternate" hreflang="x-default" href="{self.origin}/">\n',
+                )
                 expected = home.replace(
                     '<meta charset="utf-8">\n', f'<meta charset="utf-8">\n<meta name="robots" content="{_NOINDEX}">\n', 1)
                 for line in address_lines:
                     self.assertEqual(home.count(line), 1, line)
                     expected = expected.replace(line, "", 1)
+                self.assertEqual(head.alternates, [])
                 self.assertEqual(served, expected)
 
     def test_it_holds_where_the_saved_source_locator_rewrites_the_page(self):
@@ -642,7 +658,7 @@ class CanonicalTests(_Case):
         """The rule, over the list the sitemap is made from: one canonical
         link, in the head, saying the public origin and this page's path."""
         paths = [path for path, _ in crawlers.public_paths()]
-        self.assertEqual(len(paths), 3 + len(samples.SAMPLES))
+        self.assertEqual(len(paths), 5 + len(samples.SAMPLES))
         self.assertEqual(len(samples.SAMPLES), 7, "the walk must reach the samples")
         self.assertEqual(self.origin, "https://academic-agent.cc")
         for path in paths:
@@ -754,7 +770,8 @@ class CanonicalTests(_Case):
                 head = _head(page)
                 self.assertEqual(head.canonical, [f"{self.origin}/samples/{written}"])
                 self.assertEqual(head.tags["og:url"], head.canonical)
-                self.assertEqual(page.count("<link"), listing.count("<link"))
+                self.assertEqual(head.alternates, [])
+                self.assertEqual(page.count("<link"), listing.count("<link") - 3)
 
     def test_a_page_without_the_link_is_served_without_one_and_not_broken(self):
         """A self-hosted copy may delete the line. Then no page claims an
@@ -827,6 +844,46 @@ class LlmsTxtTests(_Case):
         with patch.object(crawlers, "origin_of", lambda _page: None):
             self.assertEqual(self.client.get("/llms.txt").status_code, 404)
             self.assertEqual(self.client.head("/llms.txt").status_code, 404)
+
+
+class HreflangTests(_Case):
+    """English and Chinese address pairs point at each other and match the sitemap."""
+
+    def _sitemap_urls(self) -> set[str]:
+        response = self.client.get("/sitemap.xml")
+        self.assertEqual(response.status_code, 200)
+        root = ET.fromstring(response.content)
+        return {url.findtext(f"{_SITEMAP_NS}loc") for url in root}
+
+    def test_the_english_and_chinese_pages_name_each_other_and_match_the_sitemap(self):
+        sitemap = self._sitemap_urls()
+        pairs = (
+            ("/", "/zh"),
+            ("/samples", "/zh/samples"),
+        )
+        for en_path, zh_path in pairs:
+            expected = [
+                ("en", self.origin + en_path),
+                ("zh-CN", self.origin + zh_path),
+                ("x-default", self.origin + en_path),
+            ]
+            for path in (en_path, zh_path):
+                with self.subTest(path=path):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200)
+                    head = _head(response.text)
+                    self.assertEqual(head.alternates, expected)
+                    for _lang, url in expected:
+                        self.assertIn(url, sitemap)
+
+    def test_unlisted_pages_and_single_samples_have_no_hreflang_links(self):
+        for path in (*_UNLISTED_DOCUMENTS, *_UNLISTED_SAMPLES,
+                     *(f"/samples/{sample.slug}" for sample in samples.SAMPLES)):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(_head(response.text).alternates, [])
+                self.assertNotRegex(response.text.lower(), r"<link[^>]*hreflang")
 
 
 if __name__ == "__main__":

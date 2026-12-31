@@ -23,9 +23,13 @@
 <!-- For a search engine: the one address this page has, whichever host it
      was read at. It is the address og:url gives, and a self-hosted copy
      changes the two together. This document is also served at /run/...,
-     /history and the like; the server takes this line and og:url out
-     there (api/crawlers.py), since neither is true of those addresses. -->
+     /history and the like; the server takes this line, og:url and the
+     hreflang links out there (api/crawlers.py), since none is true of those
+     addresses. -->
 <link rel="canonical" href="https://academic-agent.cc/">
+<link rel="alternate" hreflang="en" href="https://academic-agent.cc/">
+<link rel="alternate" hreflang="zh-CN" href="https://academic-agent.cc/zh">
+<link rel="alternate" hreflang="x-default" href="https://academic-agent.cc/">
 <link rel="icon" type="image/svg+xml" href="/static/brand/aca-mark.svg">
 <script src="/static/js/theme-early.js"></script>
 <link rel="stylesheet" href="/static/css/tokens.css">

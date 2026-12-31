@@ -45,11 +45,11 @@ from functools import partial
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from playwright.sync_api import Page, Route, expect, sync_playwright
 
-from api import samples
+from api import samples, translated_page
 from e2e.browser_smoke import PROJECT_ROOT, _serve
 from e2e.smoke_report import capture_failure
 
@@ -150,7 +150,7 @@ def _context(browser, base: str, log: dict, *, locale: str, viewport: dict = WID
             # The workbench's history and the like: an open deployment with nothing in it.
             _json(route, {"runs": []} if path == "/api/runs" else {"detail": "Not in this fixture"},
                   200 if path == "/api/runs" else 404)
-        elif path in {"/", "/samples", "/privacy"} or path.startswith("/static/"):
+        elif path in {"/", "/zh", "/samples", "/zh/samples", "/privacy"} or path.startswith("/static/"):
             route.continue_()
         else:
             log["unexpected"].append(f"GET {path}")
@@ -464,6 +464,101 @@ def _new_analysis_name(browser, base: str, log: dict) -> dict:
         context.close()
 
 
+def _chinese_addresses(browser, base: str, log: dict) -> dict:
+    """`/zh` and `/zh/samples` stay Chinese with English stored, switch back, and sign in."""
+    seen = {}
+    context, page = _context(browser, base, log, locale="en-US", stored="English")
+    try:
+        page.goto(base + "/zh")
+        expect(page.locator("#landing")).to_be_visible()
+        expect(page.locator("#landing-preview")).to_have_attribute("data-state", "shown")
+        expect(page.locator("#landing-retention")).not_to_have_text("")
+        seen["zh_home"] = _assert_landing_in(page, "zh", "/zh with English stored")
+        assert page.locator("a.landing__sample-link").get_attribute("href") == "/zh/samples"
+        assert _stored(page) == "English", "/zh must not overwrite the stored language"
+
+        page.goto(base + "/zh/samples")
+        expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+        said = page.evaluate("async () => (await import('/static/js/samples_i18n.js')).st('samples_title')")
+        expect(page.locator("h1").first).to_have_text(said)
+        assert page.locator("#ui-lang").input_value() == "Simplified Chinese"
+        assert page.locator("a.samples__back").get_attribute("href") == "/zh"
+        assert _stored(page) == "English", "/zh/samples must not overwrite the stored language"
+        seen["zh_samples"] = said
+
+        # Choosing English on /zh/samples saves English and opens /samples.
+        page.locator("#ui-lang").select_option("English")
+        expect(page).to_have_url(base + "/samples")
+        expect(page.locator("html")).to_have_attribute("lang", "en")
+        assert _stored(page) == "English"
+
+        # Choosing English on /zh saves English and opens /.
+        page.goto(base + "/zh")
+        expect(page.locator("#landing")).to_be_visible()
+        page.locator("#landing-lang").select_option("English")
+        expect(page).to_have_url(base + "/")
+        expect(page.locator("html")).to_have_attribute("lang", "en")
+        assert _stored(page) == "English"
+        seen["switch_to_en"] = "ok"
+    except Exception:
+        capture_failure(page, {"journey": "chinese addresses"})
+        raise
+    finally:
+        context.close()
+
+    # Signing in from /zh opens the workbench in Chinese without changing stored English.
+    email = "reader@example.test"
+    password = "fixture-password-1"
+    signed_in = {"ok": False}
+    context, page = _context(browser, base, log, locale="en-US", stored="English")
+
+    def login_intercept(route: Route) -> None:
+        request = route.request
+        path = urlsplit(request.url).path
+        if request.method == "POST" and path == "/api/auth/login":
+            signed_in["ok"] = True
+            _json(route, {
+                "token": "fixture-session-token",
+                "email": email,
+                "admin": False,
+                "verified": True,
+                "trial_runs_left": 0,
+                "keys_saved": True,
+            })
+        elif path == "/api/access/check" and signed_in["ok"]:
+            _json(route, {
+                "ok": True,
+                "account": {"email": email, "admin": False, "verified": True, "keys_saved": True},
+                "accounts": ACCOUNTS,
+            })
+        else:
+            route.fallback()
+
+    page.route("**/*", login_intercept)
+    try:
+        page.goto(base + "/zh")
+        expect(page.locator("#landing")).to_be_visible()
+        expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+        assert _stored(page) == "English"
+        page.locator("#landing-sign-in-top").click()
+        expect(page.locator("#account-form")).to_be_visible()
+        page.locator("#account-email-input").fill(email)
+        page.locator("#account-password").fill(password)
+        page.locator("#account-submit").click()
+        expect(page.locator("#landing")).to_be_hidden()
+        expect(page.locator("#workbench")).to_be_visible()
+        expect(page.locator("#pane-compose")).to_be_visible()
+        expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
+        assert _stored(page) == "English"
+        seen["sign_in_from_zh"] = "workbench"
+    except Exception:
+        capture_failure(page, {"journey": "sign in from /zh"})
+        raise
+    finally:
+        context.close()
+    return seen
+
+
 JOURNEYS = {
     "first_visits": _first_visits,
     "choices_kept": _choices_kept,
@@ -471,6 +566,7 @@ JOURNEYS = {
     "verification_notice": _verification_notice,
     "title_lines": _title_lines,
     "new_analysis_name": _new_analysis_name,
+    "chinese_addresses": _chinese_addresses,
 }
 
 
@@ -491,9 +587,17 @@ def main() -> None:
     def index():
         return FileResponse(PROJECT_ROOT / "web/index.html")
 
+    @app.get("/zh")
+    def zh_index():
+        return HTMLResponse(translated_page.chinese_home_page())
+
     @app.get("/samples")
     def samples_page():
         return FileResponse(PROJECT_ROOT / "web/samples.html")
+
+    @app.get("/zh/samples")
+    def zh_samples_page():
+        return HTMLResponse(translated_page.chinese_samples_page())
 
     @app.get("/privacy")
     def privacy_page():

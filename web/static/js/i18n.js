@@ -2421,7 +2421,16 @@ function browserLanguage() {
   }
 }
 
-let current = chosenLanguage() ?? browserLanguage();
+function pathLanguage() {
+  try {
+    const path = globalThis.window?.location?.pathname;
+    return typeof path === "string" && /^\/zh(\/|$)/.test(path) ? "Simplified Chinese" : null;
+  } catch {
+    return null;
+  }
+}
+
+let current = pathLanguage() ?? chosenLanguage() ?? browserLanguage();
 
 /** Translate a key, falling back to English and then to the key itself. */
 export function t(key) {

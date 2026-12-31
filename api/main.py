@@ -75,7 +75,7 @@ from academic_agent.pdf_extractor import (  # noqa: E402
     read_paper_text,
 )
 from api import access, accounts, identity, papers, receipts, runs  # noqa: E402  — must follow load_dotenv
-from api import account_backup, account_export, account_keys, account_numbers, account_tokens, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, run_result, sample_html, samples
+from api import account_backup, account_export, account_keys, account_numbers, account_tokens, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, run_result, sample_html, samples, translated_page
 from api.cleanup import CleanupAudit  # noqa: E402
 from api.maintenance import MaintenanceDeferred  # noqa: E402
 from api.upload_boundary import MAX_UPLOAD_PARSERS, PaperUploadBoundary, release_upload_slot  # noqa: E402
@@ -725,7 +725,7 @@ def _is_page_asset(path: str) -> bool:
     """The files a page is made of, the documents that load them, and the
     documents a crawler or assistant reads before any of those (api/crawlers.py)."""
     return (path.startswith("/static/")
-            or path in ("/", "/history", "/privacy", "/samples", "/admin", "/docs", "/verify", "/reset", "/email-change", "/robots.txt", "/sitemap.xml", "/llms.txt")
+            or path in ("/", "/zh", "/history", "/privacy", "/samples", "/zh/samples", "/admin", "/docs", "/verify", "/reset", "/email-change", "/robots.txt", "/sitemap.xml", "/llms.txt")
             or path.startswith(("/run/", "/compare/", "/samples/")))
 
 
@@ -2587,6 +2587,7 @@ if _WEB_ROOT.is_dir():
     _DOCUMENT_METHODS = ["GET", "HEAD"]
 
     @app.api_route("/", methods=_DOCUMENT_METHODS, include_in_schema=False)
+    @app.api_route("/zh", methods=_DOCUMENT_METHODS, include_in_schema=False)
     @app.api_route("/history", methods=_DOCUMENT_METHODS, include_in_schema=False)
     @app.api_route("/run/{run_id}", methods=_DOCUMENT_METHODS, include_in_schema=False)
     @app.api_route("/compare/{run_id}/{other_run_id}", methods=_DOCUMENT_METHODS, include_in_schema=False)
@@ -2604,22 +2605,27 @@ if _WEB_ROOT.is_dir():
         would open: it accepts one configured public origin, and until
         2026-11-15 a page read at any other address linked to a 403.
 
-        Only "/" is the home page a search engine may index. At every other
-        address the same document says noindex in its head and drops the
-        og:url and the canonical link, which name the home page
+        Only "/" and "/zh" are home pages a search engine may index. At every
+        other address the same document says noindex in its head and drops the
+        og:url, canonical and hreflang links, which name the home pages
         (`crawlers.unlisted_page`); the header that says the same is the
         middleware's. "/" itself stays the committed file, canonical link
-        included. A plain file was no cheaper to reload: measured on
-        the deployment on 2026-11-17, a request for "/" carrying its own
-        ETag was answered 200 with the whole body, since a file returned
-        from a route (unlike one under /static) is never compared.
+        included; "/zh" is built from it in Chinese (`translated_page`). A plain
+        file was no cheaper to reload: measured on the deployment on
+        2026-11-17, a request for "/" carrying its own ETag was answered 200
+        with the whole body, since a file returned from a route (unlike one
+        under /static) is never compared.
         """
-        home = http_request.url.path == "/"
+        path = http_request.url.path
+        home = path in ("/", "/zh")
+        zh = path == "/zh"
         locator = _source_locator is not None and _source_locator.page_reachable(http_request)
-        if home and not locator:
+        if home and not zh and not locator:
             return FileResponse(_WEB_ROOT / "index.html", media_type="text/html")
         page = (_WEB_ROOT / "index.html").read_text(encoding="utf-8")
         headers = {}
+        if zh:
+            page = translated_page.chinese_home_page(page)
         if locator:
             from academic_agent.saved_source_loader import valid_run_id
             marker = "<!-- SOURCE_LOCATOR_LINK -->"
@@ -2632,6 +2638,12 @@ if _WEB_ROOT.is_dir():
         if not home:
             page = crawlers.unlisted_page(page)
         return Response(page, media_type="text/html", headers=headers)
+
+    @app.api_route("/zh/samples", methods=_DOCUMENT_METHODS, include_in_schema=False)
+    def _zh_samples_page() -> Response:
+        """Serve the sample-report list in Chinese from web/samples.html."""
+        page = (_WEB_ROOT / "samples.html").read_text(encoding="utf-8")
+        return Response(translated_page.chinese_samples_page(page), media_type="text/html")
 
     @app.api_route("/samples", methods=_DOCUMENT_METHODS, include_in_schema=False)
     @app.api_route("/samples/{slug}", methods=_DOCUMENT_METHODS, include_in_schema=False)

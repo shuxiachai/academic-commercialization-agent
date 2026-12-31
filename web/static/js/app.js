@@ -4926,7 +4926,7 @@ function workbenchShowing() {
 }
 
 function landingWanted() {
-  return Boolean(authConfig?.enabled) && location.pathname === "/";
+  return Boolean(authConfig?.enabled) && (location.pathname === "/" || location.pathname === "/zh");
 }
 
 /* The landing on screen, with everything on it that no access check decides:
@@ -5271,7 +5271,7 @@ function drawLandingRetention() {
  * decide whether the landing may be shown early, not whether the workbench
  * is held back. */
 function mayLand() {
-  return location.pathname === "/" && !api.getSessionToken() && !api.getAccessCode();
+  return (location.pathname === "/" || location.pathname === "/zh") && !api.getSessionToken() && !api.getAccessCode();
 }
 
 /* Keys saved in this tab boot without a request and without a sign-in, so a
@@ -6688,6 +6688,10 @@ langSelect.value = i18n.language();
 langSelect.addEventListener("change", () => {
   const reading = activeRunId ? readingPlace() : null;
   i18n.setLanguage(langSelect.value);
+  if (langSelect.value === "English" && typeof location !== "undefined" && location.pathname === "/zh") {
+    location.assign?.("/" + (location.search ?? "") + (location.hash ?? ""));
+    return;
+  }
   document.title = currentTitle();
   paintAccountIdentity();
   // The notice embeds the account email, so it is not a data-i18n node.

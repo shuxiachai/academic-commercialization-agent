@@ -92,6 +92,7 @@ _OG_URL_LINE = re.compile(r'[ \t]*<meta property="og:url" content="[^"]*">\r?\n?
 # Same three groups as _OG_URL, so one function rewrites either address.
 _CANONICAL = re.compile(r'(<link rel="canonical" href=")([^"]*)(">)')
 _CANONICAL_LINE = re.compile(r'[ \t]*<link rel="canonical" href="[^"]*">\r?\n?')
+_HREFLANG_LINE = re.compile(r'[ \t]*<link rel="alternate" hreflang="[^"]*" href="[^"]*">\r?\n?')
 _CHARSET_LINE = re.compile(r'(<meta charset="utf-8">\r?\n)')
 _TITLE = re.compile(r"(<title>)[^<]*(</title>)")
 
@@ -119,7 +120,9 @@ def public_paths() -> list[tuple[str, str | None]]:
     """
     return [
         ("/", None),
+        ("/zh", None),
         ("/samples", None),
+        ("/zh/samples", None),
         *((f"/samples/{quote(sample.slug, safe='')}", sample.committed) for sample in samples.SAMPLES),
         ("/privacy", None),
     ]
@@ -228,6 +231,7 @@ def unlisted_page(page: str) -> str:
     """
     page = _OG_URL_LINE.sub("", page, count=1)
     page = _CANONICAL_LINE.sub("", page, count=1)
+    page = _HREFLANG_LINE.sub("", page)
     return _CHARSET_LINE.sub(lambda match: f'{match[1]}<meta name="robots" content="{NOINDEX}">\n', page, count=1)
 
 
@@ -437,6 +441,7 @@ def sample_page(page: str, entry: dict) -> str:
     title, card, description = _sample_words(entry)
     tag = LANG_TAG.get(entry.get("language"), "en")
     page = _ROOT_LANG.sub(lambda match: match[1] + tag + match[2], page, count=1)
+    page = _HREFLANG_LINE.sub("", page)
     page = _TITLE.sub(lambda match: match[1] + html.escape(title, quote=False) + match[2], page, count=1)
     page = _set_meta(page, "name", "description", description)
     page = _set_meta(page, "property", "og:title", card)
