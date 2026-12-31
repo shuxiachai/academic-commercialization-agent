@@ -496,7 +496,7 @@ class AtomicWriteTests(unittest.TestCase):
 
         from academic_agent import pipeline_worker
 
-        source = inspect.getsource(pipeline_worker.main)
+        source = inspect.getsource(pipeline_worker._run)
         self.assertIn("os.replace(", source)
         self.assertIn("os.fsync(", source)
         self.assertNotIn('status_path.write_text(', source)

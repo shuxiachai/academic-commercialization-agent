@@ -36,7 +36,11 @@ def working_on(run_dir: Path) -> Iterator[None]:
     """Hold the run's lock inside the block. Never a reason for the run to fail.
 
     Where the lock cannot be taken the file is removed again: a file nobody
-    holds says that the worker is gone.
+    holds says that the worker is gone. It is removed as well when the block
+    fails, because a worker that fails was not stopped from outside. One that
+    is killed cannot remove it. Ctrl+C and an exit with code 0 leave it, since
+    those are stops too: CrewAI's telemetry, where an operator turned it on,
+    answers SIGTERM with SystemExit(0).
     """
     path = run_dir / PRESENCE_FILENAME
     fd = None
@@ -51,11 +55,23 @@ def working_on(run_dir: Path) -> Iterator[None]:
             path.unlink(missing_ok=True)
         except OSError:
             pass
+    failed = False
     try:
         yield
+    except SystemExit as stop:
+        failed = bool(stop.code)
+        raise
+    except Exception:
+        failed = True
+        raise
     finally:
         if fd is not None:
             os.close(fd)  # which drops the lock
+        if failed:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def worker_is_gone(run_dir: Path) -> bool:
