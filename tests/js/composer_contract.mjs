@@ -7,7 +7,8 @@ import vm from "node:vm";
 import { createPaidReceipts } from "../../web/static/js/paid_receipts.js";
 import { modelKind } from "../../web/static/js/model_kind.js";
 import { markTopicLanguage } from "../../web/static/js/topic.js";
-import { createLimitTracker } from "../../web/static/js/field_limit.js";
+import { createLimitTracker, fieldMaxLength } from "../../web/static/js/field_limit.js";
+import * as formLink from "../../web/static/js/form_link.js";
 
 process.env.TZ = "UTC";
 
@@ -135,7 +136,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     api, runView: { ...actualRunView }, compareView, Event, modelKind,
     // The rail's loading rows and the boot's early history read (sidebar.js) are drawn here as nothing.
     sidebar: { paintDeleting: () => {}, refresh: () => Promise.resolve([]), loading: () => {}, prefetch: () => {}, forgetPrefetch: () => {} },
-    result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
+    result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker, fieldMaxLength, ...formLink,
     i18n: { t: language ? actualI18n.t : (key) => translations[key] || key, language: () => language ?? "English", locale: () => "en-GB", apply: () => {},
             pageTitle: (name = "") => (name ? `${name} · brand_full` : "brand_full"),
             setLanguage: (next) => { if (language) actualI18n.setLanguage(next); } },
@@ -5277,6 +5278,86 @@ const scenarios = {
       broken.run("syncComposer(); saveComposerDraft(); clearComposerDraft();");
       assert.equal(broken.get("#topic").value, "Works without storage");
       assert.equal(broken.get("#toasts").children.length, 0);
+    } finally {
+      globalThis.sessionStorage = prevStorage;
+    }
+  },
+  async form_link() {
+    // A link fills in the form and does nothing else (#1713).
+    const store = new Map();
+    const prevStorage = globalThis.sessionStorage;
+    globalThis.sessionStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    };
+    const signIn = 'authConfig = { enabled: true }; applyAccountMode({ email: "a@example.com", verified: true, keys_saved: true });';
+    const open = (hash, pathname = "/") => {
+      const f = fixture(new Map(), { language: "English" });
+      f.run(`location.pathname = ${JSON.stringify(pathname)}; location.search = ""; location.hash = ${JSON.stringify(hash)};
+        history.replaceState = (_state, _title, url) => { location.replaced = url; }; takeFormLink(); authConfig = { enabled: true };`);
+      return f;
+    };
+    const filled = "Filled in from a link. Check it before you start.";
+    try {
+      const values = { topic: "Hydrogen & <b>salt</b> caverns", language: "French", profile: "clean_tech",
+        asset_description: "Cavern model", target_application: "Seasonal storage", decision_owner: "TTO", decision_type: "License" };
+      const link = `#assess?${new URLSearchParams({ ...values, paper_id: "x", constraints: "y" })}`;
+
+      // 1. Signed out: out of the address, kept in the tab, the form untouched.
+      const out = open(link);
+      assert.equal(out.run("location.replaced"), "/");
+      out.run("reconcileComposerDraft()");
+      assert.equal(out.get("#topic").value, "");
+      assert.deepEqual(JSON.parse(store.get("form-link")), values, "Only the seven names are read");
+
+      // 2. Signed in after a reload of the tab: filled in once, then forgotten.
+      const back = open("");
+      back.run(signIn);
+      assert.equal(back.get("#topic").value, values.topic);
+      assert.equal(back.get("#language").value, "French");
+      assert.equal(back.get("#profile").value, "clean_tech");
+      assert.equal(back.get("#rerun-note").textContent, filled);
+      assert.equal(store.has("form-link"), false);
+      assert.equal(JSON.parse(store.get("composer-draft")).topic, values.topic, "A form like any other from here on");
+      assert.deepEqual(back.requests.filter((r) => ["/api/plan", "/api/runs"].includes(r.url)), []);
+
+      // 3. A form that already holds something stays as it is.
+      const taken = open(`#assess?topic=Another`);
+      taken.run(signIn);
+      assert.equal(taken.get("#topic").value, values.topic);
+      assert.equal(taken.get("#rerun-note").textContent,
+        "The link's topic was not filled in, because this form already has text.");
+
+      // 4. Nothing to fill in with, or not the start page.
+      for (const [hash, path] of [["#assess", "/"], ["#assess?language=French", "/"], ["#sign-in", "/"],
+        [`#assess?topic=${"x".repeat(301)}`, "/"], ["#assess?topic=Other", "/run/one"]]) {
+        store.clear();
+        const f = open(hash, path);
+        f.get("#topic").maxLength = 300;
+        f.run(signIn);
+        assert.equal(f.get("#topic").value, "", hash);
+        assert.equal(f.get("#language").value, "", hash);
+        assert.equal(f.get("#rerun-note").hidden, true, hash);
+        assert.equal(store.has("form-link"), false, hash);
+      }
+
+      // 5. An option the menu does not have is left out; the rest is filled in.
+      store.clear();
+      const unknown = open("#assess?topic=Salt%20caverns&language=Klingon");
+      unknown.get("#language").options = [{ value: "" }, { value: "French" }];
+      unknown.run(signIn);
+      assert.equal(unknown.get("#topic").value, "Salt caverns");
+      assert.equal(unknown.get("#language").value, "");
+
+      // 6. Without storage the values last as long as the page.
+      globalThis.sessionStorage = {
+        getItem() { throw new Error("SecurityError"); }, setItem() { throw new Error("QuotaExceededError"); },
+        removeItem() { throw new Error("SecurityError"); },
+      };
+      const broken = open("#assess?topic=Salt%20caverns");
+      broken.run(signIn);
+      assert.equal(broken.get("#topic").value, "Salt caverns");
     } finally {
       globalThis.sessionStorage = prevStorage;
     }
