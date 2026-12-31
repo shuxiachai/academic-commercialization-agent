@@ -38,6 +38,25 @@ from api import accounts, main, runs
 OWNER, OTHER = "code-owner-a", "code-owner-b"
 UNREACHABLE = "Connection error."
 
+# The real worker, up to the first of its large libraries. There it says whether the
+# pipeline is loaded, then waits to be killed or fails, whichever the test asks for.
+_WORKER_AT_ITS_IMPORTS = """
+import sys
+from pathlib import Path
+from academic_agent import pipeline_worker, run_output
+
+class AtCrewai:
+    def find_spec(self, name, path=None, target=None):
+        if name == "crewai":
+            print("pipeline loaded" if "academic_agent.crew" in sys.modules else "importing", flush=True)
+            sys.stdin.readline()
+            raise ImportError("crewai is broken")
+
+run_output.DEFAULT_OUTPUT_ROOT = Path(sys.argv.pop(1))
+sys.meta_path.insert(0, AtCrewai())
+pipeline_worker.main()
+"""
+
 
 class _Exited:
     """A worker process that has already ended."""
@@ -420,6 +439,51 @@ class RestartRefundTests(_Ledger):
             worker.communicate(timeout=30)
         self.assertTrue(worker_is_gone(run_dir), "the lock goes with the process, however it ends")
         self.assertEqual(runs.refund_restarted_runs(), [run_id])
+
+    def _worker_at_its_imports(self):
+        """A charged run whose worker has started and not written anything yet."""
+        run_id, run_dir = self._going_run(held=False)
+        (run_dir / "status.json").unlink()
+        worker = subprocess.Popen(
+            [sys.executable, "-c", _WORKER_AT_ITS_IMPORTS, str(self.root), run_id, "a topic"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(worker.communicate)
+        self.addCleanup(worker.kill)
+        self.assertEqual(worker.stdout.readline().strip(), "importing")
+        return run_id, run_dir, worker
+
+    def test_a_worker_killed_during_its_imports_is_given_back(self):
+        """The lock came only after them, so the first seconds stayed charged (#1834)."""
+        run_id, run_dir, worker = self._worker_at_its_imports()
+        self.assertTrue((run_dir / PRESENCE_FILENAME).exists())
+        self._restarted()
+        self.assertEqual(runs.refund_restarted_runs(), [], "it is still going")
+
+        worker.kill()
+        worker.wait(timeout=30)
+        self.assertFalse((run_dir / "status.json").exists())
+        self.assertEqual(runs.refund_restarted_runs(), [run_id])
+        self.assertEqual(self._used(), 0)
+
+    def test_a_worker_that_fails_during_its_imports_stays_charged(self):
+        _, run_dir, worker = self._worker_at_its_imports()
+        _, errors = worker.communicate("\n", timeout=30)
+        self.assertEqual(worker.returncode, 1)
+        self.assertIn("crewai is broken", errors)
+        self.assertFalse((run_dir / PRESENCE_FILENAME).exists())
+        self._restarted()
+        self.assertEqual(runs.refund_restarted_runs(), [])
+        self.assertEqual(self._used(), 1)
+
+    def test_only_a_stop_from_outside_leaves_the_workers_file(self):
+        # SystemExit(0) is what CrewAI's telemetry, when it is on, makes of SIGTERM.
+        for error, left in ((ValueError(), False), (SystemExit(1), False),
+                            (SystemExit(0), True), (KeyboardInterrupt(), True)):
+            with self.subTest(error=repr(error)):
+                _, run_dir = self._going_run(held=False)
+                with self.assertRaises(type(error)), working_on(run_dir):
+                    raise error
+                self.assertEqual(worker_is_gone(run_dir), left)
 
     def test_the_limit_holds_across_restarts_and_owners(self):
         given = []

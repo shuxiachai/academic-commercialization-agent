@@ -632,6 +632,25 @@ def main() -> None:
         paper_error = _paper_json_path_error(args.paper_json)
         if paper_error is not None:
             parser.error(paper_error)
+
+    # Neither of these loads the analysis libraries, which take seconds.
+    from academic_agent.run_output import DEFAULT_OUTPUT_ROOT
+    from academic_agent.run_presence import working_on
+
+    run_dir = DEFAULT_OUTPUT_ROOT / args.run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    # Held from here until the end is recorded: how a restarted server tells a
+    # run its restart stopped from one still going (api/runs.py).
+    with working_on(run_dir):
+        _run(args, run_dir, worker_started_at, worker_started_monotonic)
+
+
+def _run(
+    args: argparse.Namespace,
+    run_dir: Path,
+    worker_started_at: datetime,
+    worker_started_monotonic: float,
+) -> None:
     runtime_budget = RuntimeBudget.from_wall_deadline(
         args.hard_deadline_epoch,
         args.hard_timeout_seconds,
@@ -697,8 +716,6 @@ def main() -> None:
     )
     from academic_agent.token_usage import collect_usage
 
-    run_dir = DEFAULT_OUTPUT_ROOT / args.run_id
-    run_dir.mkdir(parents=True, exist_ok=True)
     status_path = run_dir / "status.json"
     steps_path  = run_dir / "steps.jsonl"
     status_lock = threading.RLock()
@@ -706,7 +723,6 @@ def main() -> None:
     usage_snapshot: dict[str, Any] | None = None
     from contextlib import ExitStack
     from academic_agent.auxiliary_usage import Collector, FILE_NAME, bind, decode_handoff
-    from academic_agent.run_presence import working_on
 
     auxiliary = Collector(run_dir / FILE_NAME, initial=decode_handoff(args.auxiliary_handoff))
 
@@ -915,9 +931,6 @@ def main() -> None:
             return copy.deepcopy(usage_snapshot)
 
     auxiliary_scope = ExitStack()
-    # Held until the end below is recorded: how a restarted server tells a run
-    # its restart stopped from one still going (api/runs.py).
-    auxiliary_scope.enter_context(working_on(run_dir))
     auxiliary_scope.enter_context(bind(auxiliary))
     try:
         if args.run_spec:

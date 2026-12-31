@@ -1577,9 +1577,10 @@ These are example policy values, not a cost/SLO guarantee.
   anything, it gives back each run that was charged today (UTC), started
   before the server did, has no record of its end, and has no worker any
   more. A worker holds a lock on `.worker` in its run directory for as long
-  as it works, so a run that another process still has is left alone, and so
-  is one that was stopped in its first seconds, before the lock, or that
-  began under a version without it. The limit is also three a UTC day for
+  as it works, from before it loads its libraries, so a run that another
+  process still has is left alone, and so is one that was stopped even before
+  the lock, or that began under a version without it. A worker that fails by
+  itself removes the file, so its run is not taken for a stopped one. The limit is also three a UTC day for
   each owner, counted apart from the unreachable provider's and from the
   charges saved with the runs, so another restart neither starts it over nor
   gives a run back twice. If a record can't be read or written, the charge
