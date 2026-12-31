@@ -380,9 +380,10 @@ class AcademicElementGateTests(TestCase):
             _SODIUM_TOPIC, openalex, s2, _DATE, maximum_sources=2, synonyms=[alias], pubmed=pubmed, arxiv=arxiv,
         )
         self.assertEqual([source.title for source in sources], [_LITHIUM_TITLE, supplement_title])
-        self.assertEqual([audit.accepted_source_ids for audit in audits], [[], [], ["A1"], ["A2"]])
+        self.assertEqual([audit.accepted_source_ids for audit in audits], [[], [], [], ["A1"], ["A2"]])
         self.assertIn("paper names Li", audits[0].rejected_reasons[0])
-        self.assertIn("paper names Li, Zn", audits[1].rejected_reasons[0])
+        self.assertIn("paper names Li", audits[1].rejected_reasons[0])
+        self.assertIn("paper names Li, Zn", audits[2].rejected_reasons[0])
 
     def test_citation_pass_accepts_a_title_matching_an_alias(self) -> None:
         """Seen live: the snowball pass rejected an on-topic cited paper (#1164).

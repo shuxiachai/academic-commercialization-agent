@@ -486,6 +486,29 @@ class OpenAlexKeyAndRefusalTests(unittest.TestCase):
         self.assertEqual(query["filter"], ["title_and_abstract.search:perovskite solar cells"])
         self.assertEqual(query["sort"], ["cited_by_count:desc"])
 
+    @patch("academic_agent.source_clients.urlopen")
+    def test_search_recent_title_only_and_title_and_abstract(self, mock_urlopen):
+        mock_urlopen.return_value = _FakeResponse({"results": []})
+        client = OpenAlexClient(timeout=5, retries=0)
+
+        client.search_recent("perovskite solar cells for grid storage", since_year=2024)
+        title_query = parse_qs(urlsplit(mock_urlopen.call_args.args[0].full_url).query)
+        self.assertEqual(
+            title_query["filter"],
+            ["title.search:perovskite solar cells,publication_year:>2023"],
+        )
+        self.assertEqual(title_query["sort"], ["publication_date:desc"])
+
+        client.search_recent(
+            "perovskite solar cells for grid storage", since_year=2024, in_abstract=True
+        )
+        abstract_query = parse_qs(urlsplit(mock_urlopen.call_args.args[0].full_url).query)
+        self.assertEqual(
+            abstract_query["filter"],
+            ["title_and_abstract.search:perovskite solar cells,publication_year:>2023"],
+        )
+        self.assertEqual(abstract_query["sort"], ["publication_date:desc"])
+
 
 class _Clock:
     """Wall-clock time that only moves when somebody sleeps."""
