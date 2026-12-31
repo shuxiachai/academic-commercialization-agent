@@ -313,3 +313,79 @@ def test_identifier_labels_need_the_exact_host_path_shape_and_category(url, cate
     from academic_agent.source_title_recovery import _neutral_identifier_label
 
     assert _neutral_identifier_label(url, category) == expected
+
+
+_ACCESSDATA = "https://www.accessdata.fda.gov"
+
+
+@pytest.mark.parametrize("title,path,expected", [
+    ("2 July, 2026", "/cdrh_docs/pdf25/K253704.pdf", "FDA 510(k) record K253704"),
+    ("K240058.pdf", "/cdrh_docs/reviews/K240058.pdf", "FDA 510(k) record K240058"),
+    (None, "/cdrh_docs/pdf18/DEN180001.pdf", "FDA De Novo record DEN180001"),
+    (None, "/drugsatfda_docs/label/2026/761479s000lbl.pdf", "FDA application 761479"),
+    (None, "/drugsatfda_docs/nda/2019/761115Orig1s000MultidisciplineR.pdf", "FDA application 761115"),
+    (None, "/cdrh_docs/pdf/P040020.pdf", "FDA PMA record P040020"),
+    ("P040020S049B.pdf", "/CDRH_DOCS/PDF4/p040020s049b.pdf", "FDA PMA record P040020S049"),
+])
+def test_a_title_without_words_becomes_the_record_number(title, path, expected) -> None:
+    """``None`` stands for a search result that has its address as the title."""
+
+    url = _ACCESSDATA + path
+    source, reason = _web_source(
+        _result(title or url, url), "M1", "market", date(2026, 12, 30), lambda _url: (True, "")
+    )
+    assert reason == ""
+    assert source is not None
+    assert source.title == expected
+
+    # The path says nothing on another host, whatever category the caller passes.
+    lookalike = "https://accessdata.fda.gov.evil.example" + path
+    decision = recover_official_source_title(
+        lookalike, lookalike, authority_category="regulatory"
+    )
+    assert decision.action == "reject"
+    assert decision.title is None
+
+
+@pytest.mark.parametrize("title", [
+    "2 July, 2026", "July 2, 2026", "Sept. 2026", "2026-07-02", "07/02/2026", "guidance.pdf",
+])
+def test_a_date_or_file_name_is_kept_when_the_address_has_no_number(title) -> None:
+    url = "https://www.fda.gov/media/184830/download"
+    decision = recover_official_source_title(title, url, authority_category="regulatory")
+    assert decision.action == "preserve"
+    assert decision.title == title
+    assert decision.reason_codes == ("date_or_file_name_only",)
+
+    source, reason = _web_source(
+        _result(title, url), "M1", "market", date(2026, 12, 30), lambda _url: (True, "")
+    )
+    assert reason == ""
+    assert source is not None
+    assert source.title == title
+
+
+@pytest.mark.parametrize("title_part,url_part", [
+    ("", ""), ("#page=23", ""), ("", "#page=23"), ("#page=23", "#page=4"),
+])
+def test_an_address_as_title_is_left_out_whatever_page_it_points_to(title_part, url_part) -> None:
+    url = "https://www.fda.gov/media/184830/download"
+    decision = recover_official_source_title(
+        url + title_part, url + url_part, authority_category="regulatory"
+    )
+    assert decision.action == "reject"
+    assert decision.reason_codes == ("host_or_url_only",)
+
+
+@pytest.mark.parametrize("title", [
+    "[PDF] 510(k) SUMMARY for the Inion \u2026",
+    "Approved 2 July, 2026",
+    "Summary of K031961.pdf",
+])
+def test_a_title_with_words_is_kept_on_an_address_with_a_number(title) -> None:
+    decision = recover_official_source_title(
+        title, _ACCESSDATA + "/cdrh_docs/pdf3/k031961.pdf", authority_category="regulatory"
+    )
+    assert decision.action == "preserve"
+    assert decision.title == title
+    assert decision.reason_codes == ()
