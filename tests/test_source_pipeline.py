@@ -4595,3 +4595,68 @@ class TheWriterIsToldWhichSearchesWereSent(TestCase):
         for mark in marks:
             with self.subTest(mark=mark):
                 self.assertIsNotNone(source_pipeline._AUDIT_MARK.match(f"{mark}] ion"))
+
+
+class UniversityPaperPdfAndOstiTitleTests(TestCase):
+    """Reject university research-group paper PDFs and OSTI article-ID titles (#1841)."""
+
+    def test_university_paper_pdfs_are_rejected(self):
+        from urllib.parse import urlsplit
+        from academic_agent.source_pipeline import _market_source_profile
+
+        rejected_urls = [
+            "https://sites.chemistry.unt.edu/~sqma/group/Publications/P_227.pdf",
+            "https://alchemy.cchem.berkeley.edu/static/pdf/papers/2026ChemLCui.pdf",
+            "https://dept.example.ac.uk/paper/Study2026.PDF",
+            "https://lab.example.edu.au/publication/report.pdf",
+        ]
+        for url in rejected_urls:
+            host = urlsplit(url).hostname or ""
+            with self.subTest(url=url):
+                self.assertIsNone(_market_source_profile(url, host))
+
+    def test_non_paper_university_pages_and_oecd_pdf_remain_accepted(self):
+        from urllib.parse import urlsplit
+        from academic_agent.source_pipeline import _market_source_profile
+
+        accepted_urls = [
+            "https://www.example.edu/papers/market-outlook.html",
+            "https://energy.example.edu/reports/outlook.pdf",
+            "https://www.oecd.org/publications/outlook.pdf",
+        ]
+        for url in accepted_urls:
+            host = urlsplit(url).hostname or ""
+            with self.subTest(url=url):
+                self.assertIsNotNone(_market_source_profile(url, host))
+
+    def test_osti_journal_article_id_title_is_rejected_while_normal_title_stays(self):
+        from academic_agent.source_pipeline import _web_source
+
+        always_ok = lambda _url: (True, "")
+        rejected, reason = _web_source(
+            {
+                "title": "acs%2Eiecr%2E5b03372",
+                "link": "https://www.osti.gov/servlets/purl/1319227",
+                "snippet": "Industrial & Engineering Chemistry Research article record for uranium sorption.",
+            },
+            "M1",
+            "market",
+            date(2026, 12, 31),
+            always_ok,
+        )
+        self.assertIsNone(rejected)
+        self.assertIn("journal article identifier", reason)
+
+        kept, keep_reason = _web_source(
+            {
+                "title": "U.S. Department of Energy Battery Supply Chain Market Report 2026",
+                "link": "https://www.osti.gov/servlets/purl/1999999",
+                "snippet": "Comprehensive federal market assessment of domestic battery supply chains and manufacturing capacity.",
+            },
+            "M2",
+            "market",
+            date(2026, 12, 31),
+            always_ok,
+        )
+        self.assertIsNotNone(kept, keep_reason)
+        self.assertEqual(kept.source_type, "government")

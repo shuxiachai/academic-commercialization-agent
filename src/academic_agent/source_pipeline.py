@@ -2662,6 +2662,14 @@ _MARKET_WORD = re.compile(r"\bmarket\b", re.IGNORECASE)
 # "/publications/", then the paper's title, as in orbit.dtu.dk/en/publications/...
 # A paper is not market evidence (see _ACADEMIC_PUBLISHER_DOMAINS).
 _REPOSITORY_PAPER_PATH = re.compile(r"/[a-z]{2}(?:-[a-z]{2})?/publications/", re.IGNORECASE)
+_UNIVERSITY_HOST = re.compile(r"(?:\.edu|\.(?:edu|ac)\.[a-z]{2})$", re.IGNORECASE)
+_UNIVERSITY_PAPER_PDF_PATH = re.compile(
+    r"/(?:publications?|papers?)/.*\.pdf$", re.IGNORECASE
+)
+_OSTI_JOURNAL_ARTICLE_ID = re.compile(
+    r"^(?:10\.\d{4,9}/\S+|[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*\.[a-z0-9_-]*\d[a-z0-9_-]*)$",
+    re.IGNORECASE,
+)
 # Paper pages on government hosts that also serve non-paper pages (e.g. NCBI
 # /books/ and OSTI reports under /biblio/ and /servlets/purl/). Checked before
 # the .gov rules so those other pages stay government sources. A pattern is
@@ -2767,6 +2775,8 @@ def _market_source_profile(
     if _REPOSITORY_PAPER_PATH.match(parts.path) or _is_digital_commons_thesis(
         host, parts.path, parts.query
     ):
+        return None
+    if _UNIVERSITY_HOST.search(host) and _UNIVERSITY_PAPER_PDF_PATH.search(parts.path):
         return None
     if host.endswith(".edu") or re.search(r"\.edu\.[a-z]{2}$", host):
         return (
@@ -3517,6 +3527,9 @@ def _web_source(
         profile = _market_source_profile(canonical, host)
         if profile is None:
             return None, f"market host is blocked or not approved: {host}"
+        decoded_title = unquote(title).strip()
+        if _host_matches(host, {"osti.gov"}) and _OSTI_JOURNAL_ARTICLE_ID.fullmatch(decoded_title):
+            return None, f"OSTI record title is a journal article identifier: {decoded_title}"
         source_type, credibility_tier, credibility_reason = profile
         # A company-style candidate's /reports/ page titled with the word
         # "market" is a research firm's report, not a company page (#1025).
