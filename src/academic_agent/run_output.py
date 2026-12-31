@@ -478,6 +478,57 @@ def _rescale_tier_phrases(rationale: str) -> str:
     return rationale
 
 
+# A Latin letter, digit, currency sign, "/", ".", "," or dash directly in front
+# makes the number part of something else: "A75", "$75", "2.75", "38-40".
+_NOT_PART_OF_A_FIGURE = (
+    r"(?<![A-Za-z\u00c0-\u024f0-9$\u20a0-\u20cf\u00a2-\u00a5\uff04\uffe0\uffe1\uffe5\uffe6"
+    r"/.,\-\u2010-\u2015\u2212])"
+)
+_CLOSES_ITS_CLAUSE = (
+    r"(?=[，。；、：）।]|[,.;:)](?!\d)|\s*$"
+    # Japanese, Korean and Hindi put "scored as" after the number. "로" also
+    # starts nouns ("로봇", a robot), so nothing may be joined to it.
+    r"|とし|と評価|으로|로(?![가-힣])|\s*रखा)"
+)
+_SCORE_WORD_BEFORE = (
+    r"(?P<prefix>(?<!\w)(?:(?:score|puntuación|pontuação)(?:\s+de)?"
+    r"|punteggio(?:\s+di)?|Punktzahl(?:\s+von)?|оценк[аеу]|स्कोर)\s+)"
+)
+# "80 以上區間", "40 区间". A range ("60 至 80 區間") is left whole.
+_ZH_SCORE_TIER_PATTERN = re.compile(
+    rf"(?P<range_start>\d\s*[至到~～]\s*)?{_NOT_PART_OF_A_FIGURE}"
+    r"(?P<number>[1-9]\d)(?=\s*(?:以[上下]\s*)?(?:區間|区间))"
+)
+
+
+def _rescale_own_score(rationale: str, delivered_score: Any) -> str:
+    """Write the item's own x10 score, and Chinese tiers, on the shown scale.
+
+    Apart from the tiers, only a number exactly ten times the score is changed,
+    which is safe in every language and for TRL and MRL too.
+    """
+
+    rationale = _ZH_SCORE_TIER_PATTERN.sub(
+        lambda match: match.group(0)
+        if match.group("range_start")
+        else f"{int(match.group('number')) / 10:g}",
+        rationale,
+    )
+    pair = _delivered_and_raw_score_text(delivered_score)
+    if pair is None:
+        return rationale
+    delivered, raw = pair
+    rationale = re.sub(
+        rf"{_SCORE_WORD_BEFORE}{raw}(?!\d|\s*[%％]|[.,]\d)",
+        lambda match: f"{match.group('prefix')}{delivered}",
+        rationale,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(
+        rf"{_NOT_PART_OF_A_FIGURE}{raw}{_CLOSES_ITS_CLAUSE}", delivered, rationale
+    )
+
+
 def _normalize_delivered_score_rationales(scores_json: str) -> str:
     """Repair only bounded raw-scale phrases at the persisted client seam.
 
@@ -512,6 +563,7 @@ def _normalize_delivered_score_rationales(scores_json: str) -> str:
         )
         if rationale_field in _TIER_RATIONALE_FIELDS:
             normalized = _rescale_tier_phrases(normalized)
+        normalized = _rescale_own_score(normalized, payload.get(score_field))
         if normalized != rationale:
             payload[rationale_field] = normalized
             changed = True
