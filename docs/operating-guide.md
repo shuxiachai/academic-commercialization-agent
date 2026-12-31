@@ -907,7 +907,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v40`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v41`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1034,6 +1034,9 @@ French ("Le corpus validé compte …") or Spanish ("Ninguna de las tres bases �
 and Hindi lines that give the assessment mode or the decision owner. The French
 route label "Itinéraire principal" and a Hindi label that ends with "।" are read
 as labels.
+In v41, a Hindi report shows the patent disclaimer line in Hindi in place of the
+exact English sentence, on the page and in the PDF, while the saved report and
+the reference list stay as written.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
