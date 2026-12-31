@@ -147,6 +147,21 @@ class AcademicTitleGateTests(TestCase):
             "",
         ))
 
+    def test_of_in_title_reads_as_the_reversed_word_pair(self) -> None:
+        topic = "Amidoxime-based adsorbent materials for uranium extraction from seawater"
+        self.assertTrue(pipeline._academic_title_matches(
+            "Amidoximated cellulose microspheres synthesized via homogenous reactions "
+            "for High-Performance extraction of uranium from seawater",
+            topic,
+            "",
+        ))
+        for title in (
+            "Vanadium extraction from uranium tailings",
+            "Uranium speciation in seawater and its effect on lithium extraction",
+        ):
+            with self.subTest(title=title):
+                self.assertFalse(pipeline._academic_title_matches(title, topic, ""))
+
     def test_without_user_words_the_planned_phrase_decides(self) -> None:
         self.assertEqual(pipeline._academic_anchor_topic("漂浮式海上风电", "floating offshore wind energy"), "")
         title = "Efficient preliminary floating offshore wind turbine design and testing methodologies"

@@ -1453,7 +1453,9 @@ def _academic_phrase_matches(title: str, phrase: str) -> bool:
     so compounds such as "lipid-based nanoparticles" keep "lipid" and
     "nanoparticles" adjacent while leaving the shared-word count unchanged;
     this departs from frozen R5 and changed none of the 494 replayed
-    decisions.
+    decisions. It also departs from it in reading "X of Y" in a title as the
+    pair "Y X" too, so "extraction of uranium" meets "uranium extraction";
+    this changed none of the 494 decisions either.
     """
     phrase_words = _academic_content_words(phrase)
     if not phrase_words:
@@ -1465,6 +1467,11 @@ def _academic_phrase_matches(title: str, phrase: str) -> bool:
     if len(set(phrase_words)) >= 3:
         pair_words = [word for word in title_words if word not in _ACADEMIC_EXTRA_STOPWORDS]
         title_bigrams = set(zip(pair_words, pair_words[1:], strict=False))
+        title_bigrams.update(
+            (after, before)
+            for before, between, after in zip(pair_words, pair_words[1:], pair_words[2:], strict=False)
+            if between == "of"
+        )
         matched_pairs = [
             pair
             for pair in zip(phrase_words, phrase_words[1:], strict=False)
