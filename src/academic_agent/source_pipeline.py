@@ -1451,9 +1451,10 @@ def _academic_phrase_matches(title: str, phrase: str) -> bool:
     adjacent in the phrase must also be adjacent in the title. Title word
     pairs for the adjacency check exclude "based" (``_ACADEMIC_EXTRA_STOPWORDS``)
     so compounds such as "lipid-based nanoparticles" keep "lipid" and
-    "nanoparticles" adjacent while leaving the shared-word count unchanged;
-    this departs from frozen R5 and changed none of the 494 replayed
-    decisions.
+    "nanoparticles" adjacent, and also treat "X of Y" in the title as the
+    pair "Y X" (e.g. "extraction of uranium" matching "uranium extraction"),
+    while leaving the shared-word count unchanged; both depart from frozen R5
+    and changed none of the 494 replayed decisions.
     """
     phrase_words = _academic_content_words(phrase)
     if not phrase_words:
@@ -1465,6 +1466,11 @@ def _academic_phrase_matches(title: str, phrase: str) -> bool:
     if len(set(phrase_words)) >= 3:
         pair_words = [word for word in title_words if word not in _ACADEMIC_EXTRA_STOPWORDS]
         title_bigrams = set(zip(pair_words, pair_words[1:], strict=False))
+        title_bigrams.update(
+            (right, left)
+            for left, mid, right in zip(pair_words, pair_words[1:], pair_words[2:], strict=False)
+            if mid == "of"
+        )
         matched_pairs = [
             pair
             for pair in zip(phrase_words, phrase_words[1:], strict=False)
