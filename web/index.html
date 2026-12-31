@@ -386,7 +386,7 @@
 
     <!-- Shown once there is enough history to search (sidebar.js). It filters
          in the page: what is typed here is never sent to the server. -->
-    <input class="runsearch" id="run-search" type="search" autocomplete="off" spellcheck="false"
+    <input class="runsearch" id="run-search" type="search" dir="auto" autocomplete="off" spellcheck="false"
            maxlength="120" data-i18n-placeholder="runs_search" placeholder="Search runs"
            aria-label="Search runs" data-i18n-aria-label="runs_search" hidden>
     <p id="run-search-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -588,6 +588,7 @@
               <textarea
                 class="composer__input"
                 id="topic"
+                dir="auto"
                 aria-label="Research topic or paper" data-i18n-aria-label="aria_topic"
                 aria-describedby="topic-count"
                 rows="1"
@@ -704,7 +705,7 @@
               <div class="decision-context__grid">
                 <label>
                   <span data-i18n="decision_asset">Asset or research output *</span>
-                  <textarea id="decision-asset" data-context-field="asset_description"
+                  <textarea id="decision-asset" dir="auto" data-context-field="asset_description"
                             aria-describedby="decision-asset-count"
                             maxlength="500" rows="2"
                             data-i18n-placeholder="decision_asset_placeholder"
@@ -713,7 +714,7 @@
                 </label>
                 <label>
                   <span data-i18n="decision_application">Target application *</span>
-                  <textarea id="decision-application" data-context-field="target_application"
+                  <textarea id="decision-application" dir="auto" data-context-field="target_application"
                             aria-describedby="decision-application-count"
                             maxlength="500" rows="2"
                             data-i18n-placeholder="decision_application_placeholder"
@@ -723,7 +724,7 @@
                 <div class="decision-context__field">
                   <label>
                     <span id="decision-owner-label" data-i18n="decision_owner">Decision owner *</span>
-                    <input id="decision-owner" data-context-field="decision_owner"
+                    <input id="decision-owner" dir="auto" data-context-field="decision_owner"
                            aria-describedby="decision-owner-count"
                            maxlength="300" data-i18n-placeholder="decision_owner_placeholder"
                            placeholder="TTO manager, founder, investor, R&amp;D lead">
@@ -739,7 +740,7 @@
                 <div class="decision-context__field">
                   <label>
                     <span id="decision-type-label" data-i18n="decision_type">Decision to make *</span>
-                    <input id="decision-type" data-context-field="decision_type"
+                    <input id="decision-type" dir="auto" data-context-field="decision_type"
                            aria-describedby="decision-type-count"
                            maxlength="300" data-i18n-placeholder="decision_type_placeholder"
                            placeholder="License, spin out, pilot, invest, or stop">
@@ -758,7 +759,7 @@
                 <div class="decision-context__grid">
                   <label>
                     <span data-i18n="decision_jurisdiction">Jurisdiction</span>
-                    <input id="decision-jurisdiction" data-context-field="jurisdiction"
+                    <input id="decision-jurisdiction" dir="auto" data-context-field="jurisdiction"
                            aria-describedby="decision-jurisdiction-count"
                            maxlength="300" data-i18n-placeholder="decision_jurisdiction_placeholder"
                            placeholder="Country or regulatory market">
@@ -766,7 +767,7 @@
                   </label>
                   <label>
                     <span data-i18n="decision_horizon">Time horizon</span>
-                    <input id="decision-horizon" data-context-field="time_horizon"
+                    <input id="decision-horizon" dir="auto" data-context-field="time_horizon"
                            aria-describedby="decision-horizon-count"
                            maxlength="300" data-i18n-placeholder="decision_horizon_placeholder"
                            placeholder="Decision deadline or planning window">
@@ -774,7 +775,7 @@
                   </label>
                   <label class="decision-context__wide">
                     <span data-i18n="decision_constraints">Known constraints</span>
-                    <textarea id="decision-constraints" data-context-field="constraints"
+                    <textarea id="decision-constraints" dir="auto" data-context-field="constraints"
                               aria-describedby="decision-constraints-count"
                               maxlength="1200" rows="3"
                               data-i18n-placeholder="decision_constraints_placeholder"
@@ -783,7 +784,7 @@
                   </label>
                   <label class="decision-context__wide">
                     <span data-i18n="decision_success_criteria">Success criteria or decision thresholds</span>
-                    <textarea id="decision-success-criteria" data-context-field="success_criteria"
+                    <textarea id="decision-success-criteria" dir="auto" data-context-field="success_criteria"
                               aria-describedby="decision-success-criteria-count"
                               maxlength="1200" rows="3"
                               data-i18n-placeholder="decision_success_criteria_placeholder"
@@ -792,7 +793,7 @@
                   </label>
                   <label>
                     <span data-i18n="decision_success_authority">Criteria authority</span>
-                    <select id="decision-success-authority" data-context-field="success_criteria_authority">
+                    <select id="decision-success-authority" dir="auto" data-context-field="success_criteria_authority">
                       <option value="" data-i18n="decision_success_unconfirmed">Not confirmed by the decision owner</option>
                       <option value="owner_approved" data-i18n="decision_success_approved">Explicitly approved by the decision owner</option>
                     </select>

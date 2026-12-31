@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from academic_agent.run_output import save_error, save_report
+from academic_agent.run_output import save_error, save_report, save_scores
 
 
 class RunOutputTests(TestCase):
@@ -33,6 +33,22 @@ class RunOutputTests(TestCase):
             "limitations": ["Synthetic persistence fixture only."],
         }
         (run_directory / filename).write_text(json.dumps(payload), encoding="utf-8")
+
+    @staticmethod
+    def _saved_reason(item: str, score: float, rationale: str) -> str:
+        """The reason of one scored item, as save_scores writes it."""
+
+        score_field = {
+            "patent": "patent_strength",
+            "market": "market_accessibility",
+            "evidence": "evidence_confidence",
+        }.get(item, f"{item}_score")
+        payload = {score_field: score, f"{item}_rationale": rationale}
+        with TemporaryDirectory() as temporary_directory:
+            path = save_scores(
+                json.dumps(payload), run_id="own-score", output_root=Path(temporary_directory)
+            )
+            return json.loads(path.read_text(encoding="utf-8"))[f"{item}_rationale"]
 
     def test_each_save_uses_an_independent_directory(self) -> None:
         with TemporaryDirectory() as temporary_directory:
@@ -424,6 +440,58 @@ class RunOutputTests(TestCase):
         for field, text in unchanged.items():
             with self.subTest(field=field):
                 self.assertEqual(saved[field], text)
+
+    def test_an_items_own_score_is_written_on_the_shown_scale(self) -> None:
+        cases = [
+            # The four rows of issue 1771.
+            ("trl", 7.6, "定在系統已於真實環境運作但規模化尚未驗證的 76。",
+             "定在系統已於真實環境運作但規模化尚未驗證的 7.6。"),
+            ("mrl", 7.5, "無法支撐低速率量產已驗證的 80 以上區間，故評為 75。",
+             "無法支撐低速率量產已驗證的 8 以上區間，故評為 7.5。"),
+            ("patent", 2.8, "精査を前提に28とした。", "精査を前提に2.8とした。"),
+            ("trl", 7.5, "Le score de 75 traduit une validation.",
+             "Le score de 7.5 traduit une validation."),
+            # What may close the clause, in other languages.
+            ("trl", 7.5, "실증 결과를 반영해 75로 평가했다.", "실증 결과를 반영해 7.5로 평가했다."),
+            ("market", 3, "근거가 제한되어 30으로 정했다.", "근거가 제한되어 3으로 정했다."),
+            ("evidence", 3.5, "सीमित प्रमाण के कारण इसे 35 रखा गया।",
+             "सीमित प्रमाण के कारण इसे 3.5 रखा गया।"),
+            ("evidence", 3.5, "इसलिए अंक 35।", "इसलिए अंक 3.5।"),
+            ("mrl", 6, "量産前のため60と評価する。", "量産前のため6と評価する。"),
+            ("trl", 4, "Held at 40, given (40) and 40; so 40", "Held at 4, given (4) and 4; so 4"),
+            # Right after a word for "score".
+            ("trl", 7.5, "La puntuación de 75 refleja pruebas.", "La puntuación de 7.5 refleja pruebas."),
+            ("trl", 7.5, "A pontuação de 75 reflete testes.", "A pontuação de 7.5 reflete testes."),
+            ("trl", 7.5, "Il punteggio di 75 riflette i test.", "Il punteggio di 7.5 riflette i test."),
+            ("trl", 7.5, "Die Punktzahl von 75 spiegelt Tests.", "Die Punktzahl von 7.5 spiegelt Tests."),
+            ("trl", 7.5, "Оценка 75 отражает испытания.", "Оценка 7.5 отражает испытания."),
+            ("trl", 7.5, "स्कोर 75 परीक्षण दर्शाता है।", "स्कोर 7.5 परीक्षण दर्शाता है।"),
+            # A tier is rescaled whatever the item's own score.
+            ("trl", 6, "未达到 40 区间的上限", "未达到 4 区间的上限"),
+            ("trl", 6, "屬於 85 以下區間", "屬於 8.5 以下區間"),
+        ]
+        for item, score, rationale, expected in cases:
+            with self.subTest(rationale=rationale):
+                self.assertEqual(self._saved_reason(item, score, rationale), expected)
+                self.assertEqual(self._saved_reason(item, score, expected), expected)
+
+    def test_figures_that_are_not_the_items_score_keep_their_numbers(self) -> None:
+        cases = [
+            (4, "A 40 MW plant, 40 % of it built; 由 40 下修至 38"),
+            (4, "Un score de 40 % ou de 40,5 et 40.5."),
+            (4, "로봇 40로봇 규모, 40 로트"),
+            (2.5, "Una patente de 25 años."),
+            (7.5, "Costs $75, €75, US$75 and ￥75; 2.75, 1,75 and A75, É75."),
+            (7.5, "Between 70-75, 70\u201375, 3/75, or 175."),
+            # Not ten times the item's score, and no tier.
+            (6, "Le score de 75 traduit 75."),
+            (6, "評為 75。"),
+            # A range keeps both of its ends.
+            (6, "屬於 60 至 80 區間，或 40-60 區間，或 40～60 區間"),
+        ]
+        for score, rationale in cases:
+            with self.subTest(rationale=rationale):
+                self.assertEqual(self._saved_reason("trl", score, rationale), rationale)
 
     def test_reviewer_notes_uses_run_directory(self) -> None:
         from academic_agent.run_output import save_reviewer_notes
