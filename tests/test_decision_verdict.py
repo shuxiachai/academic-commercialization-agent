@@ -1179,6 +1179,81 @@ def test_statements_that_disagree_are_reported_as_disagreeing_and_none_is_chosen
         ("defer", "Executive Summary"), ("conditional_go", "5. Recommendations")]
 
 
+_HINDI_DEFER = (
+    "निर्णय: उपलब्ध साक्ष्य के आधार पर आपूर्ति किए गए निर्णय के लिए DEFER — मॉड्यूल का डेटा नहीं मिला।"
+)
+
+
+@pytest.mark.parametrize("verdict, sentence", [
+    ("conditional_go", "Conclusion de mode decision_support : GO, encadré par les conditions probatoires "
+                       "explicitées à la section 5."),
+    ("conditional_go", "Conclusion : GO, assorti de trois conditions."),
+    ("conditional_go", "Décision en mode aide à la décision : GO, assortie d'une condition."),
+    ("conditional_go", "Conclusion: GO, bounded by the evidence conditions set out in section 5."),
+    ("go", "Décision de mode `decision_support` : GO."),
+    ("defer", "Recommandation du mode d'aide à la décision : DEFER."),
+    ("go", "Conclusion : GO, car les conditions sont réunies."),
+    ("go", "Conclusion : GO, assorti d'aucune condition."),
+    ("go", "Conclusion: GO, bounded by no conditions."),
+    ("defer", _HINDI_DEFER),
+    ("defer", "साक्ष्य अपर्याप्त हैं, और निष्कर्ष DEFER है।"),
+    ("defer", "**अंतिम निष्कर्ष:** DEFER (स्थगित) [A1]।"),
+    ("no_go", "सिफ़ारिश: NO_GO।"),
+    ("no_go", "सि\u095eारिश: NO-GO।"),
+    ("go", "अनुशंसा: GO।"),
+    ("go", "निष्कर्ष GO है।"),
+    ("conditional_go", "निर्णय: CONDITIONAL GO।"),
+    ("conditional_go", "निर्णय: सशर्त GO।"),
+    ("conditional_go", "निर्णय: GO, बशर्ते पायलट सफल हो।"),
+    ("conditional_go", "निर्णय: GO, शर्तों के साथ।"),
+    ("conditional_go", "निर्णय: GO, तीन शर्तों के साथ।"),
+    ("conditional_go", "निर्णय: GO, लेकिन शर्तों के साथ।"),
+    ("conditional_go", "निर्णय: GO (तीन शर्तों के साथ)।"),
+    ("conditional_go", "निर्णय: GO, कुछ शर्तों के अधीन।"),
+    ("conditional_go", "निर्णय: GO, शर्त यह है कि पायलट सफल हो।"),
+    ("conditional_go", "निर्णय: GO, पायलट की सफलता पर निर्भर।"),
+    ("conditional_go", "निर्णय: GO, केवल सीमित पायलट के लिए।"),
+    ("conditional_go", "निष्कर्ष GO है, बशर्ते पायलट सफल हो।"),
+    ("conditional_go", "निष्कर्ष GO है, शर्तों के साथ।"),
+    ("go", "निर्णय: GO, बिना किसी शर्त के।"),
+    ("go", "निर्णय: GO, किसी शर्त के अधीन नहीं।"),
+    ("go", "निर्णय: GO, क्योंकि पेटेंट की शर्तें स्पष्ट हैं।"),
+])
+def test_french_with_a_mode_and_hindi_conclusions_are_read(verdict, sentence):
+    """#1729: both reports stated a conclusion and the card said that none was found."""
+    found = _one(sentence)
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
+@pytest.mark.parametrize("sentence", [
+    "यदि भारत का अध्ययन मिलता है तो निष्कर्ष GO है।",
+    "यदि अध्ययन मिलता है, निष्कर्ष GO है।",
+    "निष्कर्ष DEFER नहीं है।",
+    "निर्णय: DEFER नहीं।",
+    "निर्णय: क्या DEFER उचित है।",
+    "निर्णय: GO या DEFER।",
+    "निर्णय: GO/NO_GO/DEFER में से एक।",
+    "निर्णय: NO_GO, यदि हानि 3% से अधिक हो।",
+    "निर्णय: GO झिल्ली पर आधारित है।",
+    "निर्णय: अभी बाकी है। DEFER एक विकल्प है।",
+    "निर्णय: " + "साक्ष्य " * 12 + "DEFER।",
+])
+def test_a_hindi_condition_denial_or_choice_is_no_conclusion(sentence):
+    assert _one(sentence)["status"] == "not_stated"
+
+
+def test_a_go_beside_a_conditional_go_is_the_conditional_one():
+    """#1729: section 5 repeats the summary's GO without its condition."""
+    condition = "Conclusion: GO, subject to checks."
+    report = _report("**Decision:** GO.") + f"\n## 5. Recommendations\n\n{condition}\n\nDecision: GO.\n"
+    found = find_verdict(report)
+    assert (found["status"], found["verdict"]) == ("stated", "conditional_go")
+    assert (found["statement"], found["section"]) == (condition, "5. Recommendations")
+    assert len(found["statements"]) == 3
+    assert find_verdict(report + "\nDecision: DEFER.\n")["status"] == "conflicting"
+    assert find_verdict(_report("Decision: GO.", "Decision: DEFER."))["status"] == "conflicting"
+
+
 def test_the_gates_of_the_action_plan_do_not_disagree_with_the_conclusion():
     """The contract asks for a gated plan with pass thresholds and stop
     criteria beside the conclusion. Read as conclusions, its gates would turn
