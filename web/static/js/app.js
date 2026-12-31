@@ -2684,16 +2684,21 @@ $("#compose-form").addEventListener("submit", async (e) => {
     $("#plan-start")?.focus();
     return;
   }
-  if (
-    needsScopeWarning(submittedTopic, { hasPaper: Boolean(attachedPaper) })
-    && !confirm(t("confirm_broad_topic"))
-  ) return;
   if (previewApplies()) {
     await previewPlan(submittedTopic);
     return;
   }
+  if (warnAboutScope(submittedTopic) && !confirm(t("confirm_broad_topic"))) return;
   await submitAssessment(submittedTopic, null);
 });
+
+function warnAboutScope(submittedTopic) {
+  const context = readDecisionContext();
+  return needsScopeWarning(submittedTopic, {
+    hasPaper: Boolean(attachedPaper),
+    hasScenario: Boolean(context?.asset_description && context.target_application),
+  });
+}
 
 // Whether the run button first shows the planner's reading of the topic.
 // A code holder previews on the deployment's key. An account previews on
@@ -2973,6 +2978,9 @@ function renderPlan() {
     ? label(planState.own ? "lede_own" : planState.funded ? "lede_funded" : "lede")
     : label(failureKey).replace("{reason}", planState.reason || "—");
   planPanel.append(planNode("p", "plan-panel__lede", message));
+  if (warnAboutScope(planState.topic)) {
+    planPanel.append(planNode("p", "plan-panel__lede", t("plan_broad_topic")));
+  }
   if (planState.paper) {
     const paper = planNode("p", "plan-panel__lede", label("identified_paper").replace("{title}", () => planState.paper));
     paper.id = "plan-paper";
