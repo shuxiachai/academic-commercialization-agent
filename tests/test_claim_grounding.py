@@ -1077,6 +1077,48 @@ class ScreenEdgeTests(TestCase):
                 )
                 self.assertEqual(check_report(report).checks[0].status, expected_status)
 
+    def test_ascii_plus_minus_uncertainty_matches_unicode_sign(self):
+        """#1829: +/-, + / -, +/− and +- are read as attached uncertainty like ±."""
+        expected = checkable_figures("578.9 ± 15.2 mg/g")
+        for variant in (
+            "578.9 +/- 15.2 mg/g",
+            "578.9 + / - 15.2 mg/g",
+            "578.9 +/− 15.2 mg/g",
+            "578.9 +- 15.2 mg/g",
+            "(578.9 +/- 15.2) mg/g",
+        ):
+            with self.subTest(variant=variant):
+                self.assertEqual(checkable_figures(variant), expected)
+
+        self.assertEqual(checkable_figures("temperature of -20 °C"), [("-20", "°c")])
+        self.assertEqual(checkable_figures("2+ -3 kg"), [("-3", "kg")])
+        self.assertEqual(checkable_figures("C++ 5 kg"), [("5", "kg")])
+
+        report = _Report(
+            findings=[_Finding("F1", "Operated at 578.9 +/- 15.2 °C.", ["A1"])],
+            sources=[_Source("A1", _abstract("Samples were held at 578.9 ± 15.2 °C."))],
+        )
+        self.assertEqual(check_report(report).checks[0].status, "grounded")
+
+        # Sibling ± guards in list/range source extraction and written-figure formatting
+        # treat +/- and +- the same as ± (never creating false support for "5%").
+        for source_text in ("5 and 10 +/- 1%", "5 to 10 +/- 1%", "5 +/- 1 to 10%"):
+            with self.subTest(source_text=source_text):
+                false_support = _Report(
+                    findings=[_Finding("F1", "Achieved 5% gain.", ["A1"])],
+                    sources=[_Source("A1", _abstract(f"Measured {source_text} across runs."))],
+                )
+                self.assertEqual(check_report(false_support).checks[0].status, "ungrounded")
+
+        ungrounded_bracket = _Report(
+            findings=[_Finding("F1", "The strength was (5.2 +/- 0.3) MPa.", ["A1"])],
+            sources=[_Source("A1", _abstract("The strength was 9.0 MPa."))],
+        )
+        self.assertEqual(
+            check_report(ungrounded_bracket).checks[0].as_dict()["ungrounded_figures"],
+            ["(5.2 +/- 0.3) MPa"],
+        )
+
     def test_readable_figures_are_checked_even_when_another_figure_is_unreadable(self):
         missing_readable = check_report(_Report(
             findings=[_Finding("F1", "Reached 1.5 ppm and 73.67% inhibition.", ["A1"])],
