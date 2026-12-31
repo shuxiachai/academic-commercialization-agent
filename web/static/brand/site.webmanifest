@@ -1,0 +1,17 @@
+{
+  "name": "Academic Commercialization Assessment",
+  "short_name": "ACA",
+  "start_url": "/",
+  "display": "browser",
+  "icons": [
+    { "src": "/static/brand/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/brand/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

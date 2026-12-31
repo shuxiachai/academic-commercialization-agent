@@ -135,7 +135,7 @@ def indexable(path: str) -> bool:
     crawler or assistant reads to find them. Exact matches: "/samples/" and
     "/samples/<a name that is not listed>" are not the pages above.
     """
-    if path.startswith("/static/") or path in ("/robots.txt", "/sitemap.xml", "/llms.txt"):
+    if path.startswith("/static/") or path in ("/robots.txt", "/sitemap.xml", "/llms.txt","/favicon.ico"):
         return True
     return any(path == listed for listed, _ in public_paths())
 
