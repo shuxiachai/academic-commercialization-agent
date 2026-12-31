@@ -5026,7 +5026,10 @@ def _date_market_pages(
         if future.exception() is not None:
             notes.append(f"{source.source_id}: page could not be read")
             continue
-        found, _method = future.result()
+        found, method = future.result()
+        if found is None and method == "unread":
+            notes.append(f"{source.source_id}: page could not be read")
+            continue
         if found is None or found > accessed_date:
             notes.append(f"{source.source_id}: no publication date found")
             continue

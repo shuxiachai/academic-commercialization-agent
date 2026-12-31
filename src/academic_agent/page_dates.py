@@ -9,7 +9,10 @@ explicit statements, never prose:
 - JSON-LD ``datePublished`` (any object, including inside ``@graph``);
 - publication-time ``<meta>`` tags (``article:published_time`` and the like);
 - ``itemprop="datePublished"`` on an element;
-- a full ``/YYYY/MM/DD/`` date in the URL path.
+- a full ``/YYYY/MM/DD/`` date in the URL path;
+- a full ``YYYY-MM-DD`` date at the very end of the URL path, as in
+  ``/news/some-title-2026-08-12``. The end of a range of dates is not read:
+  it says how long an event lasts.
 
 Modification dates are not publication dates and are ignored, as are
 partial dates (a year, or a year and month), which would have to be
@@ -45,6 +48,8 @@ _META_NAMES = frozenset({
 })
 _ISO_DATE = re.compile(r"^\s*(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])")
 _URL_DATE = re.compile(r"/((?:19|20)\d{2})/(0[1-9]|1[0-2])/(0[1-9]|[12]\d|3[01])(?:/|$)")
+_URL_END_DATE = re.compile(r"(?<!\d{4}-\d{2}-\d{2})(?<!\d{4}-\d{2}-\d{2}-to)"
+                           r"[/_-](\d{4})-(\d{2})-(\d{2})(?:\.html)?/?$")
 
 
 # Pages whose stated publication date describes the page, not its content:
@@ -157,11 +162,13 @@ def date_from_html(html: str, url: str, accessed: date) -> tuple[date | None, st
 
 
 def date_from_url(url: str, accessed: date) -> tuple[date | None, str]:
-    match = _URL_DATE.search(urlsplit(url).path)
-    if match is None:
-        return None, "none"
-    parsed = _parse(f"{match[1]}-{match[2]}-{match[3]}", accessed)
-    return (parsed, "url_path") if parsed is not None else (None, "none")
+    path = urlsplit(url).path
+    for pattern in (_URL_DATE, _URL_END_DATE):
+        match = pattern.search(path)
+        parsed = _parse(f"{match[1]}-{match[2]}-{match[3]}", accessed) if match else None
+        if parsed is not None:
+            return parsed, "url_path"
+    return None, "none"
 
 
 def fetch_html(url: str) -> str | None:
@@ -190,9 +197,14 @@ def fetch_html(url: str) -> str | None:
 
 
 def page_publication_date(url: str, accessed: date | None = None) -> tuple[date | None, str]:
-    """(date, method) for a URL; the URL path alone when the page cannot be read."""
+    """(date, method) for a URL; the URL path alone when the page cannot be read.
+
+    ``(None, "unread")`` means that the page could not be read and its address
+    has no date, ``(None, "none")`` that the page was read and states none.
+    """
     accessed = accessed or datetime.now().date()
     html = fetch_html(url)
     if html is None:
-        return date_from_url(url, accessed)
+        found, method = date_from_url(url, accessed)
+        return (found, method) if found is not None else (None, "unread")
     return date_from_html(html, url, accessed)
