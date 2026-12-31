@@ -1967,6 +1967,68 @@ class MarketEstimatesTests(unittest.TestCase):
                 rows = self._run(estimates=_market(("Lignin Carbon Fiber Market", summary, "A")))["estimates"]["rows"]
                 self.assertEqual([(r["figure"], r["year"]) for r in rows], expected)
 
+    def _figures(self, summary):
+        rows = self._run(estimates=_market(("Desalination Market", summary, "A")))["estimates"]["rows"]
+        return [(r["figure"], r["year"]) for r in rows]
+
+    def test_the_cost_of_one_project_is_not_a_market_size(self):
+        """Production, 2026-12-31: what two plants cost was listed as two markets (#1827)."""
+        for summary in (
+            "The plant has an estimated investment cost of […] USD 418 million.",
+            "It announced plans for an approximately USD 400 million integrated … facility.",
+            "Construction costs are about USD 90 million.",
+            "The capital cost was more than USD 2 billion.",
+            "The project cost is estimated at USD 75 million.",
+            "The developer puts the capex at USD 60 million.",
+            "Capital expenditure of USD 45 million is planned.",
+            "A total investment of nearly USD 1.2 billion is planned.",
+            "The group will spend USD 300 million on two new plants.",
+            "They opened a USD 80 million research and testing complex.",
+            "The USD 500 million projects start in 2027.",
+        ):
+            with self.subTest(summary=summary):
+                self.assertEqual(self._figures(summary), [])
+
+    def test_a_market_that_mentions_plants_or_costs_stays_in_the_table(self):
+        for summary, expected in (
+            ("The desalination plant market reached USD 17.5 billion in 2025.", ("USD 17.5 billion", "2025")),
+            ("It is a USD 5 billion power plant market.", ("USD 5 billion", None)),
+            ("It is a USD 5 billion industrial complex sector.", ("USD 5 billion", None)),
+            ("It is a USD 5 billion plant-based food business.", ("USD 5 billion", None)),
+            ("The market was USD 5 billion in 2025 as projects resumed.", ("USD 5 billion", "2025")),
+            ("The market was USD 5 billion, and plants are being built.", ("USD 5 billion", None)),
+            ("The market was USD 5 billion last year, and plants are being built.", ("USD 5 billion", None)),
+            ("The market was USD 5 billion. Plants are being built.", ("USD 5 billion", None)),
+            ("Lower project costs lifted the market to USD 5 billion.", ("USD 5 billion", None)),
+            ("The market is worth USD 5 billion and one in every six plants is new.", ("USD 5 billion", None)),
+        ):
+            with self.subTest(summary=summary):
+                self.assertEqual(self._figures(summary), [expected])
+
+    def test_an_amount_the_market_grows_to_is_for_the_last_year_of_the_range(self):
+        """Production, 2026-12-31: the amount for 2032 was listed under 2026 (#1827)."""
+        tail = ", growing at a CAGR of 7.9% from 2026 to 2032."
+        for summary, expected in (
+            ("It is projected to reach US$ 31.03 billion" + tail, [("US$ 31.03 billion", "2032")]),
+            ("It will hit about USD 9 billion" + tail, [("USD 9 billion", "2032")]),
+            ("It may surpass USD 9 billion" + tail, [("USD 9 billion", "2032")]),
+            ("It should exceed USD 9 billion" + tail, [("USD 9 billion", "2032")]),
+            ("It is set to grow to USD 9 billion" + tail, [("USD 9 billion", "2032")]),
+            ("It is set to rise to a value of USD 9 billion" + tail, [("USD 9 billion", "2032")]),
+            ("It was valued at USD 5 billion in 2025 and is projected to reach USD 9 billion by 2032, "
+             "at a CAGR of 8% from 2026 to 2032", [("USD 5 billion", "2025"), ("USD 9 billion", "2032")]),
+            # Not the amount at the end of the range, or not certain that it is.
+            ("It is worth USD 9 billion" + tail, [("USD 9 billion", "2026")]),
+            ("It is to reach new highs from USD 9 billion" + tail, [("USD 9 billion", "2026")]),
+            ("It is to reach USD 9 billion, says a study from 2026 to 2032.", [("USD 9 billion", "2026")]),
+            ("It is to reach USD 9 billion by 2030" + tail, [("USD 9 billion", "2030")]),
+            ("It is to reach USD 9 billion" + tail.replace(", ", ". It is ", 1), [("USD 9 billion", None)]),
+            ("It is to reach USD 9 billion, up from USD 6 billion" + tail,
+             [("USD 9 billion", None), ("USD 6 billion", "2026")]),
+        ):
+            with self.subTest(summary=summary):
+                self.assertEqual(self._figures(summary), expected)
+
     def test_a_long_market_name_is_labelled_in_full(self):
         found = self._run(estimates=_market(
             ("Extracellular Vesicles Based Liquid Biopsy Market – Global Forecast to 2030",

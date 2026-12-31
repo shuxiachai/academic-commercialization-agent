@@ -757,6 +757,14 @@ const REGION_RE = /\b(?:North America|Europe|Asia[- ]Pacific|Latin America|Middl
 const SHARE_AFTER_RE = /\b\d+(?:\.\d+)?%\s+(?:market\s+)?share\b/iu;
 const SEGMENT_SHARE_BEFORE_RE = /\b(?:accounted\s+for|held|captured)\b.*\b\d+(?:\.\d+)?%\s+of\b.*\b(?:market|revenue)\b/iu;
 
+// The cost of one project is no market size either: "an estimated investment
+// cost of about USD 418 million", "a USD 400 million integrated facility". "A
+// USD 5 billion power plant market" is one, and so is an amount with its own
+// year ("USD 5 billion in 2025 as projects ...").
+const SMALL_WORDS = "(?:(?:a|an|the|of|at|is|are|was|were|be|to|up|about|around|approximately|roughly|nearly|almost|over|some|more|than|estimated|[^\\sA-Za-z0-9]+)\\s+)*";
+const PROJECT_COST_BEFORE_RE = new RegExp(`\\b(?:(?:investment|construction|capital|project)\\s+costs?|capital\\s+expenditures?|capex|total\\s+investment)\\s+${SMALL_WORDS}$`, "iu");
+const PROJECT_AFTER_RE = /^\s+(?:(?!20\d{2}\b)[A-Za-z0-9'’…-]+\s+){0,4}(?:facility|facilities|plants?|projects?|complex(?:es)?)(?![\w-])(?!\s+(?:market|industry|sector)\b)/iu;
+
 function nonMarketAmount(text, start, end) {
   const [from, to] = estimateWindow(text, start, end);
   const before = text.slice(from, start);
@@ -768,6 +776,7 @@ function nonMarketAmount(text, start, end) {
   const sentAfter = text.slice(end, sentTo);
   if (REGION_RE.test(sentBefore) && SHARE_AFTER_RE.test(sentAfter)) return true;
   if (SEGMENT_SHARE_BEFORE_RE.test(sentBefore)) return true;
+  if (PROJECT_COST_BEFORE_RE.test(sentBefore) || PROJECT_AFTER_RE.test(sentAfter)) return true;
   return false;
 }
 
@@ -781,9 +790,23 @@ function estimateLayout(text, start, end) {
   return "neither";
 }
 
+// "Projected to reach USD 31.03 billion, growing at a CAGR of 7.9% from 2026 to
+// 2032": the amount is for the last year of the range, unless another year or
+// amount stands before it.
+const GROWS_TO_BEFORE_RE = /\b(?:reach|hit|surpass|exceed|(?:grow|rise)\s+to)\s+(?:(?!from\b)[A-Za-z]+\s+){0,6}$/iu;
+const GROWTH_RANGE_RE = /^(.*?\bCAGR\b.*?)\bfrom\s+20\d{2}\s+to\s+(20\d{2})\b/iu;
+
+function growthRangeEnd(text, start, end) {
+  const [from, to] = estimateSentence(text, start, end);
+  const range = text.slice(end, to).match(GROWTH_RANGE_RE);
+  if (!range || !GROWS_TO_BEFORE_RE.test(text.slice(from, start))) return null;
+  if (ESTIMATE_YEAR_RE.test(range[1]) || range[1].search(ESTIMATE_RE) !== -1) return null;
+  return range[2];
+}
+
 // The year for an amount inside its own sentence, following the summary's
-// layout ("year-first", "amount-first", or "neither": first year after it,
-// else last one before it).
+// layout ("year-first", "amount-first", or "neither": the end of a growth
+// range, else first year after it, else last one before it).
 function estimateYear(text, start, end, layout = "neither") {
   const [from, to] = estimateWindow(text, start, end);
   if (layout === "year-first") {
@@ -794,6 +817,8 @@ function estimateYear(text, start, end, layout = "neither") {
     const match = text.slice(end, to).match(YEAR_AFTER_LABEL_RE);
     return match ? match[1] : null;
   }
+  const rangeEnd = growthRangeEnd(text, start, end);
+  if (rangeEnd) return rangeEnd;
   const after = text.slice(end, to).match(ESTIMATE_YEAR_RE);
   if (after) return after[1];
   const before = [...text.slice(from, start).matchAll(ESTIMATE_YEARS_RE)];
