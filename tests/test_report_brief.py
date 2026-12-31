@@ -1210,6 +1210,44 @@ def test_french_spanish_and_hindi_lines_about_the_report_are_not_in_the_brief():
     _same(cases)
 
 
+def test_a_spanish_and_an_arabic_section_that_open_with_mode_and_owner_give_the_route_or_the_gate():
+    """#1773: "Modo de evaluación", "Propietario de la decisión" and "مالك القرار"
+    were the first step, and "البوابة 1" was not read as a gate."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    spanish = (
+        "## 5. Oportunidades de comercialización y recomendaciones\n\n"
+        "**Modo de evaluación:** apoyo a la decisión.\n\n"
+        "**Propietario de la decisión:** la oficina de transferencia.\n\n"
+        "**Ruta de comercialización primaria (única):** licenciar el sensor a un fabricante.\n\n"
+        "- **Puerta 1 — Evidencia de campo:** ensayo en dos parcelas.\n"
+    )
+    spanish_gate = "Puerta 1 — Evidencia de campo"
+    route = "Licenciar el sensor a un fabricante."
+    arabic = (
+        "## 5. فرص التسويق التجاري والتوصيات\n\n"
+        "**مالك القرار:** مكتب نقل التقنية.\n\n"
+        "**المسار التجاري الأساسي الواحد:** ترخيص المستشعر لشركة مصنّعة.\n\n"
+        "- **البوابة 1 — أدلة ميدانية:** اختبار في موقعين.\n"
+    )
+    arabic_gate = "البوابة 1 — أدلة ميدانية"
+    arabic_route = "ترخيص المستشعر لشركة مصنّعة."
+    expected = [(spanish, None, route), (spanish, "defer", spanish_gate),
+                (arabic, None, arabic_route), (arabic, "defer", arabic_gate)]
+    expected += [(spanish.replace("Propietario de la decisión", owner), None, route)
+                 for owner in ("Responsable de la decisión", "Titular responsable de la decisión")]
+    expected += [(spanish.replace("comercialización primaria (única)", "comercialización principal"), None, route)]
+    expected += [(arabic.replace("الأساسي الواحد", name), None, arabic_route)
+                 for name in ("الأساسي", "الرئيسي الواحد", "الأساسي المقترح")]
+    # Without a route or a gate the introductions alone are not a step.
+    intro = "\n\n".join(spanish.split("\n\n")[:3])
+    expected += [(intro, None, "Fallback opportunity")]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict} for markdown, verdict, _ in expected]
+    for case, page, (_, verdict, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict=verdict)
+        assert (ours["next"], page["next"]) == (step, step)
+    _same(cases)
+
+
 def test_a_route_line_that_introduces_its_reasons_keeps_the_route():
     scores = {"overall_score": 50.0}
     en_reason = "- The industry has entered mass production."

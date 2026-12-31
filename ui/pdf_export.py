@@ -169,7 +169,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: for ten more languages, not only in English and Chinese.
 #: v45: the automated-checks line names the checks that do not cover the report
 #: apart from those that could not give a result.
-DISPLAY_MARK = "report-display:v45"
+#: v46: the brief skips the Spanish and Arabic mode and decision-owner lines and
+#: reads "Ruta de comercialización primaria", "المسار التجاري الأساسي" and "البوابة 1".
+DISPLAY_MARK = "report-display:v46"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
