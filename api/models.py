@@ -285,7 +285,8 @@ class DecisionStatement(BaseModel):
         description="Up to two sentences after it in the same paragraph: the reasons "
                     "and conditions the writer put beside it. For a statement that is a "
                     "paragraph of its own, the first two of the paragraph right below it "
-                    "in the same section. Quoted, not chosen.",
+                    "in the same section. They end before points numbered "
+                    "\"(1) ... (2) ...\", which are items. Quoted, not chosen.",
     )
     needle: str = Field(description="Text of the statement with no citation in it, for finding its paragraph on a page.")
     bare: bool = Field(
@@ -296,13 +297,16 @@ class DecisionStatement(BaseModel):
     items: list[str] = Field(
         default_factory=list,
         description="Where the quoted passage ends with a colon: every top-level entry of the "
-                    "list right under it, as written. Quoted, not chosen.",
+                    "list right under it, as written. Where its paragraph goes on "
+                    "\"(1) ... (2) ...\": those points, of the last one only the first "
+                    "sentence. Quoted, not chosen.",
     )
     ordered: bool = Field(False, description="Whether that list is numbered.")
     listed: int | None = Field(
         None,
         description="How many entries that list has (0: the passage ends with a colon and no list "
-                    "is right under it). None where the passage does not end with a colon.",
+                    "is right under it). None where the passage neither ends with a colon nor "
+                    "goes on with numbered points.",
     )
     nested: bool = Field(
         False,
