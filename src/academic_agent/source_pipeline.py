@@ -794,6 +794,31 @@ class SearchAudit(BaseModel):
     rejected_reasons: list[str] = Field(default_factory=list)
 
 
+# The search log's own marks. Only these are read as one: a query a person typed
+# can start with a bracket too ("[18F]FDG PET imaging").
+_AUDIT_MARK = re.compile(
+    r"^\[(?P<mark>OA-Recent|OA-Cited|OA-Syn|S2|PubMed|PubMed-MeSH: ?(?P<terms>[^\]]*)|arXiv|Lens\.org"
+    r"|OA-Syn:.*|OA-Cluster:[^\]]*|OA-Snowball|Relaxed-Title-Gate|Serper-Fallback"
+    r"|Relevance-Filter|Relevance-Recovery-Filter|Duplicate-Check|Deferred-Promotion"
+    r"|Page-Dates|Patent-Applicants|Patent-Dates)\](?: (?P<phrase>.*))?$", re.S)
+_SEARCHED_IN = {
+    "OA-Recent": "OpenAlex, newest first", "OA-Cited": "OpenAlex, most cited first",
+    "OA-Syn": "OpenAlex, most cited first", "S2": "Semantic Scholar", "PubMed": "PubMed",
+    "arXiv": "arXiv", "Lens.org": "Lens.org",
+}
+
+
+def _search_sent(query: str) -> str | None:
+    """A row of the search log as a reader is told of it, or None when it is no search."""
+    row = _AUDIT_MARK.match(query)
+    if row is None:
+        return query
+    if row["terms"]:
+        return f"PubMed, subject headings: {row['terms']}"
+    database = _SEARCHED_IN.get(row["mark"])
+    return f"{database}: {row['phrase']}" if database and row["phrase"] else None
+
+
 class _NoQueryAnswered(SourceCollectionError):
     """Every web query of a pass failed; ``audits`` names the ones that were sent."""
 
@@ -891,15 +916,18 @@ class SourceCollection(BaseModel):
             raise ValueError(f"Unsupported source prefix: {prefix}") from exc
 
     def queries_for_prefix(self, prefix: str) -> list[str]:
+        """The searches the log says were sent, or the planned ones when it has none."""
         mapping = {
-            "A": self.academic_queries,
-            "P": self.patent_queries,
-            "M": self.market_queries,
+            "A": ("academic", self.academic_queries),
+            "P": ("patent", self.patent_queries),
+            "M": ("market", self.market_queries),
         }
         try:
-            return list(mapping[prefix])
+            domain, planned = mapping[prefix]
         except KeyError as exc:
             raise ValueError(f"Unsupported source prefix: {prefix}") from exc
+        sent = [_search_sent(row.query) for row in self.audit if row.domain == domain]
+        return list(dict.fromkeys(query for query in sent if query)) or list(planned)
 
     def crew_inputs(self) -> dict[str, str]:
         from academic_agent.evidence import _REQUIRED_REPORT_HEADINGS
@@ -1006,13 +1034,13 @@ class SourceCollection(BaseModel):
             "patent_assignees_json": json.dumps(self.patent_assignees, ensure_ascii=False),
             "market_sources_json":   dump_sources(self.market_sources),
             "academic_search_queries_json": json.dumps(
-                self.academic_queries, ensure_ascii=False
+                self.queries_for_prefix("A"), ensure_ascii=False
             ),
             "patent_search_queries_json": json.dumps(
-                self.patent_queries, ensure_ascii=False
+                self.queries_for_prefix("P"), ensure_ascii=False
             ),
             "market_search_queries_json": json.dumps(
-                self.market_queries, ensure_ascii=False
+                self.queries_for_prefix("M"), ensure_ascii=False
             ),
         }
 
