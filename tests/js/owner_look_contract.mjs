@@ -8,7 +8,8 @@
  */
 import fs from "node:fs";
 import vm from "node:vm";
-import { createLimitTracker } from "../../web/static/js/field_limit.js";
+import { createLimitTracker, fieldMaxLength } from "../../web/static/js/field_limit.js";
+import * as formLink from "../../web/static/js/form_link.js";
 import { markTopicLanguage } from "../../web/static/js/topic.js";
 
 const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
@@ -46,7 +47,7 @@ const get = (selector) => {
 const context = vm.createContext({
   api: { pendingReceiptKeys: () => [], receiptStorageDegraded: () => false, discardBrowserKeys: () => true,
     getSessionToken: () => null, getAccessCode: () => null, getByok: () => null, getByokRuns: () => [] },
-  runView: { ...actualRunView }, sidebar: {}, result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker,
+  runView: { ...actualRunView }, sidebar: {}, result: { createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }) }, needsScopeWarning: () => false, markTopicLanguage, createLimitTracker, fieldMaxLength, ...formLink,
   createPaidReceipts: () => ({ subscribe() {}, state: () => ({ active: false }), begin: () => () => {},
     acknowledge: () => false }),
   i18n: { t: actualI18n.t, language: actualI18n.language, apply() {}, pageTitle: actualI18n.pageTitle },

@@ -159,7 +159,10 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: المرحلة/단계/里程碑 gate labels.
 #: v40: the brief skips French, Spanish and Hindi sentences about the report itself
 #: and reads "Itinéraire principal" and a Hindi label closed by "।".
-DISPLAY_MARK = "report-display:v40"
+#: v41: the decision card finds the conclusion of a Hindi report and of a French one
+#: that names the mode, and takes a GO beside a conditional GO as a conditional GO.
+#: v42: a Hindi report shows the patent disclaimer in Hindi instead of English.
+DISPLAY_MARK = "report-display:v42"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

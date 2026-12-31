@@ -71,6 +71,10 @@ _CONDITIONAL_BEFORE = r"(?:CONDITIONAL|Conditional|conditional|QUALIFIED|Qualifi
 # "GO（推进），若阶段 2 通过", "NO_GO（否决）的触发条件".
 _SHORT_GLOSS = r"(?:[（(][^）)]{1,12}[）)])"
 _AFTER_SEP = r"(?:[,，(（]|—{1,2}|–|-)"
+# "GO, encadré par les conditions ...", "GO, assorti de trois conditions" (#1729).
+_FRENCH_BOUND = (
+    r"(?:encadrée?s?\s+par\s+|assortie?s?\s+d(?:e\s+|es\s+|['’]\s?))(?!aucune\b)(?:[\w'’-]+\s+){0,3}conditions?\b"
+)
 # A GO limited to part of what was asked is not a plain GO either (#1168):
 # "GO, limited to a small-scale pilot", "GO for a small pilot only",
 # "GO（限小范围试点）", "GO，但仅限...". A pilot with no limiting word stays
@@ -99,6 +103,7 @@ _CONDITIONAL_AFTER = (
     r"|for\s+a\s+(?:limited|small)\s+pilot\b"
     r"|附条件|有条件"
     r"|(?:but\s+)?(?:limited|restricted)\s+to\b"
+    r"|bounded\s+by\s+(?!no\b)(?:[\w-]+\s+){0,3}conditions?\b"
     # French conditions (#1583): "Conclusion : GO, sous réserve de ...",
     # "GO si le pilote réussit", "GO, limité à un pilote". They count with a
     # comma, with a bracket and with nothing before them, like the English
@@ -107,6 +112,7 @@ _CONDITIONAL_AFTER = (
     r"|sous\s+(?:réserve|condition|certaines\s+conditions)\b|à\s+(?:la\s+)?condition\b"
     r"|si\b|s['’](?:ils?|elles?)\b|(?:pourvu|dès)\s+qu(?:e\b|['’])"
     r"|limit(?:é|ée|és|ées)\s+à\b"
+    rf"|{_FRENCH_BOUND}"
     r"|(?:for\s+a\s+)?(?:[\w-]+\s+){0,2}pilot\s+only\b"
     r"|但?仅限|限于|限(?![制期额]))"
     rf"|\s*(?:{_SHORT_GLOSS}\s*)?{_AFTER_SEP}?\s*"
@@ -274,9 +280,11 @@ _LANGUAGE_CONCLUSIONS = (
         name=r"bedingtes\s+GO",
     ),
     _language_conclusion(  # French
-        labels=r"(?:conclusion|décision|recommandation)(?:\s+(?:décisionnelle|finale))?",
+        # The saved report has the mode's code, "de mode decision_support" (#1729).
+        labels=r"(?:conclusion|décision|recommandation)(?:\s+(?:décisionnelle|finale))?"
+               r"(?:\s+(?:de|du|en)\s+mode\s+(?:decision[_ -]support|(?:d['’]\s?)?aide\s+à\s+la\s+décision))?",
         statement=r"la\s+conclusion\s+est",
-        conditions=r"sous\s+(?:réserve|condition)|à\s+(?:la\s+)?condition|pourvu\s+que",
+        conditions=r"sous\s+(?:réserve|condition)|à\s+(?:la\s+)?condition|pourvu\s+que|" + _FRENCH_BOUND,
         reasons=r"car|parce\s+que|faute\s+de|en\s+raison\s+de|puisque",
         until=r"jusqu['’]\s?(?:à|au|aux|en)",
         name=r"GO\s+conditionnel",
@@ -290,6 +298,27 @@ _LANGUAGE_CONCLUSIONS = (
         name=r"условное\s+GO",
     ),
 )
+# Hindi (#1729): "निर्णय: ... DEFER — ..." after a label, with up to 80 characters
+# before the verdict, and "..., और निष्कर्ष DEFER है।" as a sentence.
+_HINDI_LABEL = re.compile(
+    r"^(?:[^\s:：।]+\s+){0,3}(?:निर्णय|निष्कर्ष|अनुशंसा|सि(?:फ़?|\u095e)ारिश)\s*[:：]\s*(?P<rest>.+)$")
+_HINDI_STATEMENT = re.compile(
+    rf"(?:^|(?<=\s)और\s+|[,，]\s*)निष्कर्ष\s+(?P<rest>(?:CONDITIONAL[ _-]GO|सशर्त\s+GO|{_NO_GO}|DEFER|GO)\s+है(?=[\s।.,;]|$).*)$")
+_HINDI_TOKEN = re.compile(
+    r"(?P<conditional>(?:CONDITIONAL[ _-]|सशर्त\s+)GO\b|\bGO\b(?="
+    r"[\s,(（—–-]*(?:है[\s,—–-]*)?(?:(?:लेकिन|परंतु|किंतु|पर)\s+)?"
+    r"(?:बशर्ते|सशर्त"
+    r"|(?:[^\s,;।]+\s+){0,3}शर्त(?:ों)?\s+(?:के\s+(?:साथ|अधीन)(?!\s+नहीं)|पर(?!\s+नहीं)|यह\s+है)"
+    r"|(?:[^\s,;।]+\s+){1,5}पर\s+निर्भर(?!\s+नहीं)|केवल\s|subject\s+to\b)))"
+    rf"|(?P<no_go>\b{_NO_GO}\b)|(?P<defer>\bDEFER\b)"
+    r"|(?P<go>\bGO\b(?=\s*(?:$|[।.;,:—–)(（\[]|-\s|है)))"
+)
+_HINDI_REACH = 80
+# "If", "when", "then", "not", "or" and "whether" before the verdict.
+_HINDI_UNSAID = frozenset(("यदि", "अगर", "जब", "तो", "नहीं", "न", "या", "क्या"))
+_HINDI_WORDS = re.compile(r"[^\s,;:।()（）\"“”'‘’—–-]+")
+# "DEFER नहीं है" denies the verdict, and "NO_GO, यदि ..." is a criterion.
+_HINDI_UNDONE_AFTER = re.compile(rf"\s*(?:{_SHORT_GLOSS}\s*)?(?:है\s*)?(?:नहीं|[,(（—–-]?\s*(?:यदि|अगर))(?!\w)")
 _STATEMENT = re.compile(
     rf"\b{_CONCLUSION_NOUN}\b(?P<between>[^.;:!?。；：]{{0,80}}?)"
     r"\b(?:is|was|remains|stands at|is therefore|is thus|is to|is a|is an)\s+(?P<rest>.+)$",
@@ -431,7 +460,7 @@ def _for_chinese_rules(text: str) -> str:
 # Sentences. The page's own rule (result.js fullStopEnds), for the same reason:
 # a line cut inside "e.g." or "52.8%" reads as a claim the report never made.
 _NEVER_ENDS = re.compile(r"(?:^|[\s(\[“\"'‘/—-])(?:e\.g|i\.e|vs|cf|et al|approx|ca|Dr|Inc|Ltd|Corp|Co|Nos?|Figs?|U\.S|U\.K)$")
-_STOP = re.compile(r"[.!?。！？]+")
+_STOP = re.compile(r"[.!?。！？।]+")
 _CLOSERS = re.compile(r"^[)\]\"'”’」』）*`]+")
 _LOWERCASE_WORD = re.compile(r"^[a-z][a-z'’-]*[,;:]?(?:\s|$)")
 
@@ -538,6 +567,21 @@ def _bound_verdict(rest: str, *, labelled: bool) -> str | None:
     return code
 
 
+def _hindi_verdict(plain: str) -> str | None:
+    """The conclusion a Hindi sentence states, or None."""
+    for pattern in (_HINDI_LABEL, _HINDI_STATEMENT):
+        tie = pattern.search(plain)
+        found = _first_token(tie["rest"], _HINDI_TOKEN) if tie else None
+        if tie is None or found is None:
+            continue
+        code, word = found
+        before = plain[:tie.start("rest") + word.start()]
+        if (word.start() <= _HINDI_REACH and _HINDI_UNSAID.isdisjoint(_HINDI_WORDS.findall(_unquoted(before)))
+                and not _HINDI_UNDONE_AFTER.match(tie["rest"], word.end())):
+            return code
+    return None
+
+
 def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
     """The conclusion this one sentence states and whether the sentence is the
     report's own conclusion line (a label, or the word alone), or None."""
@@ -560,6 +604,9 @@ def _verdict_in(sentence: str, *, heads_block: bool) -> tuple[str, bool] | None:
         match = pattern.match(plain)
         if match:
             return next(code for name, code in _CODES.items() if match[name]), True
+    code = _hindi_verdict(plain)
+    if code:
+        return code, True
     # Every tie in the sentence is tried, not only the first. "In
     # decision-support mode the preferred route is a licence; however, the
     # conclusion is DEFER because..." has two such nouns before an "is", and
@@ -1016,7 +1063,8 @@ def card_text(question: dict[str, Any] | None, conclusion: dict[str, Any], langu
 def find_verdict(report: str) -> dict[str, Any]:
     """What the report itself concludes for the decision it was asked about.
 
-    `status` is "stated" (one conclusion, wherever it is repeated),
+    `status` is "stated" (one conclusion, wherever it is repeated; a GO beside
+    a conditional GO repeats it without its condition),
     "conflicting" (statements that name different conclusions) or
     "not_stated". For a stated one: `verdict`, the `statement` as written
     (the report's own conclusion line where it has one, else the first place
@@ -1091,6 +1139,10 @@ def find_verdict(report: str) -> dict[str, Any]:
              "bare": False, "items": [], "ordered": False, "listed": None, "nested": False}
     if not statements:
         return {"status": NOT_STATED, **empty, "statements": []}
+    if set(codes) == {"go", "conditional_go"}:
+        # One place says "GO, subject to ..." and another only "GO": the same
+        # conclusion, and the place with the condition is the one to quote (#1729).
+        codes = ["conditional_go"]
     if len(codes) > 1:
         return {"status": CONFLICTING, **empty, "statements": statements}
     # Which of several agreeing statements to quote. The report's own
@@ -1100,5 +1152,6 @@ def find_verdict(report: str) -> dict[str, Any]:
     # its summary, and as a labelled line in its recommendations, followed by
     # the reasons and by what would reopen the decision. The second is what a
     # reader of the card is after, and the contract puts the conclusion there.
-    shown = statements[own_lines[0]] if own_lines else statements[0]
+    own = [statements[at] for at in own_lines]
+    shown = next(item for item in own + statements if item["verdict"] == codes[0])
     return {"status": STATED, **shown, "statements": statements}

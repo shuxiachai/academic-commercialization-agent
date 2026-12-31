@@ -381,6 +381,8 @@ class BrowserStorageClaimsTests(unittest.TestCase):
     _CLAIMS = {
         "ui-language": ("your language choice", "语言选择"),
         "session-token": ("your sign-in session", "登录会话"),
+        "signed-out": ("a signal in local storage to clear the same sign-in from other tabs of this browser",
+                       "一个本地存储信号，用来清除本浏览器其他标签页中的同一登录"),
         "byok-remember-off": ("that choice is remembered in local storage as a mark that holds no key",
                               "这个选择会记在本地存储里，只是一个不含密钥的标记"),
         "aca-theme": ("the light or dark theme if you chose one", "你选过的浅色或深色主题"),
@@ -401,6 +403,9 @@ class BrowserStorageClaimsTests(unittest.TestCase):
                            "account and cleared when an assessment starts, when you sign out, when another account "
                            "signs in or when you close the tab",
                            "你尚未提交的新评估表单（课题、报告语言、评分领域、决策场景以及是否附带过论文，不含论文文件本身），绑定到当前登录账号，并在评估开始、退出登录、切换其他账号或关闭标签页时清除"),
+        "form-link": ("if you opened a link that fills in the new-assessment form while signed out, the values of "
+                      "that link, until the form is filled in after you sign in or register in that tab",
+                      "你在未登录时打开过用来填写新评估表单的链接，则还有该链接带来的内容，直到你在这个标签页登录或注册、表单填好为止"),
     }
 
     def setUp(self):

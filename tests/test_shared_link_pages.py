@@ -360,6 +360,7 @@ const context = vm.createContext({
   i18n, needsScopeWarning: () => false, markTopicLanguage: () => {}, modelKind: () => "",
   createPaidReceipts: () => stub({ pending: () => [], state: () => ({ active: false }) }),
   showToast: () => {}, createLimitTracker: () => stub({ over: () => false }),
+  readFormLink: () => null, keptFormLink: () => null, keepFormLink: () => {},
   findPassage: () => null, passageAt: () => null,
   document: page, window: { matchMedia: () => ({ matches: false, addEventListener: () => {} }), addEventListener: () => {} },
   localStorage: globalThis.localStorage, sessionStorage: globalThis.sessionStorage,
