@@ -262,6 +262,8 @@ _UNIT_SEPARATOR = (
     r"(?:" + _UNIT_HYPHEN + r"(?=[a-zµμ°][a-zµμ²2^Ω\u2126]|[Ω\u2126])"
     r"(?=" + _FIGURE_UNIT + r"(?![\w°℃%/^²³·*⁻]))|\s*)"
 )
+_UNCERTAINTY_SIGN = r"(?:±|\+\s*/\s*[\-−–]|\+[\-−])"
+_UNCERTAINTY_SIGN_RE = re.compile(_UNCERTAINTY_SIGN)
 
 _FIGURE_RE = re.compile(
     # Consume the entire exponent and a spaced unary sign. Otherwise 1e-3%
@@ -284,7 +286,7 @@ _FIGURE_RE = re.compile(
     # Allow thousands-separated integers on the upper end of a dash range
     # without absorbing non-thousands commas like "10–15,20 kg".
     r"|[ \t]*[–—-][ \t]*(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?)?))"
-    r"(?:\s*±\s*(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:\s*\))?)?"
+    r"(?:\s*" + _UNCERTAINTY_SIGN + r"\s*(?:[+\-−]\s*)?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:\s*\))?)?"
     r"(?(name_tail)\s*|" + _UNIT_SEPARATOR + r")(?P<unit>" + _FIGURE_UNIT + r")?",
     re.IGNORECASE,
 )
@@ -552,7 +554,7 @@ def _as_written(claim: str, span: tuple[int, int]) -> str:
     written = claim[start:end].rstrip(" \t\r\n.,;:")
     if written.count(")") > written.count("("):
         # "(5 ± 0.2) MPa" is read from its number on; "5 foo)" only ends a remark.
-        written = f"({written}" if "±" in written else written.replace(")", "")
+        written = f"({written}" if _UNCERTAINTY_SIGN_RE.search(written) else written.replace(")", "")
     return written
 
 
@@ -1121,7 +1123,11 @@ def _source_figures(text: str) -> list[tuple[str, str]]:
     for listed in _NUMBER_LIST.finditer(text):
         last = _FIGURE_RE.match(text, listed.start("last"))
         # The last number may go on: "5 and 10–15%", "5 and 10^6 cycles".
-        if last is None or last.group("num") != listed.group("last") or "±" in last.group():
+        if (
+            last is None
+            or last.group("num") != listed.group("last")
+            or _UNCERTAINTY_SIGN_RE.search(last.group())
+        ):
             continue
         unit = _figure_unit(last, text)
         before = text[max(0, listed.start() - 24): listed.start()]
@@ -1184,7 +1190,11 @@ def _word_ranges(text: str) -> list[_WordRange]:
             continue
         # The upper end may go on: "5 to 10–15%", "5 to 10^6 cycles".
         last = _FIGURE_RE.match(text, match.start("high"))
-        if last is None or last.group("num").rstrip(".,") != match.group("high") or "±" in last.group():
+        if (
+            last is None
+            or last.group("num").rstrip(".,") != match.group("high")
+            or _UNCERTAINTY_SIGN_RE.search(last.group())
+        ):
             continue
         unit = _figure_unit(last, text)
         low_unit = match.group("low_unit")
