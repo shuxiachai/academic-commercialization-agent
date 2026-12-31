@@ -139,6 +139,17 @@ class DecisionContextFormTests(unittest.TestCase):
         for field in FOLDED:
             self.assertTrue(more < page.index(f'data-context-field="{field}"') < end, field)
 
+    def test_typed_text_takes_its_direction_from_its_first_letter(self):
+        # Read from the page rather than from CORE and FOLDED, so a field added
+        # later is checked too (#1779).
+        tags = re.findall(r"<(?:textarea|input|select)\b[^>]*>", _index())
+        fields = [tag for tag in tags if "data-context-field=" in tag]
+        self.assertGreaterEqual(len(fields), len(CORE) + len(FOLDED))
+        typed = [tag for tag in tags if re.search(r'\bid="(?:topic|run-search)"', tag)]
+        self.assertEqual(len(typed), 2)
+        for tag in fields + typed:
+            self.assertIn('dir="auto"', tag)
+
     def test_every_pick_fills_an_existing_field_with_a_string_both_languages_define(self):
         page = _index()
         i18n = (WEB / "i18n.js").read_text(encoding="utf-8")
