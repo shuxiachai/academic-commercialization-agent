@@ -165,7 +165,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: v43: the decision card lists the points that the conclusion's paragraph numbers
 #: "(1) ... (2) ...", not only the first two sentences after the conclusion, and
 #: words every list entry as the report does ("GO / NO-GO").
-DISPLAY_MARK = "report-display:v43"
+#: v44: the decision card reads Chinese advice with its code in brackets, such as
+#: "不建议许可（NO-GO）" and "建议推进（GO）".
+DISPLAY_MARK = "report-display:v44"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
