@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 from academic_agent import report_checks
 from academic_agent.report_brief import brief_lines
-from academic_agent.report_display import _ENTRY, _published_for_display, report_for_display
+from academic_agent.report_display import _ENTRY, _published_for_display, report_for_display, without_site_name
 from academic_agent.report_summary import DIMENSIONS, source_counts
 from api.models import (
     ResultCheck,
@@ -70,9 +70,12 @@ def _source(row: Mapping[str, Any]) -> ResultSource:
     if source_id and published:
         # A patent whose page was not read is saved with 1 January of its year.
         published = _published_for_display(source_id, published, _text(row.get("credibility_reason")) or "")
+    title = _text(row.get("title"))
+    if title and source_id and source_id.startswith("P"):
+        title = without_site_name(title)
     tier = row.get("credibility_tier")
     return ResultSource(
-        id=source_id, title=_text(row.get("title")), url=_text(row.get("url")), published_date=published,
+        id=source_id, title=title, url=_text(row.get("url")), published_date=published,
         credibility=tier if tier in ("high", "medium", "low") else None,
     )
 
