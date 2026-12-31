@@ -48,6 +48,11 @@ def main() -> None:
                         expect(first.locator(".responses-table").first).to_be_visible()
                         expect(page.get_by_role("button", name="Try it out")).to_have_count(0)
                         expect(page.locator("html.dark-mode")).to_have_count(1 if theme == "dark" else 0)
+                        title = page.locator("#swagger-ui .info .title")
+                        for width in (375, 320):
+                            page.set_viewport_size({"width": width, "height": 812})
+                            scroll, client = title.evaluate("node => [node.scrollWidth, node.clientWidth]")
+                            assert 0 < scroll <= client, (width, scroll, client)
                         assert console == [], console
                         assert elsewhere == [], elsewhere
                     except BaseException:
