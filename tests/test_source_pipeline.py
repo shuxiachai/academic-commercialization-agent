@@ -2192,6 +2192,68 @@ class RepositoryPaperPageTests(TestCase):
                 self.assertIsNotNone(profile)
                 self.assertEqual(profile[:2], ("research_institute", "medium"))
 
+    def test_university_paper_pdfs_and_osti_article_id_titles_are_rejected(self):
+        from academic_agent.source_pipeline import _market_source_profile, _web_source
+
+        for url, host in (
+            (
+                "https://sites.chemistry.unt.edu/~sqma/files/Publications/P_227.pdf",
+                "sites.chemistry.unt.edu",
+            ),
+            (
+                "https://alchemy.cchem.berkeley.edu/static/pdf/papers/2026ChemLCui.pdf",
+                "alchemy.cchem.berkeley.edu",
+            ),
+            (
+                "https://lab.example.ac.uk/paper/2026_study.PDF",
+                "lab.example.ac.uk",
+            ),
+            (
+                "https://dept.example.edu.cn/publication/study.pdf",
+                "dept.example.edu.cn",
+            ),
+        ):
+            with self.subTest(rejected_url=url):
+                self.assertIsNone(_market_source_profile(url, host))
+
+        for url, host, expected_type in (
+            ("https://www.example.edu/papers/market-outlook.html", "www.example.edu", "research_institute"),
+            ("https://energy.example.edu/reports/outlook.pdf", "energy.example.edu", "research_institute"),
+            ("https://www.oecd.org/publications/outlook.pdf", "www.oecd.org", "research_institute"),
+        ):
+            with self.subTest(kept_url=url):
+                profile = _market_source_profile(url, host)
+                self.assertIsNotNone(profile)
+                self.assertEqual(profile[0], expected_type)
+
+        rejected_src, reason = _web_source(
+            {
+                "title": "acs%2Eiecr%2E5b03372",
+                "link": "https://www.osti.gov/servlets/purl/1319227",
+                "snippet": "Industrial & Engineering Chemistry Research study on solvent capture performance and scale-up.",
+            },
+            "M1",
+            "market",
+            date(2026, 12, 31),
+            lambda _u: (True, ""),
+        )
+        self.assertIsNone(rejected_src)
+        self.assertIn("journal article", reason.lower())
+
+        kept_src, kept_reason = _web_source(
+            {
+                "title": "Industrial Carbon Capture Commercialization Assessment",
+                "link": "https://www.osti.gov/servlets/purl/1319227",
+                "snippet": "Department of Energy technical report assessing industrial carbon capture costs and deployment.",
+            },
+            "M1",
+            "market",
+            date(2026, 12, 31),
+            lambda _u: (True, ""),
+        )
+        self.assertIsNotNone(kept_src, kept_reason)
+        self.assertEqual(kept_src.source_type, "government")
+
 
 class GovernmentPaperPageTests(TestCase):
     """Paper pages on government hosts are not government market sources."""
