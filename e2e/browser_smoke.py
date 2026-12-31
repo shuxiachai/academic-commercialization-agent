@@ -1091,6 +1091,8 @@ def _exercise_sample_print(page: Page, base_url: str) -> int:
     for slug in slugs:
         response = page.goto(f"{base_url}/samples/{slug}", wait_until="domcontentloaded")
         assert response is not None and response.ok, f"Sample {slug} did not load."
+        # The served report has a notice and an article too; wait for the script's.
+        expect(page.locator("#sample-reader[data-served]")).to_have_count(0)
         notice = page.locator("#sample-reader > .samples__notice")
         report = page.locator("#sample-reader > article.prose")
         expect(notice).to_be_visible()
@@ -2036,6 +2038,7 @@ def _exercise_sample_reading_position(page: Page, base_url: str) -> int:
         # The report on screen goes as soon as another is asked for, so an
         # article under this address is this sample's.
         page.wait_for_function("(path) => location.pathname === path", arg=f"/samples/{slug}")
+        expect(page.locator("#sample-reader[data-served]")).to_have_count(0)
         expect(page.locator("#sample-reader > article.prose")).to_be_visible()
 
     def read_to(top: int) -> int:

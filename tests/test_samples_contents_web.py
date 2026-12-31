@@ -103,6 +103,7 @@ export const passageIn = (blocks, _needle, section) => blocks.findIndex((block) 
     "reading_position:remembered", "reading_position:back", "reading_position:overtaken",
     "reading_position:section", "reading_position:within",
     "others:named", "others:list", "others:choose", "others:position", "others:unknown", "others:failed", "others:wide",
+    "served:ready", "served:other", "served:read_failed", "served:all_failed", "served:list_failed",
     "export", "name:open", "name:loading", "name:failed", "name:list_failed",
     *(f"decision_unread:{number}" for number in range(3)),
     *(f"next_when_the_question_fails:{number}" for number in range(6)),

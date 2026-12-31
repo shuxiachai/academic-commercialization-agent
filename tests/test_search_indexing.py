@@ -388,8 +388,13 @@ class SampleHeadTests(_Case):
     def _scores(self, sample) -> dict:
         return json.loads((_REPO / "examples" / sample.file).with_suffix(".scores.json").read_text(encoding="utf-8"))
 
-    def test_the_list_page_is_the_committed_file(self):
-        self.assertEqual(self.client.get("/samples").content, (_WEB / "samples.html").read_bytes())
+    def test_the_list_page_is_the_committed_file_with_the_list_in_it(self):
+        served = self.client.get("/samples").text
+        committed = (_WEB / "samples.html").read_text(encoding="utf-8")
+        nav = re.compile(r'<nav class="samples__list".*?</nav>', re.DOTALL)
+        self.assertEqual(nav.sub("", served), nav.sub("", committed))
+        links = re.findall(r'<a class="sample-card" href="([^"]+)"', nav.search(served)[0])
+        self.assertEqual(links, [f"/samples/{sample.slug}" for sample in samples.SAMPLES])
 
     def test_each_sample_is_served_with_its_own_title_and_card(self):
         list_head = _head(self.client.get("/samples").text)
@@ -433,9 +438,10 @@ class SampleHeadTests(_Case):
                             "og:image:alt", "twitter:card"):
                     self.assertEqual(head.tags[key], list_head.tags[key], key)
                 self.assertNotIn("robots", head.tags)
-                # The document below the head is the reader, byte for byte.
-                self.assertEqual(response.text.split("</head>", 1)[1],
-                                 self.client.get("/samples").text.split("</head>", 1)[1])
+                # Below the head, only the list and the reader are the sample's own.
+                body, listing = (re.sub(r'<(nav class="samples__list"|main).*?</(nav|main)>', "", page.split("</head>", 1)[1],
+                                        flags=re.DOTALL) for page in (response.text, self.client.get("/samples").text))
+                self.assertEqual(body, listing)
                 seen.add((head.titles[0], card_title, description, head.tags["og:url"][0]))
         self.assertEqual(len(seen), len(samples.SAMPLES), "no two samples share a head")
 
@@ -670,7 +676,8 @@ class CanonicalTests(_Case):
                 with self.subTest(path=path):
                     text, head = self._served(path, other)
                     self.assertEqual(head.canonical, [self.origin + path])
-                    self.assertNotIn("railway", text.lower())
+                    # Its host, not the word: a sample writes about railways.
+                    self.assertNotIn(urlsplit(_RAILWAY).netloc, text.lower())
 
     def test_a_sample_added_to_the_allowlist_gets_its_own(self):
         added = samples.Sample("a-new-one", "a-new-one.md", "A new one", "a new one", "2026-11-17", "0000000", "model-x")

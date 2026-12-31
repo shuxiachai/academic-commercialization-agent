@@ -211,11 +211,11 @@ _READER_NAME = {"English": "Sample reports", "Simplified Chinese": "示例报告
 # The tag the web client gives a report's text (web/static/js/result.js). The
 # served root takes it, for a reader that runs no script; once the script runs,
 # the root follows the interface language.
-_LANG_TAG = {"English": "en", "Simplified Chinese": "zh-CN"}
+LANG_TAG = {"English": "en", "Simplified Chinese": "zh-CN"}
 _ROOT_LANG = re.compile(r'(<html lang=")[^"]*(")')
 
 
-def _facts(entry: dict) -> tuple[str | None, str | None, str | None]:
+def sample_facts(entry: dict) -> tuple[str | None, str | None, str | None]:
     """The score, the whole readiness level and the description's reading of
     it, or None where the scorecard gave none. The level is the one the
     sample's card shows for the same list entry (result.js trlLevel, here
@@ -238,6 +238,13 @@ def _facts(entry: dict) -> tuple[str | None, str | None, str | None]:
     return overall, level, reading
 
 
+def kept_as_written(entry: dict) -> str:
+    """What a sample is, in its report's language: an old run with its date and model."""
+    if entry.get("language") == "Simplified Chinese":
+        return f"{entry['committed']} 用 {entry['model']} 跑出的一次运行，保持原样；展示的是报告格式，不代表最新市场判断。"
+    return f"A {entry['committed']} run with {entry['model']}, kept as written; not a current market view."
+
+
 def _sample_words(entry: dict) -> tuple[str, str, str]:
     """(title, card title, description) for one sample, in its report's language.
 
@@ -252,23 +259,19 @@ def _sample_words(entry: dict) -> tuple[str, str, str]:
     for every sample, the last clause does not for the longest topic.
     """
     name = entry["title"]
-    overall, trl, trl_reading = _facts(entry)
+    overall, trl, trl_reading = sample_facts(entry)
     if entry.get("language") == "Simplified Chinese":
         numbers = "，".join(part for part in (f"总分 {overall}" if overall else None, trl_reading) if part)
         short = "，".join(part for part in (f"总分 {overall}" if overall else None, trl) if part)
         card = f"{name}：{short} · 商业化评估示例" if short else f"{name} · 商业化评估示例"
         lead = f"{name}的商业化评估示例报告：{numbers}。" if numbers else f"{name}的商业化评估示例报告。"
-        description = (f"{lead}{entry['committed']} 用 {entry['model']} 跑出的一次运行，保持原样；"
-                       "展示的是报告格式，不代表最新市场判断。")
-        return f"{name} · {_READER_NAME['Simplified Chinese']}", card, description
+        return f"{name} · {_READER_NAME['Simplified Chinese']}", card, lead + kept_as_written(entry)
     numbers = ", ".join(part for part in (f"{overall} overall" if overall else None, trl_reading) if part)
     short = ", ".join(part for part in (overall, trl) if part)
     card = f"{name}: {short} · Sample assessment" if short else f"{name} · Sample assessment"
     lead = f"Sample commercialization assessment of {entry['topic']}"
     lead += f": {numbers}. " if numbers else ". "
-    description = (f"{lead}A {entry['committed']} run with {entry['model']}, kept as written; "
-                   "not a current market view.")
-    return f"{name} · {_READER_NAME['English']}", card, description
+    return f"{name} · {_READER_NAME['English']}", card, lead + kept_as_written(entry)
 
 
 def _set_meta(page: str, attribute: str, key: str, value: str) -> str:
@@ -293,7 +296,7 @@ def _sample_json_ld(entry: dict, description: str, address: str) -> str:
             "@type": "Article",
             "headline": entry["title"],
             "description": description,
-            "inLanguage": _LANG_TAG.get(entry.get("language"), "en"),
+            "inLanguage": LANG_TAG.get(entry.get("language"), "en"),
             "datePublished": entry["committed"],
             "mainEntityOfPage": address,
             "author": {"@type": "Organization", "name": _SITE_NAME},
@@ -321,14 +324,14 @@ def sample_page(page: str, entry: dict) -> str:
     each gain the sample's name after the list's address, by one function, so
     the two say the same address for a sample whenever they do for the list.
     The sample's structured data follows that link and takes its address.
-    Everything below the head is the reader as committed.
+    What is below the head is api/sample_html.py's.
 
     A crawler that runs no script (every link-preview crawler, and several
     search engines) read six pages with one title and one address before
     this, and so had one page.
     """
     title, card, description = _sample_words(entry)
-    tag = _LANG_TAG.get(entry.get("language"), "en")
+    tag = LANG_TAG.get(entry.get("language"), "en")
     page = _ROOT_LANG.sub(lambda match: match[1] + tag + match[2], page, count=1)
     page = _TITLE.sub(lambda match: match[1] + html.escape(title, quote=False) + match[2], page, count=1)
     page = _set_meta(page, "name", "description", description)
