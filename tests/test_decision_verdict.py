@@ -121,6 +121,8 @@ def _one(sentence: str) -> dict:
     ("defer", "**Conclusion décisionnelle : DEFER.** Le pilote attend des données [A1]."),
     ("defer", "**Décision : DEFER.** Le pilote attend des données [A1]."),
     ("defer", "**최종 판단: DEFER.** 모듈 데이터가 필요하다 [A1]."),
+    ("defer", "**의사결정 결론: DEFER.**"),
+    ("no_go", "의사 결정 결론: NO-GO"),
     ("defer", "따라서 본 보고서의 결론은 **DEFER**이다. 모듈 데이터가 필요하다 [A1]."),
     ("defer", "**結論はDEFERである。** モジュールのデータが必要である[A1]。"),
     ("defer", "**結論：DEFER（判断留保）**。モジュールのデータが必要である[A1]。"),
@@ -625,6 +627,7 @@ def test_a_sub_heading_states_it_as_well_as_a_paragraph():
     "Décision : GO (si le pilote réussit) [A1].",
     "파일럿이 통과하면 결론은 GO이다 [A1].",
     "결론은 DEFER가 아니다 [A1].",
+    "의사결정 기준: GO, DEFER, NO-GO 중 하나",
     "パイロットが合格すれば、結論はGOである[A1]。",
     "Décision : GO/NO_GO [A1].",
     # A word inside a quotation is quoted, not concluded: only a quotation
