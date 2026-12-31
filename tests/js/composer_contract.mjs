@@ -5587,6 +5587,49 @@ const scenarios = {
     assert.equal(noAccount.get("#verify-notice").hidden, true);
     assert.equal(noAccount.get("#compose-verify-notice").hidden, true);
   },
+  async unresolved_url_preview() {
+    const language = process.argv[3] || "English";
+    const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+    const runCase = async (topic) => {
+      const f = fixture(new Map(), { language });
+      api.setAccessCode("fixture-code");
+      f.run("planPreviewEnabled = true");
+      f.topic(topic);
+      const submitted = f.submit();
+      assert.equal(f.requests[0].url, "/api/plan");
+      f.respond(0, { planned: true, resolved: false, search_topic: "", aliases: [], components: [], report_language: "English" });
+      await submitted;
+      await settle();
+      const panel = f.get("#plan-panel");
+      const lede = panel.children.find((child) => child.className === "plan-panel__lede")?.textContent;
+      return {
+        lede,
+        hasStart: byId(panel, "plan-start") !== null,
+        hasLanguage: byId(panel, "plan-language") !== null,
+      };
+    };
+
+    const expectedUrl = language === "English"
+      ? "This is a web address, and the page behind it is not opened here. Type the title of the paper or the name of the technology instead, or attach the PDF."
+      : "这是一个网址，这里不会打开它指向的网页。请改填论文标题或技术名称，或者附加 PDF。";
+    const expectedGeneric = language === "English"
+      ? "No technology or research subject could be identified in this description. Name the technology, for example “sodium-ion batteries for grid storage”."
+      : "没能从描述中识别出可评估的技术或研究对象。请写明具体技术，例如“钠离子电池用于电网储能”。";
+
+    for (const urlTopic of ["https://patents.google.com/patent/US11756744B1/en", "http://example.org/paper"]) {
+      const res = await runCase(urlTopic);
+      assert.equal(res.lede, expectedUrl, urlTopic);
+      assert.equal(res.hasStart, false, urlTopic);
+      assert.equal(res.hasLanguage, false, urlTopic);
+    }
+
+    for (const otherTopic of ["solar cells https://example.org/a", "asdf"]) {
+      const res = await runCase(otherTopic);
+      assert.equal(res.lede, expectedGeneric, otherTopic);
+      assert.equal(res.hasStart, false, otherTopic);
+      assert.equal(res.hasLanguage, false, otherTopic);
+    }
+  },
 };
 assert.ok(scenarios[process.argv[2]], "Unknown contract scenario");
 await scenarios[process.argv[2]]();

@@ -630,3 +630,16 @@ def test_start_page_verify_notice_markup_styles_and_refusal_wording():
     assert '.workbench[data-collapsed="true"] .verify-notice { display: none; }' not in css
     assert 'msg_email_unverified: "Verify your email address first: open the link we sent, or press Send again."' in i18n
     assert 'msg_email_unverified: "请先验证邮箱：打开我们发给你的链接，或点“重新发送”。"' in i18n
+
+
+@pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
+def test_unresolved_url_topic_says_page_is_not_opened(language):
+    """Issue #1715: An unresolved preview for a bare http(s) URL explains that
+    the page is not opened, hides Start, and leaves mixed or non-URL topics unchanged."""
+    node = shutil.which("node")
+    assert node, "Node is required for the unresolved-url seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+                             "unresolved_url_preview", language], capture_output=True, text=True,
+                            encoding="utf-8", timeout=30, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS unresolved_url_preview" in result.stdout
