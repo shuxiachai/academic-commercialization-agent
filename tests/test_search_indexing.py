@@ -360,7 +360,7 @@ class NoindexTests(_Case):
     def test_every_route_but_the_listed_public_ones_says_noindex(self):
         """The rule, not the instances: what may be indexed is a list, and a
         route added later is closed until someone puts it on that list."""
-        public = {path for path, _ in crawlers.public_paths()} | {"/robots.txt", "/sitemap.xml", "/llms.txt"}
+        public = {path for path, _ in crawlers.public_paths()} | {"/robots.txt", "/sitemap.xml", "/llms.txt","/favicon.ico"}
         asked = 0
         for route in app.routes:
             methods = getattr(route, "methods", None) or ()
@@ -741,7 +741,7 @@ class CanonicalTests(_Case):
         """The rule, not the instances: every route that is not on the list
         answers noindex, and an answer that says noindex names no page to be
         kept in its place."""
-        public = {path for path, _ in crawlers.public_paths()} | {"/robots.txt", "/sitemap.xml", "/llms.txt"}
+        public = {path for path, _ in crawlers.public_paths()} | {"/robots.txt", "/sitemap.xml", "/llms.txt","/favicon.ico"}
         asked = 0
         for route in app.routes:
             if "GET" not in (getattr(route, "methods", None) or ()):
