@@ -24,7 +24,44 @@ TitleDefectReason = Literal[
     "encoding_replacement_character",
     "unicode_control_character",
     "fragmented_single_letter_tokens",
+    "date_or_file_name_only",
 ]
+
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?"
+    r"|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+)
+_DATE_ONLY = re.compile(
+    rf"\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH},?\s+\d{{4}}"
+    rf"|{_MONTH}\s+(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s+)?\d{{4}}"
+    r"|\d{4}([-/.])\d{1,2}\1\d{1,2}"
+    r"|\d{1,2}([-/.])\d{1,2}\2\d{4}",
+    re.IGNORECASE,
+)
+_FILE_NAME_ONLY = re.compile(
+    r"[^\s/\\]+\.(?:pdf|docx?|xlsx?|pptx?|txt|html?|cfm)",
+    re.IGNORECASE,
+)
+
+# Paths on accessdata.fda.gov that hold a record number.  A PMA file name can
+# end in one letter that says which document of the record it is; the letter
+# is not part of the number, so it stays out of the title.
+_FDA_RECORD_PATHS = tuple(
+    (re.compile(pattern, re.IGNORECASE), label)
+    for pattern, label in (
+        (r"/CDRH510K/(K\d{6})\.pdf", "FDA 510(k) record"),
+        (r"/cdrh_docs/(?:pdf\d*|reviews)/(K\d{6})\.pdf", "FDA 510(k) record"),
+        (r"/cdrh_docs/(?:pdf\d*|reviews)/(DEN\d{6})\.pdf", "FDA De Novo record"),
+        (
+            r"/cdrh_docs/(?:pdf\d*|reviews)/(P\d{6}(?:S\d{3})?)[A-Z]?\.pdf",
+            "FDA PMA record",
+        ),
+        (
+            r"/drugsatfda_docs/[^/]+/\d{4}/(\d{6})(?:Orig|s\d)[^/]*\.pdf",
+            "FDA application",
+        ),
+    )
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,13 +74,16 @@ class TitleRecoveryDecision:
 
 
 def _is_host_or_url_only(title: str, url: str, host: str) -> bool:
-    """Detect exact source identities without flagging short product names."""
+    """Detect exact source identities without flagging short product names.
 
-    normalized_title = title.strip().lower().rstrip("/")
-    normalized_url = url.strip().lower().rstrip("/")
+    A fragment only points into the same page, so it is ignored on both sides.
+    """
+
+    normalized_title = title.partition("#")[0].strip().lower().rstrip("/")
+    normalized_url = url.partition("#")[0].strip().lower().rstrip("/")
     bare_url = re.sub(r"^https?://", "", normalized_url)
     bare_host = host.removeprefix("www.")
-    return normalized_title in {
+    return bool(normalized_title) and normalized_title in {
         normalized_url,
         bare_url,
         host,
@@ -70,6 +110,8 @@ def structural_title_defects(
         reasons.append("empty_title")
     elif _is_host_or_url_only(stripped, url, host):
         reasons.append("host_or_url_only")
+    elif _DATE_ONLY.fullmatch(stripped) or _FILE_NAME_ONLY.fullmatch(stripped):
+        reasons.append("date_or_file_name_only")
 
     if "\ufffd" in title:
         reasons.append("encoding_replacement_character")
@@ -102,9 +144,10 @@ def _neutral_identifier_label(
     parsed = urlsplit(url)
     host = (parsed.hostname or "").lower().removeprefix("www.")
     if authority_category == "regulatory" and host == "accessdata.fda.gov":
-        match = re.fullmatch(r"/CDRH510K/(K\d{6})\.pdf", parsed.path, re.IGNORECASE)
-        if match:
-            return f"FDA 510(k) record {match.group(1).upper()}"
+        for pattern, label in _FDA_RECORD_PATHS:
+            match = pattern.fullmatch(parsed.path)
+            if match:
+                return f"{label} {match.group(1).upper()}"
     if authority_category == "clinical_registry" and host == "clinicaltrials.gov":
         match = re.fullmatch(r"/study/(NCT\d{8})/?", parsed.path, re.IGNORECASE)
         if match:
@@ -135,6 +178,14 @@ def recover_official_source_title(
 
     neutral_title = _neutral_identifier_label(url, authority_category)
     if neutral_title is None:
+        if reasons == ("date_or_file_name_only",):
+            # A date or a file name is a poor title, but it is readable and the
+            # page is official: without a better title the source is kept.
+            return TitleRecoveryDecision(
+                action="preserve",
+                title=title,
+                reason_codes=reasons,
+            )
         return TitleRecoveryDecision(
             action="reject",
             title=None,
