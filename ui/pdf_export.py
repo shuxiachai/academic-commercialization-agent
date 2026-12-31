@@ -167,7 +167,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: words every list entry as the report does ("GO / NO-GO").
 #: v44: the note that counts the unread patent pages is in the report's language
 #: for ten more languages, not only in English and Chinese.
-DISPLAY_MARK = "report-display:v44"
+#: v45: the automated-checks line names the checks that do not cover the report
+#: apart from those that could not give a result.
+DISPLAY_MARK = "report-display:v45"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

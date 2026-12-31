@@ -4593,8 +4593,10 @@ export function reliabilityRows(progress) {
     // conclusions, so a Japanese or German report simply is not covered — and
     // reporting that as a pass would be the exact overclaim this panel exists
     // to prevent. A run with no report was not checked for a plainer reason.
-    rows.push({ id: "consistency", tone: "muted", label: t("rel_consistency"),
-                detail: t(ranWithoutReport(progress) ? "rel_consistency_no_report" : "rel_consistency_unchecked") });
+    // `outside`: the check doesn't cover this report, which the headline says.
+    const noReport = ranWithoutReport(progress);
+    rows.push({ id: "consistency", tone: "muted", outside: !noReport, label: t("rel_consistency"),
+                detail: t(noReport ? "rel_consistency_no_report" : "rel_consistency_unchecked") });
   } else if (consistency.blockers > 0) {
     rows.push({ id: "consistency", tone: "risk", label: t("rel_consistency"),
                 detail: t("rel_consistency_conflict").replace("{count}", consistency.blockers) });
@@ -4635,7 +4637,7 @@ export function reliabilityRows(progress) {
       rows.push({ id: "grounding", tone: "muted", label: t("rel_grounding"),
                   detail: t("rel_grounding_unavailable") });
     } else if (status === "not_applicable") {
-      rows.push({ id: "grounding", tone: "muted",
+      rows.push({ id: "grounding", tone: "muted", outside: true,
                   label: t("rel_grounding"), detail: t("rel_grounding_not_applicable") });
     } else if (ungrounded > 0) {
       rows.push({ id: "grounding", tone: "warn", label: t("rel_grounding"),
@@ -4676,7 +4678,7 @@ export function reliabilityRows(progress) {
   } else if (["failed", "unavailable"].includes(reportAudit?.status)) {
     const englishOnly = reportAudit.status === "unavailable"
       && reportAudit.reason === "unsupported_report_language";
-    rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
+    rows.push({ id: "report-audit", tone: "muted", outside: englishOnly, label: t("rel_report_audit"),
                 detail: t(englishOnly ? "rel_report_audit_english_only" : "rel_report_audit_unavailable") });
   } else if ((reportAudit?.findings ?? 0) > 0) {
     rows.push({ id: "report-audit", tone: "warn", label: t("rel_report_audit"),
@@ -4688,7 +4690,7 @@ export function reliabilityRows(progress) {
                   .replace("{checked}", reportAudit.citation_scope_checked ?? 0)
                   .replace("{unverifiable}", reportAudit.citation_scope_unverifiable ?? 0) });
   } else if (reportAudit?.status === "not_applicable") {
-    rows.push({ id: "report-audit", tone: "muted", label: t("rel_report_audit"),
+    rows.push({ id: "report-audit", tone: "muted", outside: true, label: t("rel_report_audit"),
                 detail: t("rel_report_audit_not_applicable") });
   } else if (reportAudit?.status === "completed") {
     rows.push({ id: "report-audit", tone: "ok", label: t("rel_report_audit"),
@@ -4791,7 +4793,9 @@ export function reliabilityRows(progress) {
  * The panel's headline: the worst row sets the tone, and the label counts the
  * rows behind it. "Too little could be checked to say" was true but gave a
  * reader nothing to act on; "3 of 5 checks found no problem; 2 could not give
- * a result" says the same with the numbers that make it checkable.
+ * a result" says the same with the numbers that make it checkable. A check
+ * that never reads such a report (`outside`: a Spanish one, say) is named
+ * apart from one that had something it could not decide.
  */
 export function reliabilityVerdict(rows) {
   if (!rows.length) return { tone: "muted", label: t("rel_verdict_none") };
@@ -4810,6 +4814,12 @@ export function reliabilityVerdict(rows) {
   if (worst === "ok") {
     return { tone: "ok", note: t("rel_verdict_clear_sub"),
              label: total === 1 ? t("rel_verdict_clear_one") : fill("rel_verdict_clear", { total }) };
+  }
+  const out = rows.filter(row => row.outside).length;
+  if (out) {
+    const muted = count("muted") - out;
+    const key = `rel_verdict_outside${muted ? "" : "_only"}${out === 1 ? "_one" : ""}`;
+    return { tone: "muted", label: fill(key, { ok: count("ok"), muted, out, total }) };
   }
   return { tone: "muted",
            label: fill("rel_verdict_unknown", { ok: count("ok"), muted: count("muted"), total }) };
