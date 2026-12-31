@@ -3096,15 +3096,31 @@ function paintPlanStartNote() {
   note.title = title;
 }
 
+/* Characters that show a topic was typed in Traditional Chinese (#1782). None
+ * is a character of Simplified Chinese (GB 2312), and none stands in six saved
+ * Simplified reports. A topic without one may still be Traditional: detection
+ * is unchanged, and this only decides whether the preview offers the choice. */
+const TRADITIONAL_ONLY = new Set(
+  "電動機車換應國與為對製產業實驗類藥醫療檢測轉開關體積濾傳輸導線網絡價億萬鋰鈉鈣鈦氫鋼鐵鑄診" +
+  "斷細顯蝕塗層離島陽風發點熱壓縮學術專廠續營運輛儲設備環氣訊號習腦視區塊鏈農漁艦飛數據圖書館" +
+  "節約減綠廢棄試劑紙纖維複證錄標準資確報無並結僅場灣決單項時統條屬評構論級計間經紀來該鎖兩筆" +
+  "隊認務規請則進個樣長須現師賃將見門預歷種記載狀權態額範終獻蓋輪較質調",
+);
+
 /* Before the button that starts the run: the language the report will be in.
  * Left on "Auto language" that is the server's answer for this topic, and it is
  * English for a topic in German or French (language.py detect_language), which
  * the reader otherwise learned from the finished report. A language chosen in
- * the menu is named instead, so the line always says what Start will send. */
+ * the menu is named instead, so the line always says what Start will send.
+ * A topic typed in Traditional Chinese gets Simplified on Auto, so there the
+ * line names the script and offers the other one; nothing changes unpressed. */
 function paintPlanLanguage() {
   if (!planLanguage || !planState) return;
+  const chosen = $("#language").value;
+  const offerTraditional = !chosen && planState.language === "Simplified Chinese"
+    && [...planState.topic].some((character) => TRADITIONAL_ONLY.has(character));
   // The API names Simplified Chinese by its script; the menu calls it "Chinese".
-  const value = $("#language").value || planState.language.replace(/^Simplified /, "");
+  const value = chosen || (offerTraditional ? planState.language : planState.language.replace(/^Simplified /, ""));
   const key = `report_language_${value}`;
   const name = t(key);
   planLanguage.innerHTML = "";
@@ -3115,7 +3131,26 @@ function paintPlanLanguage() {
   change.type = "button";
   change.id = "plan-language-change";
   change.addEventListener("click", openLanguageMenu);
-  planLanguage.append(planNode("span", null, t("report_language_line").replace("{language}", name)), change);
+  planLanguage.append(planNode("span", null, t("report_language_line").replace("{language}", name)));
+  if (offerTraditional) {
+    const traditional = planNode("button", "gate__switch", t("report_language_use_traditional"));
+    traditional.type = "button";
+    traditional.id = "plan-language-traditional";
+    traditional.addEventListener("click", chooseTraditionalChinese);
+    planLanguage.append(traditional);
+  }
+  planLanguage.append(change);
+}
+
+function chooseTraditionalChinese() {
+  const menu = $("#language");
+  // Locked while a run is being submitted, as the menu itself is.
+  if (menu.disabled) return;
+  menu.value = "Traditional Chinese";
+  // Setting a value fires nothing; the draft and the line listen for a choice.
+  menu.dispatchEvent(new Event("change", { bubbles: true }));
+  // The pressed button is gone from the repainted line; keep the focus in it.
+  $("#plan-language-change")?.focus();
 }
 
 function openLanguageMenu() {

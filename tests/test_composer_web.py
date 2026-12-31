@@ -313,6 +313,22 @@ def test_the_preview_names_the_report_language_before_the_start(kind):
     assert "PASS preview_report_language" in result.stdout
 
 
+@pytest.mark.parametrize("interface", ["English", "Simplified Chinese"])
+@pytest.mark.parametrize("kind", ["offered", "simplified", "chosen", "other_answer"])
+def test_the_preview_offers_traditional_chinese_for_a_topic_typed_in_it(kind, interface):
+    """`offered`: 電動機車換電站 on Auto gave a Simplified report unannounced (#1782); the
+    line now names the script, and one press sends Traditional Chinese with the start.
+    No such button for a Simplified topic (`simplified`), for 太陽能 with Chinese chosen
+    in the menu (`chosen`), or where the server names another language (`other_answer`).
+    """
+    node = shutil.which("node")
+    assert node, "Node is required for the report-language seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "preview_offers_traditional", kind, interface], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS preview_offers_traditional" in result.stdout
+
+
 def test_every_language_of_the_menu_has_a_name_in_both_interface_languages():
     root = Path(__file__).resolve().parents[1] / "web"
     index = (root / "index.html").read_text(encoding="utf-8")
