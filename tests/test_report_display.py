@@ -1587,3 +1587,20 @@ def test_patent_disclaimer_leaves_english_and_non_exact_lines_and_references_unc
     assert refs_section.count(_EN_PATENT_DISCLAIMER) == 1
     notes_section = shown_hindi.split("\n## Reviewer Notes\n", 1)[1]
     assert notes_section.count(_EN_PATENT_DISCLAIMER) == 1
+
+
+def test_simplified_chinese_mode_drops_repeated_bracket_and_keeps_distinct_bracket():
+    saved_repeat = _delivered("Simplified Chinese").replace(
+        BODY,
+        "## 执行摘要\n\n本次评估模式为 decision_support（决策支持），依据证据 [A1]。\n",
+    )
+    shown_repeat = report_for_display(saved_repeat, "Simplified Chinese")
+    assert "决策支持（决策支持）" not in shown_repeat
+    assert "本次评估模式为决策支持，依据证据 [A1]。" in shown_repeat
+
+    saved_distinct = _delivered("Simplified Chinese").replace(
+        BODY,
+        "## 执行摘要\n\n本次评估模式为 decision_support（用于试点决策），依据证据 [A1]。\n",
+    )
+    shown_distinct = report_for_display(saved_distinct, "Simplified Chinese")
+    assert "决策支持（用于试点决策）" in shown_distinct

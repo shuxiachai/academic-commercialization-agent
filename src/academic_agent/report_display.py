@@ -583,7 +583,7 @@ def _mode_words(text: str, language: str | None) -> str:
         if text[end:end + 1] == " " and _CJK.match(text[end + 1:end + 2] or "x"):
             last = end + 1
     out.append(text[last:])
-    return "".join(out)
+    return _drop_bracketed_repeat("".join(out), tuple(words.values()))
 
 
 # A French writer's own word next to the English term, on either side; it

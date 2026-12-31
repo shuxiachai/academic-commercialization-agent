@@ -175,7 +175,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: first sentence of the summary with a citation is shown instead.
 #: v48: the decision card reads Chinese advice with its code in brackets, such as
 #: "不建议许可（NO-GO）" and "建议推进（GO）".
-DISPLAY_MARK = "report-display:v48"
+#: v49: simplified Chinese mode words drop a repeated bracketed copy such as
+#: "决策支持（决策支持）".
+DISPLAY_MARK = "report-display:v49"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
