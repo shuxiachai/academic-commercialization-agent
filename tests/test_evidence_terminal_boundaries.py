@@ -77,6 +77,43 @@ def test_valid_domain_and_prose_refs_keep_the_existing_formula():
     assert cited["score_formula"] == plain["score_formula"]
 
 
+
+@pytest.mark.parametrize("citation", [
+    "[M1, MF1]",
+    "[AF1, A2]",
+])
+def test_mixed_source_and_finding_citations_are_accepted(citation):
+    original = f"Evidence supports the assessment {citation}."
+    ok, result = _run(
+        make_scoring_guardrail(known_source_ids=_KNOWN),
+        market_rationale=original,
+    )
+    assert ok
+    assert result["market_rationale"] == original
+
+
+def test_mixed_citation_still_rejects_unknown_source():
+    ok, error = _run(
+        make_scoring_guardrail(known_source_ids=_KNOWN),
+        market_rationale="Evidence supports the assessment [M99, MF1].",
+    )
+    assert not ok
+    assert "M99" in error
+
+
+@pytest.mark.parametrize("citation", [
+    "[M1, X9]",
+    "[A1, TRL 7]",
+])
+def test_mixed_citation_still_rejects_invalid_entries(citation):
+    ok, error = _run(
+        make_scoring_guardrail(known_source_ids=_KNOWN),
+        market_rationale=f"Evidence supports the assessment {citation}.",
+    )
+    assert not ok
+    assert "Malformed citation block" in error
+
+
 @pytest.mark.parametrize("field", ["trl_source_ids", "mrl_source_ids"])
 def test_process_patents_can_supplement_but_not_replace_maturity_anchors(field):
     ok, result = _run(make_scoring_guardrail(known_source_ids=_KNOWN),
