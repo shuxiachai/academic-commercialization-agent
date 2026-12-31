@@ -1685,6 +1685,28 @@ the page stops asking an administrator for keys when it is on and shows them
 the plan preview on the deployment's key, as it does a code holder. Keys an
 administrator saves anyway are used instead, as for any account.
 
+Setting `ACCOUNT_TOKENS=1` turns on programmatic access tokens for accounts
+(off by default; read on demand, not at import). A signed-in browser session
+for an account that has its own saved API keys can create up to 10 tokens with
+`POST /api/auth/tokens` (re-checking the account's password; an account with no
+usable saved keys answers 409 `no_saved_keys`), list them with
+`GET /api/auth/tokens` without secrets, and revoke one with
+`DELETE /api/auth/tokens/{id}`. Each token carries the
+`aca_` prefix and at least 32 random bytes, is returned once at creation, and
+is stored only as a SHA-256 hash; an `aca_` bearer value is never checked as a
+session and a session is never checked as a token. Every `/api/` request
+carrying a token is checked before routing against a fixed allowlist (`read`:
+`GET /api/runs`, `GET /api/runs/{run_id}` and subpaths, `GET /api/quota`,
+`GET /api/receipts`; `run`: those plus `POST /api/plan`, `POST /api/runs`,
+`POST /api/runs/{run_id}/resume`, `DELETE /api/runs/{run_id}?intent=cancel`;
+public `/api/samples*` and `/api/site` remain open; anything else answers 403
+`token_not_allowed`, and an invalid/expired/revoked token answers 401
+`token_invalid` wherever a sign-in is required). A token runs only on the
+account's saved or supplied keys, never inherits administrator rights or
+operator funding, never spends free-trial runs, and is revoked whenever the
+password is changed or reset, the email address is changed, the account is
+disabled or deleted, or the account database is restored from a backup.
+
 A deployment may also pay for a newcomer's first assessment. Since sign-up
 opened, an account has had to bring a model key and a search key from two
 other services before its first run; `ACCOUNTS_TRIAL_RUNS` (0 by default,

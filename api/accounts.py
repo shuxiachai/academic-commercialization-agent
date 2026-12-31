@@ -142,6 +142,18 @@ CREATE TABLE IF NOT EXISTS account_keys (
     sealed TEXT NOT NULL,
     updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS account_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    last_four TEXT NOT NULL,
+    permission TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    last_used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS account_tokens_user_id ON account_tokens(user_id);
 """
 
 
@@ -671,6 +683,7 @@ def confirm_email_change(token: object, *, now: float | None = None) -> tuple[Us
         db.execute("DELETE FROM login_throttle WHERE key = ? OR key LIKE ?",
                    (f"email:{current.email}", f"source:{current.email}|%"))
         db.execute("DELETE FROM sessions WHERE user_id = ?", (current.id,))
+        db.execute("DELETE FROM account_tokens WHERE user_id = ?", (current.id,))
         db.execute("DELETE FROM email_tokens WHERE user_id = ?", (current.id,))
         _drop_email_change(db, current.id)
         return User(current.id, row["email"], True, current.notify_done), current.email
@@ -816,6 +829,7 @@ def redeem_reset_link(token: object, new: object, *, now: float | None = None) -
             db.execute("UPDATE users SET password_hash = ?, verified_at = COALESCE(verified_at, ?) WHERE id = ?",
                        (hash_password(new), stamp, row["id"]))
             db.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+            db.execute("DELETE FROM account_tokens WHERE user_id = ?", (row["id"],))
             _drop_email_change(db, row["id"])
             db.execute("DELETE FROM email_tokens WHERE user_id = ? AND purpose IN (?, ?)",
                        (row["id"], _RESET, _VERIFY))
@@ -831,7 +845,7 @@ def _refuse_if_locked(db, keys, stamp: int) -> None:
             raise AccountError("locked", "Too many failed sign-ins. Try again in a few minutes.")
 
 
-def _confirm_password(db, user: "User", password: object, client: str | None, stamp: int) -> None:
+def _confirm_password(db, user: "User", password: object, client: str | None, stamp: int) -> str:
     """Re-check the password of an already signed-in account.
 
     A session is not enough to change the password or delete the account: a
@@ -845,6 +859,7 @@ def _confirm_password(db, user: "User", password: object, client: str | None, st
     if row is None or not isinstance(password, str) or not verify_password(password, row["password_hash"]):
         _record_failure(db, keys, stamp)
         raise AccountError("invalid_credentials", "The current password was not accepted.")
+    return str(row["password_hash"])
 
 
 def _throttle_keys(email: str, client: str | None) -> tuple[tuple[str, int], ...]:
@@ -914,7 +929,7 @@ def session_user(token: object, *, now: float | None = None) -> User | None:
     request as anonymous, the same as a wrong access code. Nothing here
     distinguishes "never existed" from "expired" to the outside.
     """
-    if not enabled() or not isinstance(token, str) or not token or len(token) > 128:
+    if not enabled() or not isinstance(token, str) or not token or len(token) > 128 or token.startswith("aca_"):
         return None
     stamp = int(now if now is not None else time.time())
     with _database() as db:
@@ -948,6 +963,7 @@ def set_disabled(email: object, disabled: bool) -> bool:
         changed = db.execute("UPDATE users SET disabled = ? WHERE email = ?", (1 if disabled else 0, email)).rowcount > 0
         if changed and disabled:
             db.execute("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ?)", (email,))
+            db.execute("DELETE FROM account_tokens WHERE user_id = (SELECT id FROM users WHERE email = ?)", (email,))
         return changed
 
 
@@ -973,6 +989,7 @@ def reset_password(email: object, new: object) -> int:
             raise AccountError("unknown_account", "No account has this email address.")
         db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new), row["id"]))
         ended = db.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],)).rowcount
+        db.execute("DELETE FROM account_tokens WHERE user_id = ?", (row["id"],))
         _drop_email_change(db, row["id"])
         db.execute("DELETE FROM login_throttle WHERE key = ? OR key LIKE ?",
                    (f"email:{email}", f"source:{email}|%"))
@@ -1000,6 +1017,7 @@ def change_password(user: User, current: object, new: object, *, keep_token: obj
         with db:
             db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new), user.id))
             _drop_email_change(db, user.id)
+            db.execute("DELETE FROM account_tokens WHERE user_id = ?", (user.id,))
             return db.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
                               (user.id, keep)).rowcount
 
@@ -1017,18 +1035,19 @@ def delete_account(user: User, password: object, *, client: str | None = None,
         _confirm_password(db, user, password, client, stamp)
         with db:
             db.execute("DELETE FROM sessions WHERE user_id = ?", (user.id,))
+            db.execute("DELETE FROM account_tokens WHERE user_id = ?", (user.id,))
             db.execute("DELETE FROM users WHERE id = ?", (user.id,))
             db.execute("DELETE FROM login_throttle WHERE key = ? OR key LIKE ?",
                        (f"email:{user.email}", f"source:{user.email}|%"))
 
 
 def confirm_password(user: User, password: object, *, client: str | None = None,
-                     now: float | None = None) -> None:
+                     now: float | None = None) -> str:
     """Public form of the re-check, for a caller that must verify before it
     starts deleting things."""
     stamp = int(now if now is not None else time.time())
     with _database() as db:
-        _confirm_password(db, user, password, client, stamp)
+        return _confirm_password(db, user, password, client, stamp)
 
 
 # ── A first assessment on the deployment's keys ────────────────────────────
