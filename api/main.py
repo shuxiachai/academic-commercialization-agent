@@ -707,10 +707,10 @@ def _rate_limit_exceeded(key: str) -> bool:
 
 
 def _is_page_asset(path: str) -> bool:
-    """The files a page is made of, the documents that load them, and the two
-    documents a crawler reads before any of those (api/crawlers.py)."""
+    """The files a page is made of, the documents that load them, and the
+    documents a crawler or assistant reads before any of those (api/crawlers.py)."""
     return (path.startswith("/static/")
-            or path in ("/", "/history", "/privacy", "/samples", "/admin", "/docs", "/verify", "/reset", "/email-change", "/robots.txt", "/sitemap.xml")
+            or path in ("/", "/history", "/privacy", "/samples", "/admin", "/docs", "/verify", "/reset", "/email-change", "/robots.txt", "/sitemap.xml", "/llms.txt")
             or path.startswith(("/run/", "/compare/", "/samples/")))
 
 
@@ -2514,6 +2514,14 @@ if _WEB_ROOT.is_dir():
         if origin is None:
             raise HTTPException(status_code=404, detail="This deployment's pages name no public address.")
         return Response(crawlers.sitemap_xml(origin), media_type="application/xml")
+
+    @app.api_route("/llms.txt", methods=_DOCUMENT_METHODS, include_in_schema=False)
+    def _llms_txt() -> PlainTextResponse:
+        """Short Markdown overview for AI assistants (api/crawlers.py)."""
+        origin = _public_origin()
+        if origin is None:
+            raise HTTPException(status_code=404, detail="This deployment's pages name no public address.")
+        return PlainTextResponse(crawlers.llms_txt(origin))
 
     @app.api_route("/privacy", methods=_DOCUMENT_METHODS, include_in_schema=False)
     def _privacy_page() -> FileResponse:
