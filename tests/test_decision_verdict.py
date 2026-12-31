@@ -241,6 +241,79 @@ def test_more_french_conditions_on_a_go(verdict, sentence):
     assert (found["status"], found["verdict"]) == ("stated", verdict), found
 
 
+# Chinese advice with its code in brackets is one unit (#1520).
+@pytest.mark.parametrize("verdict, sentence", [
+    ("defer", "结论：建议暂缓决策（DEFER）。"),
+    ("no_go", "结论：不建议许可（NO-GO）。"),
+    ("no_go", "结论：不推荐投资（NO_GO）。"),
+    ("go", "结论：建议推进（GO）。"),
+    ("go", "结论：建议许可（GO）。"),
+    ("go", "结论：建议推进 (GO)。"),
+    ("no_go", "结论：不建议许可 (NO GO)。"),
+    ("no_go", "结论：我们不建议许可（NO-GO）。"),
+    ("go", "**结论：** 本报告推荐推进（GO），因为试点已通过。"),
+    ("no_go", "结论：不建议在当前阶段推进该技术的商业化许可（NO-GO）[A1]。"),
+    ("no_go", "結論：不建議授權（NO-GO）。"),
+    ("go", "結論：建議推進（GO）。"),
+    ("go", "結論：推薦推進（GO）。"),
+    # The rules for the word itself read these, as before.
+    ("no_go", "结论：建议放弃（NO_GO）。"),
+    ("no_go", "结论：建议停止项目（NO-GO）。"),
+    ("no_go", "结论：建议维持现状（NO-GO）。"),
+    ("defer", "结论：建议暂缓推进（GO）。"),
+    # A condition on the GO, before or after its code.
+    ("conditional_go", "结论：建议有条件推进（GO）。"),
+    ("conditional_go", "结论：建议推进（GO），前提是阶段 2 通过。"),
+    ("conditional_go", "结论：建议推进（GO），但仅限小范围试点。"),
+])
+def test_chinese_advice_with_its_code_states_its_verdict(verdict, sentence):
+    found = _one(sentence)
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
+@pytest.mark.parametrize("sentence", [
+    "我们不认为应当推进（GO）。",
+    "结论：我们不认为应当推进（GO）。",
+    "结论：专家建议推进（GO）。",
+    "结论：不应建议推进（GO）。",
+    "结论：并非不建议许可（NO-GO）。",
+    "如果试点通过，结论：建议推进（GO）。",
+    # Words and code contradict each other.
+    "结论：不建议推进（GO）。",
+    "结论：建议推进（NO_GO）。",
+    "结论：不建议许可（DEFER）。",
+    "结论：建议停止项目（GO）。",
+    "结论：建议取消该项目（GO）。",
+    "结论：建议撤销许可（GO）。",
+    "结论：建议不推进（GO）。",
+    "结论：不建议放弃（NO_GO）。",
+    # Graphene oxide.
+    "结论：主要材料是氧化石墨烯（GO）。",
+    "结论：建议采用氧化石墨烯（GO）。",
+    "结论：推荐材料为氧化石墨烯（GO）。",
+    "结论：建议进一步研究氧化石墨烯（GO）",
+    "结论：建议使用氧化石墨烯薄膜（GO）。",
+    # A question or a condition inside the advice, with either bracket.
+    "结论：建议评估是否推进（GO）。",
+    "结论：建议评估是否推进 (GO)。",
+    "结论：建议如果试点通过再推进（GO）。",
+    "结论：建议若试点通过则推进 (GO)。",
+    "结论：不建议评估是否许可（NO-GO）。",
+    "结论：建议附条件推进（GO）。",
+    "结论：建议仅限小范围试点推进（GO）。",
+    "结论：建议限小范围试点（GO）。",
+    "结论：建议待阶段 2 通过后推进（GO）。",
+    "结论：建议以阶段 2 通过为前提推进（GO）。",
+    # A criterion, and a bracket that doesn't end its clause.
+    "结论：建议推进（GO），若阶段 2 通过。",
+    "结论：建议推进（GO）的条件是试点通过。",
+    "结论：建议推进（GO）并启动试点。",
+])
+def test_chinese_advice_that_gives_no_conclusion(sentence):
+    found = _one(sentence)
+    assert found["status"] == "not_stated", found
+
+
 # A conclusion in another language whose line goes on, or that is a sentence
 # (#1617): the condition of a GO, a reason, an "until", a fixed name.
 @pytest.mark.parametrize("verdict, sentence", [

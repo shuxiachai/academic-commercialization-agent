@@ -173,7 +173,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: reads "Ruta de comercialización primaria", "المسار التجاري الأساسي" and "البوابة 1".
 #: v47: where the brief's summary sentence only repeats the reader's input, the
 #: first sentence of the summary with a citation is shown instead.
-DISPLAY_MARK = "report-display:v47"
+#: v48: the decision card reads Chinese advice with its code in brackets, such as
+#: "不建议许可（NO-GO）" and "建议推进（GO）".
+DISPLAY_MARK = "report-display:v48"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

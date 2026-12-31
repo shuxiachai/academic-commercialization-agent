@@ -143,6 +143,24 @@ _CHINESE_TOKEN = re.compile(
     r"|(?P<no_go>不通过|否决|不予(?:推进|许可|批准|投资))"
     r"|(?P<defer>暂缓(?:决策|决定|推进|许可|投资)?|推迟决策|延后决策)"
 )
+# Chinese advice with its code in brackets, right after a label: "不建议许可
+# （NO-GO）", "建议推进（GO）" (#1520). Read as one unit, because this 不 says the
+# same as the code instead of denying it. "）" isn't allowed after every GO:
+# "主要材料是氧化石墨烯（GO）" is graphene oxide.
+_CHINESE_ADVICE = re.compile(
+    r"\s*(?:(?:我们|本报告)\s*)?(?P<no>不)?(?:建议|推荐)(?P<advice>[^。！？；;，,（）()：:]{1,24})"
+    rf"[（(]\s*(?:(?P<no_go>{_NO_GO})|GO)\s*[）)](?=\s*(?:$|[.。;；,，:：—–]))"
+)
+# Words in the advice that turn it round, bound it or hedge it, and the
+# material itself. Such a sentence is left to the other rules, which read
+# "建议放弃（NO_GO）" and "建议有条件推进（GO）".
+_CHINESE_ADVICE_TURNED = re.compile(
+    r"勿|别(?!的)|暂|缓|推迟|延后|停|终止|中止|放弃|否决|拒绝|退出|搁置|观望|取消|撤|止损|避免|反对|禁止|重新|考虑|讨论"
+    r"|条件|前提|取决于|仅|只|限(?![制期额])|待(?!办|定)|先|再|才|方可|后(?!续)"
+    r"|石墨.{0,4}$"
+)
+# Advice to go ahead: with NO_GO behind it the sentence contradicts itself.
+_CHINESE_ADVICE_AHEAD = re.compile(r"推进|许可|授权|投资|批准|启动|实施")
 _AFTER_A_LABELLED_WORD = re.compile(
     r"\s*(?:$|[.。;；,，:：—–(（\[]|\*\*|`|-\s"
     r"|(?:because|since|given|until|pending|unless|while|for now|at this stage|subject to)\b)",
@@ -448,7 +466,7 @@ _TRADITIONAL_TO_SIMPLIFIED = str.maketrans({
     "測": "测", "現": "现", "約": "约", "級": "级", "繼": "继", "續": "续",
     "該": "该", "調": "调", "轉": "转", "載": "载", "銷": "销", "間": "间",
     "際": "际", "須": "须", "驗": "验", "臺": "台", "導": "导", "專": "专",
-    "祇": "只",
+    "祇": "只", "薦": "荐", "擱": "搁", "觀": "观", "慮": "虑", "討": "讨", "別": "别",
 })
 
 
@@ -544,8 +562,28 @@ def _conditioned(before: str) -> bool:
     return bool(_CONDITIONED_CLAUSE.search(re.split(r"[;；]", _unquoted(before))[-1]))
 
 
+def _advice_with_its_code(rest: str) -> tuple[str | None] | None:
+    """The verdict of Chinese advice with its code in brackets, `(None,)` when
+    the two contradict each other, or None when `rest` isn't such advice."""
+    found = _CHINESE_ADVICE.match(rest)
+    if found is None:
+        return None
+    advice, after = found["advice"], rest[found.end():]
+    if (_UNSAID.search(advice) or re.search(_CHINESE_CONDITION, advice)
+            or _CHINESE_ADVICE_TURNED.search(advice) or _CRITERION_AFTER.match(after)):
+        return None
+    if bool(found["no"]) != bool(found["no_go"]):
+        return (None,) if found["no"] or _CHINESE_ADVICE_AHEAD.search(advice) else None
+    if found["no_go"]:
+        return ("no_go",)
+    return ("conditional_go" if re.match(_CONDITIONAL_AFTER, after, re.IGNORECASE) else "go",)
+
+
 def _bound_verdict(rest: str, *, labelled: bool) -> str | None:
     """The verdict word the tie reaches in `rest`, or None."""
+    advice = _advice_with_its_code(rest) if labelled else None
+    if advice:
+        return advice[0]
     found = _first_token(rest, _LABELLED_TOKEN if labelled else _TOKEN)
     chinese = _CHINESE_TOKEN.search(rest)
     if chinese and (found is None or chinese.start() < found[1].start()):
