@@ -1692,6 +1692,39 @@ class MarketEstimatesTests(unittest.TestCase):
                 self.assertEqual(found["ratio"], ratio)
                 self.assertTrue(out["market_block"]["lede"].endswith(caption), out["market_block"]["lede"])
 
+    def test_prefixed_dollar_signs_keep_their_own_currency(self):
+        cases = (
+            ("C$ 2 billion", "CAD"),
+            ("CA$ 2 billion", "CAD"),
+            ("A$ 2 billion", "AUD"),
+            ("AU$ 2 billion", "AUD"),
+            ("NZ$ 2 billion", "NZD"),
+            ("HK$ 2 billion", "HKD"),
+            ("NT$ 2 billion", "TWD"),
+            ("S$ 2 billion", "SGD"),
+            ("MX$ 2 billion", "MXN"),
+            ("R$ 527.5 million", "BRL"),
+            ("US$ 5 billion", "USD"),
+            ("$5 billion", "USD"),
+        )
+        for figure, currency in cases:
+            with self.subTest(figure=figure):
+                sources = _market(("Perovskite Solar Cell Market", f"{figure} in 2025", "A"))
+                found = self._run(estimates=sources)["estimates"]
+                self.assertEqual([(r["figure"], r["currency"]) for r in found["rows"]], [(figure, currency)])
+
+        # Distinct currencies for the same market and year are listed, never compared.
+        sources = _market(
+            ("Perovskite Solar Cell Market", "R$ 500 million in 2025", "A"),
+            ("Perovskite Solar Cell Market", "USD 500 million in 2025", "B"),
+        )
+        found = self._run(estimates=sources)["estimates"]
+        self.assertEqual(
+            [(r["figure"], r["currency"]) for r in found["rows"]],
+            [("R$ 500 million", "BRL"), ("USD 500 million", "USD")],
+        )
+        self.assertIsNone(found["ratio"])
+
     def test_short_b_and_m_units_attached_to_numbers_are_listed_and_sized(self):
         m6_summary = (
             "CRISPR-based gene editing market size was valued at $4.5B in 2025 "
