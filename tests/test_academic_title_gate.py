@@ -424,6 +424,37 @@ class AcademicElementGateTests(TestCase):
                 )
                 self.assertEqual([source.title for source in sources], expected)
 
+    def test_a_paper_found_by_another_name_is_compared_with_the_topic_too(self) -> None:
+        """Seen live: papers that say the topic's own words were off topic (#1884)."""
+        topic = "Mass production technology for cultured meat (cellular food)"
+        aliases = [
+            "Scalable bioprocess technology for cultivated meat production",
+            "Cellular agriculture manufacturing and scale-up for cell-based food",
+        ]
+        wanted = (
+            "Structuring the Future of Cultured Meat: Hybrid Gel-Based Scaffolds for Edibility and Functionality"
+        )
+        unrelated = "Smart radio environments"
+        works = [_openalex_work(wanted), _openalex_work(unrelated, index=2)]
+        s2 = Mock(spec=pipeline.SemanticScholarClient, last_error=None)
+        pubmed = Mock(spec=pipeline.PubMedClient, last_error=None)
+        arxiv = Mock(spec=pipeline.ArxivClient, last_error=None)
+        s2.search.return_value = pubmed.search.return_value = arxiv.search.return_value = []
+        for alias in aliases:
+            with self.subTest(alias=alias):
+                self.assertFalse(pipeline._academic_title_matches(wanted, alias))
+                openalex = Mock(spec=pipeline.OpenAlexClient, last_error=None)
+                openalex.search_recent.return_value = []
+                openalex.search.side_effect = lambda query, found_by=alias, **_: works if query == found_by else []
+                openalex.fetch_referenced_works.return_value = []
+                sources, audits = pipeline._collect_academic_primary(
+                    topic, openalex, s2, _DATE, maximum_sources=6, synonyms=aliases, pubmed=pubmed, arxiv=arxiv,
+                )
+                self.assertEqual([source.title for source in sources], [wanted])
+                (audit,) = (audit for audit in audits if audit.query == f"[OA-Syn] {alias}")
+                _source, reason = pipeline._academic_source_from_openalex(works[1], "A2", _DATE, alias)
+                self.assertEqual(audit.rejected_reasons, [reason])
+
     def test_relaxed_top_up_cannot_readmit_a_conflicting_element(self) -> None:
         sodium_title = "Solid-state sodium-ion batteries"
         self.assertTrue(pipeline._legacy_academic_title_gate(_LI_WHISKERS_TITLE, _SODIUM_TOPIC))
