@@ -1199,6 +1199,7 @@ const STRINGS = {
     // The same bar over a link that no longer opens (app.js paintViewerNote).
     viewer_note_gone: "Sign in to run an assessment of your own.",
     viewer_close: "Hide this notice",
+    viewer_next: "Run one on your own topic.",
     // Above the composer (app.js paintSamplesLink): "no key needed" only where keys are.
     compose_samples_no_key: "Browse sample reports — no key needed",
     compose_samples: "Browse sample reports",
@@ -2350,6 +2351,7 @@ const STRINGS = {
     viewer_note: "你正在阅读一份分享的评估报告。登录后可以发起自己的评估。",
     viewer_note_gone: "登录后可以发起自己的评估。",
     viewer_close: "收起这条提示",
+    viewer_next: "用你自己的课题跑一份。",
     compose_samples_no_key: "无需 Key，先看示例报告",
     compose_samples: "看看示例报告",
     viewer_sign_in: "登录",

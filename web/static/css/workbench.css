@@ -111,6 +111,20 @@
 }
 .viewer-bar[hidden] { display: none; }
 .viewer-bar__actions { display: flex; align-items: center; gap: var(--space-2); }
+/* The end of a shared report, as a sample ends (samples.css .samples__next). */
+.viewer-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  margin-top: var(--space-10);
+  padding: var(--space-5);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-lg);
+  background: var(--accent-subtle);
+}
+.viewer-next__text { margin: 0; font-weight: 600; }
 /* ═══ Sidebar ══════════════════════════════════════════════════════════ */
 
 .sidebar {
@@ -2549,6 +2563,7 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   [data-viewer="true"] .mobilebar,
   .scrim,
   .viewer-bar,
+  .viewer-next,
   .active-run,
   #storage-notice,
   #paid-receipt-notice,

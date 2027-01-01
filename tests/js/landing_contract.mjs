@@ -211,7 +211,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     // The real summary is built in tests/test_web_result_readability.py; here
     // it is a stand-in that keeps what it was given and, like the real one,
     // makes nothing of a scorecard without a readable score.
-    result: { sampleFacts, samplesInOrder, sampleTitle, createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }), renderScoreSummary: (scores) => {
+    result: { render: (body) => body.append({ className: "panels" }), sampleFacts, samplesInOrder, sampleTitle, createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }), renderScoreSummary: (scores) => {
       summaries.push(scores);
       if (scores?.cannot_be_drawn) throw new TypeError("fixture: the scorecard could not be drawn");
       return typeof scores?.overall_score === "number" ? { className: "scorecard scorecard--summary", scores } : null;
@@ -644,6 +644,58 @@ const scenarios = {
         assert.ok(!offered.includes(forbidden), `${forbidden} is not offered to a reader of a ${state} run`);
       }
     }
+  },
+  async a_shared_report_ends_with_a_way_to_ones_own() {
+    const open = async (run = {}, { access = refused(ACCOUNTS), prefix = "" } = {}) => {
+      const f = fixture({ pathname: DEEP_LINK, access, hold: true, replies: { [`${RUN_API}/progress?since=0`]: {
+        run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "completed", stage: "Done", steps: [],
+        artifacts: ["report", "sources"], elapsed_seconds: 60, viewer_can_modify: false, ...run } } });
+      f.speech.prefix = prefix;
+      f.answer();
+      await settle();
+      return f;
+    };
+    const line = (f) => f.get("#run-body").children.find((node) => node.className === "viewer-next");
+
+    for (const [signup_open, prefix, button, title] of [
+      [true, "", "viewer_create", "account_title_create"], [false, "zh:", "zh:viewer_sign_in", "zh:account_title"]]) {
+      const f = await open({}, { prefix, access: refused({ ...ACCOUNTS, signup_open }) });
+      assert.equal(f.get("#run-body").children.at(-1), line(f), "After the report, inside the part that scrolls");
+      assert.deepEqual(line(f).children.map((node) => node.textContent), [`${prefix}viewer_next`, button]);
+      f.get("#viewer-close").onclick();
+      assert.ok(line(f), "It stays when the bar is closed");
+      line(f).children[1].onclick();
+      await settle();
+      assert.deepEqual(shown(f), { landing: false, workbench: true, gate: true }, "The card opens over the report");
+      assert.equal(f.get("#account-title").textContent, title);
+      f.get("#gate-back").onclick();
+      await settle();
+      assert.deepEqual(shown(f), { landing: false, workbench: true, gate: false });
+      assert.ok(line(f), "Put down, the report is still there, with its line");
+    }
+
+    const reader = await open();
+    reader.run("leaveViewer()");
+    await settle();
+    assert.equal(line(reader), undefined, "It goes when the reader signs in");
+
+    for (const [why, run, access] of [
+      ["its owner", { viewer_can_modify: true }],
+      ["a signed-in reader", {}, { status: 200, body: { ok: true } }],
+      ["a run still going", { state: "running", artifacts: [] }],
+      ["a run that failed", { state: "failed", artifacts: ["retrieval"] }],
+    ]) assert.equal(line(await open(run, { access })), undefined, why);
+
+    const gone = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS),
+      replies: { [`${RUN_API}/progress?since=0`]: { status: 404, body: { detail: "Run not found." } } } });
+    await settle();
+    assert.equal(gone.get("#run-gone").hidden, false);
+    assert.equal(line(gone), undefined, "a run that no longer exists");
+
+    api.setSessionToken("fixture-token");
+    const ended = await open();
+    assert.equal(ended.get("#viewer-note").textContent, "msg_session_ended");
+    assert.equal(line(ended), undefined, "someone whose own session has ended");
   },
   async anonymous_deep_link_signup_closed() {
     const f = fixture({ pathname: DEEP_LINK, access: refused({ ...ACCOUNTS, signup_open: false, signup: "closed" }) });

@@ -2023,6 +2023,8 @@ async function openRun(runId, { known, push = true, scroll, place, tab, focusTit
         result.render(body, runId, progress, { tab: pendingTab, onTab, ownRun: mayModify(progress),
           exportSources: (sources) => sourceExport(
             sources, runView.markdownDownloadName(progress.topic, runId).replace(/\.md$/, ""), t("sources_export")) });
+        if (progress.state === "completed" && progress.artifacts.includes("report") && viewerMode && !viewerSessionEnded
+            && !mayModify(progress)) body.append(viewerNextStep());
       }
     },
     onError(err) {
@@ -4993,6 +4995,25 @@ function enterViewer({ sessionEnded = false } = {}) {
   };
   $("#viewer-create").onclick = open(true);
   $("#viewer-sign-in").onclick = open(false);
+}
+
+/* The end of a shared report, for whoever has just read it: a way to one of
+ * their own, as a sample ends (samples.js nextStep). The bar may be closed by
+ * then. Its button is the bar's, so the report stays open behind the card. */
+function viewerNextStep() {
+  const way = authConfig?.signup_open ? "create" : "sign_in";
+  const block = document.createElement("aside");
+  block.className = "viewer-next";
+  const text = document.createElement("p");
+  text.className = "viewer-next__text";
+  text.textContent = t("viewer_next");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn--primary";
+  button.textContent = t(`viewer_${way}`);
+  button.onclick = $(way === "create" ? "#viewer-create" : "#viewer-sign-in").onclick;
+  block.append(text, button);
+  return block;
 }
 
 /* The reader closed the bar: it stays closed until the tab does, or for this
