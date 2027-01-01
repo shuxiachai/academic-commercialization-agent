@@ -177,6 +177,26 @@ class AcademicTitleGateTests(TestCase):
             "Drug toxicity screening with graph networks", "AI drug discovery and toxicity prediction", "",
         ))
 
+    def test_x_of_y_in_title_matches_y_x_pair(self) -> None:
+        """'extraction of uranium' in a title satisfies the topic pair 'uranium extraction'."""
+        topic = "Amidoxime-based adsorbent materials for uranium extraction from seawater"
+        self.assertTrue(pipeline._academic_title_matches(
+            "Amidoximated cellulose microspheres synthesized via homogenous reactions "
+            "for High-Performance extraction of uranium from seawater",
+            topic,
+            "",
+        ))
+        self.assertFalse(pipeline._academic_title_matches(
+            "High-performance extraction from uranium in coastal waters",
+            topic,
+            "",
+        ))
+        self.assertFalse(pipeline._academic_title_matches(
+            "Selective uranium recovery and electrochemical extraction methods",
+            topic,
+            "",
+        ))
+
     def test_without_user_words_the_planned_phrase_decides(self) -> None:
         self.assertEqual(pipeline._academic_anchor_topic("漂浮式海上风电", "floating offshore wind energy"), "")
         title = "Efficient preliminary floating offshore wind turbine design and testing methodologies"
