@@ -335,6 +335,11 @@ class AcademicAgent:
                     )
                 ),
                 market_task=self.market_intelligence_task(),
+                evidence_tasks=(
+                    self.academic_research_task(),
+                    self.patent_analysis_task(),
+                    self.market_intelligence_task(),
+                ),
                 all_sources=(
                     self.source_collection.academic_sources
                     + self.source_collection.patent_sources
