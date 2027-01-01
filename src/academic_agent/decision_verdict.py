@@ -213,7 +213,7 @@ _OTHER_VERDICT = (
 )
 # A conditional GO by its name in the report's language (#1617).
 _OTHER_CONDITIONAL_NAME = re.compile(
-    r"(?:条件付き|조건부)\s*GO|bedingtes\s+GO|GO\s+(?:condicionad[oa]|condicional|condizionat[oa]|conditionnel)|условное\s+GO",
+    r"(?:条件付き|조건부)\s*GO|bedingtes\s+GO|GO\s+(?:condicionad[oa]|condicional|condizionat[oa]|conditionnel|مشروط)|условное\s+GO",
     re.IGNORECASE,
 )
 _OTHER_LABEL = re.compile(
@@ -247,7 +247,7 @@ def _language_conclusion(
     DEFER and NO-GO may also go on with an "until". The words that open what
     follows are fixed lists, so an "if" after the verdict, a denial and any
     other word leave the line unread."""
-    lead = r"\s*[,，;(（—–-]?\s*"
+    lead = r"\s*[,，،;(（—–-]?\s*"
     end = r"(?!\w)"
     return re.compile(
         rf"^(?:(?:{labels})\s*[:：]|{statement})\s*(?P<rest>"
@@ -266,8 +266,8 @@ def _language_conclusion(
 # "desde que" a condition.
 _LANGUAGE_CONCLUSIONS = (
     _language_conclusion(  # Spanish
-        labels=r"conclusión|decisión|recomendación",
-        statement=r"la\s+conclusión\s+es",
+        labels=r"(?:conclusión|decisión|recomendación)(?:\s+(?:de\s+la\s+decisión|final))?",
+        statement=r"la\s+conclusión(?:\s+de\s+est(?:a\s+evaluación|e\s+informe))?\s+es",
         conditions=r"condicionad[oa]\s+a|siempre\s+(?:que|y\s+cuando)|sujet[oa]\s+a|a\s+condición\s+de",
         reasons=r"porque|debido\s+a|ya\s+que|dado\s+que|puesto\s+que",
         until=r"hasta(?:\s+que)?",
@@ -314,6 +314,16 @@ _LANGUAGE_CONCLUSIONS = (
         reasons=r"так\s+как|потому\s+что|поскольку|из-за",
         until=r"пока|до",
         name=r"условное\s+GO",
+    ),
+    _language_conclusion(  # Arabic (#1772)
+        # "Subject to", "because" and "in view of" join the word after them:
+        # "رهنًا بنجاح", "لأنه", "نظرًا للتكلفة".
+        labels=r"(?:الخلاصة|الاستنتاج|القرار|التوصية)(?:\s+(?:النهائية|النهائي))?",
+        statement=r"الخلاصة\s+هي",
+        conditions=r"بشرط|شريطة|رهن(?:ًا|اً|ا)\s+ب\w+|مشروط\s+ب\w+",
+        reasons=r"لأن\w*|بسبب|نظر(?:ًا|اً|ا)\s+ل\w+",
+        until=r"حتى|إلى\s+حين",
+        name=r"GO\s+مشروط(?!\s+ب\w)",
     ),
 )
 # Hindi (#1729): "निर्णय: ... DEFER — ..." after a label, with up to 80 characters
