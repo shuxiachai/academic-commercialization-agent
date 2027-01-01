@@ -2169,7 +2169,7 @@ class MarketEstimatesTests(unittest.TestCase):
             ("USD 1.6 billion (2025) | USD 2 billion (2026)",
              [("USD 1.6 billion", "2025"), ("USD 2 billion", "2026")]),
             # More than four words between the year and the mark: no label, so the year after the amount.
-            ("Revenue in 2025 as reported by the two leading firms: USD 5 billion by 2030",
+            ("Market revenue in 2025 as reported by the two leading firms: USD 5 billion by 2030",
              [("USD 5 billion", "2030")]),
             # "In 2026, …" is not the year of an amount that follows another amount or year.
             ("In 2026, market revenue rose from USD 2 million to USD 3 million",
