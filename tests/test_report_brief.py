@@ -1249,7 +1249,7 @@ def test_a_spanish_and_an_arabic_section_that_open_with_mode_and_owner_give_the_
         "**Ruta de comercialización primaria (única):** licenciar el sensor a un fabricante.\n\n"
         "- **Puerta 1 — Evidencia de campo:** ensayo en dos parcelas.\n"
     )
-    spanish_gate = "Puerta 1 — Evidencia de campo"
+    spanish_gate = "Puerta 1 — Evidencia de campo: ensayo en dos parcelas."
     route = "Licenciar el sensor a un fabricante."
     arabic = (
         "## 5. فرص التسويق التجاري والتوصيات\n\n"
@@ -1257,7 +1257,7 @@ def test_a_spanish_and_an_arabic_section_that_open_with_mode_and_owner_give_the_
         "**المسار التجاري الأساسي الواحد:** ترخيص المستشعر لشركة مصنّعة.\n\n"
         "- **البوابة 1 — أدلة ميدانية:** اختبار في موقعين.\n"
     )
-    arabic_gate = "البوابة 1 — أدلة ميدانية"
+    arabic_gate = "البوابة 1 — أدلة ميدانية: اختبار في موقعين."
     arabic_route = "ترخيص المستشعر لشركة مصنّعة."
     expected = [(spanish, None, route), (spanish, "defer", spanish_gate),
                 (arabic, None, arabic_route), (arabic, "defer", arabic_gate)]
@@ -1286,7 +1286,7 @@ def test_a_gate_named_with_a_letter_is_the_first_step():
         "- **게이트 A — 사업주체 승인 기준 1**: 처리 비용을 확인한다.\n"
         "- **게이트 B — 사업주체 승인 기준 2**: 운전 기록을 확인한다.\n"
     )
-    gate = "게이트 A — 사업주체 승인 기준 1"
+    gate = "게이트 A — 사업주체 승인 기준 1: 처리 비용을 확인한다."
     english = (
         "## 5. Commercialization Opportunities & Recommendations\n\n"
         "**Primary route:** License the coating to a pump maker.\n\n"
@@ -1298,7 +1298,7 @@ def test_a_gate_named_with_a_letter_is_the_first_step():
         (korean, gate),
         (korean.replace("게이트 A", "게이트 1"), gate.replace("A", "1")),
         (korean.replace("게이트 A", "게이트A"), gate.replace(" A", "A")),
-        (english.format("Gate B — field data"), "Gate B — field data"),
+        (english.format("Gate B — field data"), "Gate B — field data: run one field test."),
         # A letter alone is a bare label, which takes its step from the line.
         (english.format("Phase A"), "Phase A: run one field test."),
         (english.format("阶段A"), "阶段A：run one field test."),
@@ -1390,4 +1390,148 @@ def test_a_route_line_that_introduces_its_reasons_keeps_the_route():
     for case, page, (_, step) in zip(cases, _page(cases), expected, strict=True):
         ours = brief_lines(scores, case["markdown"])
         assert ours["next"] == page["next"] == step, (case["markdown"], ours["next"], page["next"])
+    _same(cases)
+
+
+def test_german_portuguese_russian_and_chinese_opening_lines_are_skipped_in_brief():
+    """#1864: skip opening lines across DE/PT/RU/ZH, include inline gate steps and italic gates."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+
+    german = (
+        "## 1. Zusammenfassung\n\n"
+        "Gegenstand dieser Bewertung ist die Kommerzialisierung von synthetischem Kerosin. "
+        "Die Bewertung stützt sich auf 12 validierte Quellen.\n\n"
+        "Die Kernroute kombiniert CO2 aus Direct Air Capture (DAC) mit grünem Wasserstoff [A1].\n\n"
+        "## 5. Kommerzialisierungschancen und Empfehlungen\n\n"
+        "**Entscheider:** Investmentleiter eines Infrastrukturfonds (20 Mio. EUR).\n\n"
+        "**Primäre Kommerzialisierungsroute:** Partnerschaft mit einem Flughafenbetreiber.\n\n"
+        "- **G1 — Owner-approved Gate (Abbruchkriterium):** Vor der Investition muss eine "
+        "veröffentlichte Produktionskostenangabe vorliegen. Zweiter Satz.\n"
+    )
+    german_no_colon = (
+        "## 5. Kommerzialisierungschancen und Empfehlungen\n\n"
+        "- Entscheider sollten zuerst die Kosten prüfen.\n"
+    )
+    german_evidence_wins = (
+        "## 5. Kommerzialisierungschancen und Empfehlungen\n\n"
+        "- **G2: Pilotprüfung:** Vorab-Prüfung durchführen.\n"
+        "  - Evidence needed: Unabhängiger Testbericht.\n"
+    )
+    portuguese = (
+        "## 1. Resumo Executivo\n\n"
+        "**Modo de avaliação:** apoio à decisão.\n\n"
+        "**Proprietário da decisão:** diretoria de P&D.\n\n"
+        "Conclusão: GO, condicionada à confirmação de que o orçamento comporta o piloto.\n\n"
+        "## 5. Oportunidades de Comercialização e Recomendações\n\n"
+        "**Modo de avaliação:** apoio à decisão.\n\n"
+        "**Responsável pela decisão:** comitê técnico.\n\n"
+        "**Rota primária de comercialização:** licenciar o catalisador.\n"
+    )
+    russian = (
+        "## 1. Краткое резюме\n\n"
+        "Оценка построена исключительно на трёх валидированных массивах доказательств: 4 статьи.\n\n"
+        "Качество выборки существенно ограничено: отсутствуют полевые испытания.\n\n"
+        "## 5. Возможности коммерциализации и рекомендации\n\n"
+        "**Ответственный за решение.** Руководитель R&D.\n\n"
+        "**Стоимость и сроки.** Не установлены.\n\n"
+        "**Предпочтительный маршрут коммерциализации:** Лицензирование и поставка "
+        "измерительно-калибровочного комплекса наведения луча.\n\n"
+        "- *Этап 0 — верификация исходных данных.* Необходимые доказательства: "
+        "Подтвердить калибровку на стенде.\n"
+    )
+    chinese = (
+        "## 1. 执行摘要\n\n"
+        "评估采用决策支持模式，决策主体为产业基金投资负责人（预算上限5000万元）。\n\n"
+        "技术仍处于实验室至小试验证阶段。商业化路径需先完成中试。\n"
+    )
+    trad_chinese = (
+        "## 1. 執行摘要\n\n"
+        "評估採用決策支援模式，決策主體為產業基金投資負責人。\n\n"
+        "技術仍處於實驗室至小試驗證階段。\n"
+    )
+
+    expected = [
+        (
+            german,
+            "defer",
+            "Die Kernroute kombiniert CO2 aus Direct Air Capture (DAC) mit grünem Wasserstoff.",
+            "G1 — Owner-approved Gate (Abbruchkriterium): Vor der Investition muss eine "
+            "veröffentlichte Produktionskostenangabe vorliegen.",
+        ),
+        (
+            german,
+            None,
+            "Die Kernroute kombiniert CO2 aus Direct Air Capture (DAC) mit grünem Wasserstoff.",
+            "Partnerschaft mit einem Flughafenbetreiber.",
+        ),
+        (
+            german_no_colon,
+            None,
+            None,
+            "Entscheider sollten zuerst die Kosten prüfen.",
+        ),
+        (
+            german_evidence_wins,
+            "defer",
+            None,
+            "G2: Pilotprüfung: Unabhängiger Testbericht.",
+        ),
+        (
+            portuguese,
+            None,
+            "Conclusão: GO, condicionada à confirmação de que o orçamento comporta o piloto.",
+            "Licenciar o catalisador.",
+        ),
+        (
+            russian,
+            None,
+            "Качество выборки существенно ограничено: отсутствуют полевые испытания.",
+            "Лицензирование и поставка измерительно-калибровочного комплекса наведения луча.",
+        ),
+        (
+            russian,
+            "defer",
+            "Качество выборки существенно ограничено: отсутствуют полевые испытания.",
+            "Этап 0 — верификация исходных данных: Подтвердить калибровку на стенде.",
+        ),
+        (
+            (
+                "## 5. Возможности коммерциализации и рекомендации\n\n"
+                "**ОТВЕТСТВЕННЫЙ ЗА РЕШЕНИЕ.** Руководитель.\n\n"
+                "**СТОИМОСТЬ И СРОКИ.** Не установлены.\n\n"
+                "**ПРЕДПОЧТИТЕЛЬНЫЙ МАРШРУТ КОММЕРЦИАЛИЗАЦИИ:** Лицензирование.\n\n"
+                "- *Этап 0 — верификация.* НЕОБХОДИМЫЕ ДОКАЗАТЕЛЬСТВА: Подтвердить калибровку.\n"
+            ),
+            "defer",
+            None,
+            "Этап 0 — верификация: Подтвердить калибровку.",
+        ),
+        (
+            (
+                "## 5. Возможности коммерциализации и рекомендации\n\n"
+                "**ОТВЕТСТВЕННЫЙ ЗА РЕШЕНИЕ.** Руководитель.\n\n"
+                "**ПРЕДПОЧТИТЕЛЬНЫЙ МАРШРУТ КОММЕРЦИАЛИЗАЦИИ:** Лицензирование.\n"
+            ),
+            None,
+            None,
+            "Лицензирование.",
+        ),
+        (
+            chinese,
+            None,
+            "技术仍处于实验室至小试验证阶段。",
+            "Fallback opportunity",
+        ),
+        (
+            trad_chinese,
+            None,
+            "技術仍處於實驗室至小試驗證階段。",
+            "Fallback opportunity",
+        ),
+    ]
+    cases = [{"scores": scores, "markdown": md, "verdict": verdict} for md, verdict, _, _ in expected]
+    for case, page, (_, verdict, summary, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict=verdict)
+        assert (ours["summary"], ours["next"]) == (summary, step)
+        assert (page["summary"], page["next"]) == (summary, step)
     _same(cases)

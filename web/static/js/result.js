@@ -1679,14 +1679,16 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|(?:(?:este|el\\s+presente)\\s+(?:informe|análisis)|(?:esta|la\\s+presente)\\s+evaluación"
   + "|(?:este|o\\s+presente)\\s+relatório|(?:esta|a\\s+presente)\\s+(?:avaliação|análise)"
   + "|diese\\s+(?:bewertung|analyse)"
+  + "|die\\s+bewertung\\s+(?:st[üÜ]tzt\\s+sich|beruht|basiert)"
   + "|(?:настоящий|данный|этот)\\s+(?:отч[её]т|анализ)|(?:настоящая|данная|эта)\\s+оценка"
+  + "|[Оо]ценка\\s+(?:построена|основана|опирается)"
   + "|(?:(?:يستند|يعتمد)\\s+)?هذا\\s+(?:التقرير|التقييم|التحليل)"
   + "|le\\s+corpus\\s+(?:(?:validé|analysé|étudié|retenu)\\s+)?(?:compte|comprend|contient|réunit|rassemble)"
   + "|ninguna\\s+de\\s+las\\s+(?:tres\\s+)?bases"
   + "|आकलन\\s+(?:का\\s+)?प्रकार|(?:जिम्मेदार\\s+)?निर्णय-मालिक"
   + "|(?:यह|इस)\\s+(?:रिपोर्ट|आकलन|मूल्यांकन|विश्लेषण))(?=\\s|[.,;:!?…—–،؛؟।]|$)"
   + "|이\\s*(?:보고서는|평가는|분석은)|評価対象は|この(?:報告書?|評価|分析|レポート)(?:は|では)"
-  + "|评估(?:仅(?:使用|基于)|基于|对象)|評估(?:僅(?:使用|基於)|基於|對象)"
+  + "|评估(?:仅(?:使用|基于)|基于|对象|采用.{0,8}模式)|評估(?:僅(?:使用|基於)|基於|對象|採用.{0,8}模式)"
   + ")", "iu");
 // The mode can also be stated after a clause, where the anchored pattern above
 // does not see it: "该工艺属于直接再生技术家族中的“补锂—缺陷修复”路线，本报告在决策支持模式下
@@ -1711,7 +1713,7 @@ function restatesContext(sentence) {
 // its opening words (#1774): 6 of 124 saved reports had one as their summary.
 // The sentence after it often repeats the input too, so what stands in for it
 // is a sentence that names its source.
-const RESTATES_INPUT = /^(?:the asset under (?:assessment|review) is\b|l['’]actif [éÉ]valu[éÉ] est\b|(?:拟|擬)(?:许可|投资|评估|授權|投資|評估)的?(?:资产|資產)(?:为|是|為)|(?:評価)?対象資産は|a decis[ãÃ]o fornecida [éÉ]|يقيم هذا التقرير)/iu;
+const RESTATES_INPUT = /^(?:the asset under (?:assessment|review) is\b|l['’]actif [éÉ]valu[éÉ] est\b|gegenstand (?:dieser|der vorliegenden) (?:bewertung|analyse) ist\b|(?:拟|擬)(?:许可|投资|评估|授權|投資|評估)的?(?:资产|資產)(?:为|是|為)|(?:評価)?対象資産は|a decis[ãÃ]o fornecida [éÉ]|يقيم هذا التقرير)/iu;
 const ARABIC_VOWEL_MARKS = /[\u064b-\u0652]/gu;
 const restatesInput = sentence => RESTATES_INPUT.test(sentence.replace(ARABIC_VOWEL_MARKS, ""));
 
@@ -1877,7 +1879,7 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|entscheid(?:er|ungstr[äÄ]ger):|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|[Оо]тветственный за решение|[Сс]тоимость и сроки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n|modo de avalia[çÇ][ãÃ]o|(?:propriet[áÁ]rio|respons[áÁ]vel) (?:pela|da) decis[ãÃ]o|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -1906,14 +1908,14 @@ const SECTION_NOTE = /^(?:mode|go\s*\/\s*no[_-]go status|note|evidence bas(?:is|
 // "**Route: …**" and no more.
 const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:唯一)?(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
   + "|(?:唯一)?(?:首選|首要|主要|主導|主)(?:商業化|商品化|事業化)?(?:路線|路徑|途徑)"
-  + "|(?:(?:유일한|단일)\\s*)?주요?\\s*(?:상업화\\s*)?경로|primärer kommerzialisierungsweg"
+  + "|(?:(?:유일한|단일)\\s*)?주요?\\s*(?:상업화\\s*)?경로|prim[äÄ]rer? kommerzialisierungs(?:weg|route|pfad)"
   + "|主(?:たる)?(?:事業化|商業化)?ルート"
   + "|ruta (?:(?:primaria|principal)(?: de comercialización)?|de comercialización (?:primaria|principal))"
   + "|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
   + "|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
   + "|itin[éÉ]raire (?:de commercialisation )?principal"
   + "|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
-  + "|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
+  + "|(?:[Ее]динственный )?(?:[Оо]сновной|[Пп]редпочтительный) маршрут(?: коммерциализации)?"
   + "|المسار(?: التجاري)? (?:الرئيسي|الأساسي)(?: (?:المقترح|الواحد))?";
 const LABEL_REMARK = "(?:\\s*[（(][^（()）]*[）)])?";
 const LEADING_LABEL = new RegExp("^(?:" + ROUTE_LABEL + "|route|recommendations?|analyst inference|建议|建議)"
@@ -2035,16 +2037,18 @@ function firstRecommendation(markdown) {
 const NOT_YET = new Set(["defer", "no_go"]);
 const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)$/i;
 const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠/i;
-const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(.*)$/;
+const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?(\*\*|\*)([^*\s](?:[^*]*[^*\s])?)\1(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
-  "^(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
+  "^(?:(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
   + "|[Ээ][Тт][Аа][Пп]|المرحلة|البوابة|गेट|게이트|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)\\s*(?:[\\d一二三四五六七八九十]+|\\b[A-H](?![A-Za-z]))"
   + "|[\\d一二三四五六七八九十]+\\s*단계"
   + "|第\\s*[\\d一二三四五六七八九十]+\\s*(?:阶段|段階|关口|階段|關[口卡]?|里程碑|ゲート|门槛|フェーズ|ステージ))"
-  + LABEL_REMARK + "\\s*(?:[:：.。\\-–—→]|$)", "iu");
+  + LABEL_REMARK + "\\s*(?:[:：.。\\-–—→]|$)"
+  + "|g\\d+" + LABEL_REMARK + "\\s*[:：.。\\-–—→])", "iu");
 const LISTED_EVIDENCE = new RegExp(
   "(?:^|[\\s.。])(?:evidence\\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な?証拠"
-  + "|evidencia\\s+(?:requerida|necesaria)|preuves\\s+(?:requises|n[éÉ]cessaires))"
+  + "|evidencia\\s+(?:requerida|necesaria)|preuves\\s+(?:requises|n[éÉ]cessaires)"
+  + "|[Нн]еобходимые\\s+доказательства)"
   + "[^:：\\n]{0,20}[:：]\\s*(.+)$", "iu");
 const LIST_MARKER = /^\s*(?:[-*]|\d+[.)])\s+/;
 const CLOSING_PUNCT = /[:：.。\-–—→\s]+$/;
@@ -2057,11 +2061,13 @@ function listedGate(lines) {
   let inside = false;
   let name = null;
   // A bare label ("Phase 1 (2026–2028)") needs a step after it or evidence.
-  // A named gate states its own step.
+  // A named gate states its own step, and adds its inline step when no evidence is named.
   let bare = false;
+  let inlineStep = null;
+  const finish = () => (bare || name === null ? null : formatGate(name, inlineStep || ""));
   for (const line of lines) {
     if (/^##\s/.test(line)) {
-      if (name !== null) return bare ? null : name;
+      if (name !== null) return finish();
       inside = RECOMMENDATION_HEADINGS.test(line);
       continue;
     }
@@ -2071,12 +2077,12 @@ function listedGate(lines) {
     if (name === null) {
       const hit = line.match(LISTED_GATE_LINE);
       if (!hit) continue;
-      const cand = cleaned(hit[1]);
+      const cand = cleaned(hit[2]);
       const gateName = cand.match(LISTED_GATE_NAME);
       if (!gateName) continue;
       name = cand.replace(CLOSING_PUNCT, "");
       bare = !cand.slice(gateName[0].length).trim();
-      let rest = hit[2].replace(/\*+/g, "");
+      let rest = hit[3].replace(/\*+/g, "");
       if (bare && !/[)）]$/.test(name)) {
         const remark = rest.match(LEADING_REMARK);
         if (remark) {
@@ -2088,15 +2094,18 @@ function listedGate(lines) {
       if (ev) {
         const needed = sentencesOf(ev[1])[0];
         if (needed) return formatGate(name, needed);
-      } else if (bare) {
+      } else {
         const step = sentencesOf(rest.trim().replace(LEADING_STEP_SEP, ""))[0];
-        if (step) return formatGate(name, step);
+        if (step) {
+          if (bare) return formatGate(name, step);
+          inlineStep = step;
+        }
       }
       continue;
     }
-    if (text.startsWith("#")) return bare ? null : name;
+    if (text.startsWith("#")) return finish();
     const hit = line.match(LISTED_GATE_LINE);
-    if (hit && LISTED_GATE_NAME.test(cleaned(hit[1]))) return bare ? null : name;
+    if (hit && LISTED_GATE_NAME.test(cleaned(hit[2]))) return finish();
     const plain = line.replace(LIST_MARKER, "").replace(/\*+/g, "");
     const ev = plain.match(LISTED_EVIDENCE);
     if (ev) {
@@ -2104,7 +2113,7 @@ function listedGate(lines) {
       if (needed) return formatGate(name, needed);
     }
   }
-  return bare || name === null ? null : name;
+  return finish();
 }
 
 /** The first gate of the recommendations section's gated plan, or null. */
