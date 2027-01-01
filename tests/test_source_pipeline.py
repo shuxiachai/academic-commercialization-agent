@@ -8,6 +8,7 @@ from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 from academic_agent import source_pipeline
+from academic_agent.claim_grounding import check_report
 from academic_agent.credibility_notes_zh import note_in_chinese
 from academic_agent.language import TopicSearchPlan
 
@@ -18,6 +19,7 @@ from academic_agent.source_pipeline import (
     SourceCollectionError,
     _academic_source,
     _detect_weight_profile,
+    _plain_latex,
     _web_source,
     collect_source_collection,
 )
@@ -4838,3 +4840,100 @@ class OpenAlexRecentAbstractFallbackTests(TestCase):
         self.assertTrue(all(s.published_date.year == 2021 for s in accepted))
         abstract_audit = next(a for a in audits if a.query.startswith("[OA-Recent-Abstract]"))
         self.assertTrue(any("request failed" in r for r in abstract_audit.rejected_reasons))
+
+
+class PlainLatexTests(TestCase):
+    """Simple LaTeX in a paper's title and abstract reads as plain characters (#1887)."""
+
+    def test_simple_latex_becomes_plain_characters(self) -> None:
+        for latex, plain in [
+            ("$43$", "43"),
+            (r"\(43\)", "43"),
+            ("$$43$$", "43"),
+            (r"80\% of R\&D, \$5, a\_b, \#1", "80% of R&D, $5, a_b, #1"),
+            (r"$80\%$", "80%"),
+            (r"$0.25^\circ\times0.25^\circ$", "0.25°×0.25°"),
+            ("$m^{2}/s^2$", "m^2/s^2"),
+            ("SiO$_{2}$", "SiO2"),
+            ("LiNi$_{0.8}$Co$_{0.1}$O$_2$", "LiNi0.8Co0.1O2"),
+            (r"$\approx$ $\pm$ $\geq$ $\leq$ $\mu$ $\alpha$", "≈ ± ≥ ≤ µ α"),
+            (r"$\mathrm{kWh}$ and $\text{kWh}$", "kWh and kWh"),
+            (r"$3 \times 10^{-5}$", "3 × 10^-5"),
+            (r"$10\,\mu m$", "10 µm"),
+            (r"$\sim$50 samples", "~50 samples"),
+        ]:
+            with self.subTest(latex=latex):
+                self.assertEqual(_plain_latex(latex), plain)
+
+    def test_money_and_unknown_formulas_stay_as_they_are(self) -> None:
+        for text in (
+            "$5 to $10",
+            "$1,000-$5,000",
+            "US$5-$6",
+            r"$\frac{a}{b}$",
+            r"$\mathcal{O}(n)$",
+            # Without its braces or "_" each of these would say something else.
+            "$x^{a+b}$",
+            "$x_{n-1}$",
+            "$10_{3}$",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_plain_latex(text), text)
+
+    def _papers(self, title: str, abstract: str) -> dict[str, EvidenceSource]:
+        inverted: dict[str, list[int]] = {}
+        for position, word in enumerate(abstract.split()):
+            inverted.setdefault(word, []).append(position)
+        doi, today, topic = "10.1000/latex", date(2026, 12, 11), "weather forecasting"
+        gate = {"title_gate": lambda *_args: True}
+        record = {"title": title, "abstract": abstract, "doi": doi, "pmid": "1",
+                  "arxiv_url": "https://arxiv.org/abs/2401.00001", "pub_date": "2024-01-15"}
+        openalex = {"title": title, "doi": f"https://doi.org/{doi}", "abstract_inverted_index": inverted}
+        crossref = MagicMock()
+        crossref.lookup_doi.return_value = {
+            "DOI": doi, "title": [title], "publisher": "Journal of Weather", "abstract": abstract,
+        }
+        s2 = MagicMock()
+        s2.lookup_abstract.return_value = (abstract, None)
+        made = {
+            "OpenAlex": source_pipeline._academic_source_from_openalex(
+                openalex, "A1", today, topic, **gate),
+            "OpenAlex with the abstract of Semantic Scholar": source_pipeline._academic_source_from_openalex(
+                {**openalex, "abstract_inverted_index": None}, "A1", today, topic, s2_client=s2, **gate),
+            "Semantic Scholar": source_pipeline._academic_source_from_s2(
+                {"title": title, "abstract": abstract, "externalIds": {"DOI": doi}}, "A1", today, topic, **gate),
+            "PubMed": source_pipeline._academic_source_from_pubmed(record, "A1", today, topic, **gate),
+            "arXiv": source_pipeline._academic_source_from_arxiv(record, "A1", today, topic, **gate),
+            "Crossref": _academic_source(
+                {"title": title, "link": f"https://doi.org/{doi}", "snippet": ""}, "A1", crossref, today, topic),
+        }
+        for service, (source, reason) in made.items():
+            self.assertIsNotNone(source, f"{service}: {reason}")
+        return {service: source for service, (source, _reason) in made.items()}
+
+    def test_a_figure_written_in_latex_is_found_in_the_paper_of_every_service(self) -> None:
+        papers = self._papers(
+            r"Global weather forecasting at $0.25^\circ$ resolution",
+            "The weather forecasting model was trained after downloading $43$ years of hourly "
+            r"global weather data, and performs better on 80\% of the 880 reported predictands.",
+        )
+        for service, paper in papers.items():
+            with self.subTest(service=service):
+                self.assertEqual(paper.title, "Global weather forecasting at 0.25° resolution")
+                self.assertIn("43 years of hourly", paper.evidence_summary)
+                self.assertIn("80% of the 880", paper.evidence_summary)
+                finding = MagicMock(
+                    finding_id="F1", source_ids=["A1"],
+                    claim="The model was trained on 43 years of hourly data and is better on 80 percent of targets.",
+                )
+                result = check_report(MagicMock(findings=[finding], sources=[paper]))
+                self.assertIsNone(result.error)
+                self.assertEqual((result.checked_count, result.ungrounded_count), (1, 0))
+
+    def test_market_text_keeps_its_latex(self) -> None:
+        snippet = (
+            r"The weather forecasting market grew by 12\% in 2025, and $43$ vendors sell "
+            "weather forecasting services to airlines and energy companies."
+        )
+        self.assertIn(r"12\%", source_pipeline._safe_summary(snippet, "Weather forecasting market"))
+        self.assertIn("$43$", source_pipeline._safe_summary(snippet, "Weather forecasting market"))
