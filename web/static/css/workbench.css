@@ -67,6 +67,36 @@
 .workbench[data-viewer="true"] { grid-template-columns: 1fr; }
 [data-viewer="true"] .sidebar { display: none; }
 [data-viewer="true"] #mobile-menu { display: none; }
+/* A visitor reading a shared link still needs the interface language and theme,
+   so the bar stays visible at every width with those two controls on the right. */
+[data-viewer="true"] .mobilebar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 48px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  flex-shrink: 0;
+}
+[data-viewer="true"] .mobilebar .brand { flex: 0 1 auto; }
+[data-viewer="true"] .mobilebar__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+@media not all and (max-width: 860px) {
+  [data-viewer="true"] .mobilebar { padding-inline: var(--space-5); }
+}
+@media (max-width: 860px), (pointer: coarse) {
+  [data-viewer="true"] .mobilebar__actions > select,
+  [data-viewer="true"] .mobilebar__actions > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .viewer-bar {
   display: flex;
   flex-wrap: wrap;
@@ -593,6 +623,7 @@
    sidebar's own toggle sits inside the sidebar, which is off-screen there.
    It is in the flow, not fixed, so it never covers the run header. */
 .mobilebar { display: none; }
+.mobilebar__actions { display: none; }
 .scrim {
   position: fixed;
   inset: 0;
@@ -2229,7 +2260,7 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    height: 48px;
+    min-height: 48px;
     padding: 0 var(--space-3);
     border-bottom: 1px solid var(--border-subtle);
     background: var(--bg-base);
@@ -2515,6 +2546,7 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
 
   .sidebar,
   .mobilebar,
+  [data-viewer="true"] .mobilebar,
   .scrim,
   .viewer-bar,
   .active-run,
