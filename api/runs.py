@@ -55,7 +55,7 @@ from academic_agent.run_terminal import (
 from api import accounts
 from api.audit_projection import project_audit_metadata
 from api.cleanup import CleanupAudit
-from api.models import QualityCheckFailure, ResumePreview, RetrievalShortfall, StepEvent
+from api.models import QualityCheckFailure, RejectedAnswers, ResumePreview, RetrievalShortfall, StepEvent
 from api.runtime_projection import project_runtime_metadata
 
 # A run is killed after this long. The bound belongs to the worker contract,
@@ -2703,6 +2703,17 @@ def read_quality_check_failure(run_id: str, state: dict) -> QualityCheckFailure 
     try:
         saved = _read_status(run_dir_for(run_id)).get("quality_check_failure")
         return QualityCheckFailure.model_validate(saved) if isinstance(saved, dict) else None
+    except (StatusUnreadable, ValueError):
+        return None
+
+
+def read_rejected_answers(run_id: str, state: dict) -> list[RejectedAnswers] | None:
+    """The saved count of rejected answers, or None for a run without a usable record."""
+    if not _is_valid_run_id(run_id) or state.get("state") not in {"completed", "failed"}:
+        return None
+    try:
+        saved = _read_status(run_dir_for(run_id)).get("rejected_answers")
+        return [RejectedAnswers.model_validate(item) for item in saved] if isinstance(saved, list) else None
     except (StatusUnreadable, ValueError):
         return None
 

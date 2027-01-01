@@ -699,21 +699,38 @@ class RetrievalShortfall(BaseModel):
         return self
 
 
+_CheckedAgent = Literal["academic", "patent", "market", "writer", "reviewer", "scorer"]
+_CheckCode = Literal[
+    "analysis_format",
+    "finding_without_sources",
+    "unknown_source_ids",
+    "duplicate_ids",
+    "estimate_without_limitations",
+    "correction_plan",
+    "report_shortened",
+    "score_source_ids",
+    "score_without_sources",
+    "score_wrong_domain",
+    "score_citation_form",
+    "score_patent_claim",
+    "other",
+]
+
+
 class QualityCheckFailure(BaseModel):
     """The agent whose answer failed its check on every attempt, and which check."""
 
-    agent: Literal["academic", "patent", "market", "writer", "reviewer", "scorer"]
-    check: Literal[
-        "analysis_format",
-        "finding_without_sources",
-        "unknown_source_ids",
-        "duplicate_ids",
-        "estimate_without_limitations",
-        "correction_plan",
-        "report_shortened",
-        "other",
-    ]
+    agent: _CheckedAgent
+    check: _CheckCode
     attempts: int = Field(strict=True, ge=1, le=10)
+
+
+class RejectedAnswers(BaseModel):
+    """How many of one agent's answers one check rejected."""
+
+    agent: _CheckedAgent
+    check: _CheckCode
+    count: int = Field(strict=True, ge=1)
 
 
 _QUALITY_CHECK_FAILURE_DESCRIPTION = (
@@ -810,6 +827,12 @@ class RunProgress(BaseModel):
     )
     quality_check_failure: QualityCheckFailure | None = Field(
         default=None, description=_QUALITY_CHECK_FAILURE_DESCRIPTION,
+    )
+    rejected_answers: list[RejectedAnswers] | None = Field(
+        default=None,
+        description="For a completed or failed run, how many answers each check rejected, by agent, "
+                    "including those that passed on a later attempt. Empty when none was rejected, null "
+                    "when the run saved no record. The messages and the answers are not returned.",
     )
     error_code: str | None = Field(
         default=None,

@@ -753,6 +753,7 @@ def _run(
         recovery: dict | None = None,
         quality_review: dict | None = None,
         quality_check_failure: dict | None = None,
+        rejected_answers: list[dict] | None = None,
     ) -> None:
         status_lock.acquire()
         try:
@@ -810,6 +811,8 @@ def _run(
                 data["quality_review"] = quality_review
             if quality_check_failure is not None:
                 data["quality_check_failure"] = quality_check_failure
+            if rejected_answers is not None:
+                data["rejected_answers"] = rejected_answers
             if checkpointing is not None:
                 data["checkpointing"] = checkpointing
             if recovery is not None:
@@ -1536,6 +1539,7 @@ def _run(
             consistency=consistency,
             observability=telemetry.snapshot(),
             quality_review=quality_review,
+            rejected_answers=check_rejections.rejected_answers(),
             **checkpoint_snapshot,
         )
         commit_worker_terminal(
@@ -1590,6 +1594,7 @@ def _run(
             usage_accounting=error_accounting,
             observability=telemetry.snapshot(),
             quality_check_failure=check_rejections.failure,
+            rejected_answers=check_rejections.rejected_answers(),
             **checkpoint_snapshot,
         )
         commit_worker_terminal(
