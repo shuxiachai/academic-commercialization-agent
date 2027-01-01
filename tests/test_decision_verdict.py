@@ -330,6 +330,10 @@ def test_chinese_advice_that_gives_no_conclusion(sentence):
     ("no_go", "Decisión: NO-GO, porque el coste es alto."),
     ("go", "Decisión: GO, porque el piloto terminó."),
     ("go", "La conclusión es GO."),
+    ("defer", "**Conclusión de la decisión: DEFER.** Faltan datos [A1]."),  # production, 2026-12-31 (#1772)
+    ("no_go", "Recomendación final: NO-GO, porque el coste es alto."),
+    ("defer", "La conclusión de esta evaluación es DEFER."),
+    ("conditional_go", "La conclusión de este informe es GO, siempre que el piloto termine."),
     ("conditional_go", "Decisão: GO, desde que o piloto termine."),
     ("conditional_go", "Decisão: GO condicionado à revisão das patentes."),
     ("conditional_go", "Conclusão: GO condicionado."),
@@ -358,6 +362,18 @@ def test_chinese_advice_that_gives_no_conclusion(sentence):
     ("no_go", "Решение: NO-GO, так как затраты высоки."),
     ("defer", "Рекомендация: DEFER, пока нет данных."),
     ("defer", "Вывод — DEFER."),
+    ("defer", "**الخلاصة: DEFER.** البيانات غير كافية [A1]."),  # production, 2026-12-31 (#1772)
+    ("defer", "الخلاصة هي DEFER."),
+    ("defer", "القرار النهائي: DEFER، حتى تتوفر البيانات."),
+    ("defer", "الاستنتاج: DEFER إلى حين اكتمال التجربة."),
+    ("no_go", "التوصية النهائية: NO-GO، لأن التكلفة مرتفعة."),
+    ("no_go", "القرار: NO-GO، نظرًا للتكلفة المرتفعة."),
+    ("go", "القرار: GO، بسبب نجاح التجربة."),
+    ("conditional_go", "الخلاصة: GO، بشرط نجاح التجربة."),
+    ("conditional_go", "الخلاصة: GO، شريطة نجاح التجربة."),
+    ("conditional_go", "الخلاصة: GO، رهنًا بمراجعة براءات الاختراع."),
+    ("conditional_go", "الخلاصة: GO مشروط بنجاح التجربة."),
+    ("conditional_go", "الخلاصة: GO مشروط."),
     ("conditional_go", "結論：条件付きGO。"),
     ("conditional_go", "結論は条件付きGOである。"),
     ("conditional_go", "최종 판단: 조건부 GO."),
@@ -377,6 +393,9 @@ def test_a_conclusion_that_goes_on_in_another_language_is_read(verdict, sentence
     "Decisión: GO, hasta que haya datos.",
     "Decisión: GO/NO-GO, porque falta el dato.",
     "Decisión: GO, desde que terminó el piloto.",
+    "La decisión final entre GO, DEFER y NO-GO depende del piloto.",
+    "La conclusión de este informe no es GO.",
+    "Conclusión de la decisión: GO, si el piloto termina.",
     "Decisão: GO se o piloto passar.",
     "A conclusão não é GO.",
     "Decisione: GO, da confermare.",
@@ -388,6 +407,11 @@ def test_a_conclusion_that_goes_on_in_another_language_is_read(verdict, sentence
     "La conclusion n'est pas GO.",
     "Решение: GO, если пилот успешен.",
     "Вывод — не GO.",
+    "القرار النهائي بين GO و DEFER و NO-GO يعتمد على نتائج التجربة.",
+    "الخلاصة ليست GO.",
+    "الخلاصة: GO، إذا نجحت التجربة.",
+    "إذا فشلت التجربة، الخلاصة هي NO-GO.",
+    "القرار: GO، حتى تتوفر البيانات.",
 ])
 def test_a_gate_or_a_denial_in_another_language_stays_unread(sentence):
     assert _one(sentence)["status"] == "not_stated"
@@ -396,6 +420,7 @@ def test_a_gate_or_a_denial_in_another_language_stays_unread(sentence):
 def test_a_conditional_go_by_name_takes_its_reason_from_the_next_sentence():
     assert decision_verdict._says_only_the_verdict("La conclusión es GO condicionado.")
     assert decision_verdict._says_only_the_verdict("結論：条件付きGO。")
+    assert decision_verdict._says_only_the_verdict("الخلاصة: GO مشروط.")
     assert not decision_verdict._says_only_the_verdict("Decisión: DEFER, hasta que haya datos.")
 
 
