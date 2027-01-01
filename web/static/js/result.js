@@ -684,7 +684,7 @@ function readableMarketCap(scores, signal) {
 // written: pooling every figure gave a median 157× spread, and the same
 // title-scope and year still differ 7× between firms. Grouping is a reading
 // aid that tells a reader what each number is, not a reconciliation.
-const ESTIMATE_RE = /(USD|US\$|\bC\$|\$|€|EUR|£|GBP)\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(trillion|billion|million|bn|mn)|([bm]))\b/giu;
+const ESTIMATE_RE = /(USD|US\$|\b(?:CA|AU|NZ|HK|NT|MX|C|A|S|R)\$|\$|€|EUR|£|GBP)\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(trillion|billion|million|bn|mn)|([bm]))\b/giu;
 const ESTIMATE_YEAR_RE = /\b(20\d{2})\b/u;
 const ESTIMATE_YEARS_RE = /\b(20\d{2})\b/gu;
 // Where a year stops belonging to an amount: ".", "!" or "?" before a capital,
@@ -723,7 +723,25 @@ function titleScope(title) {
   return { key: `${geoKey}|${key}`, label };
 }
 
-const CURRENCY_NAMES = { "$": "USD", "US$": "USD", "USD": "USD", "C$": "CAD", "€": "EUR", "EUR": "EUR", "£": "GBP", "GBP": "GBP" };
+const CURRENCY_NAMES = {
+  "$": "USD",
+  "US$": "USD",
+  "USD": "USD",
+  "C$": "CAD",
+  "CA$": "CAD",
+  "A$": "AUD",
+  "AU$": "AUD",
+  "NZ$": "NZD",
+  "HK$": "HKD",
+  "NT$": "TWD",
+  "S$": "SGD",
+  "MX$": "MXN",
+  "R$": "BRL",
+  "€": "EUR",
+  "EUR": "EUR",
+  "£": "GBP",
+  "GBP": "GBP",
+};
 
 // The text inside the amount's own sentence.
 function estimateSentence(text, start, end) {
