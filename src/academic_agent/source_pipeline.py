@@ -1447,6 +1447,17 @@ def _academic_content_words(text: str) -> list[str]:
     ]
 
 
+def _academic_ai_pairs(phrase: str) -> set[tuple[str, str]]:
+    """Pairs of "AI" with the content word before it and the one after it."""
+    words = _WORD_PATTERN.findall(phrase.lower())
+    pairs = set()
+    for index, word in enumerate(words):
+        if word == "ai":
+            pairs.update((before, "ai") for before in _academic_content_words(" ".join(words[:index]))[-1:])
+            pairs.update(("ai", after) for after in _academic_content_words(" ".join(words[index + 1:]))[:1])
+    return pairs
+
+
 def _academic_phrase_matches(title: str, phrase: str) -> bool:
     """_title_matches_topic's test on stemmed words of three or more letters.
 
@@ -1456,7 +1467,9 @@ def _academic_phrase_matches(title: str, phrase: str) -> bool:
     so compounds such as "lipid-based nanoparticles" keep "lipid" and
     "nanoparticles" adjacent while leaving the shared-word count unchanged;
     this departs from frozen R5 and changed none of the 494 replayed
-    decisions.
+    decisions. So does one more pair: "AI" and the word next to it in the
+    phrase ("AI weather") can meet the adjacency check as well. "AI" still
+    doesn't count as a shared word.
     """
     phrase_words = _academic_content_words(phrase)
     if not phrase_words:
@@ -1473,7 +1486,7 @@ def _academic_phrase_matches(title: str, phrase: str) -> bool:
             for pair in zip(phrase_words, phrase_words[1:], strict=False)
             if pair[0] in overlap and pair[1] in overlap
         ]
-        if matched_pairs and not any(pair in title_bigrams for pair in matched_pairs):
+        if matched_pairs and title_bigrams.isdisjoint([*matched_pairs, *_academic_ai_pairs(phrase)]):
             return False
     return True
 

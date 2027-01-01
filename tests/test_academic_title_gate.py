@@ -147,6 +147,36 @@ class AcademicTitleGateTests(TestCase):
             "",
         ))
 
+    def test_ai_and_the_word_next_to_it_are_a_pair(self) -> None:
+        """Seen live: "AI weather models" shared no pair with "AI weather forecasting models" (#1885)."""
+        match = pipeline._academic_title_matches
+        topic = "AI weather forecasting models for national weather services"
+        for title in (
+            "High-resolution large ensemble for extreme precipitation forecasting with multiple AI weather models",
+            "Axolotl: Generation of Area Forecast Discussions From AI Weather Models",
+            "Evaluation of AI Weather Foundation Models for PWV and ZTD Forecasting Over China",
+        ):
+            with self.subTest(title=title):
+                self.assertTrue(match(title, topic, topic))
+                self.assertFalse(match(title.replace("AI ", "Regional "), topic, topic))
+        # The word before "AI" makes a pair too.
+        self.assertTrue(match(
+            "Generative AI in the design of protein binders", "protein design with generative AI models", "",
+        ))
+
+    def test_ai_is_not_one_of_the_two_shared_words(self) -> None:
+        match = pipeline._academic_title_matches
+        topic = "AI weather forecasting models for national weather services"
+        for title in ("AI models for the stock market", "AI weather apps in the classroom"):
+            with self.subTest(title=title):
+                self.assertFalse(match(title, topic, topic))
+
+    def test_an_ai_pair_never_rejects_a_title(self) -> None:
+        # "AI drug" is not in the title, and no other pair of the phrase is shared.
+        self.assertTrue(pipeline._academic_title_matches(
+            "Drug toxicity screening with graph networks", "AI drug discovery and toxicity prediction", "",
+        ))
+
     def test_without_user_words_the_planned_phrase_decides(self) -> None:
         self.assertEqual(pipeline._academic_anchor_topic("漂浮式海上风电", "floating offshore wind energy"), "")
         title = "Efficient preliminary floating offshore wind turbine design and testing methodologies"
