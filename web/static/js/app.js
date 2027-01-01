@@ -2415,7 +2415,7 @@ function setSelectIfValid(select, value) {
 }
 
 /* The values of a link that fills in the form (form_link.js), from the
- * moment the page opens until the form has been filled in; null without one.
+ * moment the link opens until the form has been filled in; null without one.
  * Only the start page takes them: a run's page and the others leave the
  * fragment alone. The topic typed on the home page travels the same way, and
  * says where it came from (origin), because the form may not call it a link's
@@ -6754,6 +6754,14 @@ function routeFromLocation() {
 window.addEventListener("popstate", () => {
   $("#compare-dialog").close();
   routeFromLocation();
+});
+
+// A link that fills in the form, opened in a tab that already shows the start
+// page: only the fragment changes, and the page is not loaded again.
+window.addEventListener("hashchange", () => {
+  if (location.pathname !== "/" || !readFormLink(location.hash)) return;
+  takeFormLink();
+  if (draftReady && currentDraftOwner()) fillFromLink();
 });
 
 /* ── Boot ──────────────────────────────────────────────────────────── */
