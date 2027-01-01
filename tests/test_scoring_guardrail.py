@@ -511,6 +511,87 @@ class MarketVarianceTests(unittest.TestCase):
         self.assertIsNone(out["market_uncertainty"])
 
 
+class DollarMarketCapTests(unittest.TestCase):
+    """Counts and non-USD prices used to reduce scores alongside dollar estimates."""
+
+    def check_cap(self, guard, flag=None):
+        from academic_agent.market_cap_audit import readable_cap
+
+        ok, score = _run(guard, market_accessibility=50)
+        self.assertTrue(ok, score)
+        self.assertEqual(score["market_accessibility"], 3.5 if flag else 5.0)
+        self.assertEqual(score["market_uncertainty"], flag)
+        self.assertIsNotNone(readable_cap(score))
+
+    def test_counts_and_other_currencies_do_not_cap_the_score(self):
+        from academic_agent.scoring_contract import make_scoring_guardrail as current
+
+        for text in (
+            "Produce 100 million eggs per week, more than 5 billion eggs per year.",
+            "5.5 million acres in 23 markets.",
+            "Analyzed more than 1.7 million customer calls.",
+            "Revenue approximately JPY 730 billion (~USD 5.0 billion).",
+            "JPY 730 billion\nUSD 5.0 billion",  # The next price owns the USD label.
+            "JPY 730 billion to 5 billion USD",
+            "JPY 730 billion USD 1.2 to 1.5 billion",
+            "Stock exchange code FSE: 8BN.",
+            "Sales of 500 million units, and a survey of 200 millionaires.",
+            "CNY 124 million profit in a CNY 48 billion market.",
+            "Prices of R$500 billion, CA$800 billion, AUD 400 billion and €60 billion.",
+            "Other prices of HK$100 billion, A$200 billion and C$300 billion.",
+        ):
+            with self.subTest(text=text):
+                task = _market_task("The market is worth USD 1.5 billion in 2030.", text)
+                self.check_cap(current(market_task=task))
+
+    def test_dollar_spreads(self):
+        from academic_agent.scoring_contract import make_scoring_guardrail as current
+
+        for text, flag in (
+            ("USD 2 billion and $40 billion", "high (20× spread: 2–40 bn USD)"),
+            ("2 billion USD\n40 billion dollars", "high (20× spread: 2–40 bn USD)"),
+            ("US$500 million and 40 billion U.S. dollars", "high (80× spread: 0.5–40 bn USD)"),
+            ("USD 1.2–1.5 billion and 30 billion USD", "high (20× spread: 1.5–30 bn USD)"),
+            ("Market SizeUSD 2 Billion and 40 bn US dollars", "high (20× spread: 2–40 bn USD)"),
+            ("2024 Market Size$ 3.32 Billion and USD 33.2 billion", "high (10× spread: 3.3–33 bn USD)"),
+            ("SizeUS$5 billion and $50 billion", "high (10× spread: 5–50 bn USD)"),
+            ("USD 1.2 to 1.5 billion and $30 billion", "high (20× spread: 1.5–30 bn USD)"),
+            ("$1.2bn-1.5bn and USD 0.25bn", "high (6× spread: 0.25–1.5 bn USD)"),
+            ("2,000 mn dollars and USD 40 billion", "high (20× spread: 2–40 bn USD)"),
+            ("2,000 mn dollars and USD 10 billion", None),  # Exactly 5×.
+        ):
+            with self.subTest(text=text):
+                task = _market_task(f"Analysts reported {text}.")
+                self.check_cap(current(market_task=task), flag)
+
+    def test_late_and_restored_output_keeps_the_original_evidence(self):
+        from academic_agent.evidence import EvidenceSource
+        from academic_agent.scoring_contract import make_scoring_guardrail as current
+
+        task = _market_task("The analysts counted 1.7 million calls.")
+        report = task.output.pydantic
+        report.findings[0].limitations = "5 million respondents, covering USD 2 billion."
+        report.sources.append(EvidenceSource(
+            source_id="M1", title="Market size", publisher="Analyst",
+            url="https://example.org/report", accessed_date="2025-01-01",
+            source_type="market_report",
+            evidence_summary="The survey covered 100 million people in a market worth 40 billion dollars.",
+        ))
+        raw = report.model_dump_json()
+        output = task.output
+        task.output = None
+        guard = current(market_task=task)
+        self.check_cap(guard)
+        task.output = output
+        self.check_cap(guard, "high (20× spread: 2–40 bn USD)")
+        self.assertEqual(task.output.pydantic.model_dump_json(), raw)
+        task.output = _Output(raw)
+        self.check_cap(guard, "high (20× spread: 2–40 bn USD)")
+        self.assertEqual(task.output.raw, raw)
+        task.output = _Output("not a report")
+        self.check_cap(guard)
+
+
 class WeightProfileConsistencyTests(unittest.TestCase):
     """The weights shown to the model must equal the weights it is graded on.
 
