@@ -1291,6 +1291,15 @@ headers and redirect address are never saved. Retrieval health counts these
 pages as `Patent-Pages`. See the
 [check](results-2026-10-22-patent-applicants-check.md).
 
+A patent found with a title in another script, such as Chinese, shares no word
+with the English topic. When patent places are still free after the web
+searches, the pages of at most six such patents are read, with the same rules
+and a 20-second deadline of their own, and the English title decides. The patent
+is then listed with its number and that title. A `[Patent-Titles]` audit row
+says how many pages were asked for, how many gave a title, and why the others
+did not. The applicant and the dates come from the same read. After a refusal
+here the applicants' pages are not asked for either.
+
 The PDF-domain market prelude shares the ordinary query path's previous/current
 calendar-year window. This avoids stale hard-coded years, not stale results in
 general. The report-audit detail tab displays individual coverage counts and

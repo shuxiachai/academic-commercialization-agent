@@ -191,11 +191,12 @@ SearchFunction = Callable[[str], dict[str, Any]]
 UrlChecker = Callable[[str], tuple[bool, str]]
 PageDater = Callable[[str, date], tuple[date | None, str]]
 # (names, status) or, from the page reader, (names, status, dates, why the page
-# was not read); a shorter lookup still names applicants, and dates nothing or
-# gives no reason.
+# was not read, English title); a shorter lookup still names applicants, and
+# dates nothing, gives no reason or has no title.
 ApplicantLookup = Callable[
     [str],
-    "tuple[list[str], str] | tuple[list[str], str, dict[str, date]] | tuple[list[str], str, dict[str, date], str]",
+    "tuple[list[str], str] | tuple[list[str], str, dict[str, date]] | tuple[list[str], str, dict[str, date], str]"
+    " | tuple[list[str], str, dict[str, date], str, str]",
 ]
 
 _DOI_PATTERN = re.compile(r"10\.\d{4,9}/[-._;()/:A-Z0-9]+", re.IGNORECASE)
@@ -802,7 +803,7 @@ _AUDIT_MARK = re.compile(
     r"^\[(?P<mark>OA-Recent-Abstract|OA-Recent|OA-Cited|OA-Syn|S2|PubMed|PubMed-MeSH: ?(?P<terms>[^\]]*)|arXiv|Lens\.org"
     r"|OA-Syn:.*|OA-Cluster:[^\]]*|OA-Snowball|Relaxed-Title-Gate|Serper-Fallback"
     r"|Relevance-Filter|Relevance-Recovery-Filter|Duplicate-Check|Deferred-Promotion"
-    r"|Page-Dates|Patent-Applicants|Patent-Dates)\](?: (?P<phrase>.*))?$", re.S)
+    r"|Page-Dates|Patent-Titles|Patent-Applicants|Patent-Dates)\](?: (?P<phrase>.*))?$", re.S)
 _SEARCHED_IN = {
     "OA-Recent": "OpenAlex, newest first",
     "OA-Recent-Abstract": "OpenAlex, title and abstract, newest first",
@@ -3222,6 +3223,20 @@ def _patent_title_score(title: str, topic: str, *, aliases: Sequence[str] = ()) 
     return max(_patent_title_score_for(title, phrase) for phrase in (topic, *aliases) if phrase)
 
 
+def _patent_title_rejection(title: str, topic: str, aliases: Sequence[str]) -> str | None:
+    """Why a web patent's title is off topic, or None when it is on topic."""
+    score = _patent_title_score(title, topic, aliases=aliases)
+    if score < 2:
+        return f"patent title not relevant to topic (score {score}): {title!r}"
+    # Reject patents targeting the opposite electrode when the topic
+    # is electrode-specific (e.g. "anode" topic → reject cathode patents).
+    keywords, words = _topic_keywords(topic), _normalise_text(title)
+    for wanted, other in (("anode", "cathode"), ("cathode", "anode")):
+        if wanted in keywords and other not in keywords and other in words and wanted not in words:
+            return f"patent targets {other}, topic focuses on {wanted}: {title!r}"
+    return None
+
+
 def _patent_title_score_for(title: str, topic: str) -> int:
     """Keep a negated battery noun from supplying a patent relevance match."""
     keywords = _topic_keywords(topic)
@@ -4225,8 +4240,12 @@ def _collect_domain(
     user_topic: str = "",
     market_kept: Sequence[EvidenceSource] = (),
     product_pages_first: Collection[str] = (),
+    foreign_titles: list[EvidenceSource] | None = None,
 ) -> tuple[list[EvidenceSource], list[SearchAudit]]:
     """Collect one domain's sources from web search.
+
+    ``foreign_titles`` receives the patents rejected for a title in another
+    script whose page can be looked up, for _add_patents_by_english_title().
 
     ``market_kept`` is what an earlier market pass of the same run already
     holds. The company-news and native-language passes collect for the same
@@ -4394,28 +4413,12 @@ def _collect_domain(
                 )
                 continue
             if domain == "patent" and _pat_kws:
-                _title_norm = _normalise_text(source.title)
-                _tscore = _patent_title_score(source.title, research_topic, aliases=research_aliases)
-                if _tscore < 2:
-                    audit.rejected_reasons.append(
-                        f"patent title not relevant to topic"
-                        f" (score {_tscore}): {source.title!r}"
-                    )
+                off_topic = _patent_title_rejection(source.title, research_topic, research_aliases)
+                if off_topic is not None:
+                    audit.rejected_reasons.append(off_topic)
+                    if foreign_titles is not None and _title_in_another_script(source):
+                        foreign_titles.append(source)
                     continue
-                # Reject patents targeting the opposite electrode when the topic
-                # is electrode-specific (e.g. "anode" topic → reject cathode patents).
-                if "anode" in _pat_kws and "cathode" not in _pat_kws:
-                    if "cathode" in _title_norm and "anode" not in _title_norm:
-                        audit.rejected_reasons.append(
-                            f"patent targets cathode, topic focuses on anode: {source.title!r}"
-                        )
-                        continue
-                elif "cathode" in _pat_kws and "anode" not in _pat_kws:
-                    if "anode" in _title_norm and "cathode" not in _title_norm:
-                        audit.rejected_reasons.append(
-                            f"patent targets anode, topic focuses on cathode: {source.title!r}"
-                        )
-                        continue
             locator = source.doi or str(source.url)
             document = _document_keys(source)
             if locator.lower() in seen_locators or document & seen_documents:
@@ -5112,6 +5115,105 @@ def _ask_in_turn(lookup: ApplicantLookup, links: list[str]) -> "list[Future[Any]
     return answers
 
 
+class _PatentPages:
+    """A page lookup for one run: no page is read twice, and none after a refusal."""
+
+    def __init__(self, lookup: ApplicantLookup) -> None:
+        self._lookup = lookup
+        self._answers: dict[str, Any] = {}
+        self._refused = False
+
+    def __call__(self, url: str) -> Any:
+        page = google_patents_url(url) or url
+        if page not in self._answers:
+            if self._refused:
+                return [], "unreadable", {}, NOT_ASKED, ""
+            answer = self._lookup(url)
+            _names, status, *extra = answer
+            self._refused = status == "unreadable" and len(extra) > 1 and is_refusal(extra[1])
+            self._answers[page] = answer
+        return self._answers[page]
+
+
+# A patent found with a Chinese or Japanese title shares no word with the English
+# topic, so it was rejected unread: 149 of 3,042 title rejections in the saved
+# runs (#1886). Its Google Patents page has an English title.
+_ENGLISH_TITLE_PAGES = 6
+
+
+def _title_in_another_script(source: EvidenceSource) -> bool:
+    """Whether a patent's title is not in Latin script and its page can be looked up."""
+    from academic_agent.language import detect_language
+
+    return (not detect_language(source.title).startswith("en")
+            and source.url is not None and google_patents_url(str(source.url), source.title) is not None)
+
+
+def _add_patents_by_english_title(
+    patents: list[EvidenceSource],
+    candidates: list[EvidenceSource],
+    free: int,
+    topic: str,
+    aliases: Sequence[str],
+    lookup: ApplicantLookup,
+) -> SearchAudit | None:
+    """Fill free patent places with candidates whose page gives an English title on the topic.
+
+    Adds to patents and returns the audit row, or None when no page was asked for.
+    """
+    def family(source: EvidenceSource, others: Sequence[EvidenceSource]) -> EvidenceSource | None:
+        return next((other for other in others
+                     if same_invention(source.title, str(source.url), other.title,
+                                       str(other.url) if other.url else None)), None)
+
+    pending: list[EvidenceSource] = []
+    for source in candidates:
+        if len(pending) < _ENGLISH_TITLE_PAGES and family(source, (*patents, *pending)) is None:
+            pending.append(source)
+    if free <= 0 or not pending:
+        return None
+    links = [google_patents_url(str(source.url), source.title) or str(source.url) for source in pending]
+    added: list[str] = []
+    notes: list[str] = []
+    titles = 0
+    for source, link, answer in zip(pending, links, _ask_in_turn(lookup, links), strict=True):
+        number = publication_number(link) or link
+        if isinstance(answer, str):
+            notes.append(f"{number}: {answer.replace('no applicant found', 'no title found')}")
+            continue
+        if answer.exception() is not None:
+            notes.append(f"{number}: page could not be read")
+            continue
+        _names, status, *extra = answer.result()
+        title = extra[2] if len(extra) > 2 else ""
+        if not title:
+            why = extra[1] if len(extra) > 1 else ""
+            notes.append(f"{number}: no title found ({status})" + (f"; {why}" if why else ""))
+            continue
+        titles += 1
+        english = source.model_copy(update={"title": f"{number} - {title}"})
+        reason = _patent_title_rejection(english.title, topic, aliases)
+        if reason is None and (kept := family(english, patents)) is not None:
+            reason = (f"duplicate patent family (same invention as "
+                      f"{publication_number(str(kept.url), kept.title)}): {english.title}")
+        if reason is None and free <= 0:
+            reason = f"no free place: {english.title!r}"
+        if reason is not None:
+            notes.append(reason)
+            continue
+        free -= 1
+        english.source_id = f"P{len(patents) + 1}"
+        patents.append(english)
+        added.append(english.source_id)
+    return SearchAudit(
+        domain="patent",
+        query=f"[Patent-Titles] English title from {titles} of {len(pending)} Google Patents pages",
+        result_count=len(pending),
+        accepted_source_ids=added,
+        rejected_reasons=notes,
+    )
+
+
 def _name_patent_applicants(
     sources: list[EvidenceSource],
     lookup: ApplicantLookup,
@@ -5571,6 +5673,7 @@ def collect_source_collection(
     # ── Patents: Lens.org primary → Serper fallback ───────────────────────────
     patents: list[EvidenceSource] = []
     patent_audits: list[SearchAudit] = []
+    patent_pages = _PatentPages(patent_applicant_lookup)
     lens_client = lens if lens is not None else LensPatentClient()
     if lens_client.api_key:
         seen_lens_ids: set[str] = set()
@@ -5643,6 +5746,7 @@ def collect_source_collection(
     if _gp_remaining > 0:
         _SUPPLEMENT_SLOTS = 3
         _gp_slots = _gp_remaining if not patents else min(_SUPPLEMENT_SLOTS, _gp_remaining)
+        _foreign_titles: list[EvidenceSource] = []
         try:
             serper_patents, serper_patent_audits = _collect_domain(
                 "patent",
@@ -5653,6 +5757,7 @@ def collect_source_collection(
                 maximum_sources=_gp_slots,
                 blocked_titles={p.title for p in patents},
                 research_aliases=topic_synonyms,
+                foreign_titles=_foreign_titles,
             )
         except SourceCollectionError as exc:
             # minimum_sources=0 means this cannot raise for finding too little;
@@ -5663,6 +5768,12 @@ def collect_source_collection(
             serper_patents, serper_patent_audits = [], getattr(exc, "audits", [])
         patent_audits.extend(serper_patent_audits)
         patents.extend(serper_patents)
+        _title_audit = _add_patents_by_english_title(
+            patents, _foreign_titles, _gp_slots - len(serper_patents),
+            normalized_topic, topic_synonyms, patent_pages,
+        )
+        if _title_audit is not None:
+            patent_audits.append(_title_audit)
 
     all_audits.extend(patent_audits)
 
@@ -5890,7 +6001,7 @@ def collect_source_collection(
     page_dates_audit = _date_market_pages(market, resolved_date, page_dater)
     if page_dates_audit is not None:
         all_audits.append(page_dates_audit)
-    applicant_names, applicant_audits = _name_patent_applicants(patents, patent_applicant_lookup)
+    applicant_names, applicant_audits = _name_patent_applicants(patents, patent_pages)
     all_audits.extend(applicant_audits)
     unread_patents = (
         list(unread_patent_pages({"audit": [a.model_dump() for a in applicant_audits]})[0])
