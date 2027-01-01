@@ -646,6 +646,11 @@ _SAVED_OPTION_STATUS_DESCRIPTION = (
     "saved request could not be read or is from before this was saved. Null for other "
     "states or callers, as saved_decision_context is."
 )
+_OUTPUT_LANGUAGE_DESCRIPTION = (
+    "The language the report is written in, by its English name. Until the run has settled it, the "
+    "language requested for the run. Null means it isn't known: none was requested and the run hasn't "
+    "detected one yet, or stopped before it did, or the saved request can't be read."
+)
 _SAVED_LANGUAGE_DESCRIPTION = (
     "The report language requested for a run that has ended, not the language its report "
     "came out in (output_language). " + _SAVED_OPTION_STATUS_DESCRIPTION
@@ -975,7 +980,7 @@ class RunProgress(BaseModel):
         description="Whether recovery was requested, which validated nodes were "
                     "reused, and the first node that still had to execute.",
     )
-    output_language: str = "English"
+    output_language: str | None = Field(default=None, description=_OUTPUT_LANGUAGE_DESCRIPTION)
     steps: list[StepEvent] = Field(default_factory=list)
     steps_next_cursor: int = Field(default=0, ge=0)
     steps_read_state: Literal["absent", "readable", "partial", "unavailable"] = "absent"
@@ -1064,7 +1069,7 @@ class RunResult(BaseModel):
         description="running, completed, failed, cancelled or timeout. unknown: the run's record could not be read "
                     "just now, so ask again; it doesn't mean that the run failed.")
     topic: str = Field(description="The topic that was assessed.")
-    language: str = Field(description="The language the report is written in, by its English name.")
+    language: str | None = Field(description=_OUTPUT_LANGUAGE_DESCRIPTION)
     stage: str | None = Field(default=None, description="While the run is going: what it is doing.")
     eta: RunEta | None = Field(
         default=None, description="While the run is going: how long the rest took earlier runs. Null when one of "
@@ -1149,7 +1154,7 @@ class RunStatus(BaseModel):
                     "failed before identity could be recorded; it is never "
                     "backfilled from the current server deployment.",
     )
-    output_language: str = "English"
+    output_language: str | None = Field(default=None, description=_OUTPUT_LANGUAGE_DESCRIPTION)
     error: str | None = None
     retrieval_shortfall: RetrievalShortfall | None = Field(
         default=None, description=_RETRIEVAL_SHORTFALL_DESCRIPTION,

@@ -29,6 +29,7 @@ import httpx
 import uvicorn
 from fastapi.testclient import TestClient
 
+from academic_agent.run_spec import RunSpec
 from api import access, account_export, accounts, runs
 from api.main import app
 
@@ -213,6 +214,14 @@ class ContentTests(ExportCase):
         self.assertTrue(self.names(archive, "2026-01-01-Sound"), archive.namelist())
         self.assertEqual(index["runs"][0], {"topic": "", "date": "2026-01-01", "language": "", "state": "unknown",
                                             "folder": None, "left_out": "damaged"})
+
+    def test_a_run_of_an_unknown_language_is_in_the_file_without_one(self):
+        run = self.run_dir(1, status={"output_language": None})
+        RunSpec(topic="A topic").save(run)
+        archive, index = self.export()
+        self.assertTrue(self.names(archive, "2026-01-01-A-topic"), archive.namelist())
+        self.assertEqual(index["runs"][0]["language"], "")
+        self.assertEqual(archive.read("2026-01-01-A-topic/report.md").decode(), REPORT)
 
     def test_a_failed_run_is_named_and_has_a_folder_only_with_a_report(self):
         self.run_dir(1, "Stopped early", status={"done": False, "error": "x"}, report=None, scores=None)
