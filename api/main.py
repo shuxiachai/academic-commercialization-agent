@@ -75,7 +75,7 @@ from academic_agent.pdf_extractor import (  # noqa: E402
     read_paper_text,
 )
 from api import access, accounts, identity, papers, receipts, runs  # noqa: E402  — must follow load_dotenv
-from api import account_backup, account_export, account_keys, account_numbers, account_tokens, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, run_result, sample_html, samples, translated_page
+from api import account_backup, account_export, account_keys, account_numbers, account_tokens, admin, alerts, crawlers, mail, auxiliary_usage, key_check, link_probe, notices, plan_preview, retrieval_health, run_result, sample_html, samples, translated_page, webhooks
 from api.cleanup import CleanupAudit  # noqa: E402
 from api.maintenance import MaintenanceDeferred  # noqa: E402
 from api.upload_boundary import MAX_UPLOAD_PARSERS, PaperUploadBoundary, release_upload_slot  # noqa: E402
@@ -146,6 +146,9 @@ from api.models import (  # noqa: E402
     RunResult,
     RunStatus,
     SourceLocatorStatus,
+    WebhookChange,
+    WebhookSaved,
+    WebhookStatus,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -439,6 +442,38 @@ async def _send_notices() -> None:
         _LOGGER.exception("Run notice sweep failed")
 
 
+_webhook_round: asyncio.Task | None = None
+
+
+async def _send_webhooks() -> None:
+    try:
+        await webhooks.send_round()
+    except Exception:  # noqa: BLE001 - the next round looks again; this one's fault ends here
+        _LOGGER.exception("Webhook round failed")
+
+
+def _start_webhook_round() -> None:
+    """Tell accounts' own addresses about runs that have ended, without waiting for the answers.
+
+    The receivers are other people's servers, and this loop also stops runs
+    that are over their time limit. So the round is a task of its own, and a
+    new one starts only when the last one is done.
+    """
+    global _webhook_round
+    if webhooks.enabled() and (_webhook_round is None or _webhook_round.done()):
+        _webhook_round = asyncio.create_task(_send_webhooks())
+
+
+async def _stop_webhook_round() -> None:
+    """A try that this breaks off is counted already, and a later one may follow."""
+    global _webhook_round
+    task, _webhook_round = _webhook_round, None
+    if task is not None:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
 def _maintenance_ended(task: asyncio.Task) -> None:
     """The loop cannot report its own end, so its end is reported for it.
 
@@ -481,6 +516,7 @@ async def _reaper() -> None:
             await _maintenance_stage(name, operation, collect_cleanup=name in {"papers", "retention"})
         await _review_alerts()
         await _send_notices()
+        _start_webhook_round()
 
 
 class _GracefulShutdownLogFilter(logging.Filter):
@@ -547,6 +583,7 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
             # first, so shutdown cannot compete with that operation's stop.
             try:
                 try:
+                    await _stop_webhook_round()
                     if _source_locator is not None:
                         await _source_locator.close()
                 finally:
@@ -2016,6 +2053,93 @@ def auth_delete_token(token_id: int, http_request: Request) -> Response:
     user = _signed_in_account(http_request)
     if not account_tokens.revoke(user, token_id):
         raise HTTPException(status_code=404, detail="Access token not found.")
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+def _webhook_account(http_request: Request) -> accounts.User:
+    if not webhooks.enabled():
+        raise HTTPException(status_code=404, detail="Webhooks are not enabled on this deployment.")
+    return _signed_in_account(http_request)
+
+
+@app.put(
+    "/api/auth/webhook",
+    response_model=WebhookSaved,
+    tags=["accounts"],
+    responses={
+        401: _account_error_response("The current password was not accepted", "invalid_credentials"),
+        403: _account_error_response("The account's email address is not verified", "email_unverified"),
+        404: _account_error_response(
+            "Webhooks are turned off, or not signed in with an account", "accounts_disabled"),
+        422: _account_error_response(
+            "The address may not be used", "webhook_address_refused", validation=True),
+        429: _account_error_response(
+            "Too many failed attempts, or an address of this account is still being looked up",
+            "locked", "rate_limited"),
+    },
+)
+async def auth_save_webhook(request: WebhookChange, http_request: Request, response: Response) -> WebhookSaved:
+    """Save the address that gets a signed `POST` when one of the account's runs ends.
+
+    Replaces an earlier address and its secret. The secret is in this answer
+    only. Requests are signed as Standard Webhooks describes; the operating
+    guide lists what is sent and when it is tried again.
+    """
+    user = _webhook_account(http_request)
+    if not user.verified:
+        raise HTTPException(status_code=403, detail="Verify your email address first.",
+                            headers={"X-Error-Code": "email_unverified", "Cache-Control": "no-store"})
+    try:
+        # The password first: a session alone cannot make the server look names up.
+        confirmed_hash = await asyncio.to_thread(accounts.confirm_password, user, request.password,
+                                                 client=_client_address(http_request))
+        # Awaited here, so that a slow look-up holds none of the threads other requests need.
+        await webhooks.check_address(user, request.address)
+        secret = await asyncio.to_thread(webhooks.save, user, request.address, confirmed_password_hash=confirmed_hash)
+    except accounts.AccountError as exc:
+        raise _account_refusal(exc) from None
+    except webhooks.AddressRefused as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+            headers={"X-Error-Code": "webhook_address_refused", "Cache-Control": "no-store"},
+        ) from None
+    except webhooks.LookUpBusy:
+        raise HTTPException(
+            status_code=429,
+            detail="The last address is still being looked up. Try again shortly.",
+            headers={"X-Error-Code": "rate_limited", "Retry-After": "10", "Cache-Control": "no-store"},
+        ) from None
+    response.headers["Cache-Control"] = "no-store"
+    return WebhookSaved(address=request.address, secret=secret)
+
+
+@app.get(
+    "/api/auth/webhook",
+    response_model=WebhookStatus,
+    tags=["accounts"],
+    responses={404: {"description": "Webhooks are turned off, or not signed in with an account"}},
+)
+def auth_webhook(http_request: Request, response: Response) -> WebhookStatus:
+    """The address saved with the account, and when it was last tried with what result. Never the secret."""
+    saved = webhooks.load(_webhook_account(http_request))
+    response.headers["Cache-Control"] = "no-store"
+    if saved is None:
+        return WebhookStatus()
+    tried = saved.last_tried_at
+    return WebhookStatus(address=saved.address, last_result=saved.last_result, last_status=saved.last_status,
+                         last_tried_at=datetime.fromtimestamp(tried, tz=UTC) if tried is not None else None)
+
+
+@app.delete(
+    "/api/auth/webhook",
+    status_code=204,
+    tags=["accounts"],
+    responses={404: {"description": "Webhooks are turned off, or not signed in with an account"}},
+)
+def auth_remove_webhook(http_request: Request) -> Response:
+    """Forget the address and its secret. Idempotent."""
+    webhooks.remove(_webhook_account(http_request))
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
