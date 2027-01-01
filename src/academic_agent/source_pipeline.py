@@ -142,6 +142,7 @@ _MATERIAL_MARKERS: tuple[str, ...] = (
 )
 _CLEAN_TECH_MARKERS: tuple[str, ...] = (
     "renewable energy", "wind turbine", "offshore wind", "onshore wind",
+    "solar power", "solar-powered", "solar energy",
     "green hydrogen", "hydrogen production", "hydrogen storage",
     "carbon sequestration", "direct air capture",
     "grid storage", "grid-scale storage", "energy storage system",
