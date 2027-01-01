@@ -192,8 +192,48 @@ class ReplayOfTheRunOf20261127(unittest.TestCase):
                   if point["estimate"]["remaining_seconds"] > limit - point["elapsed"]]
         self.assertEqual(warned, ["14:48", "16:08", "25:18"])
 
+    def test_two_runs_keep_the_widened_stage_minima(self):
+        """The fastest whole run took 110 seconds, but two samples cannot set a floor."""
+        records = [{"run": "a", "stages": {"review": 10, "scoring": 100}, "total": 110},
+                   {"run": "b", "stages": {"review": 100, "scoring": 10}, "total": 110}]
+        with patch.object(eta, "_records", return_value=records):
+            self.assertEqual(eta.estimate("Agent 5", [])["low_seconds"], 16)
+
+    def test_the_later_stages_count_before_the_current_one_goes_overdue(self):
+        """Applying the later floor only at 101 seconds would raise the low end from 20 to 110."""
+        records = [{"run": "a", "stages": {"report": 1, "review": 100, "scoring": 10}, "total": 111},
+                   {"run": "b", "stages": {"report": 5, "review": 10, "scoring": 100}, "total": 115},
+                   {"run": "c", "stages": {"report": 100, "review": 20, "scoring": 90}, "total": 210}]
+        with patch.object(eta, "_records", return_value=records):
+            for elapsed, low, overdue in [(0, 111, False), (100, 110, False), (101, 110, True)]:
+                estimate = eta.estimate("Agent 4", [{"active": True, "duration_seconds": elapsed}])
+                self.assertEqual((estimate["low_seconds"], estimate["overdue"]), (low, overdue))
+
+    def test_a_resume_can_supply_the_third_time_for_the_later_stages_alone(self):
+        """Three runs did review and scoring. Two wrote the report, with a widened maximum of 6.25 s."""
+        records = [{"run": "a", "stages": {"report": 1, "review": 100, "scoring": 10}, "total": 111},
+                   {"run": "b", "stages": {"report": 5, "review": 10, "scoring": 100}, "total": 115},
+                   {"run": "resume", "stages": {"review": 20, "scoring": 90}, "total": 110}]
+        with patch.object(eta, "_records", return_value=records):
+            for elapsed, overdue in [(0, False), (6, False), (7, True)]:
+                estimate = eta.estimate("Agent 4", [{"active": True, "duration_seconds": elapsed}])
+                self.assertEqual((estimate["low_seconds"], estimate["overdue"]), (110, overdue))
+
+    def test_only_the_newest_runs_that_finished_all_remaining_stages_set_the_floor(self):
+        """The newest ten individual stage times can come entirely from different runs."""
+        records = [{"run": f"{key}{i}", "stages": {key: seconds}, "total": 120}
+                   for key in ("review", "scoring")
+                   for i, seconds in enumerate([5] + [100] * (eta.STAGE_SAMPLES - 1))]
+        records.extend({"run": str(i), "stages": {"review": 50, "scoring": 60}, "total": 500}
+                       for i in range(eta.STAGE_SAMPLES))
+        records.append({"run": "older", "stages": {"review": 5, "scoring": 5}, "total": 500})
+        with patch.object(eta, "_records", return_value=records):
+            estimate = eta.estimate("Agent 5", [{"active": True, "duration_seconds": 20}])
+        self.assertEqual((estimate["low_seconds"], estimate["high_seconds"]), (90, 120))
+        self.assertEqual(estimate["basis_runs"], 3 * eta.STAGE_SAMPLES)
+
     def test_an_unasked_old_run_cannot_raise_the_ceiling(self):
-        """The ceiling belongs to the stage samples, not every ended run in the scan."""
+        """Every sampled run took 140 seconds. Combining their fastest stages gave just 50."""
         records = [{"run": str(i), "stages": {key: (100 if j == i else 10)
                     for j, (_marker, key) in enumerate(eta.STAGES)}, "total": 140}
                    for i in range(5)]
@@ -201,7 +241,7 @@ class ReplayOfTheRunOf20261127(unittest.TestCase):
         with patch.object(eta, "_records", return_value=records):
             estimate = eta.for_new_run()
         self.assertEqual((estimate["low_seconds"], estimate["high_seconds"], estimate["basis_runs"]),
-                         (50, 140, 5))
+                         (140, 140, 5))
 
     def test_disjoint_resume_stages_cannot_invert_the_capped_range(self):
         """Different children can supply stages whose summed low ends exceed every child's total."""
@@ -217,7 +257,7 @@ class ReplayOfTheRunOf20261127(unittest.TestCase):
         # By this model's own runs (#512) it read 18-38, 17-36, 15-32, 15-32, 10-27, 10-27, 8-23,
         # 8-22, 8-16, 2-8: narrower and higher, as long as the model stays the same.
         self.assertEqual([said(point["estimate"]) for point in self.points],
-                         ["4–26", "3–26", "3–26", "2–25", "1–21", "1–21", "1–17", "1–15", "1–13", "1–4"])
+                         ["4–26", "3–26", "3–26", "3–25", "1–21", "1–21", "1–17", "1–15", "1–13", "1–4"])
 
 
 if __name__ == "__main__":

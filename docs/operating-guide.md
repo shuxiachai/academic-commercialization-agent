@@ -1435,17 +1435,29 @@ stopped in, and a resume lends only the stages it ran itself. A stage seen
 once or twice is widened, its fastest time divided and its slowest multiplied
 by 1.5 for one time and 1.25 for two, and is named in `few_sample_stages`;
 the header then says few runs here have finished those steps and the range
-was widened. `low_seconds` is the fastest times added up, `high_seconds` the
-slowest, less what the current stage has already taken; within a stage
-neither end rises. A run slower at its stage than the slowest (widened) time
-is `overdue`: the header says the remaining time for the current stage cannot
-be estimated and names the later stages the range covers (during review,
-scoring alone). A resumed run has no estimate while it is still in its first
-stage: until its worker has read the checkpoints, an estimate would be for a
-whole run. Nor is a run whose worker has written its end ("Done" or
-"Error") and is not yet read as ended. The newest 200 ended runs are read and
-cached for ten minutes; `eta` is `null` when a stage ahead has no time on
-record.
+was widened.
+
+`low_seconds` starts with the fastest times added up, `high_seconds` the
+slowest, less the time spent in the current stage. Those fastest times
+can come from different runs. Take the newest ten runs that finished
+every remaining stage themselves. With at least three, the low end is at
+least the fastest of their sums, less time in the current stage. Count
+the later stages alone the same way, with their own three-run minimum
+and no time taken off. This second floor applies from the start. The
+high end still caps the low end. Its ceiling is the longest whole time
+among runs supplying the individual stage times. Runs used only for a
+floor count in `basis_runs` without raising that ceiling.
+
+Within a stage neither end rises. A run slower at its stage than the
+slowest (widened) time is `overdue`. The header says the remaining time
+for the current stage cannot be estimated and names the later stages
+the range covers (during review, scoring alone). Only the floor for
+later stages still applies. A resumed run has no estimate during its
+first stage. Until its worker has read the checkpoints, an estimate
+would be for a whole run. The estimate also stops as soon as the worker
+writes "Done" or "Error", even before the run is read as ended. The
+newest 200 ended runs are read and cached for ten minutes. `eta` is
+`null` when a stage ahead has no time on record.
 
 The estimate does not depend on the run's model. Models differ by most of a
 run's time, so the range is wider than one model's would be, and a model

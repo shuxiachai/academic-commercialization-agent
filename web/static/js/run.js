@@ -653,7 +653,7 @@ const HEADER_STRINGS = {
     deadline_checkpoints: "Completed checkpoints may be reused if the run times out.",
     deadline_partial: "Some checkpoints were saved. Recovery after a timeout depends on which checkpoints remain usable.",
     deadline_no_saved: "No completed checkpoint or saved sources have been confirmed yet.",
-    eta_title: "Going by recent runs here, whatever model they ran on: for this step and each one after it, its times in the last (up to 10) runs that finished it, including runs that later failed or timed out; the fastest added up to the slowest added up, from {runs} runs, with the upper end capped at the longest whole elapsed time among those runs. The limit warning appears only when the middle of the range exceeds the time left. A different model can take much more or much less time. Not a guarantee.",
+    eta_title: "Going by recent runs here, whatever model they ran on. Each step uses up to 10 recent times, including runs that later failed or timed out. We add the fastest times and the slowest times separately. With at least three runs that finished all remaining steps, the low end is at least the fastest of their last 10 totals minus time in this step. Later steps also count together under the same rule, with no time taken off. Only later steps count once this step runs over. The estimate comes from {runs} runs, with the upper end capped at the longest whole elapsed time among those runs supplying individual step times. The limit warning appears only when the middle of the range exceeds the time left. A different model can take much more or much less time. Not a guarantee.",
     eta_title_few: "A step finished fewer than three times has its range widened by how much past runs varied.",
     // A resumed run, under its header (lineageSummary).
     stage_reused: "reused from the earlier run",
@@ -847,7 +847,7 @@ const HEADER_STRINGS = {
     deadline_checkpoints: "如果超时，仍可能从已保存的检查点恢复运行。",
     deadline_partial: "已有部分检查点保存。如果超时，可恢复的内容取决于哪些检查点仍然有效。",
     deadline_no_saved: "暂未确认有已完成的检查点或已保存的来源。",
-    eta_title: "按本站最近的运行估计，不分模型：从这一步到结束，每一步取最近最多 10 次完成时的用时（包括后来失败或超时的运行），最快的相加到最慢的相加，共参考 {runs} 次运行，区间上限不超过这些运行中最长的整次用时。仅当区间中点超过剩余可运行时间时才提示可能接近时限。用的模型不同，实际用时可能相差很多。仅供参考，不是保证。",
+    eta_title: "按本站最近的运行估计，不分模型。每一步取最近最多 10 次完成时的用时（包括后来失败或超时的运行），最快的相加到最慢的相加。若至少有 3 次运行完成了全部剩余步骤，下限不低于其中最近 10 次里这些步骤合计的最短用时减去这一步已用的时间。后续步骤也单独按同样的规则计算，不扣时间。这一步超出预计用时后，只看后续步骤。共参考 {runs} 次运行。上限只看提供单步用时的运行，区间上限不超过这些运行中最长的整次用时。仅当区间中点超过剩余可运行时间时才提示可能接近时限。用的模型不同，实际用时可能相差很多。仅供参考，不是保证。",
     eta_title_few: "完成次数少于 3 次的步骤，区间已按以往运行的波动放宽。",
     stage_reused: "沿用上次结果",
     lineage_reused: "这是一次续跑，接着{earlier}做。沿用上次结果：{reused}。本次重做：{ran}。",

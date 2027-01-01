@@ -37,11 +37,15 @@ So the range is now built stage by stage:
   whole elapsed time among the runs supplying those stage times. The slowest
   stages can belong to different runs; adding them without that ceiling
   made a new run's upper end longer than any run on record (#869). Failed
-  runs and resumes supply their own elapsed time, not a parent's. Within a
-  stage neither end can rise or fall faster than the clock; the high end
-  can stay at the ceiling until the stage sum falls below it. A run slower
-  at its stage than the slowest (widened) time is `overdue`, and the range
-  is what the later stages alone took, subject to the same ceiling.
+  runs and resumes supply their own elapsed time, not a parent's.
+- The fastest stages can also belong to different runs (#1897). For the
+  current stage and all later ones together, take the newest `STAGE_SAMPLES`
+  runs that finished them all themselves. With at least `MIN_SAMPLES`, the
+  low end is at least their fastest sum less time in the current stage.
+  Do the same for the later stages alone, with their own sample count and
+  nothing subtracted. This second floor applies from the start so neither
+  end rises when the current stage goes `overdue` (past its slowest widened
+  time). Then only the later stages count. The ceiling still wins.
 
 Not this run's model's times alone. #512 drew each stage from the run's own
 model first and from other models only where it had none, which is the
@@ -236,9 +240,16 @@ def history() -> list[dict]:
     return [record for record in _records() if record["completed"] and not record["resumed"]][:SAMPLE_RUNS]
 
 
-def _times(key: str, records: list[dict]) -> list[tuple[str, int]]:
-    """The newest times of one stage, with the runs they are from."""
-    return [(r["run"], r["stages"][key]) for r in records if key in r["stages"]][:STAGE_SAMPLES]
+def _times(keys: list[str], records: list[dict]) -> list[tuple[str, int]]:
+    """The newest runs that finished all these stages themselves, with the time each took on them."""
+    times = []
+    for record in records:
+        stages = record["stages"]
+        if all(key in stages for key in keys):
+            times.append((record["run"], sum(stages[key] for key in keys)))
+            if len(times) == STAGE_SAMPLES:
+                break
+    return times
 
 
 def estimate(stage: str, timings: list[dict]) -> dict | None:
@@ -263,7 +274,7 @@ def estimate(stage: str, timings: list[dict]) -> dict | None:
     runs_asked: set[str] = set()
     few: list[str] = []
     for key in ahead:
-        times = _times(key, records)
+        times = _times([key], records)
         if not times:
             return None
         seconds = [value for _run, value in times]
@@ -285,6 +296,21 @@ def estimate(stage: str, timings: list[dict]) -> dict | None:
     # ceiling. Do not subtract this run's whole elapsed time: earlier stages
     # can already have exceeded history while later stages still need time.
     high = min(high, max(record["total"] for record in records if record["run"] in runs_asked))
+
+    # The floors can draw on older runs. Count them in basis_runs without
+    # letting them raise the ceiling.
+    # A resume may have run all later stages but skipped this one. Count
+    # each group separately and apply the later floor from the start to
+    # avoid a jump up at the first overdue second.
+    groups = [(ahead[1:], 0)] if later else []
+    if not overdue:
+        groups.append((ahead, in_stage))
+    for keys, spent in groups:
+        times = _times(keys, records)
+        if len(times) >= MIN_SAMPLES:
+            low = max(low, min(seconds for _run, seconds in times) - spent)
+            runs_asked.update(run for run, _seconds in times)
+
     # Disjoint resumes can supply different stages whose low ends alone add
     # to more than any child's whole time. Keep the capped range ordered.
     low_seconds, high_seconds = math.floor(min(low, high)), math.ceil(high)
