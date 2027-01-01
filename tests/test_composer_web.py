@@ -329,6 +329,23 @@ def test_the_preview_names_the_report_language_before_the_start(kind):
     assert "PASS preview_report_language" in result.stdout
 
 
+@pytest.mark.parametrize("kind", ["empty", "spaces", "other_only", "filled", "emptied", "unresolved"])
+def test_the_preview_says_whether_the_report_can_give_a_go_no_go(kind):
+    """`empty`, `other_only`: a decision context missing its four starred fields (the
+    other fields do not count) gives the orientation-brief line and a button that opens
+    the fold and focuses the first empty starred field. `spaces`: a field of spaces is
+    empty, as in `gateLine`. `filled`: all four give the GO / NO-GO line and no button.
+    `emptied`: emptying one while the preview is open, and a change of interface
+    language, repaint the line. `unresolved`: no line when no topic was found (#1781).
+    """
+    node = shutil.which("node")
+    assert node, "Node is required for the decision-line seam"
+    result = subprocess.run([node, str(Path(__file__).with_name("js") / "composer_contract.mjs"),
+        "preview_decision_line", kind], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS preview_decision_line" in result.stdout
+
+
 @pytest.mark.parametrize("language", ["English", "Simplified Chinese"])
 @pytest.mark.parametrize("kind", ["read", "call_failed", "paper_not_found", "paper_lookup_failed"])
 def test_a_preview_of_an_identifier_names_the_paper_and_starts_on_its_title(kind, language):

@@ -777,6 +777,18 @@ def _plan_wait_journey(browser, base: str) -> int:
         page.keyboard.press("Escape")
         page.locator("#language").select_option("German")
         expect(said).to_have_text("The report will be written in German.")
+        # No decision context: an orientation brief, and one press reaches the first starred field (#1781).
+        expect(page.locator("#plan-decision > span")).to_have_text(
+            "The report will be an orientation brief, with no GO / NO-GO.")
+        page.locator("#plan-decision-add").click()
+        expect(page.locator("#decision-asset")).to_be_focused()
+        page.locator("#decision-asset").fill("a")
+        page.locator("#decision-application").fill("b")
+        page.locator("#decision-owner").fill("c")
+        page.locator("#decision-type").fill("d")
+        expect(page.locator("#plan-decision > span")).to_have_text(
+            "The report may give a GO / NO-GO for your decision, bounded by its evidence.")
+        expect(page.locator("#plan-decision-add")).to_have_count(0)
         expect(wait).to_have_count(0)
         expect(page.locator("#plan-start-time")).to_have_text(
             "Takes about 28–34 min (few runs here have finished these steps yet, so the range is widened)"
