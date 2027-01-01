@@ -219,6 +219,34 @@ class RunOutputTests(TestCase):
         self.assertEqual(saved["key_opportunities"], ["P2 could support licensing."])
         self.assertEqual(saved["trl_source_ids"], payload["trl_source_ids"])
 
+    def test_a_source_next_to_its_finding_is_written_once(self) -> None:
+        from academic_agent.run_output import save_scores
+
+        cases = {
+            "Scale-up is unproven (M4, MF4, MF2).": "Scale-up is unproven (M4, M2).",
+            "Demand is regional [MF1, M1].": "Demand is regional [M1, M3].",
+            "MF1 and M3 disagree.": "M1 and M3 disagree.",
+            "规模化仍待验证（M4、MF4，MF2）。": "规模化仍待验证（M4，M2）。",
+            # Only sources: as the scorer wrote it.
+            "Prices vary (M4, M4).": "Prices vary (M4, M4).",
+            # A finding that was not saved keeps its number.
+            "Costs are open (M4, MF99, MF4).": "Costs are open (M4, MF99).",
+        }
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            self._write_evidence(
+                root,
+                "run-mixed-lists",
+                "market_evidence.json",
+                {"MF1": ["M1", "M3"], "MF2": ["M2"], "MF4": ["M4"]},
+            )
+            path = save_scores(
+                json.dumps({"key_risks": list(cases)}), "run-mixed-lists", output_root=root
+            )
+            saved = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(saved["key_risks"], list(cases.values()))
+
     def test_scores_change_only_narratives_relative_to_same_scorer_output(self) -> None:
         """Finding expansion must not change scorecard fields at the save seam."""
         from academic_agent.run_output import save_scores

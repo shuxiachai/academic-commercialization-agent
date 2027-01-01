@@ -376,12 +376,15 @@ _SCORE_RATIONALE_FIELDS = (
 _SCORE_NOUNS = "score|rating|confidence|accessibility|strength|readiness"
 _RATING_ADJECTIVES = "low|weak|limited|moderate|medium|strong|high"
 _FINDING_ID_FRAGMENT = r"(?:AF|PF|MF)\d+"
+# A finding or a source: the scorer writes the two next to each other.
+_EVIDENCE_ID_FRAGMENT = r"[APM]F?\d+"
 _FINDING_LIST_PATTERN = re.compile(
-    rf"(?<![A-Za-z0-9_]){_FINDING_ID_FRAGMENT}(?![A-Za-z0-9_])"
+    rf"(?<![A-Za-z0-9_]){_EVIDENCE_ID_FRAGMENT}(?![A-Za-z0-9_])"
     rf"(?:(?:,\s*|，|、|\s+and\s+)"
-    rf"{_FINDING_ID_FRAGMENT}(?![A-Za-z0-9_]))*"
+    rf"{_EVIDENCE_ID_FRAGMENT}(?![A-Za-z0-9_]))*"
 )
 _FINDING_ID_PATTERN = re.compile(_FINDING_ID_FRAGMENT)
+_EVIDENCE_ID_PATTERN = re.compile(_EVIDENCE_ID_FRAGMENT)
 
 
 def _delivered_and_raw_score_text(value: Any) -> tuple[str, str] | None:
@@ -597,10 +600,12 @@ def _load_saved_finding_sources(run_directory: Path) -> dict[str, list[str]]:
 def _replace_finding_list(
     match: re.Match[str], finding_sources: dict[str, list[str]]
 ) -> str:
-    """Expand one adjacent finding-ID list while preserving its separators."""
+    """Expand the findings in one adjacent ID list while preserving its separators."""
 
     text = match.group(0)
-    tokens = list(_FINDING_ID_PATTERN.finditer(text))
+    if not _FINDING_ID_PATTERN.search(text):
+        return text
+    tokens = list(_EVIDENCE_ID_PATTERN.finditer(text))
     separators = [
         text[left.end():right.start()]
         for left, right in zip(tokens, tokens[1:], strict=False)
@@ -608,15 +613,16 @@ def _replace_finding_list(
     result = ""
     seen_sources: set[str] = set()
     for index, token in enumerate(tokens):
-        finding_id = token.group(0)
-        mapped = finding_sources.get(finding_id)
+        evidence_id = token.group(0)
+        is_finding = _FINDING_ID_PATTERN.fullmatch(evidence_id)
+        mapped = finding_sources.get(evidence_id) if is_finding else [evidence_id]
         if mapped:
             values = [source_id for source_id in mapped if source_id not in seen_sources]
             seen_sources.update(values)
         else:
             # Unknown findings and findings with no sources remain diagnostic
             # finding IDs rather than turning into unsupported citations.
-            values = [finding_id]
+            values = [evidence_id]
 
         if not values:
             continue
