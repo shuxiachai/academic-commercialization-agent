@@ -1276,6 +1276,43 @@ def test_a_spanish_and_an_arabic_section_that_open_with_mode_and_owner_give_the_
     _same(cases)
 
 
+def test_a_gate_named_with_a_letter_is_the_first_step():
+    """#1825: a Korean report named its gates "게이트 A", so its route was shown instead."""
+    scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
+    korean = (
+        "## 5. 상업화 기회 및 권장 사항\n\n"
+        "결론: DEFER.\n\n"
+        "**상업화 경로:** 기존 공급업체에서 설비 전체를 구매한다.\n\n"
+        "- **게이트 A — 사업주체 승인 기준 1**: 처리 비용을 확인한다.\n"
+        "- **게이트 B — 사업주체 승인 기준 2**: 운전 기록을 확인한다.\n"
+    )
+    gate = "게이트 A — 사업주체 승인 기준 1"
+    english = (
+        "## 5. Commercialization Opportunities & Recommendations\n\n"
+        "**Primary route:** License the coating to a pump maker.\n\n"
+        "- **{}**: run one field test.\n"
+    )
+    route = "If the decision is to proceed, the preferred route is: License the coating to a pump maker."
+    assert find_verdict(korean)["verdict"] == "defer"
+    expected = [
+        (korean, gate),
+        (korean.replace("게이트 A", "게이트 1"), gate.replace("A", "1")),
+        (korean.replace("게이트 A", "게이트A"), gate.replace(" A", "A")),
+        (english.format("Gate B — field data"), "Gate B — field data"),
+        # A letter alone is a bare label, which takes its step from the line.
+        (english.format("Phase A"), "Phase A: run one field test."),
+        (english.format("阶段A"), "阶段A：run one field test."),
+        # A word that starts with such a letter, or ends in one, is no gate.
+        *((english.format(name), route) for name in (
+            "Gate Automation", "Phase Change Materials", "Stage Design — field data", "Staged", "Gated", "Phased")),
+    ]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": "defer"} for markdown, _ in expected]
+    for case, page, (_, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict="defer")
+        assert (ours["next"], page["next"]) == (step, step)
+    _same(cases)
+
+
 def test_a_sentence_that_repeats_the_input_gives_way_to_the_first_cited_one():
     """#1774: the brief gave the reader's own asset or decision back as the main result."""
     scores = {"overall_score": 50.0, "key_opportunities": ["Fallback opportunity"]}
