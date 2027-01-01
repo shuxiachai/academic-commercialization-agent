@@ -628,6 +628,11 @@ class TokenNameInHistoryTests(_TokensHttp):
         self._extra_env = patch.dict(
             "os.environ", {"ACCOUNTS_ADMIN_EMAILS": "boss@example.com", "ACCOUNTS_INVITE_CODE": "let-me-in"})
         self._extra_env.start()
+        # These runs are charged for real; the process-wide count must not keep them.
+        for name, value in (("_daily_counts", {}), ("_daily_date", None)):
+            patcher = patch.object(runs, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.alice, self.alice_user = self._signup_with_keys("alice@example.com")
         self.made = self._mint(self.alice, name="nightly <b>scan</b>", permission="run")
         self.token = self._bearer(self.made["token"])
