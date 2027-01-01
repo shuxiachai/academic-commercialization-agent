@@ -3406,6 +3406,48 @@ def _relevance_score(
     return score
 
 
+# Pairs of Chinese characters that say nothing about a topic (#1767).
+_COMMON_CHINESE_PAIRS: frozenset[str] = frozenset((
+    "系统", "方法", "装置", "设备", "应用", "用于", "一种", "及其", "制备", "材料", "技术",
+    "使用", "基于", "智能", "自动", "分析", "检测", "处理", "控制", "数据", "模型", "学习",
+    "深度", "研究", "工艺", "生产", "制造", "结构", "工业", "高效", "新型", "早期",
+    "図像", "图像", "識別",
+))
+_CHINESE_RUN = re.compile(r"[\u4e00-\u9fff]{2,}")
+_KATAKANA_WORD = re.compile(r"[\u30a1-\u30fa\u30fc]{3,}")
+_KOREAN_WORD = re.compile(r"[\uac00-\ud7a3]{2,}")
+_CYRILLIC_WORD = re.compile(r"[\u0400-\u04ff]{6,}")
+
+
+def _native_terms(text: str) -> frozenset[str]:
+    """The terms of a title or a typed topic that isn't in Latin letters.
+
+    Every pair of neighbouring Chinese characters but the common ones, Katakana
+    words of three or more characters, Korean words of two or more, and the
+    first six letters of Cyrillic words, which leaves out most case endings.
+    Latin text gives none.
+    """
+    text = unicodedata.normalize("NFKC", text)
+    pairs = {
+        run[i:i + 2] for run in _CHINESE_RUN.findall(text) for i in range(len(run) - 1)
+    }
+    return frozenset(
+        (pairs - _COMMON_CHINESE_PAIRS)
+        | set(_KATAKANA_WORD.findall(text))
+        | set(_KOREAN_WORD.findall(text))
+        | {word[:6].lower() for word in _CYRILLIC_WORD.findall(text)}
+    )
+
+
+def _title_names_typed_topic(title: str, typed_topic: str) -> bool:
+    """Whether a title shares two terms with the topic as the reader typed it.
+
+    The other gates compare a title with the English search phrase, so a title
+    in the reader's own language could not pass them, however well it fits.
+    """
+    return len(_native_terms(title) & _native_terms(typed_topic)) >= 2
+
+
 def _filter_by_relevance(
     sources: list["EvidenceSource"],
     topic: str,
@@ -3414,6 +3456,7 @@ def _filter_by_relevance(
     *,
     skip_domain_filter: bool = False,
     aliases: Sequence[str] = (),
+    typed_topic: str = "",
 ) -> tuple[list["EvidenceSource"], list[tuple["EvidenceSource", int]]]:
     """Filter low-relevance sources and sort survivors by relevance score descending.
 
@@ -3439,6 +3482,9 @@ def _filter_by_relevance(
     titles name inventions rather than their setting; market sources commonly
     use industry shorthand such as "PV" instead of "photovoltaic". Neither
     should acquire these gates.
+
+    typed_topic: the topic in the reader's own language. A source whose title
+    names it scores at least min_score, just enough to stay.
     """
     topic_variants = tuple(dict.fromkeys((topic, *aliases)))
     topic_specific_words = _topic_specific_words(topic)
@@ -3467,7 +3513,8 @@ def _filter_by_relevance(
             (
                 source,
                 max(
-                    _relevance_score(source, *profile) for profile in scoring_profiles
+                    *(_relevance_score(source, *profile) for profile in scoring_profiles),
+                    min_score if _title_names_typed_topic(source.title, typed_topic) else -1,
                 ),
             )
             for source in sources
@@ -4317,6 +4364,7 @@ def _collect_domain(
     research_aliases: Sequence[str] = (),
     query_limits: Mapping[str, int] | None = None,
     user_topic: str = "",
+    typed_topic: str = "",
     market_kept: Sequence[EvidenceSource] = (),
     product_pages_first: Collection[str] = (),
 ) -> tuple[list[EvidenceSource], list[SearchAudit]]:
@@ -4329,6 +4377,8 @@ def _collect_domain(
     ``academic_titles`` holds only this run's academic titles, kept separate
     from ``blocked_titles`` so whole-title matching never drops a market source
     for matching another market source.
+    ``typed_topic`` is the topic in the reader's own language: a patent or
+    market title that names it passes the gates that read English words.
     """
     prefix = {"academic": "A", "patent": "P", "market": "M"}[domain]
     accepted: list[EvidenceSource] = []
@@ -4482,7 +4532,7 @@ def _collect_domain(
                 source.evidence_summary, research_topic,
                 title=source.title,
                 url=str(source.url) if source.url is not None else "",
-            ):
+            ) and not _title_names_typed_topic(source.title, typed_topic):
                 audit.rejected_reasons.append(
                     f"market summary lacks core topic keywords: {source.title!r}"
                 )
@@ -4490,7 +4540,7 @@ def _collect_domain(
             if domain == "patent" and _pat_kws:
                 _title_norm = _normalise_text(source.title)
                 _tscore = _patent_title_score(source.title, research_topic, aliases=research_aliases)
-                if _tscore < 2:
+                if _tscore < 2 and not _title_names_typed_topic(source.title, typed_topic):
                     audit.rejected_reasons.append(
                         f"patent title not relevant to topic"
                         f" (score {_tscore}): {source.title!r}"
@@ -5747,6 +5797,7 @@ def collect_source_collection(
                 maximum_sources=_gp_slots,
                 blocked_titles={p.title for p in patents},
                 research_aliases=topic_synonyms,
+                typed_topic=native_topic or "",
             )
         except SourceCollectionError as exc:
             # minimum_sources=0 means this cannot raise for finding too little;
@@ -5789,6 +5840,7 @@ def collect_source_collection(
             academic_titles=academic_titles,
             query_limits=_market_query_limits(query_map["market"], plan.components),
             product_pages_first=ema_queries if ema_first else (),
+            typed_topic=native_topic or "",
         )
     except SourceCollectionError as exc:
         # Losing the market domain used to lose the whole run, including the
@@ -5839,6 +5891,7 @@ def collect_source_collection(
                 blocked_titles=academic_titles | {src.title for src in market},
                 academic_titles=academic_titles,
                 market_kept=market,
+                typed_topic=native_topic or "",
             )
             all_audits.extend(_cn_audits)
             for _cn in _cn_sources:
@@ -5874,6 +5927,7 @@ def collect_source_collection(
                 blocked_titles=academic_titles | {src.title for src in market},
                 academic_titles=academic_titles,
                 market_kept=market,
+                typed_topic=native_topic or "",
             )
             all_audits.extend(native_market_audits)
             market.extend(native_market)
@@ -5955,14 +6009,14 @@ def collect_source_collection(
     # application domain, so the -1 rule would drop it — and -1 is excluded even
     # by the min_keep fallback, which is how a topic ended up with zero patents.
     patents, _pat_removed = _filter_by_relevance(patents, normalized_topic, min_score=1, min_keep=1,
-                                                 skip_domain_filter=True)
+                                                 skip_domain_filter=True, typed_topic=native_topic or "")
     _record_relevance_filter(_pat_removed, "patent", all_audits, min_score=1)
 
     # An alias is the same topic in other words, and market queries use only
     # the main phrase, so the scoring is the only place the alias is used.
     market, _mkt_removed = _filter_by_relevance(
         market, normalized_topic, min_score=2, min_keep=2,
-        skip_domain_filter=True, aliases=topic_synonyms,
+        skip_domain_filter=True, aliases=topic_synonyms, typed_topic=native_topic or "",
     )
     _record_relevance_filter(_mkt_removed, "market", all_audits, min_score=2)
     if paper_seed is not None:

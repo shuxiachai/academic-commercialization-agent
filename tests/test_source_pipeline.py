@@ -4120,6 +4120,78 @@ class PatentTitleGateWordsTests(TestCase):
         )
 
 
+class NativeTitleTermTests(TestCase):
+    """A title in the reader's own language is judged by the topic as it was typed (#1767)."""
+
+    TOPIC = "harmonic reducers for robots"
+    TYPED = "机器人谐波减速器"
+    PATENT_TITLE = "一种谐波减速器及其柔轮"
+    MARKET_TITLE = "国产谐波减速器厂商扩大产能"
+
+    def _collect(self, domain, title, typed_topic, topic=TOPIC):
+        from academic_agent.source_pipeline import _collect_domain
+
+        link, snippet = {
+            "patent": ("https://patents.google.com/patent/CN102489960A/zh", _LONG_PATENT_SNIPPET),
+            "market": ("https://www.reuters.com/technology/native-title", _LONG_MARKET_SNIPPET),
+        }[domain]
+        return _collect_domain(
+            domain, ["q"], lambda _query: {"organic": [{"title": title, "link": link, "snippet": snippet}]},
+            MatchingCrossref(), lambda _url: (True, ""), date(2026, 12, 31), topic,
+            minimum_sources=0, maximum_sources=3, typed_topic=typed_topic,
+        )
+
+    def _assert_kept(self, title, typed_topic):
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        for domain, min_score in (("patent", 1), ("market", 2)):
+            with self.subTest(domain=domain, title=title):
+                without, _audits = self._collect(domain, title, "")
+                self.assertEqual(without, [])
+                sources, _audits = self._collect(domain, title, typed_topic)
+                self.assertEqual(len(sources), 1)
+                # min_keep=0, so only the score can keep the source.
+                options = dict(min_score=min_score, min_keep=0, skip_domain_filter=True)
+                kept, removed = _filter_by_relevance(sources, self.TOPIC, typed_topic=typed_topic, **options)
+                self.assertEqual((kept, removed), (sources, []))
+                kept, removed = _filter_by_relevance(sources, self.TOPIC, **options)
+                self.assertEqual(kept, [])
+
+    def test_chinese_titles_that_share_two_terms_pass_all_three_places(self):
+        self._assert_kept(self.PATENT_TITLE, self.TYPED)
+        self._assert_kept(self.MARKET_TITLE, self.TYPED)
+
+    def test_japanese_korean_and_russian_titles_pass_in_the_same_way(self):
+        for title, typed_topic in (
+            ("ロボット向けハーモニックドライブの量産", "協働ロボット用ハーモニックドライブ減速機"),
+            ("하모닉 감속기 국산화 양산", "로봇용 하모닉 감속기"),
+            ("Волновой редуктор промышленного робота", "Волновые редукторы для промышленных роботов"),
+        ):
+            self._assert_kept(title, typed_topic)
+
+    def test_one_shared_term_or_only_common_pairs_leave_a_title_out(self):
+        for title, typed_topic in (
+            ("行星减速电机", self.TYPED),
+            ("智能化制造", "谐波减速器智能制造"),
+        ):
+            for domain in ("patent", "market"):
+                with self.subTest(domain=domain, title=title):
+                    sources, audits = self._collect(domain, title, typed_topic)
+                    self.assertEqual(sources, [])
+                    self.assertEqual(sum(len(audit.rejected_reasons) for audit in audits), 1)
+
+    def test_a_topic_typed_in_english_changes_nothing(self):
+        from academic_agent.source_pipeline import _native_terms
+
+        self.assertEqual(_native_terms(self.TOPIC), frozenset())
+        for domain in ("patent", "market"):
+            for title in (self.PATENT_TITLE, "Harmonic reducer for robot joints", "Garden furniture catalogue"):
+                with self.subTest(domain=domain, title=title):
+                    self.assertEqual(
+                        self._collect(domain, title, self.TOPIC), self._collect(domain, title, ""),
+                    )
+
+
 class OpenAlexRecencySplitTests(TestCase):
     """OpenAlex cited track recency split and leap-day cutoff handling (#1634)."""
 
