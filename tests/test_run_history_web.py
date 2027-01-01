@@ -40,6 +40,8 @@ _SCRIPT = Path(__file__).with_name("js") / "sidebar_history_contract.mjs"
     "topic_language",
     # A run in its last 14 days says when it is deleted (run.js deletion).
     "deletion_marks",
+    # A run an access token started says which (#1814).
+    "started_by_token",
 ])
 def test_the_rail_reads_and_searches_the_whole_history(scenario):
     node = shutil.which("node")

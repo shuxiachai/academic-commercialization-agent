@@ -68,6 +68,7 @@ class AuthenticatedToken:
     user: accounts.User
     permission: Permission
     token_id: int
+    name: str
 
 
 def enabled() -> bool:
@@ -262,7 +263,7 @@ def authenticate(token: object, *, now: float | None = None) -> AuthenticatedTok
     try:
         with accounts._database() as db:
             row = db.execute(
-                "SELECT t.id AS token_id, t.token_hash, t.permission, t.expires_at, t.last_used_at, "
+                "SELECT t.id AS token_id, t.name, t.token_hash, t.permission, t.expires_at, t.last_used_at, "
                 "u.id, u.email, u.disabled, u.verified_at, u.notify_done "
                 "FROM account_tokens t JOIN users u ON u.id = t.user_id "
                 "WHERE t.token_hash = ?",
@@ -288,6 +289,7 @@ def authenticate(token: object, *, now: float | None = None) -> AuthenticatedTok
                 verified=row["verified_at"] is not None,
                 notify_done=bool(row["notify_done"]),
             )
-            return AuthenticatedToken(user=user, permission=row["permission"], token_id=int(row["token_id"]))
+            return AuthenticatedToken(user=user, permission=row["permission"], token_id=int(row["token_id"]),
+                                      name=row["name"])
     except accounts.AccountError:
         return None

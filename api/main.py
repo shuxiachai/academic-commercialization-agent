@@ -3392,6 +3392,7 @@ def _submit_run_without_receipt(request: RunRequest, http_request: Request) -> R
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     byok = _byok_credentials(request)
+    token_name = identity.resolve(http_request).token_name
     trial_claim = _claim_trial(http_request) if byok is None else None
 
     try:
@@ -3407,6 +3408,7 @@ def _submit_run_without_receipt(request: RunRequest, http_request: Request) -> R
                 byok=byok,
                 owner=owner,
                 search_plan=request.search_plan,
+                **({"token_name": token_name} if token_name is not None else {}),
             )
         except BaseException:
             # No worker started, whatever the reason: the trial was not spent.
@@ -3508,10 +3510,12 @@ def _resume_run_without_receipt(run_id: str, request: ResumeRunRequest, http_req
     owner = _paid_owner(http_request, byok=request.byok,
                         detail="Provide the access code, or fresh BYOK credentials to resume.")
     byok = _byok_credentials(request)
+    token_name = identity.resolve(http_request).token_name
 
     try:
         child_id, child_directory = runs.resume_run(
-            run_id, byok=byok, owner=owner
+            run_id, byok=byok, owner=owner,
+            **({"token_name": token_name} if token_name is not None else {}),
         )
     except runs.RunNotFound as exc:
         raise HTTPException(
@@ -3618,6 +3622,12 @@ def list_runs(http_request: Request, limit: int = Query(default=50, ge=1, le=200
             status_code=503,
             detail="Run history is temporarily unavailable. Retry later.",
         ) from exc
+    # A token's name is its account's own: an administrator's list holds
+    # everyone's runs, and has the name only on the administrator's.
+    own_tag = identity.resolve(http_request).tag
+    for summary in summaries:
+        if own_tag is None or summary.get("_owner") != own_tag:
+            summary["started_by_token"] = None
     if http_request.state.is_admin:
         # An unlabelled merge of everyone's history answers "what ran" but
         # not "who ran it" — the entire reason to hold the admin code
@@ -3630,7 +3640,7 @@ def list_runs(http_request: Request, limit: int = Query(default=50, ge=1, le=200
     # What the caller's own account has going, read by its own tag: an
     # administrator's list holds everyone's runs, and the one-at-a-time rule
     # is about the administrator's own.
-    activity = runs.account_activity(identity.resolve(http_request).tag) or {}
+    activity = runs.account_activity(own_tag) or {}
     return RunList(runs=summaries, total=total, **activity)
 
 
