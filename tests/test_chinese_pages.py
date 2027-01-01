@@ -152,6 +152,7 @@ globalThis.history = { state: null, scrollRestoration: "auto", pushState: () => 
 
 const i18n = await import("./i18n.js");
 const samplesI18n = await import("./samples_i18n.js");
+const { keptFormLink } = await import("./form_link.js");
 const source = fs.readFileSync(file, "utf8").replace(/^import (?:[\s\S]*?from )?"[^"]+";\r?\n/gm, "");
 const never = () => new Promise(() => {});
 const stub = (overrides = {}) => new Proxy(overrides, { get: (t, p) => (p in t ? t[p] : () => "") });
@@ -166,7 +167,7 @@ const ctx = vm.createContext({
   sampleFacts: () => ({}), samplesInOrder: (s) => s, sampleTitle: (s) => s.title ?? s.slug,
   contentsFor: () => null, findPassage: () => null, passageAt: () => null, watchHeadings: () => null,
   sourceExport: () => null,
-  needsScopeWarning: () => false, markTopicLanguage: () => {}, modelKind: () => "",
+  keptFormLink, needsScopeWarning: () => false, markTopicLanguage: () => {}, modelKind: () => "",
   createPaidReceipts: () => stub({ pending: () => [], state: () => ({ active: false }) }),
   showToast: () => {}, createLimitTracker: () => stub({ over: () => false }),
   document, window: globalThis.window, localStorage: globalThis.localStorage,
@@ -402,7 +403,7 @@ class ChinesePageTests(unittest.TestCase):
         )
         with TemporaryDirectory() as tmp:
             work = Path(tmp)
-            for name in ("i18n.js", "samples_i18n.js", "app.js", "samples.js"):
+            for name in ("form_link.js", "i18n.js", "samples_i18n.js", "app.js", "samples.js"):
                 (work / name).write_text((_JS / name).read_text(encoding="utf-8"), encoding="utf-8")
             for script, pathname, search, hash_val, expected_url in cases:
                 with self.subTest(script=script, pathname=pathname):

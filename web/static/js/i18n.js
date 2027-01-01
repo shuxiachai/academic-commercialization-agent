@@ -914,6 +914,7 @@ const STRINGS = {
     // Accounts
     account_title: "Sign in",
     account_title_create: "Create an account",
+    account_topic_kept: "Your topic is kept for the form: “{topic}”",
     account_sub: "Runs are paid for with API keys you add after signing in. They are saved with your account, encrypted, so you add them once and they work wherever you sign in. They are used only for the operations you start, and your providers bill you directly.",
     account_email_placeholder: "Email",
     account_password_placeholder: "Password (at least 10 characters)",
@@ -1167,6 +1168,7 @@ const STRINGS = {
     verify_cooldown: "A message was sent moments ago. Give it a minute.",
     verify_failed: "The message could not be sent right now. Try again in a while.",
     verify_done: "Email verified. You can start assessments now.",
+    verify_done_signed_in: "Email verified. You can start assessments now. If you had entered a topic, it is in the tab where you signed up.",
     verify_done_sign_in: "Email verified. Sign in to continue. If you signed up in another browser or on another device, you can also go back there.",
     verify_invalid: "This verification link is not valid. Sign in and send a new one.",
     verify_invalid_after_retry: "This verification link is not valid — it may already have been used. Sign in to see whether your address is confirmed, or send a new one.",
@@ -1182,6 +1184,7 @@ const STRINGS = {
     // in the tab until the form can hold it (app.js keepLandingTopic).
     landing_ask_button: "Continue with this topic",
     landing_ask_hint: "Nothing starts yet. Once you have created an account or signed in, the topic is in the form.",
+    landing_topic_web_address: "This is a web address, and the page behind it is not opened here. Type the title of the paper or the name of the technology instead. You can attach a PDF in the form.",
     landing_eyebrow: "For researchers, technology transfer offices, founders and investors",
     landing_title: "Paper in, cited commercialization triage out.",
     landing_lede: "Give it a research topic or a paper. Six AI agents assess how close the technology is to market and write a report scored for readiness, manufacturing, patents and market, with sources cited for its main conclusions, automated checks that flag figures the sources do not state, and the risks spelled out.",
@@ -2075,6 +2078,7 @@ const STRINGS = {
     code_exit: "退出登录",
     account_title: "登录",
     account_title_create: "创建账号",
+    account_topic_kept: "你的课题已保留，之后会填进表单：“{topic}”",
     account_sub: "运行费用由你登录后自行添加的 API Key 承担。这些 Key 会加密保存到你的账号里，只需添加一次，在任何设备登录后都能直接使用；只用于你发起的操作，费用由服务商直接向你收取。",
     account_email_placeholder: "邮箱",
     account_password_placeholder: "密码（至少 10 个字符）",
@@ -2315,6 +2319,7 @@ const STRINGS = {
     verify_cooldown: "刚刚已发过一封，请一分钟后再试。",
     verify_failed: "暂时发不出邮件，请稍后再试。",
     verify_done: "邮箱已验证，现在可以开始评估了。",
+    verify_done_signed_in: "邮箱已验证，现在可以开始评估了。如果你之前填过课题，它在你注册时的那个标签页里。",
     verify_done_sign_in: "邮箱已验证，请登录后继续。如果你是在另一个浏览器或设备上注册的，也可以直接回到那里继续。",
     verify_invalid: "这个验证链接无效。请登录后重新发送。",
     verify_invalid_after_retry: "这个验证链接无效，可能已经使用过了。请登录查看邮箱是否已确认，或重新发送验证链接。",
@@ -2326,6 +2331,7 @@ const STRINGS = {
     landing_create: "创建账号",
     landing_ask_button: "用这个课题继续",
     landing_ask_hint: "现在不会开始评估。创建账号或登录后，课题已经填在表单里。",
+    landing_topic_web_address: "这是一个网址，这里不会打开它指向的网页。请改填论文标题或技术名称。PDF 可以在表单里附加。",
     landing_eyebrow: "面向科研团队、技术转移办公室、创业者和投资人",
     // A zero-width space (\u200b) between the phrases marks the only places a
     // line may end: landing.css keeps the characters of a phrase together in

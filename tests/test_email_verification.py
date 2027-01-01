@@ -513,7 +513,8 @@ class OperatorTests(_Case):
         self.assertIn("accountMode && !accountVerified", app_js)
         strings = (_ROOT / "web" / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
         for key in ("msg_email_unverified", "verify_notice", "verify_resend", "verify_sent", "verify_cooldown",
-                    "verify_failed", "verify_done", "verify_done_sign_in", "verify_invalid", "verify_expired"):
+                    "verify_failed", "verify_done", "verify_done_signed_in", "verify_done_sign_in", "verify_invalid",
+                    "verify_expired"):
             self.assertEqual(strings.count(f"    {key}: "), 2, key)
         admin_js = (_ROOT / "web" / "static" / "js" / "admin.js").read_text(encoding="utf-8")
         self.assertEqual(admin_js.count("unverified: "), 2)

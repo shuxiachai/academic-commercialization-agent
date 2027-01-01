@@ -125,7 +125,7 @@
           </div>
           <p class="landing__ask-hint" id="landing-ask-hint" data-i18n="landing_ask_hint">Nothing starts yet. Once you have created an account or signed in, the topic is in the form.</p>
           <!-- role="status": a press it refuses is announced, as the composer's
-               own note is (app.js paintLandingTopicShort, #topic-short). -->
+               own note is (app.js paintLandingTopicNote, #topic-short). -->
           <p class="landing__ask-short" id="landing-ask-short" data-i18n="topic_too_short" role="status" hidden>Write at least 3 characters, and be specific: for example, “solid-state batteries for electric vehicles”.</p>
         </form>
         <div class="landing__actions">
@@ -1049,6 +1049,8 @@
          and app.js shows it in the create mode. -->
     <form id="account-form" hidden>
       <h2 class="gate__title" id="account-title" data-i18n="account_title">Sign in</h2>
+      <!-- The topic that will be in the form afterwards (app.js showAccount). -->
+      <p class="gate__sub gate__topic" id="account-topic" hidden></p>
       <!-- Why the card is open, when it was not asked for (app.js showGate, noteKey),
            or what came of the email link that led here. -->
       <p class="gate__note" id="account-note" hidden></p>

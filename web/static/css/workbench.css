@@ -1758,6 +1758,8 @@
   color: var(--text-secondary);
   line-height: var(--leading-normal);
 }
+/* The visitor's own text: a long word or an address breaks instead of leaving the card. */
+.gate__topic { margin-bottom: 0; overflow-wrap: anywhere; }
 /* A field's name, above it, where it stays when the field has text (#1223). */
 .gate__label, .gate__saved-model-label { font-size: var(--text-sm); color: var(--text-secondary); }
 .gate__label { margin-bottom: calc(var(--space-2) - var(--space-3)); }
