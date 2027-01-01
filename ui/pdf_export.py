@@ -179,7 +179,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: "决策支持（决策支持）".
 #: v50: the brief keeps a source ID group when the sentence depends on it
 #: (after 只有/仅有/僅有/来自/來自/根据/根據 or by/from/in/per/see, or before 的).
-DISPLAY_MARK = "report-display:v50"
+#: v51: the brief reads a gate named with a letter ("Gate A") and the Korean
+#: "게이트" as the first step.
+DISPLAY_MARK = "report-display:v51"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

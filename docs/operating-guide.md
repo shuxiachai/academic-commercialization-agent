@@ -929,7 +929,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v50`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v51`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1093,6 +1093,8 @@ In v50, the brief keeps a group of source IDs when the sentence needs it — aft
 `只有`, `仅有`, `僅有`, `来自`, `來自`, `根据`, `根據` or the English words `by`,
 `from`, `in`, `per` or `see`, or directly before `的` — while dropping all other
 source IDs as before.
+In v51, the brief finds the first gate of a plan that names its gates with a letter
+("Gate A", "게이트 A"), and reads "게이트" as a word for a gate.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

@@ -499,10 +499,12 @@ _EVIDENCE_COLUMN = re.compile(
     r"^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz"
     r"|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠", _AI)
 _LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
+# The number can be a letter ("Gate A"). \b keeps "Staged:" from being a stage
+# "d": the match ignores case.
 _LISTED_GATE_NAME = re.compile(_js(
     r"^(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
-    r"|[Ээ][Тт][Аа][Пп]|المرحلة|البوابة|गेट|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)"
-    r"\s*[\d一二三四五六七八九十]+"
+    r"|[Ээ][Тт][Аа][Пп]|المرحلة|البوابة|गेट|게이트|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)"
+    r"\s*(?:[\d一二三四五六七八九十]+|\b[A-H](?![A-Za-z]))"
     r"|[\d一二三四五六七八九十]+\s*단계"
     r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|階段|關[口卡]?|里程碑|ゲート|门槛|フェーズ|ステージ))"
     + _LABEL_REMARK + r"\s*(?:[:：.。\-–—→]|\Z)"), _AI)
