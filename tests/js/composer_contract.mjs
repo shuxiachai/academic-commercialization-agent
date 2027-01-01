@@ -5647,7 +5647,48 @@ const scenarios = {
       assert.equal(unknown.get("#topic").value, "Salt caverns");
       assert.equal(unknown.get("#language").value, "");
 
-      // 6. Without storage the values last as long as the page.
+      // 6. In a tab that already shows the start page only the fragment
+      // changes, and the page is not loaded again (#1830).
+      const follow = (f, hash, pathname = "/") => {
+        f.run(`location.pathname = ${JSON.stringify(pathname)}; location.hash = ${JSON.stringify(hash)}; location.replaced = null;`);
+        f.windowEvents.hashchange();
+        return f.run("location.replaced");
+      };
+      store.clear();
+      const shown = open("");
+      shown.run(signIn);
+      assert.equal(follow(shown, link), "/");
+      assert.equal(shown.get("#topic").value, values.topic);
+      assert.equal(shown.get("#language").value, "French");
+      assert.equal(shown.get("#rerun-note").textContent, filled);
+      assert.equal(store.has("form-link"), false);
+      assert.equal(follow(shown, "#assess?topic=Another"), "/");
+      assert.equal(shown.get("#topic").value, values.topic, "The text in the form stays");
+      assert.equal(shown.get("#rerun-note").textContent,
+        "The link's topic was not filled in, because this form already has text.");
+      assert.deepEqual(shown.requests.filter((r) => ["/api/plan", "/api/runs"].includes(r.url)), []);
+
+      store.clear();
+      const visitor = open("");
+      visitor.run("reconcileComposerDraft()");
+      assert.equal(follow(visitor, link), "/");
+      assert.equal(visitor.get("#topic").value, "");
+      assert.deepEqual(JSON.parse(store.get("form-link")), values, "Kept until the visitor has signed in");
+      assert.equal(follow(visitor, "#sign-in"), null, "Another fragment stays in the address");
+      assert.deepEqual(JSON.parse(store.get("form-link")), values, "and leaves the link's values alone");
+      visitor.run(signIn);
+      assert.equal(visitor.get("#topic").value, values.topic);
+
+      store.clear();
+      const elsewhere = open("");
+      elsewhere.run(signIn);
+      for (const [hash, path] of [["#sign-in", "/"], ["", "/"], ["#assess?topic=Other", "/run/one"]]) {
+        assert.equal(follow(elsewhere, hash, path), null, hash);
+        assert.equal(elsewhere.get("#topic").value, "", hash);
+        assert.equal(elsewhere.get("#rerun-note").hidden, true, hash);
+      }
+
+      // 7. Without storage the values last as long as the page.
       globalThis.sessionStorage = {
         getItem() { throw new Error("SecurityError"); }, setItem() { throw new Error("QuotaExceededError"); },
         removeItem() { throw new Error("SecurityError"); },
