@@ -1356,6 +1356,10 @@ class RunSummary(BaseModel):
                     "requester holds ACCESS_CODE_ADMIN; every other viewer's "
                     "list is already scoped to their own code alone.",
     )
+    started_by_token: str | None = Field(
+        default=None,
+        description="The name, at that moment, of the access token that started or resumed this run. Null when no "
+                    "token did, and on another account's run in an administrator's list.")
 
 
 class ActiveRun(BaseModel):

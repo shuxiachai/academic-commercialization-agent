@@ -12,10 +12,12 @@ import os
 import re
 import time
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from academic_agent.checkpoints import CheckpointStore
+from academic_agent.checkpoint_runtime import retrieval_identity
 from api import account_backup, account_keys, account_tokens, accounts, mail, plan_preview, runs
 from api.main import app
 from tests.test_api_accounts import BYOK, PASSWORD, _AccountsHttp
@@ -616,6 +618,90 @@ class BillingAdminAndTrialBoundaryTests(_TokensHttp):
         self.assertEqual(launched["byok"].llm_provider, BYOK["llm_provider"])
         self.assertEqual(launched["byok"].llm_api_key, BYOK["llm_api_key"])
         self.assertEqual(accounts.trial_left(self.alice_user), 3)
+
+
+class TokenNameInHistoryTests(_TokensHttp):
+    """Issue #1814: the history names the access token that started or resumed a run."""
+
+    def setUp(self):
+        super().setUp()
+        self._extra_env = patch.dict(
+            "os.environ", {"ACCOUNTS_ADMIN_EMAILS": "boss@example.com", "ACCOUNTS_INVITE_CODE": "let-me-in"})
+        self._extra_env.start()
+        self.alice, self.alice_user = self._signup_with_keys("alice@example.com")
+        self.made = self._mint(self.alice, name="nightly <b>scan</b>", permission="run")
+        self.token = self._bearer(self.made["token"])
+
+    def tearDown(self):
+        try:
+            self._extra_env.stop()
+        finally:
+            super().tearDown()
+
+    def _launch(self, path: str, headers: dict[str, str], body: dict) -> str:
+        """Start or resume over HTTP with a stand-in worker, and leave the run failed."""
+        with patch.object(runs, "_registry", {}), patch.object(runs.subprocess, "Popen") as popen:
+            popen.return_value = MagicMock(**{"poll.return_value": None})
+            response = self.client.post(path, json=body, headers=headers)
+            for handle in runs._registry.values():
+                if handle.log_file:
+                    handle.log_file.close()
+        self.assertEqual(response.status_code, 202, response.text)
+        run_id = response.json()["run_id"]
+        directory = self.outputs / run_id
+        (directory / "status.json").write_text(json.dumps({"done": True, "error": "offline failure"}), encoding="utf-8")
+        spec = runs.RunSpec.load(directory)
+        CheckpointStore(directory).commit(
+            retrieval_identity(spec, revision="offline", as_of_date=date(2026, 12, 31)),
+            json.dumps({"topic": spec.topic}), output_format="json")
+        return run_id
+
+    def _start(self, headers: dict[str, str]) -> str:
+        return self._launch("/api/runs", headers, {"topic": "solid-state batteries for EVs"})
+
+    def _names(self, headers: dict[str, str]) -> dict[str, str | None]:
+        listed = self.client.get("/api/runs", headers=headers)
+        self.assertEqual(listed.status_code, 200, listed.text)
+        return {run["run_id"]: run["started_by_token"] for run in listed.json()["runs"]}
+
+    def test_only_a_run_the_token_started_or_resumed_has_its_name(self):
+        by_session, by_token = self._start(self.alice), self._start(self.token)
+        # Each attempt says who started that one, whoever started its parent.
+        resumed_by_token = self._launch(f"/api/runs/{by_session}/resume", self.token, {})
+        resumed_by_session = self._launch(f"/api/runs/{by_token}/resume", self.alice, {})
+        expected = {by_session: None, by_token: self.made["name"],
+                    resumed_by_token: self.made["name"], resumed_by_session: None}
+        self.assertEqual(self._names(self.alice), expected)
+
+        # Ending the token leaves the name its runs were started under.
+        ended = self.client.delete(f"/api/auth/tokens/{self.made['id']}", headers=self.alice)
+        self.assertEqual(ended.status_code, 204, ended.text)
+        self.assertEqual(self._names(self.alice), expected)
+
+    def test_nobody_but_the_account_reads_the_name(self):
+        boss, _ = self._signup_with_keys("boss@example.com", invite="let-me-in")
+        boss_token = self._bearer(self._mint(boss, name="boss script", permission="run")["token"])
+        by_alice, by_boss = self._start(self.token), self._start(boss_token)
+        self.assertEqual(self._names(boss), {by_alice: None, by_boss: "boss script"})
+        # Anyone with the link reads these, and the account's own session is told no more there.
+        for headers in ({}, self.alice, boss):
+            for path in ("", "/progress"):
+                response = self.client.get(f"/api/runs/{by_alice}{path}", headers=headers)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertNotIn("started_by_token", response.json())
+                self.assertNotIn("nightly", response.text)
+
+    def test_the_run_starts_without_the_name_when_it_cannot_be_written(self):
+        write = Path.write_text
+
+        def refuse(path, *args, **kwargs):
+            if path.name == runs._TOKEN_FILE:
+                raise OSError("disk full")
+            return write(path, *args, **kwargs)
+
+        with patch.object(Path, "write_text", refuse):
+            run_id = self._start(self.token)
+        self.assertEqual(self._names(self.alice), {run_id: None})
 
 
 if __name__ == "__main__":

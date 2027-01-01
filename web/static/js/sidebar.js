@@ -269,12 +269,20 @@ export function render(container, runs, {
       expiry = document.createElement("span");
       expiry.className = "runitem__expiry";
       expiry.textContent = t("run_row_deleted_after").replace("{date}", ends.date);
-      // This name replaces the row's text, so it has to say it too.
-      if (run.state === "unknown") {
-        item.setAttribute("aria-label", `${subject} — ${t("run_state_unknown")} — ${expiry.textContent}`);
-      }
     }
-    if (owner || time || expiry) {
+    let token = null;
+    if (run.started_by_token) {
+      token = document.createElement("span");
+      token.className = "runitem__token";
+      token.dir = "auto";
+      token.textContent = t("run_row_started_by_token").replace("{name}", () => run.started_by_token);
+    }
+    // This name replaces the row's text, so it has to say these lines too.
+    if (run.state === "unknown" && (token || expiry)) {
+      item.setAttribute("aria-label", [subject, t("run_state_unknown"), token?.textContent, expiry?.textContent]
+        .filter(Boolean).join(" — "));
+    }
+    if (owner || time || token || expiry) {
       // Under the topic rather than beside it: beside it, the badge and the
       // delete button left the topic about a dozen characters of the rail.
       const text = document.createElement("span");
@@ -290,6 +298,7 @@ export function render(container, runs, {
       } else if (owner || time) {
         text.append(owner || time);
       }
+      if (token) text.append(token);
       if (expiry) text.append(expiry);
       item.append(dot, text);
     } else {
