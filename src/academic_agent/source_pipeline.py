@@ -1100,6 +1100,71 @@ def _clean_text(value: str) -> str:
     return " ".join(html.unescape(_TAG_PATTERN.sub(" ", value)).split())
 
 
+# The signs that titles and abstracts use most. Greek letters stand apart because
+# TeX drops the space after them: "\mu m" is a micrometre.
+_LATEX_LETTERS = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε",
+    "zeta": "ζ", "eta": "η", "theta": "θ", "kappa": "κ", "lambda": "λ", "mu": "µ", "nu": "ν",
+    "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "phi": "φ", "varphi": "φ",
+    "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ",
+    "Lambda": "Λ", "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+}
+_LATEX_SIGNS = {
+    "approx": "≈", "sim": "~", "simeq": "≃", "equiv": "≡", "propto": "∝", "pm": "±", "mp": "∓",
+    "times": "×", "cdot": "·", "div": "÷", "geq": "≥", "ge": "≥", "leq": "≤", "le": "≤",
+    "neq": "≠", "ne": "≠", "gg": "≫", "ll": "≪", "gtrsim": "≳", "lesssim": "≲", "gt": ">",
+    "lt": "<", "infty": "∞", "to": "→", "rightarrow": "→", "degree": "°",
+}
+# A formula has no space just inside its dollar signs, and no digit follows the
+# closing one unless the formula holds a "\", "^" or "_". So "$5 to $10" and
+# "$1,000-$5,000" are money. An escaped character outside a formula stands for itself.
+_LATEX_PATTERN = re.compile(
+    r"\\(?P<escaped>[%$&_#])"
+    r"|\$\$(?P<display>(?:\\.|[^$\\])+)\$\$"
+    r"|\\\((?P<inline>(?:\\[^()]|[^\\])+)\\\)"
+    r"|\$(?![\s$])(?P<dollar>(?:\\.|[^$\\])+)(?<!\s)\$(?!\d)"
+    r"|\$(?![\s$])(?=[^$]*[\\^_])(?P<marked>(?:\\.|[^$\\])+)(?<!\s)\$"
+)
+_LATEX_COMMAND = re.compile(r"\\([A-Za-z]+)(\s*)")
+_LATEX_UPRIGHT = re.compile(r"\\(?:mathrm|mathbf|mathit|mathsf|text|textrm|textbf|textit)\s*\{([^{}]*)\}")
+# Only a plain group may lose its braces: "x^{a+b}" without them would read as
+# x^a + b, and "10_{3}" without its "_" as 103.
+_LATEX_SUPERSCRIPT = re.compile(r"\^\s*\{\s*([-+−]?[^\W_]+(?:\.\d+)?[-+−]?)\s*\}(?!\d)")
+_LATEX_SUBSCRIPT = re.compile(r"(?<!\d)_\s*(?:\{\s*([^\W_]+(?:[.,][^\W_]+)*)\s*\}|([^\W_]))")
+
+
+def _latex_command(match: re.Match[str]) -> str:
+    name, space = match.groups()
+    if name in _LATEX_LETTERS:
+        return _LATEX_LETTERS[name] + (space if not match.string[match.end():match.end() + 1].isalpha() else "")
+    return _LATEX_SIGNS[name] + space if name in _LATEX_SIGNS else match.group()
+
+
+def _plain_formula(match: re.Match[str]) -> str:
+    if match["escaped"]:
+        return match["escaped"]
+    text = match["display"] or match["inline"] or match["dollar"] or match["marked"]
+    text = re.sub(r"\^\s*(?:\\circ(?![A-Za-z])|\{\s*\\circ\s*\})", "°", text)
+    text = re.sub(r"\\[,;: ]|~", " ", text).replace("{,}", ",")
+    previous = None
+    while text != previous:
+        previous = text
+        text = _LATEX_UPRIGHT.sub(r"\1", text)
+        text = _LATEX_COMMAND.sub(_latex_command, text)
+        text = _LATEX_SUPERSCRIPT.sub(r"^\1", text)
+        text = _LATEX_SUBSCRIPT.sub(lambda part: part[1] or part[2], text)
+    # Half a formula in plain characters could say something else, so one with an
+    # unknown command or a brace left in it stays as it was.
+    if re.search(r"[\\{}_]", re.sub(r"\\[%$&_#]", "", text)):
+        return match.group()
+    return " ".join(re.sub(r"\\([%$&_#])", r"\1", text).split())
+
+
+def _plain_latex(text: str) -> str:
+    """Write the simple LaTeX in a paper's title or abstract as plain characters."""
+    return _LATEX_PATTERN.sub(_plain_formula, text)
+
+
 def _safe_summary(snippet: str, title: str) -> str:
     """Build an evidence_summary that EvidenceSource will accept.
 
@@ -1169,7 +1234,7 @@ def _extract_doi(*values: str) -> str | None:
 def _crossref_title(item: dict[str, Any]) -> str:
     titles = item.get("title")
     if isinstance(titles, list) and titles:
-        return _clean_text(str(titles[0]))
+        return _plain_latex(_clean_text(str(titles[0])))
     return ""
 
 
@@ -1682,7 +1747,7 @@ def _resolve_crossref_item(
     result: dict[str, Any],
     crossref: CrossrefClient,
 ) -> tuple[dict[str, Any] | None, str]:
-    title = _clean_text(str(result.get("title", "")))
+    title = _plain_latex(_clean_text(str(result.get("title", ""))))
     link = str(result.get("link", ""))
     snippet = str(result.get("snippet", ""))
 
@@ -1755,7 +1820,7 @@ def _academic_source(
         )
 
     abstract = item.get("abstract")
-    crossref_abstract = _clean_text(abstract) if isinstance(abstract, str) else ""
+    crossref_abstract = _plain_latex(_clean_text(abstract)) if isinstance(abstract, str) else ""
     snippet = str(result.get("snippet", ""))
     if (
         len(crossref_abstract) < _ABSTRACT_MIN_CHARS
@@ -2022,7 +2087,7 @@ def _academic_source_from_openalex(
     user_topic: str = "",
     title_gate: Callable[[str, str, str], bool] | None = None,
 ) -> tuple[EvidenceSource | None, str]:
-    title = _clean_text(str(work.get("title") or ""))
+    title = _plain_latex(_clean_text(str(work.get("title") or "")))
     doi_raw = str(work.get("doi") or "").lower().strip()
     # OpenAlex returns DOIs as full URLs: "https://doi.org/10.xxxx/..."
     if doi_raw.startswith("https://doi.org/"):
@@ -2056,7 +2121,7 @@ def _academic_source_from_openalex(
         else:
             return None, f"OpenAlex title not relevant to topic: {title!r}"
 
-    abstract = _openalex_abstract(work)
+    abstract = _plain_latex(_openalex_abstract(work))
     unanswered: str | None = None
     if len(abstract) < 60 and s2_client is not None:
         # OpenAlex serves no abstract for Elsevier works. Measured 2026-11-27
@@ -2073,6 +2138,7 @@ def _academic_source_from_openalex(
             fetched, unanswered = lookup(doi)
         else:
             fetched = s2_client.get_abstract_by_doi(doi)
+        fetched = _plain_latex(fetched)
         abstract = fetched if len(fetched) >= len(abstract) else abstract
     if len(abstract) < 60:
         if unanswered:
@@ -2181,8 +2247,8 @@ def _academic_source_from_s2(
     user_topic: str = "",
     title_gate: Callable[[str, str, str], bool] | None = None,
 ) -> tuple[EvidenceSource | None, str]:
-    title = _clean_text(str(paper.get("title") or ""))
-    abstract = _clean_text(str(paper.get("abstract") or ""))
+    title = _plain_latex(_clean_text(str(paper.get("title") or "")))
+    abstract = _plain_latex(_clean_text(str(paper.get("abstract") or "")))
     external_ids = paper.get("externalIds") or {}
     doi = str(external_ids.get("DOI") or "").lower().strip()
 
@@ -2255,8 +2321,8 @@ def _academic_source_from_arxiv(
     user_topic: str = "",
     title_gate: Callable[[str, str, str], bool] | None = None,
 ) -> tuple["EvidenceSource | None", str]:
-    title    = _clean_text(record.get("title") or "")
-    abstract = _clean_text(record.get("abstract") or "")
+    title    = _plain_latex(_clean_text(record.get("title") or ""))
+    abstract = _plain_latex(_clean_text(record.get("abstract") or ""))
     arxiv_url = str(record.get("arxiv_url") or "").strip()
     doi       = str(record.get("doi") or "").strip()
     pub_date_str = str(record.get("pub_date") or "")
@@ -2334,8 +2400,8 @@ def _academic_source_from_pubmed(
     user_topic: str = "",
     title_gate: Callable[[str, str, str], bool] | None = None,
 ) -> tuple["EvidenceSource | None", str]:
-    title    = _clean_text(record.get("title") or "")
-    abstract = _clean_text(record.get("abstract") or "")
+    title    = _plain_latex(_clean_text(record.get("title") or ""))
+    abstract = _plain_latex(_clean_text(record.get("abstract") or ""))
     doi      = str(record.get("doi") or "").lower().strip()
     pmid     = str(record.get("pmid") or "").strip()
     journal  = str(record.get("journal") or "PubMed").strip()
@@ -4721,7 +4787,7 @@ def _collect_academic_primary(
     syn_works_map = {syn: _safe(f, f"OA-Syn:{syn[:20]}") for syn, f in syn_futures.items()}
 
     names = _topic_names(
-        topic, (_clean_text(str(work.get("title") or "")) for work in recent_works + cited_works),
+        topic, (_plain_latex(_clean_text(str(work.get("title") or ""))) for work in recent_works + cited_works),
     ) if names_from_titles else frozenset()
 
     # ── Phase 2: fill in priority order ───────────────────────────────────────
