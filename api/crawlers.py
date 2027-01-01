@@ -93,6 +93,7 @@ _OG_URL_LINE = re.compile(r'[ \t]*<meta property="og:url" content="[^"]*">\r?\n?
 _CANONICAL = re.compile(r'(<link rel="canonical" href=")([^"]*)(">)')
 _CANONICAL_LINE = re.compile(r'[ \t]*<link rel="canonical" href="[^"]*">\r?\n?')
 _HREFLANG_LINE = re.compile(r'[ \t]*<link rel="alternate" hreflang="[^"]*" href="[^"]*">\r?\n?')
+_HOME_JSON_LD = re.compile(r'<script type="application/ld\+json">[^<]*</script>\r?\n?')
 _CHARSET_LINE = re.compile(r'(<meta charset="utf-8">\r?\n)')
 _TITLE = re.compile(r"(<title>)[^<]*(</title>)")
 
@@ -211,8 +212,8 @@ def llms_txt(origin: str) -> str:
 def unlisted_page(page: str) -> str:
     """A shipped page as it is served at an address that must not be indexed.
 
-    Three changes to the head. A robots tag, for a crawler that reads the
-    page and not the header. And og:url removed: it names the page the file
+    Strip the home page's structured data. Add a robots tag for crawlers
+    that read only the page. Remove og:url because it names the page the file
     was written for (the home page, or the sample list), and a site that
     builds a link card treats og:url as the address the card is about, so a
     shared run could open the home page instead. Without the tag the card is
@@ -229,6 +230,7 @@ def unlisted_page(page: str) -> str:
     general one. Whether a shared run's card should name its topic and score
     is the deployment owner's decision, not made here.
     """
+    page = _HOME_JSON_LD.sub("", page, count=1)
     page = _OG_URL_LINE.sub("", page, count=1)
     page = _CANONICAL_LINE.sub("", page, count=1)
     page = _HREFLANG_LINE.sub("", page)

@@ -313,7 +313,25 @@ class NoindexTests(_Case):
         self.assertEqual(response.content, (_WEB / "index.html").read_bytes())
         self.assertNotIn("robots", _head(response.text).tags)
 
-    def test_a_run_page_is_the_home_page_but_for_three_lines(self):
+    def test_home_structured_data_matches_the_page(self):
+        home = self.client.get("/").text
+        head = _head(home)
+        blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', home.split("</head>")[0], re.S)
+        self.assertEqual(len(blocks), 1)
+        data = json.loads(blocks[0])
+        self.assertEqual(data["@context"], "https://schema.org")
+        site, app_info = data["@graph"]
+        self.assertEqual(site, {
+            "@type": "WebSite", "name": head.titles[0], "alternateName": "ACA",
+            "url": head.canonical[0], "inLanguage": ["en", "zh-CN"],
+        })
+        self.assertEqual(app_info, {
+            "@type": "SoftwareApplication", "name": head.titles[0], "url": head.canonical[0],
+            "applicationCategory": "BusinessApplication", "operatingSystem": "Web",
+            "description": head.tags["description"][0],
+        })
+
+    def test_unlisted_pages_omit_home_metadata(self):
         """The card of a shared run stays the site's general one until the
         owner of the deployment decides otherwise; og:url, which named the
         home page and made some sites open that instead of the run, is gone,
@@ -328,7 +346,10 @@ class NoindexTests(_Case):
                 for key in ("og:title", "og:description", "og:image", "description"):
                     self.assertEqual(head.tags[key], _head(home).tags[key])
                 self.assertNotIn(_RUN, served, "the run's address is not written into the page")
-                # Exactly that: the robots tag after the charset, the address and hreflang lines gone.
+                self.assertNotIn("application/ld+json", served)
+                # Remove the complete block independently of the crawler's pattern.
+                start = home.index('<script type="application/ld+json">')
+                end = home.index("</script>\n", start) + len("</script>\n")
                 address_lines = (
                     f'<meta property="og:url" content="{self.origin}/">\n',
                     f'<link rel="canonical" href="{self.origin}/">\n',
@@ -336,7 +357,7 @@ class NoindexTests(_Case):
                     f'<link rel="alternate" hreflang="zh-CN" href="{self.origin}/zh">\n',
                     f'<link rel="alternate" hreflang="x-default" href="{self.origin}/">\n',
                 )
-                expected = home.replace(
+                expected = (home[:start] + home[end:]).replace(
                     '<meta charset="utf-8">\n', f'<meta charset="utf-8">\n<meta name="robots" content="{_NOINDEX}">\n', 1)
                 for line in address_lines:
                     self.assertEqual(home.count(line), 1, line)
