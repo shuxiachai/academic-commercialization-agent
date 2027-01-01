@@ -1533,7 +1533,7 @@ class MarketEstimatesTests(unittest.TestCase):
             ("Solid-State Battery Market Size", "USD 0.26 billion in 2025", "Sns"),
         ))["estimates"]
         self.assertEqual([g["label"] for g in found["groups"]], ["CAR T-cell Therapy", "Solid State Battery"])
-        self.assertEqual(found["groups"][0]["ids"], ["M1:2025", "M2:2025"])
+        self.assertEqual(found["groups"][0]["ids"], ["M1:2025", "M2:2025", "M2:2035"])
         self.assertEqual((found["scopes"], found["firms"]), (2, 4))
 
     def test_a_figure_repeated_in_one_summary_is_listed_once_with_its_own_year(self):
@@ -1543,6 +1543,61 @@ class MarketEstimatesTests(unittest.TestCase):
         ))["estimates"]
         self.assertEqual([(r["figure"], r["year"]) for r in found["rows"]],
                          [("USD 500 million", "2024"), ("USD 1.2 billion", "2033")])
+
+    def _listed(self, *rows):
+        found = self._run(estimates=_market(*rows))["estimates"]
+        return [(r["figure"], r["year"]) for r in found["rows"]]
+
+    def test_a_market_size_only_in_the_title_is_listed_with_the_year_behind_it(self):
+        summary = "The report covers segments, regions and companies."
+        for title, expected in (
+            ("Clean Hydrogen Market Size, Share: USD 76.3 Bn Forecast by 2035", [("USD 76.3 Bn", "2035")]),
+            ("Seed Treatment Market to Reach US$19.97 Billion by 2035 as BASF's", [("US$19.97 Billion", "2035")]),
+            # The year of the report is not the year of the amount.
+            ("HVDC Transmission Industry Report 2025 - Global $19 Bn Market Trends", [("$19 Bn", None)]),
+            ("Solid-State Battery Market 2025: USD 1.6 Billion, Outlook 2033", [("USD 1.6 Billion", None)]),
+            # A year behind the next amount is that amount's.
+            ("Solid-State Battery Market to Grow from USD 1.6 Billion to USD 9.4 Billion by 2033",
+             [("USD 1.6 Billion", None), ("USD 9.4 Billion", "2033")]),
+            # No market in the title, or an amount that is no market size.
+            ("Battery sales to reach USD 9.4 billion by 2033", []),
+            ("Battery maker raises USD 20 million for its solid-state battery market entry", []),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(self._listed((title, summary, "A")), expected)
+
+    def test_a_title_that_repeats_an_amount_of_the_text_adds_no_row(self):
+        for title in ("Clean Hydrogen Market to Hit USD 76.3 Bn by 2035",
+                      "Clean Hydrogen Market to Hit USD 76 Bn by 2035"):
+            with self.subTest(title=title):
+                self.assertEqual(self._listed((title, "It may reach USD 76.3 billion by 2035.", "A")),
+                                 [("USD 76.3 billion", "2035")])
+
+    def test_a_figure_and_its_rounded_form_in_one_source_are_listed_once(self):
+        title = "Clean Hydrogen Market"
+        exact, rounded = "USD 2,230.6 million by 2035", "USD 2.23 Billion by 2035"
+        for summary, expected in (
+            (f"{rounded}. {exact}.", [("USD 2.23 Billion", "2035")]),
+            (f"{exact}. {rounded}.", [("USD 2,230.6 million", "2035")]),
+            (f"{rounded}. Later USD 2,230.6 million.", [("USD 2.23 Billion", "2035")]),
+            ("USD 2.235 billion in 2035. USD 2.23 billion in 2035.", [("USD 2.235 billion", "2035")]),
+            ("USD 2.236 billion in 2035. USD 2.23 billion in 2035.",
+             [("USD 2.236 billion", "2035"), ("USD 2.23 billion", "2035")]),
+            ("USD 2.2 billion in 2025. USD 2.23 billion in 2026.",
+             [("USD 2.2 billion", "2025"), ("USD 2.23 billion", "2026")]),
+            ("USD 2.23 billion in 2035. EUR 2.231 billion in 2035.",
+             [("USD 2.23 billion", "2035"), ("EUR 2.231 billion", "2035")]),
+            # One digit is too coarse to tell.
+            ("USD 2 billion in 2035. USD 2.23 billion in 2035.",
+             [("USD 2 billion", "2035"), ("USD 2.23 billion", "2035")]),
+            ("USD 0.3 billion in 2035. USD 0.26 billion in 2035.",
+             [("USD 0.3 billion", "2035"), ("USD 0.26 billion", "2035")]),
+        ):
+            with self.subTest(summary=summary):
+                self.assertEqual(self._listed((title, summary, "A")), expected)
+        # Two sources that state it are two estimates.
+        self.assertEqual(self._listed((title, rounded, "A"), (title, exact, "B")),
+                         [("USD 2.23 Billion", "2035"), ("USD 2,230.6 million", "2035")])
 
     def test_the_year_after_a_figure_wins_over_the_one_before_it(self):
         found = self._run(estimates=_market(
