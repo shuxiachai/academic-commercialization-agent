@@ -692,13 +692,13 @@ const ESTIMATE_YEARS_RE = /\b(20\d{2})\b/gu;
 // ("U.S. Market") or of "approx.", "ca." or "vs." ends nothing: a currency code
 // is a capital too.
 const ESTIMATE_SENTENCE_END_RE = /[.!?](?<!\b(?:[A-Za-z]|[Aa]pprox|ca|vs)\.)\s+(?=[A-Z])|[。！？]/gu;
-const TITLE_SCOPE_RE = /^(?:(?:the|a|an)\s+)?(?:(global|worldwide|u\.s\.|us|north america|europe|china|asia[- ]pacific|india)\s+)?(.+?)\s+market\b/iu;
+const TITLE_SCOPE_RE = /^(?:explore\s+)?(?:(?:the|a|an)\s+)?(?:(global|worldwide|u\.s\.|us|north america|europe|china|asia[- ]pacific|india)\s+)?(.+?)\s+market\b/iu;
 const SCOPE_NOISE = new Set(["the", "a", "an", "global", "worldwide"]);
 const ESTIMATE_ROW_LIMIT = 200;
 
 function titleScope(title) {
   if (typeof title !== "string") return null;
-  const flat = title.replace(/[|–—]/g, "-").replace(/\s+/g, " ").trim();
+  const flat = title.replace(/[|–—]/g, "-").replace(/\s+/g, " ").trim().replace(/ - (?:\S+ )?market (?:pitch|insights|research)$/iu, "");
   const match = flat.match(TITLE_SCOPE_RE);
   if (!match) return null;
   const geo = match[1] ? match[1].trim() : "";

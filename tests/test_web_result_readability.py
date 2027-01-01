@@ -2117,6 +2117,23 @@ class MarketEstimatesTests(unittest.TestCase):
             with self.subTest(summary=summary):
                 self.assertEqual(self._figures(summary), expected)
 
+    def test_explore_at_the_start_of_a_title_is_not_part_of_the_market_name(self):
+        found = self._run(estimates=_market(
+            ("Explore the Global HVDC Transmission Systems Market— analysis of key trends",
+             "USD 12 billion in 2025", "A"),
+            ("HVDC Transmission Systems Market Size", "USD 14 billion in 2025", "B"),
+        ))["estimates"]
+        self.assertEqual([g["label"] for g in found["groups"]], ["Global HVDC Transmission Systems"])
+
+    def test_a_publisher_name_at_the_end_of_a_title_names_no_market(self):
+        found = self._run(estimates=_market(
+            ("Top Brain-Computer Interface Startups by Valuation (2026) – New Market Pitch",
+             "USD 2 billion in 2025", "A"),
+            ("Cultured Meat Market Size & Share - Future Market Insights", "USD 1 billion in 2025", "B"),
+        ))["estimates"]
+        self.assertEqual(found["unscoped"], ["M1"])
+        self.assertEqual([g["label"] for g in found["groups"]], ["Cultured Meat"])   
+
     def test_a_long_market_name_is_labelled_in_full(self):
         found = self._run(estimates=_market(
             ("Extracellular Vesicles Based Liquid Biopsy Market – Global Forecast to 2030",
