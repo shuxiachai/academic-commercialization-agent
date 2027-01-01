@@ -4838,3 +4838,67 @@ class OpenAlexRecentAbstractFallbackTests(TestCase):
         self.assertTrue(all(s.published_date.year == 2021 for s in accepted))
         abstract_audit = next(a for a in audits if a.query.startswith("[OA-Recent-Abstract]"))
         self.assertTrue(any("request failed" in r for r in abstract_audit.rejected_reasons))
+
+
+class ShortQueryTrimTests(TestCase):
+    """Shortened patent/market queries must not end on trailing joining words or punctuation."""
+
+    def test_market_and_patent_short_queries_trim_trailing_for(self) -> None:
+        from academic_agent.source_pipeline import _queries
+
+        topic = "Machine learning weather forecasting models for energy trading"
+        result = _queries(topic)
+        for query in (*result["patent"], *result["market"]):
+            if "models for " in query:
+                self.assertIn("models for energy", query, query)
+        self.assertTrue(
+            any(
+                q.startswith("Machine learning weather forecasting models market size")
+                for q in result["market"]
+            )
+        )
+
+    def test_patent_short_query_trims_trailing_using(self) -> None:
+        from academic_agent.source_pipeline import _queries
+
+        topic = "Early wildfire detection using satellite images"
+        patent_queries = _queries(topic)["patent"]
+        self.assertFalse(any("using site:" in q for q in patent_queries), patent_queries)
+        self.assertTrue(
+            any(q == "Early wildfire detection site:patents.google.com/patent" for q in patent_queries),
+            patent_queries,
+        )
+
+    def test_trailing_punctuation_and_multiple_joining_words_trimmed_keeping_one_word(self) -> None:
+        from academic_agent.source_pipeline import _queries
+
+        topic = "Solid-state hydrogen fuel cells, for the industrial transport sector"
+        result = _queries(topic)
+        self.assertTrue(
+            any(q.startswith("Solid-state hydrogen fuel cells market size") for q in result["market"]),
+            result["market"],
+        )
+        # Always keep at least one word even if all words are joining words.
+        single = _queries("using via")
+        self.assertTrue(any(q.startswith("using site:") for q in single["patent"]), single["patent"])
+        self.assertTrue(any(q.startswith("using market size") for q in single["market"]), single["market"])
+        mkt_only = _queries("for of")
+        self.assertTrue(any(q.startswith("for market size") for q in mkt_only["market"]), mkt_only["market"])
+
+    def test_topic_without_trailing_joining_word_keeps_unchanged_queries(self) -> None:
+        from academic_agent.source_pipeline import _queries
+
+        topic = "Solid-state sodium-ion batteries grid energy storage systems"
+        result = _queries(topic)
+        self.assertIn(
+            "Solid-state sodium-ion batteries grid site:patents.google.com/patent",
+            result["patent"],
+        )
+        self.assertTrue(
+            any(
+                q.startswith("Solid-state sodium-ion batteries grid energy storage market size")
+                for q in result["market"]
+            ),
+            result["market"],
+        )
+
