@@ -882,7 +882,7 @@ function printReportButton() {
   return button;
 }
 
-/* The two ways a finished report leaves the browser. Markdown first: it is
+/* The ways a finished report leaves the browser. Markdown first: it is
  * instant, while the PDF renders on first request. */
 function reportDownloads(topic = null, outputLanguage = null) {
   const icon = `
@@ -893,6 +893,7 @@ function reportDownloads(topic = null, outputLanguage = null) {
   return [
     ["report", runView.markdownDownloadName(topic, activeRunId), "Markdown"],
     ["report.pdf", `${activeRunId}.pdf`, "PDF"],
+    ["report.docx", `${activeRunId}.docx`, t("download_word")],
   ].map(([path, filename, label]) => {
     if (path === "report.pdf" && NO_PDF_EXPORT_LANGUAGES.includes(outputLanguage)) return printReportButton();
     const link = document.createElement("a");
@@ -1159,11 +1160,11 @@ function paintActions(state, checkpointing = null, canModify = true, facts = nul
 
   // Not another "New analysis" — that button already lives in the rail, one
   // click away and always visible. A finished run needs a way out of the
-  // browser instead: the PDF stays in sight, the Markdown goes behind More.
+  // browser instead: PDF and Word stay in sight, Markdown goes behind More.
   const rare = [];
   if (state === "completed") {
-    const [markdown, pdf] = reportDownloads(facts?.topic, facts?.output_language);
-    actions.append(pdf);
+    const [markdown, pdf, word] = reportDownloads(facts?.topic, facts?.output_language);
+    actions.append(pdf, word);
     rare.push(markdown);
   }
 

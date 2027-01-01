@@ -460,27 +460,29 @@ def _cut(name: str) -> str:
     return (head[:at] if at >= _NAME_LIMIT // 2 else head).strip("-.")
 
 
-def download_names(topic: str, date: str, *, draft: bool = False) -> tuple[str, str]:
-    """(ASCII name, UTF-8 name) for the PDF download.
+def download_names(topic: str, date: str, *, draft: bool = False, extension: str = "pdf") -> tuple[str, str]:
+    """(ASCII name, UTF-8 name) for a PDF or Word download.
 
     "ACA-perovskite-silicon-tandem-solar-cells-2026-11-18.pdf". The UTF-8
     name keeps the topic's own letters ("ACA-特高压直流输电-2026-11-08.pdf")
     and goes in filename*; the ASCII one is the fallback for a client that
     reads only filename, and is the same name for an English topic.
     """
+    if extension not in {"pdf", "docx"}:
+        raise ValueError("Unsupported report download format")
     ascii_topic = unicodedata.normalize("NFKD", str(topic or "")).encode("ascii", "ignore").decode("ascii")
     slug = _cut(re.sub(r"[^a-z0-9]+", "-", ascii_topic.lower()).strip("-"))
     words = _cut(re.sub(r"\s+", "-", _UNSAFE.sub("", str(topic or "")).strip()).strip("-."))
     tail = "-".join(part for part in (date, "draft" if draft else "") if part)
 
     def named(middle: str) -> str:
-        return "-".join(part for part in ("ACA", middle, tail) if part) + ".pdf"
+        return "-".join(part for part in ("ACA", middle, tail) if part) + "." + extension
 
     fallback = named(slug or "report")
     return fallback, (named(words) if words and not words.isascii() else fallback)
 
 
-def content_disposition(topic: str, date: str, *, draft: bool = False) -> str:
+def content_disposition(topic: str, date: str, *, draft: bool = False, extension: str = "pdf") -> str:
     """The header for the download: an ASCII filename and an RFC 5987 filename*."""
-    fallback, name = download_names(topic, date, draft=draft)
+    fallback, name = download_names(topic, date, draft=draft, extension=extension)
     return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"

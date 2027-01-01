@@ -21,12 +21,14 @@ import time
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import pypdfium2 as pdfium
+from docx import Document
 from playwright.sync_api import Locator, Page, Response, Route, expect, sync_playwright
 
 from academic_agent.checkpoints import CheckpointIdentity, CheckpointStore, hash_text
@@ -568,16 +570,17 @@ def _assert_more_menu(page: Page, *, chinese: bool) -> None:
         expect(more).to_be_focused()
         expect(more).to_have_attribute("aria-expanded", "false")
 
-        # On a phone the seven are one grid of three equal columns, which only More closes.
+        # On a phone all eight form a grid of three equal columns, which only More closes.
         _set_settled_width(page, 390)
         more.click()
         expect(items).to_have_text(names)
         left, top, width = zip(*page.locator("#run-actions :is(a, button)").evaluate_all(
             "nodes => nodes.map(node => { const box = node.getBoundingClientRect(); return [box.x, box.y, box.width]; })"),
             strict=True)
-        assert left[3:] == (*left[:3], left[0]) and left[0] < left[1] < left[2], left
+        assert len(left) == 8 and all(x == left[index % 3] for index, x in enumerate(left)), left
+        assert left[0] < left[1] < left[2], left
         assert max(width) - min(width) < 0.1, width
-        assert top == (top[0],) * 3 + (top[3],) * 3 + (top[6],) and top[0] < top[3] < top[6], top
+        assert top == (top[0],) * 3 + (top[3],) * 3 + (top[6],) * 2 and top[0] < top[3] < top[6], top
         title.click()
         expect(more).to_have_attribute("aria-expanded", "true")
         more.click()
@@ -634,13 +637,13 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
     tech = page.locator("#run-tech-details")
     expect(tech.locator("#run-terminal")).to_have_count(1)
     expect(tech.locator("summary")).to_have_text("· 技术信息" if chinese else "· Technical details")
-    # The PDF and the link are out; the rest is behind More, Delete last.
+    # PDF, Word and Copy link are out; the rest is behind More, Delete last.
     expect(controls).to_have_text(
-        ["PDF", "复制链接", "更多", "Markdown", "再跑一次", "对比", "删除"] if chinese
-        else ["PDF", "Copy link", "More", "Markdown", "Run again", "Compare", "Delete"])
+        ["PDF", "Word", "复制链接", "更多", "Markdown", "再跑一次", "对比", "删除"] if chinese
+        else ["PDF", "Word", "Copy link", "More", "Markdown", "Run again", "Compare", "Delete"])
     more = actions.locator("#run-more")
     expect(more).to_have_attribute("aria-expanded", "false")
-    expect(actions.get_by_role("link")).to_have_count(1)
+    expect(actions.get_by_role("link")).to_have_count(2)
     expect(actions.get_by_role("button")).to_have_count(2)
     expect(actions.get_by_role("menuitem")).to_have_count(0)
     more.click()
@@ -782,14 +785,16 @@ def _assert_run_header_layout(page: Page, *, chinese: bool) -> None:
                         expect(page.locator(f"#{field}")).to_be_visible()
                 # The PDF is the first control; the Markdown is the first behind More.
                 expected_md_name = f"Browser-smoke-fixture-for-evidence-constrained-{run_id}.md"
-                for index, (path, expected_name) in ((0, ("report.pdf", f"{run_id}.pdf")), (3, ("report", expected_md_name))):
+                for index, (path, expected_name) in ((0, ("report.pdf", f"{run_id}.pdf")),
+                                                     (1, ("report.docx", f"{run_id}.docx")),
+                                                     (4, ("report", expected_md_name))):
                     expect(controls.nth(index)).to_have_attribute("href", f"/api/runs/{run_id}/{path}")
                     expect(controls.nth(index)).to_have_attribute("download", expected_name)
                 # Seed focus immediately before the actions, then use real Tab
-                # traversal through the PDF, the link and More; never activate them.
+                # traversal through PDF, Word, Copy link and More; never activate them.
                 controls.first.focus()
                 page.keyboard.press("Shift+Tab")
-                for index in range(3):
+                for index in range(4):
                     page.keyboard.press("Tab")
                     expect(controls.nth(index)).to_be_focused()
                     expect(controls.nth(index)).to_be_visible()
@@ -2663,6 +2668,7 @@ def _exercise_print_instead_of_pdf(browser, base_url: str, runs: dict[str, str])
 
     printed_after = 0
     print_refusals = 0
+    word_downloads = 0
     for reader in (False, True):
         context = browser.new_context(locale=SMOKE_LOCALE)
         if not reader:
@@ -2687,6 +2693,20 @@ def _exercise_print_instead_of_pdf(browser, base_url: str, runs: dict[str, str])
                 held.clear()
                 page.goto(f"{base_url}/run/{run_id}", wait_until="domcontentloaded")
                 expect(page.locator("#run-pill")).to_have_text("completed")
+                word = page.locator(f'#run-actions a[href="/api/runs/{run_id}/report.docx"]')
+                expect(word).to_have_text("Word")
+                expect(word).to_be_visible()
+                # A real download in both owner and shared-reader views, even
+                # while the report GET is held for the print race below.
+                with page.expect_download() as pending_word:
+                    word.click()
+                download = pending_word.value
+                assert download.suggested_filename.endswith(".docx"), download.suggested_filename
+                saved = download.path()
+                assert saved is not None
+                document = Document(BytesIO(Path(saved).read_bytes()))
+                assert any(p.style.name == "Heading 1" for p in document.paragraphs), language
+                word_downloads += 1
                 if not unprintable:
                     expect(pdf).to_be_visible()
                     expect(button).to_have_count(0)
@@ -2745,7 +2765,8 @@ def _exercise_print_instead_of_pdf(browser, base_url: str, runs: dict[str, str])
             context.close()
     assert not refused, "Requests outside the print journey: " + "; ".join(refused)
     assert not errors, "Page errors in the print journey: " + "; ".join(errors)
-    return {"print_instead_of_pdf_calls": printed_after, "print_unavailable_messages": print_refusals}
+    return {"print_instead_of_pdf_calls": printed_after, "print_unavailable_messages": print_refusals,
+            "word_downloads": word_downloads}
 
 
 def _exercise_owner_print_duration(browser, base_url: str, run_id: str, resumed_id: str) -> dict[str, int]:
@@ -5553,7 +5574,7 @@ def _exercise_browser(
             expect(shared).to_be_visible()
             expect(shared).to_contain_text("shared with you")
             foreign_controls = page.locator("#run-actions :is(a, button)")
-            expect(foreign_controls).to_have_text(["PDF", "Copy link", "More", "Markdown", "Assess this topic yourself"])
+            expect(foreign_controls).to_have_text(["PDF", "Word", "Copy link", "More", "Markdown", "Assess this topic yourself"])
             expect(page.locator("#run-actions").get_by_role("button", name="Delete")).to_have_count(0)
             shared.locator("#run-shared-new").click()
             expect(page.locator("#pane-compose")).to_be_visible()
@@ -5598,7 +5619,7 @@ def _exercise_browser(
             expect(page.locator("#run-pill")).to_have_text("completed")
             expect(page.locator("#run-shared")).to_be_hidden()
             expect(page.locator("#run-actions :is(a, button)")).to_have_text(
-                ["PDF", "Copy link", "More", "Markdown", "Run again", "Compare", "Delete"])
+                ["PDF", "Word", "Copy link", "More", "Markdown", "Run again", "Compare", "Delete"])
             # Folded even though the cap moved the score: the summary says so in
             # plain words, and the receipt is one click away rather than open.
             caveat = page.locator(".scorecard__market-caveat")

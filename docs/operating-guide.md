@@ -300,7 +300,11 @@ routes, from `/openapi.json`.
 HTML/CSS/ES modules in `web/` have no frontend build step. The client supports
 topic/PDF submission, optional Decision Context, languages, scoring profiles,
 progress, history, scorecard/report/source views, reliability details and
-Markdown/PDF export. PDF export doesn't support Arabic or Hindi reports yet, so
+Markdown, PDF and editable Word export. Word is offered for every report language,
+with heading styles, tables, lists and linked references; it uses the displayed
+report text and the same conclusion, scores and automated checks as the PDF.
+Word exports final reports only: a run with just a draft returns 409.
+PDF export doesn't support Arabic or Hindi reports yet, so
 for those the page offers **Print or save as PDF**, which prints the Report tab
 through the browser, instead of the PDF download.
 
@@ -644,6 +648,7 @@ unusual saved value can still be read and resumed.
 | GET | `/api/runs/{id}/progress` | Progress plus the same observable runtime contract, and the same `viewer_can_modify` |
 | GET | `/api/runs/{id}/result` | One run in one answer with a full schema, to poll from its start to its end: `poll_after_seconds` while it is going, `error` and `resumable` when it stopped, and for a completed run the conclusion, scores, main risk, first step, sources, checks and links. What cannot be read is `null` |
 | GET | `/api/runs/{id}/report` | Final Markdown |
+| GET | `/api/runs/{id}/report.docx` | Editable Word file of the displayed final report, in every report language including Arabic and Hindi; 404 for an unknown run, 409 without a final report (including draft-only runs), 500 if generation fails. Generated in memory; no stored Word cache |
 | GET | `/api/runs/{id}/decision` | For a completed decision-support run: the decision owner and decision from its saved request, and the conclusion its report states (`stated`, `conflicting` or `not_stated`, with the statements as written). `asked: false` and nothing else for any other run. Read from the saved report on each request; no model call. Open to whoever can read the report |
 | GET | `/api/runs/{id}/{artifact}` | Supported source, score, check and diagnostic artifacts; and `draft`, the saved report text of a run that stopped without a report: the reviewer's, else the writer's, as `draft_stage` says (listed in `artifacts` only then) |
 | DELETE | `/api/runs/{id}?intent=cancel` or `?intent=delete` | Only the requested operation, subject to state and ownership rules |
@@ -2447,7 +2452,7 @@ clipboard, as the one inside a chat app often does, the older selection copy
 is tried; if that is refused too, the reader is told the link is the address
 in the address bar.
 
-A finished run's header shows "PDF", "Copy link" and "More"; "More" opens a
+A finished run's header shows "PDF", "Word", "Copy link" and "More"; "More" opens a
 menu with the Markdown download, "Run again", "Compare" and, last and set
 apart, "Delete". At 640 px and below they join the header's buttons in a grid
 instead. Under the title are the state, the elapsed time and the source

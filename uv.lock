@@ -26,6 +26,7 @@ dependencies = [
     { name = "openinference-instrumentation-openai" },
     { name = "pydantic" },
     { name = "pypdfium2" },
+    { name = "python-docx" },
     { name = "reportlab" },
     { name = "uvicorn" },
 ]
@@ -53,6 +54,7 @@ requires-dist = [
     { name = "openinference-instrumentation-openai", specifier = ">=0.1,<1" },
     { name = "pydantic", specifier = ">=2.0" },
     { name = "pypdfium2", specifier = ">=4.0" },
+    { name = "python-docx", specifier = "==1.2.0" },
     { name = "reportlab", specifier = ">=4.0" },
     { name = "uvicorn", specifier = ">=0.34" },
 ]
