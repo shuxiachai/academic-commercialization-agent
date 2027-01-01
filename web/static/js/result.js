@@ -843,6 +843,30 @@ function estimateYear(text, start, end, layout = "neither") {
   return before.length ? before[before.length - 1][1] : null;
 }
 
+// A title often also gives the year of the report ("HVDC Transmission Industry
+// Report 2025 - Global $19 Bn Market Trends"), so an amount there has only the
+// year after "by" or "in" behind it, before the next amount.
+const TITLE_YEAR_RE = /\b(?:by|in)\s+(20\d{2})\b/iu;
+
+function titleYear(title, start, end) {
+  const [, to] = estimateSentence(title, start, end);
+  const after = title.slice(end, to);
+  const next = after.search(ESTIMATE_RE);
+  const match = (next === -1 ? after : after.slice(0, next)).match(TITLE_YEAR_RE);
+  return match ? match[1] : null;
+}
+
+// "USD 2.23 Billion by 2035" and "USD 2,230.6 million by 2035" in one source
+// are one figure, before and after rounding: they differ by at most half of the
+// last digit of the rounder one. With one digit only ("USD 2 billion") that is
+// too coarse to tell.
+function sameRounded(a, b) {
+  if (a.currency !== b.currency || (a.year && b.year && a.year !== b.year)) return false;
+  const rounder = a.lastDigit >= b.lastDigit ? a : b;
+  // The small margin is for floating point: 2.235 - 2.23 is a little over 0.005.
+  return rounder.digits > 1 && Math.abs(a.billions - b.billions) <= rounder.lastDigit / 2 * (1 + 1e-6);
+}
+
 export function marketEstimates(sources) {
   const rows = [];
   const list = detailRecord(sources) && Array.isArray(sources.market_sources) ? sources.market_sources : [];
@@ -856,22 +880,38 @@ export function marketEstimates(sources) {
     // sit next to somebody else's. One row per figure per source.
     const seen = new Set();
     const byNumber = new Map();
+    const listed = [];
     let layout = null;
-    for (const match of text.matchAll(ESTIMATE_RE)) {
+    // The title comes after the text, and only when it names a market: some
+    // sources state their market size nowhere else.
+    const amounts = [...text.matchAll(ESTIMATE_RE)].map(match => [text, match]);
+    if (scope) amounts.push(...[...source.title.matchAll(ESTIMATE_RE)].map(match => [source.title, match]));
+    for (const [where, match] of amounts) {
       const value = Number(match[2].replace(/,/g, ""));
       if (!Number.isFinite(value) || value <= 0) continue;
-      if (nonMarketAmount(text, match.index, match.index + match[0].length)) continue;
+      if (nonMarketAmount(where, match.index, match.index + match[0].length)) continue;
       const unit = (match[3] || match[4]).toLowerCase();
-      const billions = value * (unit === "trillion" ? 1000 : unit === "million" || unit === "mn" || unit === "m" ? 0.001 : 1);
+      const scale = unit === "trillion" ? 1000 : unit === "million" || unit === "mn" || unit === "m" ? 0.001 : 1;
+      const billions = value * scale;
       const currency = CURRENCY_NAMES[match[1].toUpperCase()] ?? match[1].toUpperCase();
       const mark = `${currency}|${billions}`;
       if (seen.has(mark)) continue;
       seen.add(mark);
       const end = match.index + match[0].length;
-      if (layout === null) layout = estimateLayout(text, match.index, end);
+      let year;
+      if (where === text) {
+        if (layout === null) layout = estimateLayout(text, match.index, end);
+        year = estimateYear(text, match.index, end, layout);
+      } else year = titleYear(where, match.index, end);
+      const figure = {
+        currency, billions, year,
+        digits: match[2].replace(/^[0,.]+|[,.]/g, "").length,
+        lastDigit: scale / 10 ** (match[2].split(".")[1] ?? "").length,
+      };
+      if (listed.some(other => sameRounded(other, figure))) continue;
+      listed.push(figure);
       const row = {
-        id: source.source_id, firm, scope, billions, currency,
-        year: estimateYear(text, match.index, end, layout),
+        id: source.source_id, firm, scope, billions, currency, year,
         figure: match[0].replace(/\s+/g, " "), unitUnclear: false,
       };
       rows.push(row);
