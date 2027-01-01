@@ -2117,6 +2117,39 @@ class MarketEstimatesTests(unittest.TestCase):
             with self.subTest(summary=summary):
                 self.assertEqual(self._figures(summary), expected)
 
+    def test_the_year_of_a_label_directly_before_an_amount_is_the_amount_s(self):
+        """#1889: a table with the label and its year before each amount took the
+        year of the next row, and "In 2026, …" far from its amount gave none."""
+        for summary, expected in (
+            ("Market Size in 2025 | USD 3.59 Billion | | Market Size in 2026 | USD 4.15 Billion | | "
+             "Market Size by 2035 | USD 15.42 Billion | | CAGR 2026 to 2035 | 15.7%",
+             [("USD 3.59 Billion", "2025"), ("USD 4.15 Billion", "2026"), ("USD 15.42 Billion", "2035")]),
+            ("Market size in 2025 | USD 720 million | | Estimated Market size in 2026 | USD 1160 million | | "
+             "Forecast 2033 | 8.2%",
+             [("USD 720 million", "2025"), ("USD 1160 million", "2026")]),
+            ("2026 Market Size: USD 5 billion, 2035 Forecast: USD 9 billion",
+             [("USD 5 billion", "2026"), ("USD 9 billion", "2035")]),
+            ("Revenue (2024): USD 5 billion by 2030", [("USD 5 billion", "2024")]),
+            ("In 2026, the industry size of cultured meat is estimated at USD 303.1 million.",
+             [("USD 303.1 million", "2026")]),
+            # An amount with its own year after it keeps that year.
+            ("The market was valued at USD 1.6 billion in 2025 and expected to reach USD 27.7 billion in 2035",
+             [("USD 1.6 billion", "2025"), ("USD 27.7 billion", "2035")]),
+            # The year of the row before, not a label: "(2025) |" ends the last amount.
+            ("USD 1.6 billion (2025) | USD 2 billion (2026)",
+             [("USD 1.6 billion", "2025"), ("USD 2 billion", "2026")]),
+            # More than four words between the year and the mark: no label, so the year after the amount.
+            ("Revenue in 2025 as reported by the two leading firms: USD 5 billion by 2030",
+             [("USD 5 billion", "2030")]),
+            # "In 2026, …" is not the year of an amount that follows another amount or year.
+            ("In 2026, market revenue rose from USD 2 million to USD 3 million",
+             [("USD 2 million", "2026"), ("USD 3 million", None)]),
+            ("In 2026, the industry founded in 2015 by two chemists in Leiden is now estimated at "
+             "USD 303.1 million.", [("USD 303.1 million", None)]),
+        ):
+            with self.subTest(summary=summary):
+                self.assertEqual(self._figures(summary), expected)
+
     def test_explore_at_the_start_of_a_title_is_not_part_of_the_market_name(self):
         found = self._run(estimates=_market(
             ("Explore the Global HVDC Transmission Systems Market— analysis of key trends",
