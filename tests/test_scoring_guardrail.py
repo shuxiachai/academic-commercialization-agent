@@ -572,3 +572,79 @@ class WeightProfileConsistencyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------
+# Finding IDs cited as sources: name the sources the finding rests on
+# ---------------------------------------------------------------------------
+
+_FINDING_KNOWN = frozenset({"A1", "A2", "A3", "P1", "M1"})
+_HINT = ("{sid} is not a source ID. AF8 is a finding that rests on A2, A3. "
+         "If you meant that finding, cite those source IDs.")
+
+
+def _finding_task(finding_id="AF8", source_ids=("A2", "A3")):
+    from types import SimpleNamespace
+    from academic_agent.evidence import EvidenceFinding, EvidenceReport
+    finding = EvidenceFinding.model_construct(finding_id=finding_id,
+                                              source_ids=list(source_ids))
+    report = EvidenceReport.model_construct(findings=[finding])
+    return SimpleNamespace(output=SimpleNamespace(pydantic=report))
+
+
+def _finding_guard(*tasks):
+    from academic_agent.scoring_contract import make_scoring_guardrail as current
+    return current(known_source_ids=_FINDING_KNOWN,
+                   evidence_tasks=tasks or (_finding_task(),))
+
+
+class FindingIdHintTests(unittest.TestCase):
+
+    def test_first_letter_plus_number_names_the_finding_sources(self):
+        ok, msg = _run(_finding_guard(), trl_source_ids=["A8"])
+        self.assertFalse(ok)
+        self.assertIn(_HINT.format(sid="A8"), msg)
+
+    def test_the_cited_sources_pass(self):
+        ok, _ = _run(_finding_guard(), trl_source_ids=["A2", "A3"])
+        self.assertTrue(ok)
+
+    def test_finding_id_in_a_list_gets_the_hint(self):
+        ok, msg = _run(_finding_guard(), trl_source_ids=["AF8"])
+        self.assertFalse(ok)
+        self.assertIn(_HINT.format(sid="AF8"), msg)
+
+    def test_bracketed_id_in_a_reason_gets_the_hint(self):
+        ok, msg = _run(_finding_guard(), trl_rationale="Pilot line shown [A8].")
+        self.assertFalse(ok)
+        self.assertIn(_HINT.format(sid="A8"), msg)
+
+    def test_id_in_two_lists_is_named_once(self):
+        ok, msg = _run(_finding_guard(), trl_source_ids=["A8"],
+                       evidence_source_ids=["A8"])
+        self.assertFalse(ok)
+        self.assertEqual(msg.count("A8 is not a source ID"), 1)
+
+    def test_id_with_no_finding_keeps_todays_message(self):
+        ok, msg = _run(_finding_guard(), trl_source_ids=["A99"])
+        self.assertFalse(ok)
+        self.assertNotIn("is not a source ID", msg)
+
+    def test_finding_without_sources_gets_no_hint(self):
+        ok, msg = _run(_finding_guard(_finding_task(source_ids=())),
+                       trl_source_ids=["A8"])
+        self.assertFalse(ok)
+        self.assertNotIn("is not a source ID", msg)
+
+    def test_crew_passes_the_three_analyst_tasks(self):
+        import os
+        from unittest.mock import patch
+        from academic_agent.crew import AcademicAgent
+        from tests.test_crew_wiring import _make_collection
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "k", "DEEPSEEK_MODEL": "m"}):
+            crew = AcademicAgent(_make_collection()).crew()
+            crew.tasks[0].output = _finding_task().output
+            ok, msg = crew.tasks[5].guardrail(
+                _Output(json.dumps(_score_payload(trl_source_ids=["A8"]))))
+        self.assertFalse(ok)
+        self.assertIn("AF8 is a finding", msg)
