@@ -4773,6 +4773,13 @@ def _collect_academic_primary(
     cited_fallback  = [w for w in cited_works if (p := _openalex_published_date(w)) is not None and p < _cited_cutoff]
     _fill_oa(cited_preferred + cited_fallback, cited_audit, limit=maximum_sources)
 
+    def _alias_title_gate(title: str, alias: str, gate_user_topic: str) -> bool:
+        # A paper found by another name may say the topic's own words instead:
+        # "cultured meat" in the title, "cultivated meat" in the name (#1884).
+        return any(
+            _academic_title_matches(title, phrase, gate_user_topic) for phrase in (alias, topic)
+        )
+
     # Synonym expansion (each synonym adds a separate audit row)
     for syn, syn_works in syn_works_map.items():
         if len(accepted) >= maximum_sources:
@@ -4783,7 +4790,9 @@ def _collect_academic_primary(
             result_count=len(syn_works),
         )
         audits.append(syn_audit)
-        _fill_oa(syn_works, syn_audit, limit=maximum_sources, match_topic=syn)
+        _fill_oa(
+            syn_works, syn_audit, limit=maximum_sources, match_topic=syn, title_gate=_alias_title_gate,
+        )
 
     # S2 / PubMed / arXiv supplements when still short
     s2_audit: SearchAudit | None = None
