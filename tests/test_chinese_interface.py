@@ -375,6 +375,7 @@ def test_a_sample_goes_by_its_chinese_name_in_the_chinese_interface(page):
 # Chinese entries with no Chinese character in them, each for a reason.
 NOT_TRANSLATED = {
     "brand": "the product's short name",
+    "download_word": "Microsoft Word's product name, beside the Markdown and PDF format names",
     "tokens_suffix": "the unit, as providers and the usage tables write it",
     "brief_verdict": "a pattern of placeholders",
     "brief_dims": "a pattern of placeholders: the strongest and the weakest, each already in Chinese",

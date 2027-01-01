@@ -2234,24 +2234,24 @@ const scenarios = {
       f.run(`activeRunId = "fixture-run"; paintActions(${JSON.stringify(state)}, ${JSON.stringify(checkpointing)}, ${canModify})`);
 
     paint("completed", true);
-    assert.deepEqual(names(), ["fixture-run.pdf", "run-copy-link", "run-more", "fixture-run.md", "run-again", "run-compare", "delete_run"],
-      "The PDF and the link stay out; Delete is last");
-    assert.deepEqual(shown(), ["fixture-run.pdf", "run-copy-link", "run-more"], "The rest is behind More until it is asked for");
+    assert.deepEqual(names(), ["fixture-run.pdf", "fixture-run.docx", "run-copy-link", "run-more", "fixture-run.md", "run-again", "run-compare", "delete_run"],
+      "PDF, Word and Copy link stay out; Delete is last");
+    assert.deepEqual(shown(), ["fixture-run.pdf", "fixture-run.docx", "run-copy-link", "run-more"], "The rest is behind More until it is asked for");
     const more = f.get("#run-actions").children.find((node) => node.id === "run-more");
     assert.equal(more.type, "button");
     assert.equal(more.attributes["aria-expanded"], "false");
     more.listeners.click();
-    assert.equal(shown().length, 7, "One press shows them");
+    assert.equal(shown().length, 8, "One press shows them");
     assert.equal(f.get("#run-actions").children.find((node) => node.id === "run-more").attributes["aria-expanded"], "true");
     // A repaint (a poll, a change of language) leaves an opened More open.
     paint("completed", true);
-    assert.equal(shown().length, 7);
+    assert.equal(shown().length, 8);
     f.get("#run-actions").children.find((node) => node.id === "run-more").listeners.click();
-    assert.deepEqual(shown(), ["fixture-run.pdf", "run-copy-link", "run-more"], "...and a second press puts them away");
+    assert.deepEqual(shown(), ["fixture-run.pdf", "fixture-run.docx", "run-copy-link", "run-more"], "...and a second press puts them away");
     // Another run starts with More closed.
     f.get("#run-actions").children.find((node) => node.id === "run-more").listeners.click();
     f.run('activeRunId = "another-run"; paintActions("completed", null, true)');
-    assert.equal(shown().length, 3);
+    assert.equal(shown().length, 4);
 
     paint("failed", true, { committed_nodes: ["retrieval"] });
     assert.deepEqual(names(), ["resume", "run-copy-link", "run-more", "run-again", "run-compare", "delete_run"],
@@ -2440,7 +2440,7 @@ const scenarios = {
       f.run(`activeRunId = "fixture-run"; paintActions(${JSON.stringify(state)}, ${JSON.stringify(checkpointing)}, false)`);
 
     paint("completed");
-    assert.deepEqual(names(), ["fixture-run.pdf", "run-copy-link", "run-more", "fixture-run.md", "run-again"],
+    assert.deepEqual(names(), ["fixture-run.pdf", "fixture-run.docx", "run-copy-link", "run-more", "fixture-run.md", "run-again"],
       "Read it, keep it, pass it on, or assess the topic oneself: no Compare, no Delete");
     const again = headerControls(f).find((node) => node.id === "run-again");
     assert.equal(again.textContent, "run_again_own", "Named for what it is: a new assessment of one's own");
@@ -2479,7 +2479,7 @@ const scenarios = {
       return { quiet: f.get("#run-kept").hidden ? null : f.get("#run-kept").textContent,
         notice: f.get("#run-expiry").hidden ? null : text.textContent, downloads: downloads.map((link) => link.href) };
     };
-    const files = ["/api/runs/fixture-run/report", "/api/runs/fixture-run/report.pdf"];
+    const files = ["/api/runs/fixture-run/report", "/api/runs/fixture-run/report.pdf", "/api/runs/fixture-run/report.docx"];
     const nothing = { quiet: null, notice: null, downloads: [] };
     // Its owner, a signed-in reader of its link and one without an identity are told the same.
     for (const who of [{}, { canModify: false }, { canModify: false, viewer: true }]) {
@@ -2488,7 +2488,7 @@ const scenarios = {
       paint("completed", inDays(10), who);
       assert.deepEqual(said(), { quiet: null, notice: "run_deleted_after_download", downloads: files });
       const offered = headerControls(f).map((node) => node.href).filter(Boolean).sort();
-      assert.deepEqual(said().downloads, offered, "Only the downloads this reader's page offers anyway");
+      assert.deepEqual([...said().downloads].sort(), offered, "Only the downloads this reader's page offers anyway");
       paint("completed", null, who);
       assert.deepEqual(said(), nothing, "A deployment that deletes nothing says nothing");
     }

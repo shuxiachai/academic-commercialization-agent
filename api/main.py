@@ -4547,7 +4547,7 @@ def get_report_pdf(run_id: str) -> FileResponse:
                     card_at=len(head),
                     notice=report_summary.draft_note(draft.stage, language) if draft is not None else None,
                     status_notice=report_summary.failed_status_note(language) if failed_report else None,
-                    summary=_pdf_summary(run_id, run_dir, state, shown, language, decision, draft=draft is not None),
+                    summary=_report_export_summary(run_id, run_dir, state, shown, language, decision, draft=draft is not None),
                     page=report_summary.page_text(
                         topic=topic, run_id=run_id, run_link=f"{origin}/run/{run_id}" if origin else None,
                         date=date, model=state.get("llm_model"), language=language, draft=draft is not None,
@@ -4574,6 +4574,69 @@ def get_report_pdf(run_id: str) -> FileResponse:
     })
 
 
+@app.get(
+    "/api/runs/{run_id}/report.docx",
+    response_class=Response,
+    tags=["artifacts"],
+    responses={
+        200: {"content": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document": {}}},
+        404: _refusal_response("Unknown run_id"),
+        409: {"description": "Run has not produced a final report; drafts cannot be exported as Word"},
+        500: _refusal_response("Retry Word export later; the Markdown report is still available"),
+    },
+)
+def get_report_docx(run_id: str) -> Response:
+    """The displayed final report as editable Word, including Arabic and Hindi.
+
+    Registered before the generic artifact route. Unlike the PDF, this never
+    exports a stopped run's draft. Build each request in memory, so neither
+    stale caches nor partially written files can outlive a changed report.
+    """
+    try:
+        state = runs.get_state(run_id)
+    except runs.RunNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    path = runs.artifact_path(run_id, "report")
+    if path is None:
+        raise HTTPException(status_code=409, detail=f"No final report available; run state is '{state['state']}'.")
+
+    from ui.docx_export import MIME_TYPE, build_docx
+
+    language = state.get("output_language") or "English"
+    topic = state.get("topic") or ""
+    terminal = state.get("terminal")
+    date = report_summary.report_date(run_id, terminal.get("ended_at") if isinstance(terminal, dict) else None)
+    try:
+        text = without_writer_notes(path.read_text(encoding="utf-8"), language)
+        head, rest = display_parts(
+            text, language, unread_patent_pages=_run_unread_patent_pages(run_id),
+            corrected_fields=paper_corrected_fields(path.parent),
+        )
+        decision = _run_decision(run_id, state, path)
+        origin = _public_origin()
+        data = build_docx(
+            head + rest, language, card_at=len(head),
+            decision_card=card_text(
+                decision.question.model_dump() if decision.question else None,
+                decision.conclusion.model_dump(), language,
+            ) if decision.asked else None,
+            summary=_report_export_summary(run_id, path.parent, state, head + rest, language, decision, draft=False),
+            status_notice=report_summary.failed_status_note(language) if state["state"] == "failed" else None,
+            page=report_summary.page_text(
+                topic=topic, run_id=run_id, run_link=f"{origin}/run/{run_id}" if origin else None,
+                date=date, model=state.get("llm_model"), language=language,
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001 - renderer/filesystem errors must not expose report content
+        _LOGGER.warning("Report Word rendering failed for run %s (%s)", run_id, type(exc).__name__)
+        raise HTTPException(status_code=500, detail=(
+            "The Word report could not be rendered. The Markdown report is still available."
+        )) from exc
+    return Response(data, media_type=MIME_TYPE, headers={
+        "Content-Disposition": report_summary.content_disposition(topic, date, extension="docx"),
+    })
+
+
 def _saved_json(run_id: str, name: str) -> object:
     """A saved JSON artifact, parsed; None when it is missing or cannot be read."""
     path = runs.artifact_path(run_id, name)
@@ -4585,7 +4648,7 @@ def _saved_json(run_id: str, name: str) -> object:
         return None
 
 
-def _pdf_summary(run_id: str, run_dir: Path, state: dict, shown: str, language: str,
+def _report_export_summary(run_id: str, run_dir: Path, state: dict, shown: str, language: str,
                  decision: RunDecision, *, draft: bool) -> dict:
     """The first page's summary, from the files /scores and /sources serve and
     the run's record (report_summary.summary), and the conclusion the card

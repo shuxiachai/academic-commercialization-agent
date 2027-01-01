@@ -11,6 +11,7 @@
 
 const STRINGS = {
   English: {
+    download_word: "Word",
     // A link to a run that is not there (app.js showGone). Until 2026-11-21
     // one line said so: "The server could not find this run. Automatic
     // polling has stopped." under a header reading UNKNOWN.
@@ -1254,6 +1255,7 @@ const STRINGS = {
   },
 
   "Simplified Chinese": {
+    download_word: "Word",
     gone_title: "这份评估已无法打开",
     gone_lede: "这个链接上已经没有内容了。可能的原因：",
     gone_deleted: "评估的所有者删除了它。",
