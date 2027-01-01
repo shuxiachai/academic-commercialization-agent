@@ -42,19 +42,18 @@ def _strip_finding_ids_from_mixed_citations(text: str) -> str:
 
 
 def _finding_hint(score: CommercializationScore, known: frozenset[str],
-                  evidence_tasks: Any) -> str:
-    """Say which finding an unknown ID was probably meant for, once per ID."""
+                  evidence_tasks: Any, phantom: list[str]) -> str:
+    """Say which finding an unknown ID was probably meant for, once per ID.
+
+    ``phantom`` is the list of IDs the reasons cite that are not in context.
+    """
     findings = collect_context_finding_sources(evidence_tasks)
     if not findings:
         return ""
     ids = [sid for field in (
         score.trl_source_ids, score.mrl_source_ids, score.patent_source_ids,
         score.market_source_ids, score.evidence_source_ids) for sid in field]
-    for text in (score.trl_rationale, score.mrl_rationale, score.patent_rationale,
-                 score.market_rationale, score.evidence_rationale,
-                 score.scoring_rationale, *score.key_risks, *score.key_opportunities):
-        for bracket in re.findall(r"\[([^\[\]]*)\]", text):
-            ids.extend(re.split(r"\s*[,;]\s*", bracket.strip()))
+    ids.extend(phantom)
     hints = []
     for sid in dict.fromkeys(ids):
         if sid in known or not re.fullmatch(r"[APM]F?\d+", sid):
@@ -88,6 +87,7 @@ def make_scoring_guardrail(
             # Preserve the existing schema-error contract, not a second repair.
             return legacy(output)
         errors: list[str] = []
+        phantom: list[str] = []
         for field, prefix in (("patent_source_ids", "P"), ("market_source_ids", "M")):
             wrong = [sid for sid in getattr(score, field) if not sid.startswith(prefix)]
             if wrong:
@@ -112,7 +112,7 @@ def make_scoring_guardrail(
                 errors.append(f"Score prose references IDs absent from context: {phantom}.")
             if malformed:
                 errors.append(f"Score prose contains malformed citations: {malformed}.")
-        hint = (_finding_hint(score, known_source_ids, evidence_tasks)
+        hint = (_finding_hint(score, known_source_ids, evidence_tasks, phantom)
                 if known_source_ids is not None else "")
         if errors:
             return False, " ".join([*errors, *([hint] if hint else [])])

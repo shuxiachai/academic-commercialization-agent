@@ -626,9 +626,45 @@ class FindingIdHintTests(unittest.TestCase):
         self.assertEqual(msg.count("A8 is not a source ID"), 1)
 
     def test_id_with_no_finding_keeps_todays_message(self):
+        from academic_agent.scoring_contract import make_scoring_guardrail as current
+        plain = current(known_source_ids=_FINDING_KNOWN)
         ok, msg = _run(_finding_guard(), trl_source_ids=["A99"])
+        plain_ok, plain_msg = _run(plain, trl_source_ids=["A99"])
         self.assertFalse(ok)
-        self.assertNotIn("is not a source ID", msg)
+        self.assertEqual((ok, msg), (plain_ok, plain_msg))
+
+    def test_phantom_id_in_a_reason_with_no_finding_keeps_todays_message(self):
+        from academic_agent.scoring_contract import make_scoring_guardrail as current
+        plain = current(known_source_ids=_FINDING_KNOWN)
+        ok, msg = _run(_finding_guard(), trl_rationale="Pilot line shown [A99].")
+        plain_ok, plain_msg = _run(plain, trl_rationale="Pilot line shown [A99].")
+        self.assertFalse(ok)
+        self.assertIn("absent from context", msg)
+        self.assertEqual((ok, msg), (plain_ok, plain_msg))
+
+    def test_mixed_bracket_with_a_finding_id_keeps_todays_message(self):
+        # [A2, AF8] is allowed in a reason; a rejection for another reason
+        # must not grow a sentence about AF8.
+        from academic_agent.scoring_contract import make_scoring_guardrail as current
+        plain = current(known_source_ids=_FINDING_KNOWN)
+        for reason in ("Pilot line shown [A2, AF8].", "Pilot line shown [AF8]."):
+            with self.subTest(reason=reason):
+                ok, msg = _run(_finding_guard(), trl_rationale=reason,
+                               patent_source_ids=["A1"])
+                plain_ok, plain_msg = _run(plain, trl_rationale=reason,
+                                           patent_source_ids=["A1"])
+                self.assertFalse(ok)
+                self.assertIn("wrong domain", msg)
+                self.assertEqual((ok, msg), (plain_ok, plain_msg))
+                self.assertNotIn("is not a source ID", msg)
+
+    def test_range_in_a_reason_names_every_phantom_id(self):
+        two = _finding_guard(_finding_task("AF8", ("A2", "A3")),
+                             _finding_task("AF9", ("A1",)))
+        ok, msg = _run(two, trl_rationale="Pilot line shown [A7-A9].")
+        self.assertFalse(ok)
+        self.assertIn("A8 is not a source ID. AF8 is a finding that rests on A2, A3.", msg)
+        self.assertIn("A9 is not a source ID. AF9 is a finding that rests on A1.", msg)
 
     def test_finding_without_sources_gets_no_hint(self):
         ok, msg = _run(_finding_guard(_finding_task(source_ids=())),
@@ -640,11 +676,31 @@ class FindingIdHintTests(unittest.TestCase):
         import os
         from unittest.mock import patch
         from academic_agent.crew import AcademicAgent
+        from academic_agent.evidence import EvidenceAnalysis, EvidenceFinding
+        from crewai import TaskOutput
         from tests.test_crew_wiring import _make_collection
+        analysis = EvidenceAnalysis(
+            scope_summary="Valid scope summary for the test analysis.",
+            findings=[EvidenceFinding(
+                finding_id=f"AF{n}", category="technical",
+                claim=f"A valid observed finding {n} supported by a validated source.",
+                claim_type="observed_fact", source_ids=["A2", "A3"],
+                confidence="high",
+                commercial_implication="Supports test validation of the evidence guardrail.",
+            ) for n in (8, 9, 10)],
+            limitations=["Test limitation."],
+        )
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "k", "DEEPSEEK_MODEL": "m"}):
             crew = AcademicAgent(_make_collection()).crew()
-            crew.tasks[0].output = _finding_task().output
-            ok, msg = crew.tasks[5].guardrail(
-                _Output(json.dumps(_score_payload(trl_source_ids=["A8"]))))
+            academic = TaskOutput(description="academic", agent="analyst",
+                                  raw=analysis.model_dump_json())
+            # The output is one the task's own guardrail accepted.
+            accepted, _ = crew.tasks[0].guardrail(academic)
+            self.assertTrue(accepted)
+            crew.tasks[0].output = academic
+            scorer = crew.tasks[5].guardrail
+            ok, msg = scorer(_Output(json.dumps(_score_payload(trl_source_ids=["A8"]))))
+            passed, _ = scorer(_Output(json.dumps(_score_payload(trl_source_ids=["A2", "A3"]))))
         self.assertFalse(ok)
-        self.assertIn("AF8 is a finding", msg)
+        self.assertTrue(msg.endswith(_HINT.format(sid="A8")), msg)
+        self.assertTrue(passed)
