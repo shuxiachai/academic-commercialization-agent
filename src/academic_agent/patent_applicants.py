@@ -65,6 +65,9 @@ _DD_TEXT = re.compile(r">([^<]*)</dd>")
 # <time itemprop="publicationDate" datetime="2024-03-26">, in the header's date list.
 _DATES = re.compile(r'itemprop="(publicationDate|priorityDate|filingDate)"[^>]*\bdatetime="(\d{4}-\d{2}-\d{2})"')
 
+# Google translates the title itself, so a Chinese or Japanese patent has one here too.
+_TITLE = re.compile(r'<meta name="DC\.title" content="([^"]*)"')
+
 
 def google_patents_url(url: str | None, title: str | None = None) -> str | None:
     """The Google Patents page for a Google Patents, Patentscope or Justia patent URL.
@@ -114,6 +117,12 @@ def patent_dates(html: str) -> dict[str, date]:
         except ValueError:
             continue
     return found
+
+
+def patent_title(html: str) -> str:
+    """The patent's title in the language of the page, which is English on a "/en" page; "" without one."""
+    match = _TITLE.search(html)
+    return " ".join(html_lib.unescape(match[1]).split()) if match else ""
 
 
 # Why a page was not read. An HTTP refusal is written as "HTTP <status>".
@@ -199,27 +208,28 @@ def fetch_head(url: str) -> str:
     raise PageNotRead(TOO_MANY_REDIRECTS)
 
 
-def patent_page_facts(url: str) -> tuple[list[str], str, dict[str, date], str]:
-    """(names, status, dates, why) for a patent URL, from one read of its Google Patents page.
+def patent_page_facts(url: str) -> tuple[list[str], str, dict[str, date], str, str]:
+    """(names, status, dates, why, title) for a patent URL, from one read of its Google Patents page.
 
     status adds "unreadable" and "no_number"; dates is empty in both cases.
-    why is the reason an unreadable page was not read, else "".
+    why is the reason an unreadable page was not read, else "". title is the
+    English one, "" when the page was not read or has none.
     """
     page_url = google_patents_url(url)
     if page_url is None:
-        return [], "no_number", {}, ""
+        return [], "no_number", {}, "", ""
     try:
         html = fetch_head(page_url)
     except PageNotRead as exc:
-        return [], "unreadable", {}, str(exc)
+        return [], "unreadable", {}, str(exc), ""
     names, status = applicants(html)
     dates = patent_dates(html)
     # All 276 pages checked named an inventor or an assignee, and all 60 stated
     # dates. HTML with none of them is some other page, such as a check that
     # the visitor is human, or a layout this module no longer reads.
     if status == "none" and not dates and not assignees_from_html(html)["inventors"]:
-        return [], "unreadable", {}, NO_PATENT_CONTENT
-    return names, status, dates, ""
+        return [], "unreadable", {}, NO_PATENT_CONTENT, ""
+    return names, status, dates, "", patent_title(html)
 
 
 PATENT_APPLICANTS_QUERY_PREFIX = "[Patent-Applicants]"
@@ -295,5 +305,5 @@ def unread_patent_pages(record: Mapping[str, Any] | None) -> tuple[tuple[str, ..
 
 def patent_applicants(url: str) -> tuple[list[str], str]:
     """(names, status) for a patent URL; status adds "unreadable" and "no_number"."""
-    names, status, _dates, _why = patent_page_facts(url)
+    names, status, *_rest = patent_page_facts(url)
     return names, status
