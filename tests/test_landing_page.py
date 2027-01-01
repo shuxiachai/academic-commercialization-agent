@@ -59,7 +59,7 @@ SCENARIOS = (
     "a_session_that_ended_is_said_once_on_the_page_it_was_opened_for",
     "a_session_that_ended_is_said_before_the_refusal_has_been_read",
     "a_session_that_ended_is_not_said_after_another_answer",
-    "viewer_signs_in", "trial_said_on_the_way_in", "the_link_under_the_buttons_opens_the_key_guide",
+    "viewer_signs_in", "a_shared_report_ends_with_a_way_to_ones_own", "trial_said_on_the_way_in", "the_link_under_the_buttons_opens_the_key_guide",
     # The sample reader's "Create account" and "Sign in" are links to / that
     # name the form; and what the landing's own sample list says of each.
     "create_account_link", "sign_in_link", "create_account_link_when_sign_up_is_closed",

@@ -203,6 +203,13 @@ class WordingTests(unittest.TestCase):
                       'data-i18n-aria-label="viewer_close">', bar)
         self.assertEqual(_strings(self.I18N, "viewer_close"), ["Hide this notice", "收起这条提示"])
 
+    def test_the_line_at_the_end_of_a_shared_report_is_said_in_both_languages_and_not_printed(self):
+        self.assertEqual(_strings(self.I18N, "viewer_next"), ["Run one on your own topic.", "用你自己的课题跑一份。"])
+        css = (_ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
+        printed = css[css.index("@media print"):]
+        hidden = printed[printed.index("  .sidebar,"):]
+        self.assertIn("  .viewer-next,", hidden[:hidden.index("display: none;")])
+
     def test_the_menu_button_a_reader_has_no_use_for_takes_no_room(self):
         css = (_ROOT / "web" / "static" / "css" / "workbench.css").read_text(encoding="utf-8")
         self.assertIn('[data-viewer="true"] #mobile-menu { display: none; }', css)
