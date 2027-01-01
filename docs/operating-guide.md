@@ -276,7 +276,9 @@ figure the saved market sources state, each under the market its own source
 names (read from the source title) with the publisher and the year written
 beside it. Figures are compared only within one market, one year and one
 currency, and only to say how far they differ; across markets they are listed,
-never converted or compared, and the score is untouched. Measured on 181 saved
+never converted or compared, and the score is untouched. Somebody's own money,
+such as a budget, a funding round or the price of a company, is left out unless
+its sentence speaks of a market. Measured on 181 saved
 runs before this was added: pooling every figure gave a median 157x spread, and
 the same title-scope and year still differed 7x between firms.
 
