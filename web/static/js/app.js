@@ -2285,6 +2285,7 @@ let planWaiting = null;
 let planStartNote = null;
 // The line naming the report's language, while the panel has one.
 let planLanguage = null;
+let planDecision = null;
 // The alias and part lists of the open preview, redrawn as the phrase is typed.
 let planLists = null;
 // Paid operations left today: shown when the deployment advertises a cap.
@@ -2942,6 +2943,7 @@ function hidePlan() {
   planState = null;
   planStartNote = null;
   planLanguage = null;
+  planDecision = null;
   planLists = null;
   planPanel.hidden = true;
   planPanel.innerHTML = "";
@@ -3081,6 +3083,15 @@ function renderPlan() {
     planPanel.append(planLanguage);
     paintPlanLanguage();
   }
+  // Said right after the language: the same run costs the same with or
+  // without the decision context, and only the context lets it give a GO / NO-GO.
+  planDecision = null;
+  if (planLanguage) {
+    planDecision = planNode("p", "plan-panel__language");
+    planDecision.id = "plan-decision";
+    planPanel.append(planDecision);
+    paintPlanDecision();
+  }
 
   const actions = planNode("div", "plan-panel__actions");
   if (runView.planCanStart(planState.failure)) {
@@ -3218,6 +3229,36 @@ function paintPlanLanguage() {
   }
   planLanguage.append(change);
 }
+
+/* The four starred fields decide whether the report may give a GO / NO-GO
+ * (decision_context.js gateLine, run_spec.DecisionContext); spaces alone are empty. */
+const CORE_DECISION_FIELDS = ["asset_description", "target_application", "decision_owner", "decision_type"];
+
+function emptyCoreDecisionFields() {
+  return CORE_DECISION_FIELDS
+    .map((name) => decisionContextInputs.find((input) => input.dataset.contextField === name))
+    .filter((input) => input && String(input.value ?? "").trim() === "");
+}
+
+function paintPlanDecision() {
+  if (!planDecision || !planState) return;
+  const empty = emptyCoreDecisionFields();
+  planDecision.innerHTML = "";
+  // Said where the line for the language is; a language the page cannot name hides both.
+  planDecision.hidden = Boolean(planLanguage?.hidden);
+  planDecision.append(planNode("span", null, t(empty.length ? "plan_decision_none" : "plan_decision_ready")));
+  if (!empty.length) return;
+  const add = planNode("button", "gate__switch", t("plan_decision_add"));
+  add.type = "button";
+  add.id = "plan-decision-add";
+  add.addEventListener("click", () => {
+    $("#decision-context").open = true;
+    emptyCoreDecisionFields()[0]?.focus();
+  });
+  planDecision.append(add);
+}
+
+for (const input of decisionContextInputs) input.addEventListener("input", paintPlanDecision);
 
 function chooseTraditionalChinese() {
   const menu = $("#language");

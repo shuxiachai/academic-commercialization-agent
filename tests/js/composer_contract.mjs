@@ -46,13 +46,14 @@ const translations = {
 // `clock: true` gives app.js a setInterval and a performance.now that only
 // advance(ms) moves; setTimeout stays inert as it is without it.
 // `runReads: true` also lets per-run status reads (/api/runs/<id>) through.
-function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false, healthReads = false, language = null, narrow = false } = {}) {
+function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, runReads = false, healthReads = false, language = null, narrow = false, contextFields = false } = {}) {
   if (language) {
     globalThis.document = { querySelectorAll: () => [], documentElement: {} };
     actualI18n.setLanguage(language);
   }
   const elements = new Map();
   let fixtureDocument = null;
+  let fields = [];
   class Element {
     constructor() {
       Object.assign(this, { value: "", disabled: false, hidden: false, dataset: {},
@@ -119,9 +120,18 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     : { setInterval: () => 1, clearInterval: () => {}, setTimeout: () => 1, clearTimeout: () => {} };
   fixtureDocument = { querySelector: get, querySelectorAll: (selector) => selector === '[data-resume-run]'
     ? get("#run-actions").children.filter((el) => el.dataset?.resumeRun)
-    : selector === '.starter' ? starters : [], createElement: () => new Element(),
+    : selector === '.starter' ? starters
+    : selector === '[data-context-field]' ? fields : [], createElement: () => new Element(),
     addEventListener: (type, handler) => { (documentEvents[type] ??= []).push(handler); },
     hidden: false, body: new Element(), activeElement: null };
+  // The decision context's four starred fields and one of the others, for the scenarios that read them.
+  if (contextFields) {
+    fields = ["asset_description", "target_application", "decision_owner", "decision_type", "jurisdiction"].map((name) => {
+      const field = new Element();
+      field.dataset.contextField = name;
+      return field;
+    });
+  }
   const mediaListeners = [];
   const media = {
     matches: narrow,
@@ -187,7 +197,7 @@ function fixture(receiptStore = new Map(), { starterTopics = [], clock = false, 
     now = until;
   };
   return { get, run, topic, submit, upload, respond, requests, opened, reloads, windowEvents, documentEvents, advance,
-    document: fixtureDocument, intervals: () => intervals.size, setNarrow };
+    document: fixtureDocument, intervals: () => intervals.size, setNarrow, fields };
 }
 
 // The node with this id under `node`, searched depth first; null when there is none.
@@ -3288,6 +3298,76 @@ const scenarios = {
     }
     // The number is the server's: nothing here counts it down.
     assert.equal(f.requests.filter((r) => r.url === '/api/runs').length, 0);
+  },
+  async preview_decision_line() {
+    // The preview said nothing of whether the report gives a GO / NO-GO; a reader learned it from the finished report.
+    const kind = process.argv[3];
+    const f = fixture(new Map(), { language: 'English', contextFields: true });
+    api.setAccessCode('fixture-code');
+    f.run('planPreviewEnabled = true');
+    const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+    const [asset, application, owner, type, jurisdiction] = f.fields;
+    if (kind === 'filled' || kind === 'emptied') for (const field of [asset, application, owner, type]) field.value = 'set';
+    if (kind === 'spaces') {
+      for (const field of [asset, application, owner]) field.value = 'set';
+      type.value = '   ';
+    }
+    if (kind === 'other_only') jurisdiction.value = 'EU';
+    f.topic('solid-state batteries');
+    const submitted = f.submit();
+    f.respond(0, { planned: true, resolved: kind !== 'unresolved', search_topic: 'solid-state batteries',
+      aliases: [], components: [], report_language: 'English' });
+    await submitted;
+    await settle();
+    const panel = f.get('#plan-panel');
+    const none = 'The report will be an orientation brief, with no GO / NO-GO.';
+    const ready = 'The report may give a GO / NO-GO for your decision, bounded by its evidence.';
+    const line = () => byId(panel, 'plan-decision')?.children[0].textContent ?? null;
+    const button = () => byId(panel, 'plan-decision-add');
+    if (kind === 'unresolved') {
+      assert.equal(line(), null, 'No line when no topic was found');
+      return;
+    }
+    const ids = panel.children.map((child) => child.id || child.className);
+    assert.equal(ids.indexOf('plan-decision'), ids.indexOf('plan-language') + 1, 'Right after the language line');
+    assert.ok(ids.indexOf('plan-decision') < ids.indexOf('plan-panel__actions'), 'Said before the start button');
+    if (kind === 'filled' || kind === 'emptied') {
+      assert.equal(line(), ready);
+      assert.equal(button(), null, 'Nothing to add');
+      if (kind === 'filled') return;
+      owner.value = '  ';
+      owner.listeners.input();
+      assert.equal(line(), none, 'Emptying a starred field changes the line');
+      assert.ok(button());
+      owner.value = 'again';
+      owner.listeners.input();
+      assert.equal(line(), ready);
+      assert.equal(button(), null);
+      f.get('#ui-lang').value = 'Simplified Chinese';
+      f.get('#ui-lang').listeners.change();
+      assert.equal(line(), '报告可以针对你的决策给出 GO / NO-GO，但仍以证据为限。', 'Said again in the new language');
+      return;
+    }
+    assert.equal(line(), none);
+    assert.equal(button().children?.length ?? 0, 0);
+    assert.equal(button().textContent, 'Add decision context');
+    const fold = f.get('#decision-context');
+    fold.open = false;
+    // Only the first empty starred field takes the focus.
+    const first = kind === 'spaces' ? type : asset;
+    button().listeners.click();
+    assert.equal(fold.open, true, 'The fold opens');
+    assert.equal(f.document.activeElement, first);
+    if (kind === 'empty') {
+      asset.value = 'a';
+      asset.listeners.input();
+      button().listeners.click();
+      assert.equal(f.document.activeElement, application, 'The next empty one');
+      f.get('#ui-lang').value = 'Simplified Chinese';
+      f.get('#ui-lang').listeners.change();
+      assert.equal(line(), '报告将是方向性简报，不给出 GO / NO-GO。');
+      assert.equal(button().textContent, '添加决策场景');
+    }
   },
   async preview_report_language() {
     // A German topic left on "Auto language" gave an English report, and only the report said so.
