@@ -3956,6 +3956,28 @@ def _market_query_limits(
     return limits
 
 
+_SHORT_QUERY_TRAILING_WORDS = frozenset({
+    "a", "an", "and", "as", "at", "by", "for", "from", "in", "into",
+    "of", "on", "or", "the", "through", "to", "using", "via", "with",
+})
+
+
+def _trim_short_query(text: str) -> str:
+    """Remove trailing joining words and punctuation from a shortened query."""
+    words = text.split()
+    if not words:
+        return ""
+    while len(words) > 1:
+        last = words[-1].rstrip(",;:")
+        if not last or last.lower() in _SHORT_QUERY_TRAILING_WORDS:
+            words.pop()
+        else:
+            words[-1] = last
+            break
+    words[-1] = words[-1].rstrip(",;:") or words[-1]
+    return " ".join(words)
+
+
 def _queries(
     topic: str,
     *,
@@ -3968,11 +3990,11 @@ def _queries(
     # Short-form topic for patent/market search: strip parenthetical qualifiers
     # and take the first N words so queries are search-engine-friendly.
     _pat_clean = re.sub(r"\s*\([^)]*\)", "", topic).strip()
-    _pat_short = _patent_keywords(_pat_clean, 4)
+    _pat_short = _trim_short_query(_patent_keywords(_pat_clean, 4))
     # Market short: 6 content words — specific enough to find sector reports
     # without including metric clauses (e.g. "improving X by 12.1%") that
     # appear in no market report.
-    _mkt_short = " ".join(_pat_clean.split()[:6])
+    _mkt_short = _trim_short_query(" ".join(_pat_clean.split()[:6]))
     component_terms = _component_terms(components)
     # Espacenet is not searched. Its pages reach the search engine with page
     # titles ("Espacenet – search results", "Classification search -
