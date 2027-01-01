@@ -152,14 +152,16 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|(?u:(?:(?:este|el\s+presente)\s+(?:informe|análisis)|(?:esta|la\s+presente)\s+evaluación"
     + r"|(?:este|o\s+presente)\s+relatório|(?:esta|a\s+presente)\s+(?:avaliação|análise)"
     + r"|diese\s+(?:bewertung|analyse)"
+    + r"|die\s+bewertung\s+(?:st[üÜ]tzt\s+sich|beruht|basiert)"
     + r"|(?:настоящий|данный|этот)\s+(?:отч[её]т|анализ)|(?:настоящая|данная|эта)\s+оценка"
+    + r"|[Оо]ценка\s+(?:построена|основана|опирается)"
     + r"|(?:(?:يستند|يعتمد)\s+)?هذا\s+(?:التقرير|التقييم|التحليل)"
     + r"|le\s+corpus\s+(?:(?:validé|analysé|étudié|retenu)\s+)?(?:compte|comprend|contient|réunit|rassemble)"
     + r"|ninguna\s+de\s+las\s+(?:tres\s+)?bases"
     + r"|आकलन\s+(?:का\s+)?प्रकार|(?:जिम्मेदार\s+)?निर्णय-मालिक"
     + r"|(?:यह|इस)\s+(?:रिपोर्ट|आकलन|मूल्यांकन|विश्लेषण))(?=\s|[.,;:!?…—–،؛؟।]|$))"
     + r"|이\s*(?:보고서는|평가는|분석은)|評価対象は|この(?:報告書?|評価|分析|レポート)(?:は|では)"
-    + r"|评估(?:仅(?:使用|基于)|基于|对象)|評估(?:僅(?:使用|基於)|基於|對象)"
+    + r"|评估(?:仅(?:使用|基于)|基于|对象|采用" + _DOT + r"{0,8}模式)|評估(?:僅(?:使用|基於)|基於|對象|採用" + _DOT + r"{0,8}模式)"
     + ")"), _AI)
 _REPORT_MODE = re.compile(_js(
     "本报告" + _DOT + "*(?:决策支持|导向)模式"
@@ -187,6 +189,7 @@ def _restates_context(sentence: str) -> bool:
 # is a sentence that names its source.
 _RESTATES_INPUT = re.compile(
     r"^(?:the asset under (?:assessment|review) is\b|l['’]actif [éÉ]valu[éÉ] est\b"
+    r"|gegenstand (?:dieser|der vorliegenden) (?:bewertung|analyse) ist\b"
     r"|(?:拟|擬)(?:许可|投资|评估|授權|投資|評估)的?(?:资产|資產)(?:为|是|為)|(?:評価)?対象資産は"
     r"|a decis[ãÃ]o fornecida [éÉ]|يقيم هذا التقرير)", _AI)
 _ARABIC_VOWEL_MARKS = re.compile(r"[\u064b-\u0652]")
@@ -326,8 +329,11 @@ _RECOMMENDATION_PREAMBLE = re.compile(
     r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)"
     r"|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード"
     r"|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger"
+    r"|(?u:entscheid(?:er|ungsträger):)"
     r"|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable"
-    r"|[Рр]ежим оценки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n"
+    r"|[Рр]ежим оценки|(?u:[Оо]тветственный за решение|[Сс]тоимость и сроки)"
+    r"|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n"
+    r"|(?u:modo de avaliação|(?:proprietário|responsável) (?:pela|da) decisão)"
     r"|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)", _AI)
 _BARE_LABEL = re.compile(
     r"[:：]\Z|^(?:primary|preferred)(?: commercialization)? route\Z|^(?:首选|主要)商业化(?:路线|路径)\Z"
@@ -340,14 +346,14 @@ _SECTION_NOTE = re.compile(_js(
 _ROUTE_LABEL = (
     r"(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:唯一)?(?:首选|首要|主要|主导|主)(?:商业化)?(?:路线|路径)"
     r"|(?:唯一)?(?:首選|首要|主要|主導|主)(?:商業化|商品化|事業化)?(?:路線|路徑|途徑)"
-    r"|(?:(?:유일한|단일)\s*)?주요?\s*(?:상업화\s*)?경로|primärer kommerzialisierungsweg"
+    r"|(?:(?:유일한|단일)\s*)?주요?\s*(?:상업화\s*)?경로|(?u:primärer? kommerzialisierungs(?:weg|route|pfad))"
     r"|主(?:たる)?(?:事業化|商業化)?ルート"
     r"|ruta (?:(?:primaria|principal)(?: de comercialización)?|de comercialización (?:primaria|principal))"
     r"|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
     r"|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
     r"|itin[éÉ]raire (?:de commercialisation )?principal"
     r"|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
-    r"|(?:[Ее]динственный )?[Оо]сновной маршрут(?: коммерциализации)?"
+    r"|(?:[Ее]динственный )?(?:[Оо]сновной|(?u:[Пп]редпочтительный)) (?u:маршрут(?: коммерциализации)?)"
     r"|المسار(?: التجاري)? (?:الرئيسي|الأساسي)(?: (?:المقترح|الواحد))?"
 )
 _LABEL_REMARK = _js(r"(?:\s*[（(][^（()）]*[）)])?")
@@ -498,19 +504,22 @@ _GATE_COLUMN = re.compile(
 _EVIDENCE_COLUMN = re.compile(
     r"^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz"
     r"|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠", _AI)
-_LISTED_GATE_LINE = re.compile(_js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?\*\*([^*]+)\*\*(" + _DOT + r"*)\Z"), _A)
+_LISTED_GATE_LINE = re.compile(
+    _js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?(\*\*|\*)([^*\s](?:[^*]*[^*\s])?)\1(" + _DOT + r"*)\Z"), _A)
 # The number can be a letter ("Gate A"). \b keeps "Staged:" from being a stage
 # "d": the match ignores case.
 _LISTED_GATE_NAME = re.compile(_js(
-    r"^(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
+    r"^(?:(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
     r"|[Ээ][Тт][Аа][Пп]|المرحلة|البوابة|गेट|게이트|门控|关口|阶段|里程碑|門控|關口|關卡|階段|段階|ゲート|门槛|フェーズ|ステージ)"
     r"\s*(?:[\d一二三四五六七八九十]+|\b[A-H](?![A-Za-z]))"
     r"|[\d一二三四五六七八九十]+\s*단계"
     r"|第\s*[\d一二三四五六七八九十]+\s*(?:阶段|段階|关口|階段|關[口卡]?|里程碑|ゲート|门槛|フェーズ|ステージ))"
-    + _LABEL_REMARK + r"\s*(?:[:：.。\-–—→]|\Z)"), _AI)
+    + _LABEL_REMARK + r"\s*(?:[:：.。\-–—→]|\Z)"
+    r"|g\d+" + _LABEL_REMARK + r"\s*[:：.。\-–—→])"), _AI)
 _LISTED_EVIDENCE = re.compile(_js(
     r"(?:^|[\s.。])(?:evidence\s+(?:needed|required)|所需证据|证据需求|所需(?:證據|佐證)|證據需求|必要な?証拠"
-    r"|evidencia\s+(?:requerida|necesaria)|preuves\s+(?:requises|n[éÉ]cessaires))"
+    r"|evidencia\s+(?:requerida|necesaria)|preuves\s+(?:requises|n[éÉ]cessaires)"
+    r"|(?u:[Нн]еобходимые\s+доказательства))"
     r"[^:：\n]{0,20}[:：]\s*(" + _DOT + r"+)\Z"), _AI)
 _LIST_MARKER = re.compile(_js(r"^\s*(?:[-*]|\d+[.)])\s+"), _A)
 _CLOSING_PUNCT = re.compile(_js(r"[:：.。\-–—→\s]+\Z"), _A)
@@ -538,12 +547,17 @@ def _listed_gate(lines: list[str]) -> str | None:
     inside = False
     name: str | None = None
     # A bare label ("Phase 1 (2026–2028)") needs a step after it or evidence.
-    # A named gate states its own step.
+    # A named gate states its own step, and adds its inline step when no evidence is named.
     bare = False
+    inline_step: str | None = None
+
+    def _finish() -> str | None:
+        return None if bare or name is None else _format_gate(name, inline_step or "")
+
     for line in lines:
         if _H2.search(line):
             if name is not None:
-                return None if bare else name
+                return _finish()
             inside = bool(_RECOMMENDATION_HEADINGS.search(line))
             continue
         if not inside:
@@ -555,13 +569,13 @@ def _listed_gate(lines: list[str]) -> str | None:
             hit = _LISTED_GATE_LINE.search(line)
             if not hit:
                 continue
-            cand = _cleaned(hit.group(1))
+            cand = _cleaned(hit.group(2))
             match = _LISTED_GATE_NAME.search(cand)
             if not match:
                 continue
             name = _CLOSING_PUNCT.sub("", cand)
             bare = not _trim(cand[match.end():])
-            rest = re.sub(r"\*+", "", hit.group(2))
+            rest = re.sub(r"\*+", "", hit.group(3))
             if bare and not name.endswith((")", "）")):
                 remark = _LEADING_REMARK.search(rest)
                 if remark:
@@ -572,23 +586,25 @@ def _listed_gate(lines: list[str]) -> str | None:
                 needed = (sentences_of(ev.group(1)) or [None])[0]
                 if needed:
                     return _format_gate(name, needed)
-            elif bare:
+            else:
                 steps = sentences_of(_LEADING_STEP_SEP.sub("", _trim(rest)))
                 if steps:
-                    return _format_gate(name, steps[0])
+                    if bare:
+                        return _format_gate(name, steps[0])
+                    inline_step = steps[0]
             continue
         if text.startswith("#"):
-            return None if bare else name
+            return _finish()
         hit = _LISTED_GATE_LINE.search(line)
-        if hit and _LISTED_GATE_NAME.search(_cleaned(hit.group(1))):
-            return None if bare else name
+        if hit and _LISTED_GATE_NAME.search(_cleaned(hit.group(2))):
+            return _finish()
         plain = re.sub(r"\*+", "", _LIST_MARKER.sub("", line, count=1))
         ev = _LISTED_EVIDENCE.search(plain)
         if ev:
             needed = (sentences_of(ev.group(1)) or [None])[0]
             if needed:
                 return _format_gate(name, needed)
-    return None if bare or name is None else name
+    return _finish()
 
 
 def _first_gate(markdown: str) -> str | None:
