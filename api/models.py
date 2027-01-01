@@ -2063,6 +2063,35 @@ class AccessTokenList(BaseModel):
     tokens: list[AccessTokenSummary]
 
 
+class WebhookChange(BaseModel):
+    """Body for PUT /api/auth/webhook: the address to tell when an assessment ends."""
+
+    # No limits here: a refused address answers webhook_address_refused, whatever is wrong with it.
+    address: str = Field(description="An https address on port 443 that leads to public IPv4 addresses, "
+                                     "at most 500 characters.")
+    password: str = Field(max_length=200, description="Current account password, confirmed before the address is saved.")
+
+
+class WebhookSaved(BaseModel):
+    """Returned once when an address is saved; includes its signing secret."""
+
+    address: str
+    secret: str = Field(description="Signing secret (`whsec_`, Standard Webhooks), shown once.")
+
+
+class WebhookStatus(BaseModel):
+    """The address saved with the account, without its secret. All null when there is none."""
+
+    address: str | None = None
+    last_tried_at: AwareDatetime | None = None
+    last_result: Literal["received", "not_accepted", "timed_out", "no_connection", "address_refused"] | None = Field(
+        default=None,
+        description="`received`: an answer from 200 to 299. `not_accepted`: any other answer, redirects included. "
+                    "`no_connection`: also when the certificate is not valid for the name. "
+                    "`address_refused`: the address no longer meets the rules, or its name leads nowhere.")
+    last_status: int | None = Field(default=None, description="The HTTP status of the answer, when there was one.")
+
+
 class KeyCheckRequest(BaseModel):
     """Body for POST /api/keys/check: one complete key set, as a run sends it."""
 

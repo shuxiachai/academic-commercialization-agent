@@ -1793,6 +1793,59 @@ operator funding, never spends free-trial runs, and is revoked whenever the
 password is changed or reset, the email address is changed, the account is
 disabled or deleted, or the account database is restored from a backup.
 
+Setting `ACCOUNT_WEBHOOKS=1` lets an account give one address that is told when
+a run of its ends (off by default; read on demand). It needs `PUBLIC_URL`, which
+the link in the request is built on. `PUT /api/auth/webhook` takes the address
+and the account's password, in a signed-in session of an account with a verified
+email address (403 `email_unverified`), and answers with the signing secret,
+once; a second `PUT` replaces both. `GET` gives the address and when it was last
+tried with what result, and `DELETE` removes it. An access token may call none
+of them. The secret is sealed like saved keys, so a changed
+`ACCOUNT_KEYS_SECRET` means nothing is sent until the address is saved again.
+The address goes wherever the account's access tokens go.
+
+A run that completed, failed, was cancelled, reached its time limit
+(`timeout`) or was stopped by a restart of the server (`failed`) is sent as:
+
+```json
+{
+  "type": "assessment.ended",
+  "timestamp": "2026-12-31T08:00:00Z",
+  "data": {
+    "run_id": "<the run's ID>",
+    "state": "completed",
+    "result_url": "https://<the site>/api/runs/<the run's ID>/result"
+  }
+}
+```
+
+`timestamp` is when the run ended. A run that a restart stopped, or whose worker
+was killed, left no such time: it is then when the server started again or
+noticed. The signature follows
+[Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md):
+`webhook-id` is the run's ID and stays the same for every try, `webhook-timestamp`
+is the time of the try in seconds, and `webhook-signature` is `v1,` and the
+base64 of the HMAC-SHA256 of `{id}.{timestamp}.{body}`. Its key is the 32 bytes
+behind `whsec_`, decoded from base64. Anyone with a run's ID can read the run, so
+whoever runs the address can read the report.
+
+An answer from 200 to 299 means received; its body isn't read. Otherwise there
+are at most three tries: at once, at least 1 minute later, and at least 10
+minutes after that, each with 10 seconds in all. The count is in the run's
+directory (`.webhook`), so a restart doesn't begin again. A run that ended more
+than a day ago, or before the address was saved, is not sent. An address that is
+removed or replaced gets no further tries, and the new one isn't told about
+earlier runs. The maintenance loop starts a round every 30 seconds unless one is
+still going, and a round sends at most five requests at once. Tries that failed
+are logged as warnings, with the account's number, the run and the result.
+
+The server calls an address that a user typed in, so these rules are checked
+when it is saved (422 `webhook_address_refused`) and again before every try:
+`https`, port 443, no user name or password, at most 500 characters, and every
+IPv4 address its name leads to is public. IPv6 isn't used. The request goes to
+an address that was checked, the certificate has to be valid for the name, and
+redirects are not followed.
+
 A deployment may also pay for a newcomer's first assessment. Since sign-up
 opened, an account has had to bring a model key and a search key from two
 other services before its first run; `ACCOUNTS_TRIAL_RUNS` (0 by default,

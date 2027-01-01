@@ -25,7 +25,8 @@ that were ended since it was taken must not come back to life. Everyone signs
 in again with the password they had when the backup was made. The API keys
 accounts saved (api/account_keys.py) are cleared for the same reason, so each
 account adds its keys once more; the backup holds them only as sealed tokens,
-and the secret that opens them is never part of a backup.
+and the secret that opens them is never part of a backup. Access tokens and the
+addresses told when a run ends (api/webhooks.py) are cleared with them.
 
 What a restore cannot give back: accounts created, passwords changed and
 accounts deleted after the backup was taken. A deleted account returns, and
@@ -198,6 +199,8 @@ def _make_ready(path: Path, highest_number: int) -> int:
             db.execute("DELETE FROM account_keys")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account_tokens'").fetchone():
             db.execute("DELETE FROM account_tokens")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account_webhooks'").fetchone():
+            db.execute("DELETE FROM account_webhooks")
         accounts.keep_numbers_above(db, highest_number)
     return ended
 
