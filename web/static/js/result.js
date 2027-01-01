@@ -798,6 +798,25 @@ function nonMarketAmount(text, start, end) {
   return false;
 }
 
+// Somebody's own money is no market size: a public budget, the price of a
+// company, a round of venture funding, a company's cash or its contracts. A
+// sentence about a market or the size of an industry keeps its amount. Without
+// one, a source whose title names no market is mostly news or a company's own
+// page, and in a market report the amount goes when such a word is close to it,
+// in the same table cell.
+const MARKET_SENTENCE_RE = /\b(?:markets?|industry\s+(?:size|value|revenue))\b/iu;
+const OWN_MONEY_RE = /\b(?:acquir(?:e[sd]?|ing)|acquisitions?|purchas(?:e[sd]?|ing)|rais(?:e[sd]?|ing)|fund(?:s|ed|ing)?|financ(?:e[sd]?|ing)|invest(?:s|ed|ing|ments?|ors?)?|ventures?|loan(?:s|ed)?|contract(?:s|ed)?|appropriat(?:e[sd]?|ing|ions?)|commit(?:s|ted|ting|ments?)?|earmark(?:s|ed|ing)?|prepayments?|cash|profits?|sales|GAAP|award(?:s|ed|ing)?|budget(?:s|ed|ing)?|receiv(?:e[sd]?|ing)|secur(?:e[sd]?|ing)|reported)\b/iu;
+
+function ownMoneyAmount(text, start, end, scope) {
+  const [sentFrom, sentTo] = estimateSentence(text, start, end);
+  if (MARKET_SENTENCE_RE.test(text.slice(sentFrom, sentTo))) return false;
+  if (!scope) return true;
+  const [from, to] = estimateWindow(text, start, end);
+  const before = text.slice(from, start).split("|").pop();
+  const after = text.slice(end, to).split("|")[0];
+  return OWN_MONEY_RE.test(before) || OWN_MONEY_RE.test(after);
+}
+
 const YEAR_BEFORE_AMOUNT_RE = /\b(20\d{2})[\s),:]*$/u;
 const YEAR_AFTER_LABEL_RE = /^\s+(?!(?:in|by|for|to|of|at|from|during|through|until)\s+20\d{2}\b)(?:[A-Za-z][A-Za-z-]*\s+){0,2}[A-Za-z][A-Za-z-]*[\s,:(]+(20\d{2})\b/u;
 
@@ -890,6 +909,7 @@ export function marketEstimates(sources) {
       const value = Number(match[2].replace(/,/g, ""));
       if (!Number.isFinite(value) || value <= 0) continue;
       if (nonMarketAmount(where, match.index, match.index + match[0].length)) continue;
+      if (ownMoneyAmount(where, match.index, match.index + match[0].length, scope)) continue;
       const unit = (match[3] || match[4]).toLowerCase();
       const scale = unit === "trillion" ? 1000 : unit === "million" || unit === "mn" || unit === "m" ? 0.001 : 1;
       const billions = value * scale;

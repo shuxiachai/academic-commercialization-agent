@@ -1844,7 +1844,7 @@ class MarketEstimatesTests(unittest.TestCase):
 
     def test_a_source_whose_title_names_no_market_keeps_its_figures_apart(self):
         found = self._run(estimates=_market(
-            ("UNIGRID Begins Commercial-Scale Deliveries of Sodium-Ion Batteries", "a USD 12 million order", "Yahoo"),
+            ("UNIGRID Begins Commercial-Scale Deliveries of Sodium-Ion Batteries", "a USD 12 million order in a growing market", "Yahoo"),
             ("Sodium-Ion Battery Market", "USD 2 billion in 2025", "Sns"),
         ))["estimates"]
         self.assertEqual(found["unscoped"], ["M1"])
@@ -1934,11 +1934,11 @@ class MarketEstimatesTests(unittest.TestCase):
                          "1 个市场规模数字，来自 1 家发布方。")
         # One market named and figures whose titles name none: not "all for one market".
         named_and_not = [("Sodium-ion Battery Market", "USD 2 billion in 2025", "Sns"),
-                         ("Grid storage outlook", "USD 9 billion in 2025", "Yahoo")]
+                         ("Grid storage outlook", "a market of USD 9 billion in 2025", "Yahoo")]
         self.assertEqual(lede(*named_and_not), "2 market-size figures from 2 publishers; the source titles name one market. "
                                                "No two figures share a market, year and currency, so none are compared.")
-        self.assertEqual(lede(("Grid storage outlook", "USD 9 billion in 2025", "Yahoo"),
-                              ("Energy news", "USD 7 billion in 2026", "Sns")),
+        self.assertEqual(lede(("Grid storage outlook", "a market of USD 9 billion in 2025", "Yahoo"),
+                              ("Energy news", "a market of USD 7 billion in 2026", "Sns")),
                          "2 market-size figures from 2 publishers; no source title names the market. "
                          "No two figures share a market, year and currency, so none are compared.")
         self.assertEqual(lede(*named_and_not, language="Simplified Chinese"),
@@ -2093,6 +2093,36 @@ class MarketEstimatesTests(unittest.TestCase):
             with self.subTest(summary=summary):
                 self.assertEqual(self._figures(summary), [expected])
 
+    def test_somebodys_own_money_is_not_a_market_size(self):
+        """Production, 2027-01-01: budgets, company prices and contracts were listed as markets (#1890)."""
+        for summary in (
+            "The bill would authorize $105 million for fiscal year 2026 appropriations.",
+            "Interest grew with Celgene acquiring Juno Therapeutics for $9 billion in 2018.",
+            "In this field, aggregate venture funding collapsed from USD 989 million in 2021.",
+            "The company ended 2025 with USD 3.3 billion in cash and investments.",
+            "The agency is offering contracts worth up to $500 million.",
+        ):
+            for title in ("Agency opens a new programme", "Cell Therapy Market Size"):
+                with self.subTest(summary=summary, title=title):
+                    found = self._run(estimates=_market((title, summary, "A")))["estimates"]
+                    self.assertEqual(found["rows"], [])
+        # A title that names no market leaves the amount out without any such word.
+        found = self._run(estimates=_market(
+            ("Agency opens a new programme", "The bill would authorize $105 million for fiscal year 2026.", "A")))["estimates"]
+        self.assertEqual(found["rows"], [])
+
+    def test_a_sentence_about_a_market_or_another_table_cell_keeps_the_amount(self):
+        for title, summary, figure in (
+            ("Agency opens a new programme", "The market raised its forecast to USD 5 billion in 2030.", "USD 5 billion"),
+            ("Agency opens a new programme", "Industry revenue was USD 4 billion, and sales grew.", "USD 4 billion"),
+            ("Cultured Meat Market Size", "Revenue forecast in 2035 | USD 2 billion", "USD 2 billion"),
+            ("Cultured Meat Market Size", "Sales channel | USD 2 billion | Funding", "USD 2 billion"),
+            ("Cultured Meat Market Size", "It was worth USD 2 billion in 2025. Funding fell.", "USD 2 billion"),
+        ):
+            with self.subTest(summary=summary):
+                found = self._run(estimates=_market((title, summary, "A")))["estimates"]
+                self.assertEqual([r["figure"] for r in found["rows"]], [figure])
+
     def test_an_amount_the_market_grows_to_is_for_the_last_year_of_the_range(self):
         """Production, 2026-12-31: the amount for 2032 was listed under 2026 (#1827)."""
         tail = ", growing at a CAGR of 7.9% from 2026 to 2032."
@@ -2128,7 +2158,7 @@ class MarketEstimatesTests(unittest.TestCase):
     def test_a_publisher_name_at_the_end_of_a_title_names_no_market(self):
         found = self._run(estimates=_market(
             ("Top Brain-Computer Interface Startups by Valuation (2026) – New Market Pitch",
-             "USD 2 billion in 2025", "A"),
+             "a market of USD 2 billion in 2025", "A"),
             ("Cultured Meat Market Size & Share - Future Market Insights", "USD 1 billion in 2025", "B"),
         ))["estimates"]
         self.assertEqual(found["unscoped"], ["M1"])
