@@ -3943,6 +3943,7 @@ def get_progress(
         error_code=state.get("error_code"),
         retrieval_shortfall=runs.read_retrieval_shortfall(run_id, state),
         quality_check_failure=runs.read_quality_check_failure(run_id, state),
+        rejected_answers=runs.read_rejected_answers(run_id, state),
         funded_by=state.get("funded_by"),
         daily_charge=state.get("daily_charge", "not_recorded"),
         daily_charge_reason=state.get("daily_charge_reason"),

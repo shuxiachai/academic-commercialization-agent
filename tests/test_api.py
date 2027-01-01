@@ -931,6 +931,32 @@ class QualityCheckFailureTests(_ApiTestCase):
                     self.assertIsNone(body["quality_check_failure"])
 
 
+class RejectedAnswersTests(_ApiTestCase):
+    """How many answers the checks rejected, for a run that ended either way."""
+
+    _SAVED = [{"agent": "scorer", "check": "score_citation_form", "count": 1}]
+
+    def _progress(self, **status):
+        rid = self._make_run(status=status)
+        response = self.client.get(f"/api/runs/{rid}/progress")
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_finished_and_failed_runs_give_the_saved_count(self):
+        for ended in ({"stage": "Done"}, {"stage": "Error", "error": "writer exhausted retries"}):
+            for saved in (self._SAVED, []):
+                with self.subTest(ended=ended, saved=saved):
+                    body = self._progress(done=True, rejected_answers=saved, **ended)
+                    self.assertEqual(body["rejected_answers"], saved)
+
+    def test_a_run_without_a_usable_record_gives_null(self):
+        self.assertIsNone(self._progress(done=True, stage="Done")["rejected_answers"])
+        for bad in ("scorer", [None], [{**self._SAVED[0], "check": "a quoted answer"}],
+                    [{**self._SAVED[0], "count": 0}], [*self._SAVED, {"agent": "scorer"}]):
+            with self.subTest(bad=bad):
+                self.assertIsNone(self._progress(done=True, stage="Done", rejected_answers=bad)["rejected_answers"])
+
+
 class ArtifactTests(_ApiTestCase):
 
     def test_report_returned_as_markdown(self):

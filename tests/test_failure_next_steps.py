@@ -488,6 +488,13 @@ def test_every_check_code_is_known_to_api_and_page_in_both_languages(page):
             assert ": " in en and f"quality_check_{check}" not in en, check
             assert "：" in zh and f"quality_check_{check}" not in zh, check
 
+    form = {**base, "quality_check_failure": {"agent": "scorer", "check": "score_citation_form", "attempts": 3}}
+    assert page([EN, "failureText", [form]], [ZH, "failureText", [form]]) == [
+        "The scorer's answer did not pass the analysis's checks in 3 attempts: "
+        "a source ID in the reasons was not written in the required form.",
+        "评分员的回答 3 次都没有通过评估的检查：评分理由里有来源编号没有按要求书写。",
+    ]
+
     plan = {**base, "quality_check_failure": {"agent": "reviewer", "check": "correction_plan", "attempts": 2}}
     short = {**base, "quality_check_failure": {"agent": "reviewer", "check": "report_shortened", "attempts": 2}}
     assert page([EN, "failureText", [plan]], [ZH, "failureText", [plan]]) == [

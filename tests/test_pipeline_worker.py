@@ -1324,6 +1324,7 @@ class MainEndToEndTests(unittest.TestCase):
         )
         self.assertEqual(status["recovery"]["state"], "not_requested")
         self.assertNotIn("quality_check_failure", status)
+        self.assertEqual(status["rejected_answers"], [])
 
     def test_crew_failure_on_a_rejected_check_saves_which_agent_and_check(self):
         message = "Evidence validation failed:\n- Finding F2 references unknown sources: A9."
@@ -1349,6 +1350,43 @@ class MainEndToEndTests(unittest.TestCase):
             status["quality_check_failure"],
             {"agent": "academic", "check": "unknown_source_ids", "attempts": 3},
         )
+        self.assertEqual(
+            status["rejected_answers"],
+            [{"agent": "academic", "check": "unknown_source_ids", "count": 3}],
+        )
+
+    def test_an_answer_rejected_once_leaves_a_count_and_nothing_it_said(self):
+        from api import runs
+
+        message = "Score prose contains malformed citations: ['[private-answer]']."
+        answers = iter([(False, message), (True, None)])
+        agent = SimpleNamespace(llm=SimpleNamespace(model="test-model"))
+        tasks = [SimpleNamespace(agent=agent, callback=None) for _ in range(5)]
+        scorer = SimpleNamespace(agent=agent, callback=None, guardrail_max_retries=2)
+        scorer.guardrail = scorer._guardrail = lambda _output: next(answers)
+        crew = MagicMock()
+        crew.agents = []
+        crew.tasks = [*tasks, scorer]
+
+        def kickoff(*_args, **_kwargs):
+            for _ in range(2):
+                scorer._guardrail(SimpleNamespace(raw="private-answer"))
+            return self._crew_result()
+
+        crew.kickoff.side_effect = kickoff
+        with patch("academic_agent.crew.AcademicAgent") as agent_cls:
+            agent_cls.return_value.crew.return_value = crew
+            run_dir = self._run()
+
+        saved = (run_dir / "status.json").read_text(encoding="utf-8")
+        status = json.loads(saved)
+        self.assertEqual(status["stage"], "Done")
+        self.assertEqual(status["rejected_answers"], [{"agent": "scorer", "check": "score_citation_form", "count": 1}])
+        self.assertNotIn("private-answer", saved)
+        with patch.object(runs, "run_dir_for", return_value=run_dir), \
+             patch.object(runs, "_is_valid_run_id", return_value=True):
+            read = runs.read_rejected_answers(run_dir.name, {"state": "completed"})
+        self.assertEqual([item.model_dump() for item in read], status["rejected_answers"])
 
     @patch(
         "crewai.utilities.formatter.aggregate_raw_outputs_from_tasks",
