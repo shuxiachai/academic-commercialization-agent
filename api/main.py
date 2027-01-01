@@ -3957,7 +3957,7 @@ def get_progress(
         evidence_incomplete=state.get("evidence_incomplete", False),
         failed_domains=state.get("failed_domains", []),
         paper_corrected_fields=paper_corrected_fields(runs.run_dir_for(run_id)),
-        output_language=state.get("output_language", "English"),
+        output_language=state.get("output_language"),
         # Threaded explicitly, like every other field here. That is the flaw
         # this pair of lines is fixing: RunStatus builds itself with
         # RunStatus(**get_state(...)) and picks up new keys automatically,
@@ -4501,7 +4501,7 @@ def get_report_pdf(run_id: str) -> FileResponse:
         pdf_carries_display, pdf_carries_failed_status,
     )
 
-    language = state.get("output_language", "English")
+    language = state.get("output_language") or "English"
     failed_report = draft is None and state["state"] == "failed"
     topic = state.get("topic") or ""
     terminal = state.get("terminal")

@@ -47,7 +47,8 @@ def failed_run(tmp_path: Path, monkeypatch):
     directory.mkdir()
     (directory / ".owner").write_text(access.owner_id("for-owner"), encoding="utf-8")
     (directory / "status.json").write_text(
-        json.dumps({"done": False, "topic": "Saved topic", "error": "failed"}), encoding="utf-8",
+        json.dumps({"done": False, "topic": "Saved topic", "error": "failed", "output_language": "Japanese"}),
+        encoding="utf-8",
     )
     RunSpec(
         topic="Saved topic", language="Japanese", weight_profile="biomedical",
@@ -167,6 +168,9 @@ def test_running_reads_say_whether_a_preview_plan_was_used_without_opening_the_s
         "topic": "Hyperloop transport", "search_plan": {"search_topic": "hyperloop transport"}})
     assert accepted.status_code == 202, accepted.text
     run_id = accepted.json()["run_id"]
+    # Until the worker has recorded a language, that one is read from the spec.
+    (runs.run_dir_for(run_id) / "status.json").write_text(
+        json.dumps({"stage": "Retrieval", "output_language": "English"}), encoding="utf-8")
     with patch.object(RunSpec, "load", side_effect=AssertionError("must not read spec")):
         for path in (f"/api/runs/{run_id}", f"/api/runs/{run_id}/progress"):
             response = client.get(path, headers=headers())

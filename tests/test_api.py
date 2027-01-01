@@ -1267,6 +1267,38 @@ class ListRunsTests(_ApiTestCase):
         self.assertEqual([run["topic"] for run in listed], ["—", "—", "From the status", "Solid oxide fuel cells"])
         self.assertEqual(self.client.get(f"/api/runs/{stopped}").json()["topic"], "Solid oxide fuel cells")
 
+    def test_a_run_without_a_recorded_language_says_what_is_known_of_it(self):
+        """Stopped before the worker's first status, or not yet past retrieval: every
+        such run was answered as "English", whatever had been chosen."""
+        for number, (language, status, expected) in enumerate((
+            ("Korean", None, "Korean"),
+            ("Korean", {"stage": "Retrieval", "output_language": None}, "Korean"),
+            ("Chinese", None, "Simplified Chinese"),
+            (None, None, None),
+            ("Auto (detect from topic)", None, None),
+            # The status has the language the report was written in, and goes first.
+            ("Korean", {"done": True, "output_language": "Japanese"}, "Japanese"),
+        )):
+            with self.subTest(language=language, status=status):
+                run_id = self._make_run(f"20260101T000000Z-{number:010x}", status=status)
+                RunSpec(topic="Solid oxide fuel cells", language=language).save(self.tmp / run_id)
+                for path in ("", "/progress"):
+                    self.assertEqual(self.client.get(f"/api/runs/{run_id}{path}").json()["output_language"], expected)
+                self.assertEqual(self.client.get(f"/api/runs/{run_id}/result").json()["language"], expected)
+                self.assertEqual(self.client.get(f"/run/{run_id}").status_code, 200)
+
+    def test_a_run_without_a_saved_request_still_says_english(self):
+        run_id = self._make_run(status={"done": True, "topic": "From before requests were saved"})
+        self.assertEqual(self.client.get(f"/api/runs/{run_id}/progress").json()["output_language"], "English")
+        # A request that is there and can't be read is no reason to name a language.
+        (self.tmp / run_id / RUN_SPEC_FILENAME).write_text("{", encoding="utf-8")
+        self.assertIsNone(self.client.get(f"/api/runs/{run_id}/progress").json()["output_language"])
+
+    def test_the_saved_request_is_not_read_for_a_recorded_language(self):
+        run_id = self._make_run(status={"done": True, "topic": "recorded", "output_language": "Korean"})
+        with patch.object(runs.RunSpec, "load", side_effect=AssertionError("read the saved request")):
+            self.assertEqual(runs.get_state(run_id)["output_language"], "Korean")
+
     def test_limit_respected(self):
         for i in range(5):
             self._make_run(f"2026010{i}T000000Z-cccccccccc", status={"done": True})

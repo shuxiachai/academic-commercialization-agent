@@ -34,6 +34,7 @@ from stat import S_ISDIR
 
 from academic_agent.byok_model import BYOK_MODEL_PATTERN, MODEL_ENV_NAMES
 from academic_agent.checkpoints import CheckpointStore, hash_json
+from academic_agent.run_options import AUTO_OPTION
 from academic_agent.run_output import DEFAULT_OUTPUT_ROOT, create_run_id
 from academic_agent.run_presence import worker_is_gone
 from academic_agent.run_spec import (
@@ -3039,6 +3040,26 @@ def _saved_topic(run_dir: Path) -> str:
         return ""
 
 
+def _saved_language(run_dir: Path) -> str | None:
+    """The report language start_run() saved in the run's spec, for a status that names none.
+
+    None when it was left on automatic, which the worker settles later, and
+    when the spec is there but can't be read: both are unknown, not English.
+    A run from before specs were saved keeps "English", its answer until now.
+    Read only then, as _saved_topic is.
+    """
+    try:
+        language = RunSpec.load(run_dir).language
+    except FileNotFoundError:
+        return "English"
+    except (OSError, ValueError):
+        return None
+    if language is None or language.casefold() == AUTO_OPTION.casefold():
+        return None
+    # The form's name for it; the worker writes the same one to the status.
+    return "Simplified Chinese" if language == "Chinese" else language
+
+
 def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
     """Derive the full state of a run from disk plus the live registry."""
     if not _is_valid_run_id(run_id):
@@ -3245,7 +3266,7 @@ def get_state(run_id: str, *, _depth: int = _LINEAGE_DEPTH) -> dict:
         "runtime_metadata_unreadable": runtime_metadata_unreadable,
         "stage": stage,
         "topic": status.get("topic") or (handle.topic if handle else "") or _saved_topic(run_dir),
-        "output_language": status.get("output_language") or "English",
+        "output_language": status.get("output_language") or _saved_language(run_dir),
         # This is the immutable identity persisted by the executing worker.
         # Never backfill it from the live API process: an old run served after
         # a deploy would otherwise be attributed to code that never executed it.

@@ -138,7 +138,8 @@ def build(run_id: str, state: Mapping[str, Any], *, may_modify: bool | None = No
     whose conclusion nobody reviewed.
     """
     name = state["state"]
-    language = state.get("output_language") or "English"
+    recorded = state.get("output_language")
+    language = recorded or "English"    # for the texts; the answer says null
     facts: dict[str, Any] = {}
     if name in _STOPPED:
         facts = {"error_code": state.get("error_code"), "error": state.get("error"),
@@ -151,7 +152,7 @@ def build(run_id: str, state: Mapping[str, Any], *, may_modify: bool | None = No
         facts = {"conclusion": verdict, "scores": numbers, "sources": _sources(sources),
                  "checks": _checks(state, language), "links": _links(run_id, language, shown is not None)}
         facts |= _brief(scores, numbers, shown, verdict, language)
-    return RunResult(run_id=run_id, state=name, topic=state.get("topic") or "", language=language, **facts)
+    return RunResult(run_id=run_id, state=name, topic=state.get("topic") or "", language=recorded, **facts)
 
 
 def _listed_source(line: str) -> SampleSource | None:

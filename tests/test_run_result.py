@@ -143,6 +143,29 @@ def test_a_running_run_says_how_long_to_wait():
     assert _in_state("unknown")["poll_after_seconds"] == 15
 
 
+def test_a_report_of_an_unknown_language_is_read_as_an_english_one(root):
+    """Null is the answer; every text made from the report is the English one, the PDF too."""
+    _completed(root)
+    english = _get().json()
+    paths = ("/report", "/report?view=display", "/decision")
+    shown = [_get(path).content for path in paths]
+    (root / RUN_ID / "status.json").write_text(json.dumps({
+        **json.loads((root / RUN_ID / "status.json").read_text(encoding="utf-8")), "output_language": None,
+    }), encoding="utf-8")
+    assert _get().json() == {**english, "language": None}
+    assert [_get(path).content for path in paths] == shown
+
+    given = {}
+
+    def export(markdown, run_dir, output_language="English", **_kwargs):
+        given["language"] = output_language
+        raise RuntimeError("enough")
+
+    with patch("ui.pdf_export._generate_pdf", export):
+        TestClient(app, raise_server_exceptions=False).get(f"/api/runs/{RUN_ID}/report.pdf")
+    assert given == {"language": "English"}
+
+
 @pytest.mark.parametrize("state", ["failed", "cancelled", "timeout"])
 def test_a_stopped_run_says_why_and_whether_it_can_go_on(state):
     fields = {"stage": "Error", "error": "The provider refused the key.", "error_code": "provider_auth"}
