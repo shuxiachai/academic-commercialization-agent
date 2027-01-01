@@ -1350,6 +1350,17 @@ class WeightProfileDetectionTests(TestCase):
         self.assertEqual(_detect_weight_profile("tissue engineering scaffold"), "biomedical")
         self.assertEqual(_detect_weight_profile("stem cell expansion process"), "biomedical")
 
+    def test_solar_power_profiles(self):
+        for topic, expected in (
+            ("Space-based solar power station with wireless power transmission to Earth", "clean_tech"),
+            ("Solar-powered membrane distillation desalination for rural communities", "clean_tech"),
+            ("Lithium iron phosphate (LFP) batteries for residential solar energy storage", "clean_tech"),
+            ("Perovskite solar cells", "material_science"),
+            ("Solar-blind ultraviolet photodetectors", "industrial"),
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(_detect_weight_profile(topic), expected)
+
     def test_material_science(self):
         self.assertEqual(_detect_weight_profile("perovskite solar cell efficiency"), "material_science")
         self.assertEqual(_detect_weight_profile("solid-state electrolyte for lithium battery"), "material_science")
