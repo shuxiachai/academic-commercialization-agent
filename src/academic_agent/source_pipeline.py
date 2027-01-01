@@ -159,6 +159,12 @@ _SOFTWARE_AI_MARKERS: tuple[str, ...] = (
     "software as a service", "cloud platform",
 )
 
+# Require an AI program term, not merely AI used in another industry.
+_SOFTWARE_AI_PROGRAM_PATTERN = re.compile(
+    r"\b(?:ai|artificial intelligence)(?:[- ](?:based|driven|powered|enabled|assisted))?[ -](?:[\w-]+ ){0,3}?"
+    r"(?:models?|software|algorithms?|agents?|assistants?|chatbots?|forecasting|prediction)\b"
+)
+
 
 def _is_medical_finding(lowered_topic: str) -> bool:
     """Identify human disease screening, diagnosis or imaging in a lower-cased topic."""
@@ -184,7 +190,7 @@ def _detect_weight_profile(topic: str) -> str:
         return "material_science"
     if any(m in t for m in _CLEAN_TECH_MARKERS):
         return "clean_tech"
-    if any(m in t for m in _SOFTWARE_AI_MARKERS):
+    if any(m in t for m in _SOFTWARE_AI_MARKERS) or _SOFTWARE_AI_PROGRAM_PATTERN.search(t):
         return "software_ai"
     return "industrial"
 SearchFunction = Callable[[str], dict[str, Any]]

@@ -1369,6 +1369,32 @@ class WeightProfileDetectionTests(TestCase):
         self.assertEqual(_detect_weight_profile("graphene deposition thin film"), "material_science")
         self.assertEqual(_detect_weight_profile("catalyst synthesis route"), "material_science")
 
+    def test_ai_program_topics_use_software_weights(self):
+        """AI programs must not fall back to industrial weights."""
+        for topic in (
+            "AI weather forecasting models for national weather services",
+            "AI assistant for customer service",
+            "Artificial intelligence model for demand forecasting",
+            "AI-assisted demand forecasting",
+            "AI national seasonal rainfall models",
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(_detect_weight_profile(topic), "software_ai")
+
+    def test_ai_program_detection_preserves_other_profiles(self):
+        """AI alone is not a software marker, and other domains keep priority."""
+        for topic, expected in (
+            ("AI chips for data centers", "industrial"),
+            ("AI data center cooling", "industrial"),
+            ("Mycelium packaging with edge AI anomaly detection", "industrial"),
+            ("AI national regional seasonal rainfall models", "industrial"),
+            ("AI algorithms for tumor detection", "biomedical"),
+            ("AI model for graphene synthesis", "material_science"),
+            ("AI model for solar power", "clean_tech"),
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(_detect_weight_profile(topic), expected)
+
     def test_industrial_default(self):
         self.assertEqual(_detect_weight_profile("quantum computing hardware"), "industrial")
         self.assertEqual(_detect_weight_profile("autonomous vehicle sensor fusion"), "industrial")
