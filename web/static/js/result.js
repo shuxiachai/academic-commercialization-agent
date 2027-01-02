@@ -1038,14 +1038,13 @@ export function marketEstimates(sources) {
   };
 }
 
-function renderMarketEstimates(sources, level) {
+function renderMarketEstimates(found, level) {
   const wrap = el("div", "market-estimates");
-  if (!detailRecord(sources) || !Array.isArray(sources.market_sources)) {
+  if (!found) {
     wrap.dataset.state = "unavailable";
     wrap.append(el("p", "market-estimates__lede", t("market_estimates_unavailable")));
     return wrap;
   }
-  const found = marketEstimates(sources);
   wrap.dataset.figures = String(found.rows.length);
   wrap.dataset.scopes = String(found.scopes);
   if (!found.rows.length) {
@@ -1256,12 +1255,15 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
   caveat.append(caveatSummary, el("p", null, t("market_comparison_limit")));
   // The figures themselves, each under the market its source names, so the
   // reader sees what the untyped spread was made of instead of one ratio.
-  if (hasSources || sources !== null) caveat.append(renderMarketEstimates(sources, level));
+  // An unreadable source list tells us nothing about how many figures it contains.
+  const estimates = detailRecord(sources) && Array.isArray(sources.market_sources) ? marketEstimates(sources) : null;
+  if (hasSources || sources !== null) caveat.append(renderMarketEstimates(estimates, level));
   if (cap) {
     // One template per language, so each keeps its own punctuation; a cap
     // that changed nothing is one sentence and its reason, not a receipt.
-    const reason = t(!cap.triggered ? "market_cap_reason_none"
-      : cap.applied ? "market_cap_reason_spread" : "market_cap_reason_spread_unchanged")
+    const reasonKey = !cap.triggered ? "market_cap_reason_none"
+      : cap.applied ? "market_cap_reason_spread" : "market_cap_reason_spread_unchanged";
+    const reason = t(estimates?.rows.length === 0 ? `${reasonKey}_no_figures` : reasonKey)
       .replace("{cap}", () => String(cap.cap));
     const receipt = el("p", "scorecard__cap-receipt", cap.applied
       ? t("market_cap_receipt_applied")
