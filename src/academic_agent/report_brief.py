@@ -140,6 +140,7 @@ _ABOUT_THE_REPORT = re.compile(_js(
     + r"|(?:this|it) is an?\s+(?:[\w-]+\s+){0,3}(?:assessment|report|analysis|evaluation|brief)\b"
     + r"|it is written in (?:orientation|decision[- ]support)\b"
     + r"|assessment mode\b|no actor-specific\b|actor-specific go\s*\/\s*no[_-]go\b"
+    + r"|no decision (?:owner|context)\b|評価は" + _DOT + r"{0,12}モード"
     + r"|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\b"
     + r"|本(?:报告|评估|分析|文)|本(?:報告書?(?![\u3040-\u30ff書])|評估)|本(?:報告|評価|分析)書?は|本レポートは"
     + r"|需要(?:明确|说明|指出|明確|說明|釐清)的是|评估模式|評估模式|評価モード"
@@ -328,6 +329,8 @@ def _quoted_at_clause(sentence: str) -> str | None:
 _RECOMMENDATION_PREAMBLE = re.compile(
     r"^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)"
     r"|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード"
+    # A colon distinguishes an owner label from advice addressed to the owner (#1893).
+    r"|(?:責任ある|最終)?意思決定(?:主体|者|責任者|権者)[:：]"
     r"|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger"
     r"|(?u:entscheid(?:er|ungsträger):)"
     r"|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable"
@@ -503,7 +506,7 @@ _GATE_COLUMN = re.compile(
     r"^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)\Z", _AI)
 _EVIDENCE_COLUMN = re.compile(
     r"^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz"
-    r"|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠", _AI)
+    r"|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠|必要なエビデンス", _AI)
 _LISTED_GATE_LINE = re.compile(
     _js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?(\*\*|\*)([^*\s](?:[^*]*[^*\s])?)\1(" + _DOT + r"*)\Z"), _A)
 # The number can be a letter ("Gate A"). \b keeps "Staged:" from being a stage
