@@ -456,6 +456,17 @@ if (input.feedback) {
     status_live: status.attributes["aria-live"] ?? "",
   };
 }
+if (input.step_parts) {
+  // The pieces of the first step's card under its label, before and after the press that completes it.
+  const { report_lang: reportLang, ...brief } = input.step_parts;
+  const data = mod.decisionBrief(brief);
+  const card = flat(mod.renderDecisionBrief(data, { reportLang })).find(n => n.dataset?.card === "next");
+  const pieces = () => card.children.slice(1).filter(n => n.tagName)
+    .map(n => [n.className, n.lang ?? "", n.dir ?? "", n.textContent || flat(n).map(c => c.text ?? "").join("")]);
+  const before = pieces();
+  flat(card).find(n => n.className === "brief__expand")?.onclick();
+  out.step_parts = { next: data.next, next_whole: data.nextWhole, before, after: pieces() };
+}
 if (input.report_lang_parts) {
   const { report_lang: reportLang, scores, brief_data, verdict_view } = input.report_lang_parts;
   const briefNodes = flat(mod.renderDecisionBrief(brief_data, { reportLang }));
@@ -1233,10 +1244,8 @@ class ResultReadabilityTests(unittest.TestCase):
         for text in (caveat["receipt_text"], zh["receipt_text"]):
             self.assertNotRegex(text, r"USD|legacy|untyped|旧版|未分类")
 
-    def test_a_cap_that_changed_nothing_is_one_sentence_and_its_reason(self):
-        """Production, 2026-12-08: a 2.5 / 5 market score under a triggered
-        cap read "2.5 → 2.5 / 5. Actual deduction: 0. The cap did not reduce
-        the score." and joined the Chinese labels with ASCII ": " and ". "."""
+    @staticmethod
+    def _unchanged_cap_scores():
         audit = {"version": "legacy-market-cap-audit-v1", "pre_cap_score": 2.5, "post_cap_score": 2.5,
                  "cap": 3.5, "triggered": True, "applied": False, "deduction": 0,
                  "reason": "legacy_untyped_spread_gt_5"}
@@ -1244,6 +1253,13 @@ class ResultReadabilityTests(unittest.TestCase):
                      "market_uncertainty": "high (10× spread: 0.0068–0.0696 bn USD)", "market_cap_audit": audit}
         quiet = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None,
                  "market_cap_audit": {**audit, "triggered": False, "reason": "legacy_cap_not_triggered"}}
+        return triggered, quiet
+
+    def test_a_cap_that_changed_nothing_is_one_sentence_and_its_reason(self):
+        """Production, 2026-12-08: a 2.5 / 5 market score under a triggered
+        cap read "2.5 → 2.5 / 5. Actual deduction: 0. The cap did not reduce
+        the score." and joined the Chinese labels with ASCII ": " and ". "."""
+        triggered, quiet = self._unchanged_cap_scores()
         en = self._run(scores=triggered)["caveat"]["receipt_text"]
         self.assertEqual(en, "The cap did not change the market score (2.5 / 5). The market figures collected differ "
                              "by more than 5×, which limits the score to 3.5 / 5, and it was already within that. "
@@ -1261,6 +1277,39 @@ class ResultReadabilityTests(unittest.TestCase):
             self.assertNotRegex(text, r"→|deduction|扣分|USD|legacy|旧版")
         for text in (zh, zh_quiet):
             self.assertNotRegex(text, r"[:.] ")
+
+    def test_cap_reason_when_no_market_size_is_listed(self):
+        """A budget can trigger the cap without being a market size (#1931)."""
+        triggered, quiet = self._unchanged_cap_scores()
+        budget = _market(("Agency programme", "The bill would authorize $105 million for fiscal year 2026.", "A"))
+        figure = _market(("Cell Therapy Market", "USD 2 billion in 2025", "B"))
+        cases = (
+            (quiet, "No market-size figure was found, so there was nothing to compare.",
+             "没有找到市场规模数字，所以没有可以比较的内容。"),
+            (self._CAPPED,
+             "Why: amounts in the market sources differ by more than 5×. None of them is listed above as a market size. "
+             "They may be budgets, prices or contracts, so this is not a verified disagreement between sources.",
+             "原因：市场来源里的金额相差 5 倍以上，但上面没有把它们列为市场规模。"
+             "它们可能是预算、价格或合同金额，所以这不是已核实的分歧。"),
+            (triggered,
+             "Amounts in the market sources differ by more than 5×, which limits the score to 3.5 / 5, and it was "
+             "already within that. None of them is listed above as a market size: they may be budgets, prices or contracts.",
+             "市场来源里的金额相差 5 倍以上，这会把分数限制在 3.5 / 5 以内，而原分数本来就在这一范围内。"
+             "上面没有把它们列为市场规模：它们可能是预算、价格或合同金额。"),
+        )
+        for scores, en, zh in cases:
+            for language, reason in (("English", en), ("Simplified Chinese", zh)):
+                with self.subTest(language=language, reason=reason):
+                    args = {"scores": scores, "language": language}
+                    shown = self._run(**args, sources_for_scorecard=budget)
+                    self.assertEqual(shown["market_block"]["figures"], "0")
+                    receipt = shown["caveat"]["receipt_text"]
+                    self.assertTrue(receipt.endswith(reason), receipt)
+                    # The existing wording is pinned above for runs without a sources artifact.
+                    original = self._run(**args)["caveat"]["receipt_text"]
+                    for sources in (figure, {"market_sources": "unreadable"}):
+                        other = self._run(**args, sources_for_scorecard=sources)
+                        self.assertEqual(other["caveat"]["receipt_text"], original)
 
     def test_the_scope_line_is_a_sentence_with_the_codes_kept_aside(self):
         gate = {"mode": "orientation", "go_no_go_allowed": False,
@@ -1416,6 +1465,33 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual(ar["rationale"], {"lang": "ar", "dir": "rtl"})
         self.assertEqual(ar["note_chip"], {"lang": "en", "dir": "ltr"})
         self.assertEqual(ar["verdict_dirs"], ["rtl", "rtl"])
+
+    def _step_parts(self, route, verdict):
+        report = ("# Report\n\n## Executive Summary\n\nShort.\n\n## Commercialization Opportunities\n\n"
+                  f"- **Primary commercialization route:** {route}\n")
+        return self._run(language="Simplified Chinese", step_parts={
+            "scores": _SCORES, "markdown": report, "sources": _SOURCES, "progress": _ASKED, "report_lang": "ar",
+            "conclusion": {"state": "stated", "verdict": verdict}})["step_parts"]
+
+    def test_the_words_before_a_deferred_route_are_not_in_the_reports_language(self):
+        lead = "如果决定推进，首选路线是："
+        route = "ترخيص التقنية لشركة مصنعة للوحدات."
+        shown = self._step_parts(route, "defer")
+        self.assertEqual(shown["next"], lead + route, "the step is still one text for whoever reads it whole")
+        self.assertEqual(shown["before"], [["brief__lead", "", "", lead], ["brief__text", "ar", "rtl", route]])
+        # A long route: one press completes the report's words and leaves the page's.
+        long = "ترخيص التقنية لشركة مصنعة للوحدات " * 12 + "في السوق."
+        cut = self._step_parts(long, "defer")
+        self.assertEqual(cut["next_whole"], lead + long)
+        (own, words, button), (own_after, words_after, _) = cut["before"], cut["after"]
+        self.assertEqual((own, own_after), (["brief__lead", "", "", lead],) * 2)
+        self.assertEqual(words[:3], ["brief__text", "ar", "rtl"])
+        self.assertTrue(words[3].endswith("…") and long.startswith(words[3][:-1]))
+        self.assertEqual(words_after, ["brief__text", "ar", "rtl", long])
+        self.assertEqual(button[:3], ["brief__expand", "", ""])
+        # A step with no words of the page before it is one piece, as it was.
+        plain = self._step_parts(route, "go")
+        self.assertEqual(plain["before"], [["brief__text", "ar", "rtl", route]])
 
     def test_scorecard_source_ids_open_their_sources_and_unknown_ids_stay_text(self):
         """#872: the reasons were one plain string, so "(A2)" opened nothing

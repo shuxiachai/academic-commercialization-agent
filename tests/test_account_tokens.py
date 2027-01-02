@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import time
 import unittest
 from datetime import UTC, date, datetime, timedelta
@@ -79,8 +80,10 @@ class _TokensHttp(_AccountsHttp):
         return self._bearer(session_token), user
 
     def _mint(self, session_headers: dict[str, str], *, name: str = "cli", permission: str = "read",
-              expires_at: str | None = None, password: str = PASSWORD) -> dict:
+              expires_at: str | None = None, password: str = PASSWORD, daily_limit: int | None = None) -> dict:
         body: dict[str, object] = {"name": name, "permission": permission, "password": password}
+        if daily_limit is not None:
+            body["daily_limit"] = daily_limit
         if expires_at is not None:
             body["expires_at"] = expires_at
         response = self.client.post("/api/auth/tokens", json=body, headers=session_headers)
@@ -305,6 +308,63 @@ class TokenLifecycleAndStorageTests(_TokensHttp):
         # Alice can delete her token and then mint a new one.
         self.assertEqual(self.client.delete(f"/api/auth/tokens/{ids[0]}", headers=alice).status_code, 204)
         self._mint(alice, name="replacement")
+
+
+class DailyLimitSettingTests(_TokensHttp):
+    """Issue #1815: a token may be made with a daily limit of its own."""
+
+    def _create(self, headers: dict[str, str], **extra):
+        return self.client.post("/api/auth/tokens", headers=headers, json={
+            "name": "nightly", "permission": "run", "password": PASSWORD, **extra})
+
+    def test_the_limit_is_optional_and_the_list_gives_it(self):
+        alice, user = self._signup_with_keys()
+        self.assertIsNone(self._create(alice).json()["daily_limit"])
+        self.assertIsNone(self._create(alice, daily_limit=None).json()["daily_limit"])
+        made = self._create(alice, daily_limit=2)
+        self.assertEqual((made.status_code, made.json()["daily_limit"]), (201, 2), made.text)
+        listed = self.client.get("/api/auth/tokens", headers=alice).json()["tokens"]
+        self.assertEqual([token["daily_limit"] for token in listed], [2, None, None])
+        self.assertEqual(account_tokens.authenticate(made.json()["token"]).daily_limit, 2)
+
+    def test_a_limit_above_the_accounts_allowance_is_refused_and_nothing_is_stored(self):
+        alice, user = self._signup_with_keys()
+        with patch.object(runs, "ACCOUNT_DAILY_CAP", 3):
+            over = self._create(alice, daily_limit=4)
+            self.assertEqual((over.status_code, over.headers.get("X-Error-Code")), (422, "invalid_token_input"), over.text)
+            self.assertIn("3 a day", over.json()["detail"])
+            self.assertEqual(account_tokens.list_for_user(user), [])
+            self.assertEqual(self._create(alice, daily_limit=3).status_code, 201)
+        # Without an allowance there is nothing to compare it with.
+        with patch.object(runs, "ACCOUNT_DAILY_CAP", 0):
+            self.assertEqual(self._create(alice, daily_limit=4).status_code, 201)
+
+    def test_only_a_whole_number_from_one_is_a_limit(self):
+        alice, user = self._signup_with_keys()
+        with patch.object(runs, "ACCOUNT_DAILY_CAP", 0):
+            # 10**30 is a whole number, and more than the database can store.
+            for value in (0, -1, 10**30):
+                with self.subTest(value=value):
+                    refused = self._create(alice, daily_limit=value)
+                    self.assertEqual(refused.status_code, 422, refused.text)
+                    self.assertEqual(refused.headers.get("X-Error-Code"), "invalid_token_input")
+            for value in (1.5, 2.0, "2", True):
+                with self.subTest(value=value):
+                    self.assertEqual(self._create(alice, daily_limit=value).status_code, 422)
+        self.assertEqual(account_tokens.list_for_user(user), [])
+
+    def test_a_database_from_before_the_column_opens_and_its_tokens_have_no_limit(self):
+        alice, _user = self._signup_with_keys()
+        raw = self._create(alice).json()["token"]
+        with sqlite3.connect(self.db_path) as db:
+            db.execute("ALTER TABLE account_tokens DROP COLUMN daily_limit")
+        db.close()
+        token = account_tokens.authenticate(raw)
+        self.assertIsNotNone(token)
+        self.assertIsNone(token.daily_limit)
+        listed = self.client.get("/api/auth/tokens", headers=alice).json()["tokens"]
+        self.assertEqual([item["daily_limit"] for item in listed], [None])
+        self.assertEqual(self._create(alice, daily_limit=1).json()["daily_limit"], 1)
 
 
 class EveryRoutePermissionTableTests(_TokensHttp):

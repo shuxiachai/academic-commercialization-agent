@@ -388,6 +388,7 @@ NOT_TRANSLATED = {
     "byok_serper_placeholder": "a provider's name and the term on every provider's console",
     "account_keys": "the same term",
     "compare_delta": "a formula",
+    "compare_delta_from_b": "a formula",
     "verdict_go": "the conclusion's code, as the form, the scope line and the report write it",
     "verdict_no_go": "the same code",
     "verdict_label_colon": "punctuation",

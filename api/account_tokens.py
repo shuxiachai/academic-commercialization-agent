@@ -31,6 +31,8 @@ TOKEN_PREFIX = "aca_"
 TOKEN_BYTES = 32
 MAX_TOKENS_PER_ACCOUNT = 10
 MAX_NAME_LENGTH = 100
+#: Far above any real use; it keeps the number inside what the database can store.
+MAX_DAILY_LIMIT = 1_000_000
 Permission = Literal["read", "run"]
 PERMISSIONS: tuple[Permission, ...] = ("read", "run")
 
@@ -45,7 +47,7 @@ class TokenLimitReached(ValueError):
 
 
 class InvalidTokenInput(ValueError):
-    """Invalid token name, permission, or expiry."""
+    """Invalid token name, permission, expiry, or daily limit."""
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,8 @@ class TokenRecord:
     created_at: int
     expires_at: int | None
     last_used_at: int | None
+    #: Runs it may start or resume per UTC day; None for no limit of its own.
+    daily_limit: int | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,7 @@ class AuthenticatedToken:
     permission: Permission
     token_id: int
     name: str
+    daily_limit: int | None = None
 
 
 def enabled() -> bool:
@@ -148,6 +153,16 @@ def _clean_permission(value: object) -> Permission:
     return value  # type: ignore[return-value]
 
 
+def _clean_daily_limit(value: object, account_cap: int) -> int | None:
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= MAX_DAILY_LIMIT:
+        raise InvalidTokenInput(f"Token daily limit must be a whole number from 1 to {MAX_DAILY_LIMIT}.")
+    if account_cap and value > account_cap:
+        raise InvalidTokenInput(f"Token daily limit must not exceed the account's own {account_cap} a day.")
+    return value
+
+
 def _row_to_record(row) -> TokenRecord:
     return TokenRecord(
         id=int(row["id"]),
@@ -157,6 +172,7 @@ def _row_to_record(row) -> TokenRecord:
         created_at=int(row["created_at"]),
         expires_at=int(row["expires_at"]) if row["expires_at"] is not None else None,
         last_used_at=int(row["last_used_at"]) if row["last_used_at"] is not None else None,
+        daily_limit=row["daily_limit"],
     )
 
 
@@ -166,6 +182,8 @@ def create(
     name: object,
     permission: object,
     expires_at: int | None = None,
+    daily_limit: int | None = None,
+    account_daily_cap: int = 0,
     confirmed_password_hash: str | None = None,
     now: float | None = None,
 ) -> tuple[str, TokenRecord]:
@@ -174,10 +192,12 @@ def create(
     The plaintext token is returned here once and never written to the database.
     When ``confirmed_password_hash`` is given, the insert transaction re-checks
     that the account is still enabled and its password hash has not changed
-    since password confirmation.
+    since password confirmation. ``daily_limit`` may not exceed
+    ``account_daily_cap``, the account's own allowance; 0 means it has none.
     """
     clean_name = _clean_name(name)
     clean_perm = _clean_permission(permission)
+    clean_limit = _clean_daily_limit(daily_limit, account_daily_cap)
     stamp = int(now if now is not None else time.time())
     if expires_at is not None:
         if not isinstance(expires_at, int) or isinstance(expires_at, bool) or expires_at <= stamp:
@@ -210,9 +230,9 @@ def create(
         if count >= MAX_TOKENS_PER_ACCOUNT:
             raise TokenLimitReached(f"An account can hold at most {MAX_TOKENS_PER_ACCOUNT} access tokens.")
         cursor = db.execute(
-            "INSERT INTO account_tokens (user_id, token_hash, name, last_four, permission, created_at, expires_at, last_used_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
-            (user.id, hashed, clean_name, last_four, clean_perm, stamp, expires_at),
+            "INSERT INTO account_tokens (user_id, token_hash, name, last_four, permission, created_at, expires_at, last_used_at, "
+            "daily_limit) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+            (user.id, hashed, clean_name, last_four, clean_perm, stamp, expires_at, clean_limit),
         )
         token_id = int(cursor.lastrowid)
     return raw, TokenRecord(
@@ -223,6 +243,7 @@ def create(
         created_at=stamp,
         expires_at=expires_at,
         last_used_at=None,
+        daily_limit=clean_limit,
     )
 
 
@@ -235,7 +256,7 @@ def list_for_user(user: accounts.User, *, now: float | None = None) -> list[Toke
             (user.id, stamp),
         )
         rows = db.execute(
-            "SELECT id, name, last_four, permission, created_at, expires_at, last_used_at "
+            "SELECT id, name, last_four, permission, created_at, expires_at, last_used_at, daily_limit "
             "FROM account_tokens WHERE user_id = ? ORDER BY created_at DESC, id DESC",
             (user.id,),
         ).fetchall()
@@ -263,7 +284,7 @@ def authenticate(token: object, *, now: float | None = None) -> AuthenticatedTok
     try:
         with accounts._database() as db:
             row = db.execute(
-                "SELECT t.id AS token_id, t.name, t.token_hash, t.permission, t.expires_at, t.last_used_at, "
+                "SELECT t.id AS token_id, t.name, t.token_hash, t.permission, t.expires_at, t.last_used_at, t.daily_limit, "
                 "u.id, u.email, u.disabled, u.verified_at, u.notify_done "
                 "FROM account_tokens t JOIN users u ON u.id = t.user_id "
                 "WHERE t.token_hash = ?",
@@ -290,6 +311,6 @@ def authenticate(token: object, *, now: float | None = None) -> AuthenticatedTok
                 notify_done=bool(row["notify_done"]),
             )
             return AuthenticatedToken(user=user, permission=row["permission"], token_id=int(row["token_id"]),
-                                      name=row["name"])
+                                      name=row["name"], daily_limit=row["daily_limit"])
     except accounts.AccountError:
         return None

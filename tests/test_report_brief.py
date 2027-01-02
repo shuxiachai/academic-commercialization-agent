@@ -38,7 +38,8 @@ const { setLanguage } = await import("./i18n.js");
 const inputs = JSON.parse(readFileSync(process.argv[2], "utf-8"));
 console.log(JSON.stringify(inputs.map(({ scores, markdown, verdict = null, lang = "English" }) => {
   setLanguage(lang);
-  const d = mod.decisionBrief({ scores, markdown, conclusion: verdict && { state: "stated", verdict } });
+  const unnamed = ["not_stated", "conflicting", "unread"].includes(verdict);
+  const d = mod.decisionBrief({ scores, markdown, conclusion: verdict && (unnamed ? { state: verdict } : { state: "stated", verdict }) });
   return d && { summary: d.summary, summary_whole: d.summaryWhole, risk: d.risk,
                 next: d.next, next_whole: d.nextWhole, next_kind: d.nextKind, band: d.band.name };
 })));
@@ -47,7 +48,7 @@ console.log(JSON.stringify(inputs.map(({ scores, markdown, verdict = null, lang 
 
 def _page(cases: list[dict]) -> list[dict]:
     """result.js decisionBrief on each {scores, markdown}, in Node; with a
-    case's `verdict` (the stated conclusion) and `lang` (the interface's
+    case's `verdict` (the stated conclusion, or why there is none) and `lang` (the interface's
     language, which the PDF takes from the report's) where it gives them."""
     node = shutil.which("node")
     if node is None:
@@ -442,7 +443,7 @@ def test_a_deferred_conclusion_gives_the_first_gate_or_the_route_as_conditional(
     conclusion the first step is the gated plan's first gate, its name and
     the evidence it needs; with no gated plan, the route, led by words that
     say it is the route if the decision is to proceed. A GO, a conditional
-    GO and no stated conclusion give the step as before."""
+    GO and a run that was not asked give the step as before."""
     report = samples.read_sample("perovskite-silicon-tandem")
     assert find_verdict(report)["verdict"] == "defer"
     case = {"scores": samples.read_sample_scores("perovskite-silicon-tandem"),
@@ -479,6 +480,104 @@ def test_a_deferred_conclusion_gives_the_first_gate_or_the_route_as_conditional(
     for case, page, (*_, step) in zip(cases, _page(cases), expected, strict=True):
         assert brief_lines(scores, case["markdown"], verdict=case["verdict"], language=case["lang"])["next"] == step
         assert page["next"] == step
+    _same(cases)
+
+
+def test_brief_skips_english_and_japanese_report_openings():
+    """#1893: mode and missing-context openings hid the actual technology finding."""
+    english = ("The academic evidence describes a technology that has moved from hindcast "
+               "capability claims toward operational-trust questions.")
+    japanese = "技術成熟度：定性評価では、研究室検証からパイロット実証へ移行中の段階にある。"
+    expected = [
+        (f"No decision {word}, budget, schedule, jurisdiction, or owner-approved success "
+         f"criteria were supplied, so the assessment is provisional. {english}", english)
+        for word in ("owner", "context")
+    ]
+    expected += [
+        ("評価は意思決定支援モード（意思決定支援）で行い、提供された意思決定コンテキストである投資を対象とする。"
+         + japanese, japanese),
+        (f"NO DECISION OWNER was supplied. {english}", english),
+        (f"No decision ownership has changed. {english}", "No decision ownership has changed."),
+    ]
+    # The twelve-character bound counts Unicode code points, as the page's /u does.
+    for between in ("", "判" * 12, "判" * 13, "𠮷" * 12, "𠮷" * 13):
+        opening = f"評価は{between}モードで行う。"
+        expected.append((opening + japanese, japanese if len(between) <= 12 else opening))
+    cases = [{"scores": {"overall_score": 50.0}, "markdown": _report(summary)} for summary, _ in expected]
+    for case, page, (_, finding) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(case["scores"], case["markdown"])
+        assert ours["summary"] == page["summary"] == finding, case["markdown"]
+        assert {field: ours[field] for field in _FIELDS} == {field: page[field] for field in _FIELDS}
+
+
+def test_brief_skips_japanese_decision_owner_labels():
+    """#1893: an owner label is neither the summary finding nor the first action."""
+    finding = "技術成熟度：定性評価では、研究室検証からパイロット実証へ移行中の段階にある。"
+    step = "ゲート0（即時）：投資前に公表された技術経済分析を確認する。"
+    cases = []
+    for prefix in ("", "責任ある", "最終"):
+        for owner in ("意思決定主体", "意思決定者", "意思決定責任者", "意思決定権者"):
+            for colon in (":", "："):
+                label = f"**{prefix}{owner}{colon}** 食品企業の新規事業責任者。"
+                cases.append({"scores": {"overall_score": 50.0},
+                              "markdown": _report(f"{label}\n\n{finding}", f"{label}\n\n- {step}")})
+    for case, page in zip(cases, _page(cases), strict=True):
+        ours = brief_lines(case["scores"], case["markdown"])
+        assert (ours["summary"], ours["next"]) == (finding, step), case["markdown"]
+        assert (page["summary"], page["next"]) == (finding, step), case["markdown"]
+        assert {field: ours[field] for field in _FIELDS} == {field: page[field] for field in _FIELDS}
+
+
+def test_brief_keeps_japanese_decision_owner_sentences_without_a_colon():
+    """#1893: a recommendation addressed to the decision maker is substantive text."""
+    sentences = [f"{prefix}{owner}は最初に費用を確認するべきである。"
+                 for prefix in ("", "責任ある", "最終")
+                 for owner in ("意思決定主体", "意思決定者", "意思決定責任者", "意思決定権者")]
+    cases = [{"scores": {"overall_score": 50.0},
+              "markdown": _report(sentence, f"- {sentence}\n- 次の段階を確認する。")}
+             for sentence in sentences]
+    for case, page, sentence in zip(cases, _page(cases), sentences, strict=True):
+        ours = brief_lines(case["scores"], case["markdown"])
+        assert (ours["summary"], ours["next"]) == (sentence, sentence)
+        assert (page["summary"], page["next"]) == (sentence, sentence)
+        assert {field: ours[field] for field in _FIELDS} == {field: page[field] for field in _FIELDS}
+
+
+def test_brief_reads_japanese_evidence_column():
+    """#1893: a katakana evidence heading must yield the gate, not a conditional route."""
+    route = "食品企業に技術を許諾する。"
+    gate = "ゲート0（即時）：投資前に公表された技術経済分析を確認する。"
+    cases = []
+    for header in ("必要なエビデンス", "必要なエビデンスと作業", "必要な証拠", "必要証拠"):
+        for verdict in ("defer", "no_go", None):
+            markdown = _report("技術はパイロット実証へ移行中である。",
+                               f"**主たる事業化ルート：** {route}\n\n"
+                               f"| ゲート | {header} |\n| --- | --- |\n"
+                               "| ゲート0（即時） | 投資前に公表された技術経済分析を確認する。 |\n")
+            cases.append({"scores": {"overall_score": 50.0}, "markdown": markdown, "verdict": verdict})
+    for case, page in zip(cases, _page(cases), strict=True):
+        expected = (gate, "gate") if case["verdict"] else (route, "route")
+        ours = brief_lines(case["scores"], case["markdown"], verdict=case["verdict"])
+        assert (ours["next"], ours["next_kind"]) == expected, case["markdown"]
+        assert (page["next"], page["next_kind"]) == expected, case["markdown"]
+        assert {field: ours[field] for field in _FIELDS} == {field: page[field] for field in _FIELDS}
+
+
+def test_a_conclusion_that_cannot_be_read_does_not_turn_the_route_into_advice():
+    """Two live reports concluded NO-GO and DEFER in words the page did not
+    know, and the brief said to buy (#1921). What was asked for and can't be
+    read, or contradicts itself, gives the first step as DEFER does. A run
+    that was not asked, and a conclusion the page could not load, do not."""
+    scores = {"overall_score": 61.0}
+    gated, ungated = _report("Pilot lines exist [A1].", _GATED), _report("Pilot lines exist [A1].", _ROUTE)
+    gate = "G1. Asset performance: Certified efficiency of the asset"
+    route = "Out-license to a module maker."
+    led = "If the decision is to proceed, the preferred route is: " + route
+    expected = [(gated, "not_stated", gate), (gated, "conflicting", gate),
+                (ungated, "not_stated", led), (ungated, "conflicting", led),
+                (gated, None, route), (ungated, None, route), (gated, "unread", route)]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict} for markdown, verdict, _ in expected]
+    assert [page["next"] for page in _page(cases)] == [step for *_, step in expected]
     _same(cases)
 
 

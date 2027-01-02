@@ -271,8 +271,21 @@ def _read_search_plan(run_dir: Path) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def _charged_token(run_dir: Path) -> int | None:
+    """The number of the access token a run's saved charge also counted for; None when there is none."""
+    try:
+        record = json.loads((run_dir / _CHARGE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    number = record.get("token_id") if isinstance(record, dict) else None
+    return number if isinstance(number, int) and not isinstance(number, bool) else None
+
+
 def _write_daily_charge(run_dir: Path, charged_on: date | None, *, refunded: bool = False,
-                        refund_reason: str | None = None) -> None:
+                        refund_reason: str | None = None, token_id: int | None = None) -> None:
+    """Write the marker anew. A token number it already has is kept when none is given."""
+    if token_id is None:
+        token_id = _charged_token(run_dir)
     payload = {
         "schema_version": _CHARGE_SCHEMA_VERSION,
         "charged": charged_on is not None,
@@ -283,6 +296,10 @@ def _write_daily_charge(run_dir: Path, charged_on: date | None, *, refunded: boo
         # An optional key: a marker written before reasons existed has none,
         # and its reader says "refunded" without guessing why.
         payload["refund_reason"] = refund_reason
+    if token_id is not None:
+        # The charge was also counted for this access token, and a refund made
+        # later, even after a restart, has to find it.
+        payload["token_id"] = token_id
     (run_dir / _CHARGE_FILE).write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
 
 
@@ -546,6 +563,10 @@ class AccountBusy(ConcurrencyLimitReached):
 
 class AccountDailyCapReached(DailyCapReached):
     """Raised when the account has used its own day's allowance."""
+
+
+class TokenDailyLimitReached(DailyCapReached):
+    """Raised when the access token has used its own day's limit."""
 
 
 class PaidLedgerUnavailable(OSError):
@@ -838,18 +859,44 @@ def _write_daily_ledger_locked(today: date) -> None:
             pass
 
 
-def _charge_daily_ledger_locked(owner: str | None, charged_on: date) -> None:
-    """Increment durably, rolling memory back when the commit fails."""
-    previous = _daily_counts.get(owner, 0)
-    _daily_counts[owner] = previous + 1
+@dataclass(frozen=True)
+class TokenLimit:
+    """The access token that asks for a run, when it has a daily limit of its own."""
+
+    token_id: int
+    daily_limit: int
+
+
+def _token_key(token_id: int) -> str:
+    # An owner is "user:<id>" or 16 hex digits, so this is never one. The number
+    # of an ended token is not given out again (AUTOINCREMENT), except after the
+    # account database was restored: then a new token can start with a count
+    # from earlier the same day.
+    return f"token:{token_id}"
+
+
+def _change_daily_counts_locked(keys: list[str | None], step: int, day: date) -> None:
+    """Change every count by `step` in one durable write, rolling memory back when it fails."""
+    previous = {key: _daily_counts.get(key, 0) for key in keys}
+
+    def put(counts: dict[str | None, int]) -> None:
+        for key, count in counts.items():
+            if count > 0:
+                _daily_counts[key] = count
+            else:
+                _daily_counts.pop(key, None)
+
+    put({key: count + step for key, count in previous.items()})
     try:
-        _write_daily_ledger_locked(charged_on)
+        _write_daily_ledger_locked(day)
     except PaidLedgerUnavailable:
-        if previous:
-            _daily_counts[owner] = previous
-        else:
-            _daily_counts.pop(owner, None)
+        put(previous)
         raise
+
+
+def _charge_daily_ledger_locked(owner: str | None, charged_on: date, token_id: int | None = None) -> None:
+    """Count one operation for its owner, and in the same write for the token that started it."""
+    _change_daily_counts_locked([owner, *([] if token_id is None else [_token_key(token_id)])], 1, charged_on)
 
 
 def _daily_window_locked() -> date:
@@ -884,16 +931,32 @@ def daily_quota(owner: str | None) -> dict | None:
     with _registry_lock:
         today = _daily_window_locked()
         used = _daily_counts.get(owner, 0)
-    resets_at = datetime(today.year, today.month, today.day, tzinfo=UTC) + timedelta(days=1)
     return {
         "limit": cap,
         "used": used,
         "remaining": max(0, cap - used),
-        "resets_at": resets_at.isoformat(),
+        "resets_at": _day_end(today).isoformat(),
     }
 
 
-def _check_daily_allowance_locked(*, owner: str | None, byok: bool) -> date | None:
+def _day_end(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
+
+
+def uncapped_quota() -> dict:
+    """`daily_quota` for an owner without a cap, to give a token's own limit beside it."""
+    return {"limit": None, "used": None, "remaining": None, "resets_at": _day_end(datetime.now(UTC).date()).isoformat()}
+
+
+def token_quota(token: TokenLimit) -> dict:
+    """Today's runs of an access token against its own limit, as `daily_quota` gives its owner's."""
+    with _registry_lock:
+        _daily_window_locked()
+        used = _daily_counts.get(_token_key(token.token_id), 0)
+    return {"limit": token.daily_limit, "used": used, "remaining": max(0, token.daily_limit - used)}
+
+
+def _check_daily_allowance_locked(*, owner: str | None, byok: bool, token: TokenLimit | None = None) -> date | None:
     charged_on: date | None = None
     if not byok and DAILY_CAP:
         charged_on = _daily_window_locked()
@@ -913,12 +976,20 @@ def _check_daily_allowance_locked(*, owner: str | None, byok: bool) -> date | No
                 f"Daily limit reached: {ACCOUNT_DAILY_CAP} paid operations already "
                 "admitted for this account today"
             )
+    if token is not None:
+        # After the account's: with its day used up, no token can start a run.
+        charged_on = charged_on or _daily_window_locked()
+        if _daily_counts.get(_token_key(token.token_id), 0) >= token.daily_limit:
+            raise TokenDailyLimitReached(
+                f"Daily limit reached: this access token may start {token.daily_limit} "
+                "assessment(s) a day"
+            )
 
     return charged_on
 
 
-def _check_paid_admission_locked(*, owner: str | None, byok: bool) -> date | None:
-    charged_on = _check_daily_allowance_locked(owner=owner, byok=byok)
+def _check_paid_admission_locked(*, owner: str | None, byok: bool, token: TokenLimit | None = None) -> date | None:
+    charged_on = _check_daily_allowance_locked(owner=owner, byok=byok, token=token)
     account = accounts.is_user_owner(owner)
     active = _active_paid_operation_count_locked()
     # The account's own cap before the host's: when one account's run is
@@ -948,34 +1019,37 @@ def _check_paid_admission_locked(*, owner: str | None, byok: bool) -> date | Non
     return charged_on
 
 
-def _admit_paid_operation_locked(*, owner: str | None, byok: bool) -> date | None:
-    """Check every limit and charge atomically. The date identifies the ledger entry."""
-    charged_on = _check_paid_admission_locked(owner=owner, byok=byok)
+def _admit_paid_operation_locked(*, owner: str | None, byok: bool, token: TokenLimit | None = None) -> date | None:
+    """Check every limit and charge atomically. The date identifies the ledger entry.
+
+    What counts for a token counts for its owner too, also where accounts have
+    no allowance, so one date says for both whether there is a charge.
+    """
+    charged_on = _check_paid_admission_locked(owner=owner, byok=byok, token=token)
     if charged_on is not None:
-        _charge_daily_ledger_locked(owner, charged_on)
+        _charge_daily_ledger_locked(owner, charged_on, token.token_id if token is not None else None)
     return charged_on
 
 
 def _refund_daily_charge_locked(
-    owner: str | None, charged_on: date | None
+    owner: str | None, charged_on: date | None, token_id: int | None = None
 ) -> bool:
-    """Persist a safe pre-provider refund; False means the charge remains."""
+    """Persist a safe pre-provider refund; False means the charge remains.
+
+    `token_id` is the access token the run was also counted for, if any.
+    """
     if charged_on is None or _daily_date != charged_on:
         return True
-    remaining = _daily_counts.get(owner, 0)
-    if remaining <= 0:
+    keys = [owner, *([] if token_id is None else [_token_key(token_id)])]
+    charged = [key for key in keys if _daily_counts.get(key, 0) > 0]
+    if not charged:
         return True
-    if remaining == 1:
-        _daily_counts.pop(owner, None)
-    else:
-        _daily_counts[owner] = remaining - 1
     try:
-        _write_daily_ledger_locked(charged_on)
+        _change_daily_counts_locked(charged, -1, charged_on)
     except PaidLedgerUnavailable:
         # Do not replace the worker-launch exception with a refund error.
-        # Restore memory to the still-charged durable state and tell the
-        # caller to emit an operator-visible diagnostic.
-        _daily_counts[owner] = remaining
+        # Memory is back at the still-charged durable state; tell the caller
+        # to emit an operator-visible diagnostic.
         return False
     return True
 
@@ -1047,7 +1121,7 @@ def _refund_unreachable_failure_locked(run_id: str, owner: str | None) -> None:
             return
         if _daily_counts.get(owner, 0) <= 0:
             return
-        if not _refund_daily_charge_locked(owner, charged_on):
+        if not _refund_daily_charge_locked(owner, charged_on, _charged_token(run_dir)):
             print("[api] unreachable-provider refund could not be persisted; charge retained",
                   file=sys.stderr)
             return
@@ -1160,7 +1234,7 @@ def _refund_restarted_run_locked(run_dir: Path, owner: str | None, today: date) 
         if _daily_counts.get(owner, 0) <= 0 or not _stopped_by_restart(run_dir):
             return False
         _write_daily_charge(run_dir, today, refunded=True, refund_reason=_REFUND_RESTART)
-        if not _refund_daily_charge_locked(owner, today):
+        if not _refund_daily_charge_locked(owner, today, _charged_token(run_dir)):
             # Still charged, so the page must not say otherwise.
             _write_daily_charge(run_dir, today)
             print("[api] restart refund could not be persisted; charge retained", file=sys.stderr)
@@ -1383,6 +1457,7 @@ def _start_run_from_spec(
     resume_from: str | None = None,
     auxiliary_pdf_reference: dict | None = None,
     token_name: str | None = None,
+    token_limit: TokenLimit | None = None,
 ) -> tuple[str, Path]:
     """Launch a worker subprocess. Returns (run_id, run_dir).
 
@@ -1403,6 +1478,9 @@ def _start_run_from_spec(
     pool every code holder draws from together. Written to the run directory
     so list_runs() can show each code holder only the runs made under their
     own code.
+
+    `token_limit` is the access token that asked, when it has a daily limit of
+    its own: the run then counts for the token as well as for `owner`.
     """
     # Claim the wallet budget and the shared provider/host slot in one atomic
     # step. The placeholder remains visible while the slow filesystem and
@@ -1415,9 +1493,10 @@ def _start_run_from_spec(
     from api.receipts import bind_resource
     bind_resource(run_id)
     charged_on: date | None = None
+    token_id = token_limit.token_id if token_limit is not None else None
     with _registry_lock:
         charged_on = _admit_paid_operation_locked(
-            owner=owner, byok=byok is not None
+            owner=owner, byok=byok is not None, token=token_limit
         )
         try:
             _registry[run_id] = _Handle(
@@ -1425,7 +1504,7 @@ def _start_run_from_spec(
                 byok=byok is not None, owner=owner,
             )
         except BaseException:
-            if not _refund_daily_charge_locked(owner, charged_on):
+            if not _refund_daily_charge_locked(owner, charged_on, token_id):
                 print(
                     "[api] paid-operation refund could not be persisted; charge retained",
                     file=sys.stderr,
@@ -1447,7 +1526,7 @@ def _start_run_from_spec(
         if owner is not None:
             (run_dir / _OWNER_FILE).write_text(owner, encoding="utf-8")
         _record_funding(run_dir, owner=owner, byok=byok)
-        _write_daily_charge(run_dir, charged_on)
+        _write_daily_charge(run_dir, charged_on, token_id=token_id)
         # A resume launches here too, from its parent's spec, so it gets the marker as well.
         _write_search_plan(run_dir, spec)
         if token_name is not None:
@@ -1528,7 +1607,7 @@ def _start_run_from_spec(
             # No worker exists, so no LLM/search provider could have been
             # reached. Unlike a failed running worker, this attempt is safe
             # to refund rather than silently consuming the user's day.
-            refunded = _refund_daily_charge_locked(owner, charged_on)
+            refunded = _refund_daily_charge_locked(owner, charged_on, token_id)
             if not refunded:
                 print(
                     "[api] paid-operation refund could not be persisted; charge retained",
@@ -1538,7 +1617,8 @@ def _start_run_from_spec(
             # The ledger refund above is what reopens the day. The marker only
             # tells the page, so its failure must not replace the launch error.
             try:
-                _write_daily_charge(run_dir, charged_on, refunded=True, refund_reason=_REFUND_LAUNCH_FAILED)
+                _write_daily_charge(run_dir, charged_on, refunded=True, refund_reason=_REFUND_LAUNCH_FAILED,
+                                    token_id=token_id)
             except OSError:
                 print("[api] daily-charge marker could not record the refund", file=sys.stderr)
         raise
@@ -1613,6 +1693,7 @@ def start_run(
     search_plan: SearchPlan | None = None,
     paper_overrides: PaperOverrides | None = None,
     token_name: str | None = None,
+    token_limit: TokenLimit | None = None,
 ) -> tuple[str, Path]:
     """Launch a new worker from a durable, non-secret input contract."""
 
@@ -1626,7 +1707,8 @@ def start_run(
         paper_overrides,
     )
     return _start_run_from_spec(spec, byok=byok, owner=owner,
-                                auxiliary_pdf_reference=auxiliary_pdf_reference, token_name=token_name)
+                                auxiliary_pdf_reference=auxiliary_pdf_reference, token_name=token_name,
+                                token_limit=token_limit)
 
 
 def resume_run(
@@ -1635,6 +1717,7 @@ def resume_run(
     byok: BYOKCredentials | None = None,
     owner: str | None = None,
     token_name: str | None = None,
+    token_limit: TokenLimit | None = None,
 ) -> tuple[str, Path]:
     """Launch an immutable child run that may reuse the source's checkpoints.
 
@@ -1703,6 +1786,7 @@ def resume_run(
         owner=owner,
         resume_from=source_run_id,
         token_name=token_name,
+        token_limit=token_limit,
     )
 
 

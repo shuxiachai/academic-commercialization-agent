@@ -299,6 +299,36 @@ const scenarios = {
     const same = compare.comparison(run(A, "completed", SCORES_A), run(A, "completed", SCORES_A));
     assert.equal(same.same, true);
   },
+  later_minus_earlier() {
+    const on = (id, overall, topic = "hyperloop") =>
+      run(id, "completed", { ...SCORES_A, overall_score: overall }, REPORT, { topic });
+    const shown = (left, right) => {
+      const container = new Element("div");
+      compare.render(container, compare.comparison(left, right));
+      const row = container.find((n) => n.className === "compare__row--overall");
+      return { letters: container.all((n) => n.className === "compare__letter").map((n) => n.textContent),
+        heading: container.find((n) => n.tag === "thead").children[0].children.at(-1).textContent,
+        cells: row.children.slice(1).map((n) => n.textContent), sign: row.children.at(-1).dataset.sign };
+    };
+    const [earlier, later] = [on(A, 59.2), on(B, 55.7)];
+    assert.deepEqual(shown(later, earlier),
+      { letters: ["A", "B"], heading: "A − B", cells: ["55.7", "59.2", "-3.5"], sign: "down" },
+      "A is the later run on the same topic: the score fell by 3.5");
+    assert.deepEqual(shown(earlier, later),
+      { letters: ["A", "B"], heading: "B − A", cells: ["59.2", "55.7", "-3.5"], sign: "down" },
+      "after a swap the sides and the heading change, and the number stays");
+    const dims = (left, right) => compare.comparison(left, right).rows.map((r) => r.delta);
+    const [low, high] = [run(A, "completed", SCORES_A, REPORT, { topic: "hyperloop" }),
+      run(B, "completed", SCORES_B, REPORT, { topic: "Hyperloop." })];
+    assert.deepEqual(dims(high, low), [12.6, 1, 0, 1, 1], "every row, not the overall score alone");
+    assert.deepEqual(dims(low, high), [12.6, 1, 0, 1, 1]);
+    // Two topics, a run without a start time, and a run without a topic stay at B minus A.
+    const up = { heading: "B − A", cells: ["55.7", "59.2", "+3.5"], sign: "up", letters: ["A", "B"] };
+    assert.deepEqual(shown(on(B, 55.7, "sodium batteries"), earlier), up);
+    assert.deepEqual(shown(later, on("no-start-time", 59.2)), up);
+    assert.deepEqual(shown(on("no-start-time", 55.7), earlier), up);
+    assert.deepEqual(shown(on(B, 55.7, ""), on(A, 59.2, "")), up);
+  },
   drawn() {
     const container = new Element("div");
     const opened = [];
@@ -641,6 +671,41 @@ const scenarios = {
       .find((n) => n.dataset.row === name).children[1];
     assert.equal(cell("compare_risk").textContent, "Lack of field data [P1–P3], costs [P1, P3] and scale [A1, A2, M3]");
     assert.equal(cell("compare_next").children[1].textContent, "License to a module maker [M1–M4].");
+  },
+  // The words before a deferred route are the page's: they stay out of the
+  // report's language, and the press that completes the route leaves them.
+  async next_step_lead() {
+    const i18n = await import("../../web/static/js/i18n.js");
+    Object.assign(globalThis.document, { querySelectorAll: () => [], documentElement: {} });
+    const lead = "如果决定推进，首选路线是：";
+    const route = "ترخيص التقنية لشركة مصنعة للوحدات.";
+    const long = `${"ترخيص التقنية لشركة مصنعة للوحدات ".repeat(12)}في السوق.`;
+    const on = (id, words, verdict) => ({
+      ...run(id, "completed", SCORES_A, `# Report\n\n## Commercialization Opportunities\n\n- **Primary commercialization route:** ${words}\n`,
+        { output_language: "Arabic", decision_gate: { mode: "decision_support", go_no_go_allowed: true } }),
+      decision: { asked: true, question: {}, conclusion: { status: "stated", verdict, statement: "The conclusion.", follows: [], items: [] } },
+    });
+    const cells = (left, right) => {
+      const container = new Element("div");
+      compare.render(container, compare.comparison(left, right));
+      return container.all((n) => n.className === "compare__brief-row").find((n) => n.dataset.row === "compare_next")
+        .children.slice(1).map((cell) => cell.children.slice(1));
+    };
+    const view = (n) => [n.className, n.lang, n.dir, n.textContent];
+    i18n.setLanguage("Simplified Chinese");
+    try {
+      const [deferred, go] = cells(on(A, route, "defer"), on(B, route, "go"));
+      assert.deepEqual(deferred.map(view), [["compare__brief-own", undefined, undefined, lead],
+        ["compare__brief-text", "ar", "rtl", route]]);
+      assert.deepEqual(go.map(view), [["compare__brief-text", "ar", "rtl", route]], "no words of the page, no piece for them");
+      const [[own, text, button]] = cells(on(A, long, "defer"), on(B, route, "go"));
+      assert.ok(text.textContent.endsWith("…") && long.startsWith(text.textContent.slice(0, -1)));
+      button.onclick();
+      assert.deepEqual([own, text].map(view), [["compare__brief-own", undefined, undefined, lead],
+        ["compare__brief-text", "ar", "rtl", long]]);
+    } finally {
+      i18n.setLanguage("English");
+    }
   },
   // Each side's summary, key risk and next step quote its own report, so they
   // carry that report's language; the labels, the button that completes a cut

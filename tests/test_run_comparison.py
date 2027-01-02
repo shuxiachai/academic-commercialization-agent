@@ -28,10 +28,11 @@ _CSS = (_ROOT / "web" / "static" / "css" / "result.css").read_text(encoding="utf
 
 
 @pytest.mark.parametrize("scenario", ["rows", "asset_note", "unfinished", "unreadable_status", "why_no_scores",
-                                      "unreadable_scorecard", "nothing_to_compare", "drawn", "tied", "modified_clicks",
+                                      "unreadable_scorecard", "nothing_to_compare", "later_minus_earlier", "drawn",
+                                      "tied", "modified_clicks",
                                       "decision_rows", "next_step_expand", "loads_the_decision_only_when_asked",
                                       "topics", "picker_order", "dates", "topic_language",
-                                      "report_language", "next_step_label", "folded_conclusion", "citations",
+                                      "report_language", "next_step_label", "next_step_lead", "folded_conclusion", "citations",
                                       "scoring_profiles", "late_scoring_profiles"])
 def test_the_module_compares_what_is_there_and_shows_what_is_not(scenario):
     node = shutil.which("node")
@@ -56,7 +57,8 @@ def test_the_server_serves_the_address_as_the_page():
 def test_both_languages_name_everything_the_view_says():
     keys = set(re.findall(r't\("(compare_[a-z_]+|compare)"\)', _COMPARE + _APP))
     keys |= set(re.findall(r'data-i18n="(compare_[a-z_]+)"', _INDEX))
-    assert {"compare", "compare_title", "compare_delta", "compare_same_run", "compare_not_finished"} <= keys
+    assert {"compare", "compare_title", "compare_delta", "compare_delta_from_b", "compare_same_run",
+            "compare_not_finished"} <= keys
     for key in sorted(keys):
         assert _STRINGS.count(f"    {key}: ") == 2, key
 

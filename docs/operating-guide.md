@@ -639,7 +639,7 @@ unusual saved value can still be read and resumed.
 | GET | `/health/ready` | Explicit provider/configuration, output and paid-accounting readiness |
 | GET | `/api/health/retrieval?window=20` | Per-lane counts of empty and refused retrieval across recent runs' audits; owner-filtered like `/api/runs`, no topics or run ids |
 | POST | `/api/papers` | PDF contribution extraction; paid LLM admission applies |
-| GET | `/api/quota` | Paid operations left today for the calling code; `null` when uncapped |
+| GET | `/api/quota` | Paid operations left today for the calling code or account; `null` when uncapped. An access token with a daily limit also gets `token` |
 | GET, PUT, PATCH, DELETE | `/api/auth/keys` | The signed-in account's saved API keys: whether any are saved and which (never a key), save a set in place of any saved before, change the model the saved keys are used with (`PATCH`, body `llm_model` alone), remove them |
 | POST | `/api/auth/keys/check` | Ask the providers whether they still accept the keys saved with the signed-in account; no body, the same answer and the same limit as `/api/keys/check`; 409 `no_saved_keys` when none are saved |
 | GET | `/api/auth/export` | One ZIP file with the reports of the signed-in account, sent while it is made: `report.md`, `scores.json` and `sources.json` of each run, and `index.json`; 409 `export_running` while the account has one going, 503 `export_busy` when every place is taken |
@@ -865,8 +865,10 @@ key values. It cannot verify balance, endpoint connectivity or report quality.
 
 Admission errors retain their HTTP 429 and string `detail` for existing clients.
 An additive `X-Error-Code` distinguishes `concurrency_limit` (wait for capacity),
-`daily_quota_exceeded` (00:00 UTC reset), and `rate_limited` (short wait, existing
-`Retry-After` guidance). The first two cover run, recovery and paper endpoints.
+`daily_quota_exceeded` and, for an access token with a daily limit of its own,
+`token_daily_limit` (both 00:00 UTC reset), and `rate_limited` (short wait, existing
+`Retry-After` guidance). The first two cover run, recovery and paper endpoints;
+`token_daily_limit` covers run and recovery, as a token can't upload a paper.
 The browser translates known reasons and keeps the original detail for unknown
 or legacy errors rather than calling every 429 a full slot. See the
 [composer/configuration regression](results-2026-09-06-composer-paid-operation-integrity.md).
@@ -939,7 +941,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v53`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v55`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1117,6 +1119,19 @@ In v53, the entries in the list of sources have their labels, kinds of source
 and credibility in the report's language in Japanese, Korean, German, French,
 Spanish, Italian, Portuguese, Russian, Arabic and Hindi too ("発行：2024-05-02 ·
 アクセス：…"). The sentence that gives the reason stays English.
+
+In v54, the brief skips English openings about a missing decision owner or
+context (`No decision owner`, `No decision context`) and Japanese mode lines
+(`評価は…モード`, with at most twelve characters between). Japanese decision-owner
+labels (`意思決定主体`, `意思決定者`, `意思決定責任者`, `意思決定権者`, optionally
+preceded by `責任ある` or `最終`) are skipped only when followed by a colon; a
+sentence such as `意思決定者は最初に費用を確認するべきである。` stays. A gate table's
+evidence column also accepts `必要なエビデンス` alongside `必要な証拠`.
+
+In v55, when a run was asked for a conclusion and the report's can't be read, or
+it names two that contradict each other, the brief chooses the first step as
+under DEFER: the first gate, else the route after "If the decision is to
+proceed, the preferred route is:".
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
@@ -1309,6 +1324,12 @@ is then listed with its number and that title. A `[Patent-Titles]` audit row
 says how many pages were asked for, how many gave a title, and why the others
 did not. The applicant and the dates come from the same read. After a refusal
 here the applicants' pages are not asked for either.
+
+A patent title found by web search can have too few words of the topic and
+still hold its proper name, such as "Hyperloop". The names come from the way
+the titles of the papers write them. Such a patent waits, and takes a place
+that is still free at the end. A `[Patent-Names]` audit row lists the names and
+the patents they added, and says which were duplicates or found no free place.
 
 The PDF-domain market prelude shares the ordinary query path's previous/current
 calendar-year window. This avoids stale hard-coded years, not stale results in
@@ -1800,6 +1821,22 @@ account's saved or supplied keys, never inherits administrator rights or
 operator funding, never spends free-trial runs, and is revoked whenever the
 password is changed or reset, the email address is changed, the account is
 disabled or deleted, or the account database is restored from a backup.
+
+A token can have a daily limit of its own, so that a script with a mistake in
+a loop can't use the whole day: `daily_limit` in `POST /api/auth/tokens`, a
+whole number from 1 and not above `API_ACCOUNT_DAILY_CAP` (422
+`invalid_token_input`; any number when that cap is off). Left out, the token
+has none, like every token made before the setting existed. Each run that the
+token starts or resumes counts for it and for the account, in one write of
+the paid-operation ledger, where the token's key is `token:<id>`. The
+account's allowance is checked first (`account_daily_quota_exceeded`), then
+the token's (429 `token_daily_limit`, until 00:00 UTC). Previews don't count.
+A run that is given back to the account's day is given back to the token's
+too: `.daily_charge` in the run's directory keeps the token's number for that.
+`GET /api/quota`, asked with such a token, adds `token` with its `limit`,
+`used` and `remaining`. The limit also holds with `API_ACCOUNT_DAILY_CAP=0`,
+and the account's three numbers are then `null` beside it; such a run's
+`daily_charge` says `charged`, as it used one of the token's.
 
 Setting `ACCOUNT_WEBHOOKS=1` lets an account give one address that is told when
 a run of its ends (off by default; read on demand). It needs `PUBLIC_URL`, which

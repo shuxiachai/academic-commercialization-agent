@@ -158,23 +158,29 @@ function side(run) {
 
 const delta = (a, b) => (a === null || b === null ? null : Math.round((b - a) * 10) / 10);
 
-/** Pure: two loaded runs in, rows out. `same` says the two ids are one run. */
+/** Pure: two loaded runs in, rows out. `same` says the two ids are one run.
+ * `fromB`: on one topic the difference is always the later run minus the
+ * earlier one, so it is A − B when A is the later run, and B − A otherwise. */
 export function comparison(left, right) {
   const sides = [side(left), side(right)];
+  const oneTopic = sides.every(s => s.named) ? sameTopic(sides[0].topic, sides[1].topic) : null;
+  const [startA, startB] = sides.map(s => s.startedAt);
+  const fromB = oneTopic === true && startA !== null && startB !== null && startA > startB;
+  const difference = ([a, b]) => (fromB ? delta(b, a) : delta(a, b));
   const rows = [{
     key: "overall_score", label: "compare_overall", max: 100,
-    values: sides.map(s => s.overall), delta: delta(sides[0].overall, sides[1].overall),
+    values: sides.map(s => s.overall), delta: difference(sides.map(s => s.overall)),
   }];
   for (const dim of DIMENSIONS) {
     const values = sides.map(s => s.dims[dim.key]);
-    rows.push({ key: dim.key, label: dim.label, max: dim.max, values, delta: delta(values[0], values[1]) });
+    rows.push({ key: dim.key, label: dim.label, max: dim.max, values, delta: difference(values) });
   }
   // Rows nobody scored on either side say nothing about the difference.
   const kept = rows.filter(row => row.key === "overall_score" || row.values.some(value => value !== null));
-  return { sides, rows: kept, same: String(left.id) === String(right.id),
+  return { sides, rows: kept, fromB, same: String(left.id) === String(right.id),
     assetGiven: sides.some(s => s.assetGiven),
     // false: two topics, which the view says before it shows a difference.
-    sameTopic: sides.every(s => s.named) ? sameTopic(sides[0].topic, sides[1].topic) : null };
+    sameTopic: oneTopic };
 }
 
 /* ── Drawing ───────────────────────────────────────────────────────── */
@@ -242,7 +248,8 @@ function runCard(s, letter, onOpen) {
 
 /** One row under the table. A cell is text, or `{ text, whole, tone, label,
  * lead }`: with `whole` the text was cut to fit and one press shows the rest;
- * `label` says what this side's text is, where the two sides may differ; and
+ * `label` says what this side's text is, where the two sides may differ;
+ * `own` is the page's own words in front of a labelled text; and
  * with `lead`, the text's beginning, a phone shows that much until its reader
  * asks for the rest (foldedCell). `langs` gives
  * each side's report language for a row that quotes the report: only the
@@ -261,6 +268,7 @@ function briefRow(label, cells, langs = []) {
     const node = el("div", "compare__brief-cell", plain ? cell?.text || "—" : null);
     if (cell?.tone) node.dataset.tone = cell.tone;
     if (cell?.label) node.append(el("span", "compare__brief-kind", cell.label));
+    if (cell?.own) node.append(el("span", "compare__brief-own", cell.own));
     if (cell?.lead) foldedCell(node, cell);
     else if (!plain) {
       const text = markReportText(el("span", "compare__brief-text", cell.text), langs[i]);
@@ -301,8 +309,11 @@ function verdictText(verdict) {
 const quote = (text) => (text ? shortCitations(text) : null);
 /** The first step under the label it has on the run's own page: two runs may
  * name two different things, a gate and a route. */
-const nextText = (brief) => (brief.next
-  ? { label: t(nextStepLabel(brief.nextKind)), text: quote(brief.next), whole: quote(brief.nextWhole) } : null);
+const nextText = (brief) => {
+  if (!brief.next) return null;
+  const words = (text) => quote(text?.slice(brief.nextLead?.length ?? 0));
+  return { label: t(nextStepLabel(brief.nextKind)), own: brief.nextLead, text: words(brief.next), whole: words(brief.nextWhole) };
+};
 
 /** Draw each profile as its own read completes. The nodes belong to this
  * rendering only, so a reply for a previous pair can update only detached
@@ -371,7 +382,8 @@ export function render(container, model, { onOpen = () => {} } = {}) {
   table.append(columns);
   const thead = el("thead");
   const headRow = el("tr");
-  for (const text of [t("compare_metric"), "A", "B", t("compare_delta")]) headRow.append(el("th", "", text));
+  const heading = model.fromB ? t("compare_delta_from_b") : t("compare_delta");
+  for (const text of [t("compare_metric"), "A", "B", heading]) headRow.append(el("th", "", text));
   thead.append(headRow);
   table.append(thead);
   const body = el("tbody");

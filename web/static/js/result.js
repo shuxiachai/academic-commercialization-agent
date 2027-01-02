@@ -1038,14 +1038,13 @@ export function marketEstimates(sources) {
   };
 }
 
-function renderMarketEstimates(sources, level) {
+function renderMarketEstimates(found, level) {
   const wrap = el("div", "market-estimates");
-  if (!detailRecord(sources) || !Array.isArray(sources.market_sources)) {
+  if (!found) {
     wrap.dataset.state = "unavailable";
     wrap.append(el("p", "market-estimates__lede", t("market_estimates_unavailable")));
     return wrap;
   }
-  const found = marketEstimates(sources);
   wrap.dataset.figures = String(found.rows.length);
   wrap.dataset.scopes = String(found.scopes);
   if (!found.rows.length) {
@@ -1256,12 +1255,15 @@ export function renderScorecard(scores, sources = null, { summary = false, hasSo
   caveat.append(caveatSummary, el("p", null, t("market_comparison_limit")));
   // The figures themselves, each under the market its source names, so the
   // reader sees what the untyped spread was made of instead of one ratio.
-  if (hasSources || sources !== null) caveat.append(renderMarketEstimates(sources, level));
+  // An unreadable source list tells us nothing about how many figures it contains.
+  const estimates = detailRecord(sources) && Array.isArray(sources.market_sources) ? marketEstimates(sources) : null;
+  if (hasSources || sources !== null) caveat.append(renderMarketEstimates(estimates, level));
   if (cap) {
     // One template per language, so each keeps its own punctuation; a cap
     // that changed nothing is one sentence and its reason, not a receipt.
-    const reason = t(!cap.triggered ? "market_cap_reason_none"
-      : cap.applied ? "market_cap_reason_spread" : "market_cap_reason_spread_unchanged")
+    const reasonKey = !cap.triggered ? "market_cap_reason_none"
+      : cap.applied ? "market_cap_reason_spread" : "market_cap_reason_spread_unchanged";
+    const reason = t(estimates?.rows.length === 0 ? `${reasonKey}_no_figures` : reasonKey)
       .replace("{cap}", () => String(cap.cap));
     const receipt = el("p", "scorecard__cap-receipt", cap.applied
       ? t("market_cap_receipt_applied")
@@ -1783,6 +1785,7 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|(?:this|it) is an?\\s+(?:[\\w-]+\\s+){0,3}(?:assessment|report|analysis|evaluation|brief)\\b"
   + "|it is written in (?:orientation|decision[- ]support)\\b"
   + "|assessment mode\\b|no actor-specific\\b|actor-specific go\\s*\\/\\s*no[_-]go\\b"
+  + "|no decision (?:owner|context)\\b|評価は.{0,12}モード"
   + "|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\\b"
   + "|本(?:报告|评估|分析|文)|本(?:報告書?(?![\\u3040-\\u30ff書])|評估)|本(?:報告|評価|分析)書?は|本レポートは"
   + "|需要(?:明确|说明|指出|明確|說明|釐清)的是|评估模式|評估模式|評価モード"
@@ -1994,7 +1997,8 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|entscheid(?:er|ungstr[äÄ]ger):|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|[Оо]тветственный за решение|[Сс]тоимость и сроки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n|modo de avalia[çÇ][ãÃ]o|(?:propriet[áÁ]rio|respons[áÁ]vel) (?:pela|da) decis[ãÃ]o|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
+// A colon distinguishes an owner label from advice addressed to the owner (#1893).
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|(?:責任ある|最終)?意思決定(?:主体|者|責任者|権者)[:：]|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|entscheid(?:er|ungstr[äÄ]ger):|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|[Оо]тветственный за решение|[Сс]тоимость и сроки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n|modo de avalia[çÇ][ãÃ]o|(?:propriet[áÁ]rio|respons[áÁ]vel) (?:pela|da) decis[ãÃ]o|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -2146,12 +2150,13 @@ function firstRecommendation(markdown) {
  * "Out-license to an established crystalline-silicon module manufacturer…",
  * first (live site, 2026-12-13, #977). Since then a route to go ahead is
  * conditional under those conclusions. A route that opens by declining
- * already tells the reader what to do (#1144). Under other conclusions, or
- * without one, use the recommendation directly. report_brief._first_step
- * is the same rule. */
-const NOT_YET = new Set(["defer", "no_go"]);
+ * already tells the reader what to do (#1144). A conclusion that was asked
+ * for and cannot be read may be either of them, so it counts as one. Under
+ * other conclusions, or in a run that was not asked, use the recommendation
+ * directly. report_brief._first_step is the same rule. */
+const NOT_YET = new Set(["defer", "no_go", "not_stated", "conflicting"]);
 const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)$/i;
-const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠|必要なエビデンス/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?(\*\*|\*)([^*\s](?:[^*]*[^*\s])?)\1(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
   "^(?:(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
@@ -2257,7 +2262,8 @@ function firstGate(markdown) {
 
 const DECLINING_ROUTE = /^(?:暂不|暂缓|不(?![仅只但单僅單])|放弃|停止|终止|拒绝|暫不|暫緩|切勿|放棄|終止|拒絕|(?:do not|don't|decline|halt|stop|no investment|no entry|not (?:to )?(?:invest|proceed|enter|pursue))\b)/i;
 
-/** The brief's first step, given the conclusion the report states. */
+/** The brief's first step, given the conclusion the report states, or the
+ * state of a conclusion that names none. */
 function firstStep(markdown, verdict) {
   const rec = firstRecommendation(markdown);
   if (!NOT_YET.has(verdict)) return rec ?? { text: null, kind: "step" };
@@ -2265,7 +2271,8 @@ function firstStep(markdown, verdict) {
   if (gate) return { text: gate, kind: "gate" };
   if (!rec) return { text: null, kind: "step" };
   if (DECLINING_ROUTE.test(rec.text)) return rec;
-  return { text: labelBefore("brief_next_if_proceeding") + rec.text, kind: "step" };
+  const lead = labelBefore("brief_next_if_proceeding");
+  return { text: lead + rec.text, lead, kind: "step" };
 }
 
 const SOURCE_LISTS = ["academic_sources", "patent_sources", "market_sources"];
@@ -2547,7 +2554,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
   const risk = detailStrings(scores.key_risks) && scores.key_risks[0]?.trim() ? scores.key_risks[0].trim() : null;
   const opportunity = detailStrings(scores.key_opportunities) && scores.key_opportunities[0]?.trim()
     ? scores.key_opportunities[0].trim() : null;
-  const step = firstStep(text, conclusion?.state === "stated" ? conclusion.verdict : null);
+  const step = firstStep(text, conclusion?.state === "stated" ? conclusion.verdict : conclusion?.state);
   return {
     overall, band: band(overall), trl,
     mrl: scoreNumber(scores.mrl_score, 10) && scores.mrl_score >= 1 ? scores.mrl_score : null,
@@ -2563,6 +2570,8 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     // way to read on (2026-11-18).
     next: step.text ? quoted(step.text) : markdown !== null ? opportunity : null,
     nextWhole: step.text && step.text.length > BRIEF_SENTENCE_LIMIT ? step.text : null,
+    // The page's own words at the head of both; the rest is the report's.
+    nextLead: step.lead ?? null,
     nextKind: step.text ? step.kind : markdown !== null && opportunity ? "opportunity" : "step",
     changers: whatWouldChange(scores, progress, text),
     assetGiven: givenAsset ?? assetGiven(progress?.decision_gate),
@@ -2743,9 +2752,12 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
     card("evidence", evidenceLabel, el("p", "brief__text brief__empty", t("brief_evidence_none")));
   }
   card("risk", t("brief_risk"), data.risk ? citedText(data.risk, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_risk_none")));
-  const next = data.next ? citedText(data.next, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_next_none"));
+  // The words in front of the step are the interface's and stay out of the report's language.
+  const lead = data.nextLead ?? "";
+  const next = data.next ? citedText(data.next.slice(lead.length), "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_next_none"));
   const nextLabel = nextStepLabel(data.nextKind);
-  card("next", t(nextLabel), next, ...(data.nextWhole ? [" ", expandButton(next, data.nextWhole)] : []));
+  card("next", t(nextLabel), ...(lead ? [el("span", "brief__lead", lead)] : []), next,
+    ...(data.nextWhole ? [" ", expandButton(next, data.nextWhole.slice(lead.length))] : []));
   // A report that was not read is not one that names no next step.
   if (!data.next && !data.reportRead) next.textContent = t("brief_next_unread");
   wrap.append(cards);

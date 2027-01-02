@@ -151,6 +151,13 @@ _SPECIFIC_UNITS = (
     (re.compile(r"mA" + _PER_GRAM), "ma/g"),
     (re.compile(_SQUARE_METRE + _PER_GRAM), "m²/g"),
     (re.compile(r"m(?:2|²)"), "m²"),
+    # Loadings and trace amounts. They are never converted into each other:
+    # 1 mg/g and 1000 ppm stay two different figures.
+    (re.compile(r"mg" + _PER_GRAM), "mg/g"),
+    (re.compile(r"[µμu]g" + _PER_GRAM), "µg/g"),
+    (re.compile(r"g" + _PER_GRAM), "g/g"),
+    (re.compile(r"ppm"), "ppm"),
+    (re.compile(r"ppb"), "ppb"),
     *_RESISTANCE_UNITS,
 )
 _SPECIFIC_UNIT_PATTERN = (
