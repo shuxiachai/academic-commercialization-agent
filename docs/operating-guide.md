@@ -265,11 +265,14 @@ publication number as 1 January, and on 60 pages sampled on 2026-10-29 none of
 audit row counts the pages read and lists the rows dated and every replacement.
 
 
-The scorecard explicitly labels market-estimate comparability as not assessed.
-Fresh/restored score artifacts include `market_comparison`; the raw
-`market_uncertainty` string remains a legacy untyped diagnostic, not verified
-USD data. A missing or null flag must not be called a comparison pass. The
-historical numeric cap and existing report prose are unchanged. See the
+For new scores, the historical numeric cap counts only amounts marked in
+US dollars (including a bare `$`) in market claims, limitations and source
+summaries. If the largest amount is more than five times the smallest, the
+market score is limited to 3.5 out of 5. The rule makes no currency conversions.
+Saved scores and their `market_uncertainty` records stay as written. Older
+records may include counts and other currencies. The scorecard still marks
+comparability as not assessed in `market_comparison`. A missing or null flag
+does not establish that the estimates are comparable. See the
 [delivery contract](results-2026-09-11-market-score-delivery-disclosure.md).
 Inside that folded disclosure the result page now lists every market-size
 figure the saved market sources state, each under the market its own source
