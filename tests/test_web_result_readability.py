@@ -1777,6 +1777,34 @@ class MarketEstimatesTests(unittest.TestCase):
                 rows = self._run(estimates=_market(("Battery Market", summary, "A")))["estimates"]["rows"]
                 self.assertCountEqual([row["year"] for row in rows], years)
 
+    def test_an_ellipsis_in_brackets_ends_a_sentence_unless_an_amount_follows(self):
+        """#1959: "[...]" / "[…]" is where the search service left text out;
+        what comes after it can be about something else, not the market."""
+        for marker in ("[...]", "[…]"):
+            with self.subTest(marker=marker):
+                summary = (f"The CAR-T market was valued at USD 4 billion in 2025. {marker} "
+                           "Yescarta sales of $393 million were reported.")
+                self.assertEqual(self._listed(("CAR-T Market", summary, "A")),
+                                 [("USD 4 billion", "2025")])
+        for marker in ("[...]", "[…]"):
+            for amount in ("USD 418 million", "US$ 418 million", "$418 million",
+                           "EUR 418 million", "€ 418 million", "GBP 418 million", "£ 418 million"):
+                with self.subTest(marker=marker, amount=amount):
+                    summary = f"The plant has an estimated investment cost of {marker} {amount}."
+                    self.assertEqual(self._listed(("CAR-T Market", summary, "A")), [])
+
+    def test_a_dot_after_an_ampersand_letter_ends_a_sentence(self):
+        """#1959: "J&J." is a name at the end of a sentence, unlike "J. Smith"."""
+        cases = (
+            ("In 2024 J&J. The CAR-T market was valued at USD 4 billion.", [("USD 4 billion", None)]),
+            ("In 2024 J. Smith said the CAR-T market was valued at USD 4 billion.",
+             [("USD 4 billion", "2024")]),
+            ("In 2025 it was approx. USD 5 billion", [("USD 5 billion", "2025")]),
+        )
+        for summary, expected in cases:
+            with self.subTest(summary=summary):
+                self.assertEqual(self._listed(("CAR-T Market", summary, "A")), expected)
+
     def test_the_only_comparison_is_within_one_market_year_and_currency(self):
         same = self._run(estimates=_market(
             ("Perovskite Solar Cell Market", "US$ 2 billion in 2025", "A"),

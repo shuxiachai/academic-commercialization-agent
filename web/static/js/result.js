@@ -725,8 +725,15 @@ const ESTIMATE_YEARS_RE = /\b(20\d{2})\b/gu;
 // Where a year stops belonging to an amount: ".", "!" or "?" before a capital,
 // or a Chinese full stop, exclamation or question mark. The dot of one letter
 // ("U.S. Market") or of "approx.", "ca." or "vs." ends nothing: a currency code
-// is a capital too.
-const ESTIMATE_SENTENCE_END_RE = /[.!?](?<!\b(?:[A-Za-z]|[Aa]pprox|ca|vs)\.)\s+(?=[A-Z])|[。！？]/gu;
+// is a capital too, unless "&" stands directly before the letter ("J&J.").
+// A search-service omission ("[...]" / "[…]") ends a sentence too, except when
+// an amount follows directly ("an estimated investment cost of [...] USD 418
+// million"): then the words before it belong to the amount.
+const ESTIMATE_AMOUNT_START = "(?:(?:[Uu][Ss][Dd]|[Ee][Uu][Rr]|[Gg][Bb][Pp])\\b|[Uu][Ss]\\$|[$€£])";
+const ESTIMATE_SENTENCE_END_RE = new RegExp(
+  `\\[(?:\\.\\.\\.|…)\\]\\s+(?!${ESTIMATE_AMOUNT_START})` +
+  `|[.!?](?<!\\b(?:[Aa]pprox|ca|vs)\\.)(?<!\\b(?<![&])[A-Za-z]\\.)\\s+(?=[A-Z])` +
+  `|[。！？]`, "gu");
 const TITLE_SCOPE_RE = /^(?:explore\s+)?(?:(?:the|a|an)\s+)?(?:(global|worldwide|u\.s\.|us|north america|europe|china|asia[- ]pacific|india)\s+)?(.+?)\s+market\b/iu;
 const SCOPE_NOISE = new Set(["the", "a", "an", "global", "worldwide"]);
 const ESTIMATE_ROW_LIMIT = 200;
