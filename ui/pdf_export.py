@@ -187,7 +187,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: the other ten report languages.
 #: v54: the brief skips English missing-context and Japanese mode/owner lines,
 #: and reads Japanese gate tables headed 必要なエビデンス.
-DISPLAY_MARK = "report-display:v54"
+#: v55: where the conclusion asked for can't be read, the brief's first step is
+#: chosen as under DEFER.
+DISPLAY_MARK = "report-display:v55"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

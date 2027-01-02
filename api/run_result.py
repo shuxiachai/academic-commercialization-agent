@@ -117,6 +117,12 @@ def _verdict(decision: RunDecision | SampleDecision | None) -> str | None:
     return stated.verdict if stated and stated.status == "stated" else None
 
 
+def first_step_verdict(decision: RunDecision | SampleDecision | None) -> str | None:
+    """What the brief's first step depends on: the conclusion, or why there is none to read."""
+    stated = decision.conclusion if decision and decision.asked else None
+    return (stated.verdict or stated.status) if stated else None
+
+
 def _brief(scores: object, numbers: ResultScores | None, shown: str | None, verdict: str | None,
            language: str) -> dict[str, str | None]:
     # The page draws no brief without an overall score, nor does the PDF.
@@ -151,7 +157,7 @@ def build(run_id: str, state: Mapping[str, Any], *, may_modify: bool | None = No
         numbers = _scores(scores)
         facts = {"conclusion": verdict, "scores": numbers, "sources": _sources(sources),
                  "checks": _checks(state, language), "links": _links(run_id, language, shown is not None)}
-        facts |= _brief(scores, numbers, shown, verdict, language)
+        facts |= _brief(scores, numbers, shown, first_step_verdict(decision), language)
     return RunResult(run_id=run_id, state=name, topic=state.get("topic") or "", language=recorded, **facts)
 
 
@@ -183,5 +189,5 @@ def build_sample(slug: str, topic: str, language: str, *, report: str | None = N
     return SampleResult(
         slug=slug, topic=topic, language=language, conclusion=verdict, scores=numbers, sources=sources,
         links=SampleLinks(report=f"/api/samples/{name}", page=f"/samples/{name}"),
-        **_brief(scores, numbers, shown, verdict, language),
+        **_brief(scores, numbers, shown, first_step_verdict(decision), language),
     )

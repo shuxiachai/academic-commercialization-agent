@@ -341,7 +341,8 @@ def summary(*, state: str, scores: Any, sources: Any, mode: Any, question: dict[
     the gate's mode from the run's record; `question` the decision owner
     and the decision from its saved request; `markdown` the report as
     displayed; `verdict` the conclusion it states, for a run that was asked
-    for one, which the brief's first step depends on; `checks` what the
+    for one, or "not_stated" or "conflicting" where none can be read, which
+    the brief's first step depends on; `checks` what the
     automated checks found (report_checks.checks_line), or None for a draft,
     which the page shows no checks for either; `asset_given` whether the
     run was given an asset (its gate's provided_fields), beside whose score

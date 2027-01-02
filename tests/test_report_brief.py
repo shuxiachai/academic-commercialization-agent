@@ -38,7 +38,8 @@ const { setLanguage } = await import("./i18n.js");
 const inputs = JSON.parse(readFileSync(process.argv[2], "utf-8"));
 console.log(JSON.stringify(inputs.map(({ scores, markdown, verdict = null, lang = "English" }) => {
   setLanguage(lang);
-  const d = mod.decisionBrief({ scores, markdown, conclusion: verdict && { state: "stated", verdict } });
+  const unnamed = ["not_stated", "conflicting", "unread"].includes(verdict);
+  const d = mod.decisionBrief({ scores, markdown, conclusion: verdict && (unnamed ? { state: verdict } : { state: "stated", verdict }) });
   return d && { summary: d.summary, summary_whole: d.summaryWhole, risk: d.risk,
                 next: d.next, next_whole: d.nextWhole, next_kind: d.nextKind, band: d.band.name };
 })));
@@ -47,7 +48,7 @@ console.log(JSON.stringify(inputs.map(({ scores, markdown, verdict = null, lang 
 
 def _page(cases: list[dict]) -> list[dict]:
     """result.js decisionBrief on each {scores, markdown}, in Node; with a
-    case's `verdict` (the stated conclusion) and `lang` (the interface's
+    case's `verdict` (the stated conclusion, or why there is none) and `lang` (the interface's
     language, which the PDF takes from the report's) where it gives them."""
     node = shutil.which("node")
     if node is None:
@@ -442,7 +443,7 @@ def test_a_deferred_conclusion_gives_the_first_gate_or_the_route_as_conditional(
     conclusion the first step is the gated plan's first gate, its name and
     the evidence it needs; with no gated plan, the route, led by words that
     say it is the route if the decision is to proceed. A GO, a conditional
-    GO and no stated conclusion give the step as before."""
+    GO and a run that was not asked give the step as before."""
     report = samples.read_sample("perovskite-silicon-tandem")
     assert find_verdict(report)["verdict"] == "defer"
     case = {"scores": samples.read_sample_scores("perovskite-silicon-tandem"),
@@ -560,6 +561,24 @@ def test_brief_reads_japanese_evidence_column():
         assert (ours["next"], ours["next_kind"]) == expected, case["markdown"]
         assert (page["next"], page["next_kind"]) == expected, case["markdown"]
         assert {field: ours[field] for field in _FIELDS} == {field: page[field] for field in _FIELDS}
+
+
+def test_a_conclusion_that_cannot_be_read_does_not_turn_the_route_into_advice():
+    """Two live reports concluded NO-GO and DEFER in words the page did not
+    know, and the brief said to buy (#1921). What was asked for and can't be
+    read, or contradicts itself, gives the first step as DEFER does. A run
+    that was not asked, and a conclusion the page could not load, do not."""
+    scores = {"overall_score": 61.0}
+    gated, ungated = _report("Pilot lines exist [A1].", _GATED), _report("Pilot lines exist [A1].", _ROUTE)
+    gate = "G1. Asset performance: Certified efficiency of the asset"
+    route = "Out-license to a module maker."
+    led = "If the decision is to proceed, the preferred route is: " + route
+    expected = [(gated, "not_stated", gate), (gated, "conflicting", gate),
+                (ungated, "not_stated", led), (ungated, "conflicting", led),
+                (gated, None, route), (ungated, None, route), (gated, "unread", route)]
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict} for markdown, verdict, _ in expected]
+    assert [page["next"] for page in _page(cases)] == [step for *_, step in expected]
+    _same(cases)
 
 
 def test_a_route_that_declines_to_proceed_is_already_a_first_step():

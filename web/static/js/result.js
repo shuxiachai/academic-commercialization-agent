@@ -2150,10 +2150,11 @@ function firstRecommendation(markdown) {
  * "Out-license to an established crystalline-silicon module manufacturer…",
  * first (live site, 2026-12-13, #977). Since then a route to go ahead is
  * conditional under those conclusions. A route that opens by declining
- * already tells the reader what to do (#1144). Under other conclusions, or
- * without one, use the recommendation directly. report_brief._first_step
- * is the same rule. */
-const NOT_YET = new Set(["defer", "no_go"]);
+ * already tells the reader what to do (#1144). A conclusion that was asked
+ * for and cannot be read may be either of them, so it counts as one. Under
+ * other conclusions, or in a run that was not asked, use the recommendation
+ * directly. report_brief._first_step is the same rule. */
+const NOT_YET = new Set(["defer", "no_go", "not_stated", "conflicting"]);
 const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)$/i;
 const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠|必要なエビデンス/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?(\*\*|\*)([^*\s](?:[^*]*[^*\s])?)\1(.*)$/;
@@ -2261,7 +2262,8 @@ function firstGate(markdown) {
 
 const DECLINING_ROUTE = /^(?:暂不|暂缓|不(?![仅只但单僅單])|放弃|停止|终止|拒绝|暫不|暫緩|切勿|放棄|終止|拒絕|(?:do not|don't|decline|halt|stop|no investment|no entry|not (?:to )?(?:invest|proceed|enter|pursue))\b)/i;
 
-/** The brief's first step, given the conclusion the report states. */
+/** The brief's first step, given the conclusion the report states, or the
+ * state of a conclusion that names none. */
 function firstStep(markdown, verdict) {
   const rec = firstRecommendation(markdown);
   if (!NOT_YET.has(verdict)) return rec ?? { text: null, kind: "step" };
@@ -2552,7 +2554,7 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
   const risk = detailStrings(scores.key_risks) && scores.key_risks[0]?.trim() ? scores.key_risks[0].trim() : null;
   const opportunity = detailStrings(scores.key_opportunities) && scores.key_opportunities[0]?.trim()
     ? scores.key_opportunities[0].trim() : null;
-  const step = firstStep(text, conclusion?.state === "stated" ? conclusion.verdict : null);
+  const step = firstStep(text, conclusion?.state === "stated" ? conclusion.verdict : conclusion?.state);
   return {
     overall, band: band(overall), trl,
     mrl: scoreNumber(scores.mrl_score, 10) && scores.mrl_score >= 1 ? scores.mrl_score : null,
