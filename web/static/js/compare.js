@@ -158,23 +158,29 @@ function side(run) {
 
 const delta = (a, b) => (a === null || b === null ? null : Math.round((b - a) * 10) / 10);
 
-/** Pure: two loaded runs in, rows out. `same` says the two ids are one run. */
+/** Pure: two loaded runs in, rows out. `same` says the two ids are one run.
+ * `fromB`: on one topic the difference is always the later run minus the
+ * earlier one, so it is A − B when A is the later run, and B − A otherwise. */
 export function comparison(left, right) {
   const sides = [side(left), side(right)];
+  const oneTopic = sides.every(s => s.named) ? sameTopic(sides[0].topic, sides[1].topic) : null;
+  const [startA, startB] = sides.map(s => s.startedAt);
+  const fromB = oneTopic === true && startA !== null && startB !== null && startA > startB;
+  const difference = ([a, b]) => (fromB ? delta(b, a) : delta(a, b));
   const rows = [{
     key: "overall_score", label: "compare_overall", max: 100,
-    values: sides.map(s => s.overall), delta: delta(sides[0].overall, sides[1].overall),
+    values: sides.map(s => s.overall), delta: difference(sides.map(s => s.overall)),
   }];
   for (const dim of DIMENSIONS) {
     const values = sides.map(s => s.dims[dim.key]);
-    rows.push({ key: dim.key, label: dim.label, max: dim.max, values, delta: delta(values[0], values[1]) });
+    rows.push({ key: dim.key, label: dim.label, max: dim.max, values, delta: difference(values) });
   }
   // Rows nobody scored on either side say nothing about the difference.
   const kept = rows.filter(row => row.key === "overall_score" || row.values.some(value => value !== null));
-  return { sides, rows: kept, same: String(left.id) === String(right.id),
+  return { sides, rows: kept, fromB, same: String(left.id) === String(right.id),
     assetGiven: sides.some(s => s.assetGiven),
     // false: two topics, which the view says before it shows a difference.
-    sameTopic: sides.every(s => s.named) ? sameTopic(sides[0].topic, sides[1].topic) : null };
+    sameTopic: oneTopic };
 }
 
 /* ── Drawing ───────────────────────────────────────────────────────── */
@@ -371,7 +377,8 @@ export function render(container, model, { onOpen = () => {} } = {}) {
   table.append(columns);
   const thead = el("thead");
   const headRow = el("tr");
-  for (const text of [t("compare_metric"), "A", "B", t("compare_delta")]) headRow.append(el("th", "", text));
+  const heading = model.fromB ? t("compare_delta_from_b") : t("compare_delta");
+  for (const text of [t("compare_metric"), "A", "B", heading]) headRow.append(el("th", "", text));
   thead.append(headRow);
   table.append(thead);
   const body = el("tbody");
