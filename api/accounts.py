@@ -154,6 +154,16 @@ CREATE TABLE IF NOT EXISTS account_tokens (
     last_used_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS account_tokens_user_id ON account_tokens(user_id);
+CREATE TABLE IF NOT EXISTS account_webhooks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    address TEXT NOT NULL,
+    sealed_secret TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_tried_at INTEGER,
+    last_result TEXT,
+    last_status INTEGER
+);
 """
 
 
@@ -683,10 +693,17 @@ def confirm_email_change(token: object, *, now: float | None = None) -> tuple[Us
         db.execute("DELETE FROM login_throttle WHERE key = ? OR key LIKE ?",
                    (f"email:{current.email}", f"source:{current.email}|%"))
         db.execute("DELETE FROM sessions WHERE user_id = ?", (current.id,))
-        db.execute("DELETE FROM account_tokens WHERE user_id = ?", (current.id,))
+        _end_program_access(db, current.id)
         db.execute("DELETE FROM email_tokens WHERE user_id = ?", (current.id,))
         _drop_email_change(db, current.id)
         return User(current.id, row["email"], True, current.notify_done), current.email
+
+
+def _end_program_access(db, user_id: int) -> None:
+    """End what the account gave to programs: its access tokens (api/account_tokens.py)
+    and the address that is told when a run ends (api/webhooks.py)."""
+    db.execute("DELETE FROM account_tokens WHERE user_id = ?", (user_id,))
+    db.execute("DELETE FROM account_webhooks WHERE user_id = ?", (user_id,))
 
 
 def issue_verification(user: User, *, now: float | None = None, cooldown: bool = True) -> str:
@@ -829,7 +846,7 @@ def redeem_reset_link(token: object, new: object, *, now: float | None = None) -
             db.execute("UPDATE users SET password_hash = ?, verified_at = COALESCE(verified_at, ?) WHERE id = ?",
                        (hash_password(new), stamp, row["id"]))
             db.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
-            db.execute("DELETE FROM account_tokens WHERE user_id = ?", (row["id"],))
+            _end_program_access(db, row["id"])
             _drop_email_change(db, row["id"])
             db.execute("DELETE FROM email_tokens WHERE user_id = ? AND purpose IN (?, ?)",
                        (row["id"], _RESET, _VERIFY))
@@ -962,8 +979,9 @@ def set_disabled(email: object, disabled: bool) -> bool:
     with _database() as db, db:
         changed = db.execute("UPDATE users SET disabled = ? WHERE email = ?", (1 if disabled else 0, email)).rowcount > 0
         if changed and disabled:
-            db.execute("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ?)", (email,))
-            db.execute("DELETE FROM account_tokens WHERE user_id = (SELECT id FROM users WHERE email = ?)", (email,))
+            user_id = db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()["id"]
+            db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            _end_program_access(db, user_id)
         return changed
 
 
@@ -989,7 +1007,7 @@ def reset_password(email: object, new: object) -> int:
             raise AccountError("unknown_account", "No account has this email address.")
         db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new), row["id"]))
         ended = db.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],)).rowcount
-        db.execute("DELETE FROM account_tokens WHERE user_id = ?", (row["id"],))
+        _end_program_access(db, row["id"])
         _drop_email_change(db, row["id"])
         db.execute("DELETE FROM login_throttle WHERE key = ? OR key LIKE ?",
                    (f"email:{email}", f"source:{email}|%"))
@@ -1017,7 +1035,7 @@ def change_password(user: User, current: object, new: object, *, keep_token: obj
         with db:
             db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new), user.id))
             _drop_email_change(db, user.id)
-            db.execute("DELETE FROM account_tokens WHERE user_id = ?", (user.id,))
+            _end_program_access(db, user.id)
             return db.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
                               (user.id, keep)).rowcount
 
@@ -1035,7 +1053,7 @@ def delete_account(user: User, password: object, *, client: str | None = None,
         _confirm_password(db, user, password, client, stamp)
         with db:
             db.execute("DELETE FROM sessions WHERE user_id = ?", (user.id,))
-            db.execute("DELETE FROM account_tokens WHERE user_id = ?", (user.id,))
+            _end_program_access(db, user.id)
             db.execute("DELETE FROM users WHERE id = ?", (user.id,))
             db.execute("DELETE FROM login_throttle WHERE key = ? OR key LIKE ?",
                        (f"email:{user.email}", f"source:{user.email}|%"))

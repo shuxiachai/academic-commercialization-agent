@@ -70,6 +70,11 @@ const LINK_TOPIC = "a topic the visitor opened from a link";
 if (scenario === "the_home_page_box_forgets_only_what_it_kept") {
   tab.set("form-link", JSON.stringify({ topic: LINK_TOPIC }));
 }
+// What the box kept before the page was loaded again.
+const KEPT_TOPIC = "a topic typed before the reload";
+if (scenario === "the_home_page_topic_is_back_after_a_reload") {
+  tab.set("form-link", JSON.stringify({ topic: KEPT_TOPIC, origin: "landing" }));
+}
 
 const api = await import("../../web/static/js/api.js");
 const runView = await import("../../web/static/js/run.js");
@@ -211,7 +216,7 @@ function fixture({ pathname = "/", search = "", hash = "", access, replies = {},
     // The real summary is built in tests/test_web_result_readability.py; here
     // it is a stand-in that keeps what it was given and, like the real one,
     // makes nothing of a scorecard without a readable score.
-    result: { sampleFacts, samplesInOrder, sampleTitle, createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }), renderScoreSummary: (scores) => {
+    result: { render: (body) => body.append({ className: "panels" }), sampleFacts, samplesInOrder, sampleTitle, createTitleToggleTracker: () => ({ bind: () => ({ refresh() {}, reset() {} }) }), renderScoreSummary: (scores) => {
       summaries.push(scores);
       if (scores?.cannot_be_drawn) throw new TypeError("fixture: the scorecard could not be drawn");
       return typeof scores?.overall_score === "number" ? { className: "scorecard scorecard--summary", scores } : null;
@@ -644,6 +649,58 @@ const scenarios = {
         assert.ok(!offered.includes(forbidden), `${forbidden} is not offered to a reader of a ${state} run`);
       }
     }
+  },
+  async a_shared_report_ends_with_a_way_to_ones_own() {
+    const open = async (run = {}, { access = refused(ACCOUNTS), prefix = "" } = {}) => {
+      const f = fixture({ pathname: DEEP_LINK, access, hold: true, replies: { [`${RUN_API}/progress?since=0`]: {
+        run_id: DEEP_LINK.slice(5), topic: "Fixture topic", state: "completed", stage: "Done", steps: [],
+        artifacts: ["report", "sources"], elapsed_seconds: 60, viewer_can_modify: false, ...run } } });
+      f.speech.prefix = prefix;
+      f.answer();
+      await settle();
+      return f;
+    };
+    const line = (f) => f.get("#run-body").children.find((node) => node.className === "viewer-next");
+
+    for (const [signup_open, prefix, button, title] of [
+      [true, "", "viewer_create", "account_title_create"], [false, "zh:", "zh:viewer_sign_in", "zh:account_title"]]) {
+      const f = await open({}, { prefix, access: refused({ ...ACCOUNTS, signup_open }) });
+      assert.equal(f.get("#run-body").children.at(-1), line(f), "After the report, inside the part that scrolls");
+      assert.deepEqual(line(f).children.map((node) => node.textContent), [`${prefix}viewer_next`, button]);
+      f.get("#viewer-close").onclick();
+      assert.ok(line(f), "It stays when the bar is closed");
+      line(f).children[1].onclick();
+      await settle();
+      assert.deepEqual(shown(f), { landing: false, workbench: true, gate: true }, "The card opens over the report");
+      assert.equal(f.get("#account-title").textContent, title);
+      f.get("#gate-back").onclick();
+      await settle();
+      assert.deepEqual(shown(f), { landing: false, workbench: true, gate: false });
+      assert.ok(line(f), "Put down, the report is still there, with its line");
+    }
+
+    const reader = await open();
+    reader.run("leaveViewer()");
+    await settle();
+    assert.equal(line(reader), undefined, "It goes when the reader signs in");
+
+    for (const [why, run, access] of [
+      ["its owner", { viewer_can_modify: true }],
+      ["a signed-in reader", {}, { status: 200, body: { ok: true } }],
+      ["a run still going", { state: "running", artifacts: [] }],
+      ["a run that failed", { state: "failed", artifacts: ["retrieval"] }],
+    ]) assert.equal(line(await open(run, { access })), undefined, why);
+
+    const gone = fixture({ pathname: DEEP_LINK, access: refused(ACCOUNTS),
+      replies: { [`${RUN_API}/progress?since=0`]: { status: 404, body: { detail: "Run not found." } } } });
+    await settle();
+    assert.equal(gone.get("#run-gone").hidden, false);
+    assert.equal(line(gone), undefined, "a run that no longer exists");
+
+    api.setSessionToken("fixture-token");
+    const ended = await open();
+    assert.equal(ended.get("#viewer-note").textContent, "msg_session_ended");
+    assert.equal(line(ended), undefined, "someone whose own session has ended");
   },
   async anonymous_deep_link_signup_closed() {
     const f = fixture({ pathname: DEEP_LINK, access: refused({ ...ACCOUNTS, signup_open: false, signup: "closed" }) });
@@ -3095,6 +3152,66 @@ const scenarios = {
     assert.equal(tab.get("form-link"), undefined, "and the topic is not kept for later");
   },
 
+  // A reload empties the box while the tab still holds its topic: the topic is
+  // put back, so that "Create account" does not forget it (#1868).
+  async the_home_page_topic_is_back_after_a_reload() {
+    for (const pathname of ["/", "/zh"]) {
+      const f = fixture({ pathname, access: refused(ACCOUNTS) });
+      await settle();
+      assert.equal(f.get("#landing-topic").value, KEPT_TOPIC, pathname);
+      for (const button of ["#landing-create", "#landing-sign-in"]) {
+        f.get(button).onclick();
+        await settle();
+        assert.equal(JSON.parse(tab.get("form-link")).topic, KEPT_TOPIC, `${button} keeps the topic`);
+        assert.equal(f.get("#account-topic").hidden, false, `${button}: the card shows that it is kept`);
+        f.get("#gate-back").onclick();
+        await settle();
+      }
+    }
+    const f = fixture({ access: refused(ACCOUNTS) });
+    await settle();
+    f.get("#landing-topic").value = "";
+    f.get("#landing-create").onclick();
+    await settle();
+    assert.equal(tab.get("form-link"), undefined, "An emptied box still forgets it");
+    assert.equal(f.get("#account-topic").hidden, true, "and the card has no line");
+    assert.equal(f.get("#account-topic").textContent, "");
+  },
+
+  // A web page is not opened, so its address is no topic; the addresses the
+  // preview looks a paper up by are (#1868).
+  async the_home_page_box_refuses_the_address_of_a_web_page() {
+    const f = fixture({ access: refused(ACCOUNTS) });
+    await settle();
+    const box = f.get("#landing-topic");
+    const note = f.get("#landing-ask-short");
+    const press = async (value) => {
+      box.value = value;
+      f.get("#landing-ask").onsubmit({ preventDefault() {} });
+      await settle();
+    };
+    for (const address of ["https://www.nature.com/articles/x", "http://example.org",
+      "https://doi.org.example.org/10.1038/x", "https://example.org/https://arxiv.org/abs/2401.00001"]) {
+      await press(address);
+      assert.equal(f.get("#gate").hidden, true, `${address} opens nothing`);
+      assert.equal(note.textContent, "landing_topic_web_address");
+      assert.equal(note.dataset.i18n, "landing_topic_web_address", "a change of language keeps the sentence");
+      assert.equal(tab.get("form-link"), undefined);
+      // Even where the edit leaves another address, or two characters.
+      box.value = address === "http://example.org" ? "ab" : `${address}y`;
+      box.oninput();
+      assert.equal(note.hidden, true, "Editing takes the note away");
+    }
+    for (const topic of ["https://doi.org/10.1038/x", "HTTPS://dx.doi.org/10.1038/x",
+      "https://arxiv.org/abs/2401.00001", "see https://www.nature.com/articles/x"]) {
+      await press(topic);
+      assert.equal(note.hidden, true);
+      assert.equal(f.get("#gate").hidden, false, `${topic} opens the card`);
+      f.get("#gate-back").onclick();
+      await settle();
+    }
+  },
+
   // The three presses on the landing each take the box along: an empty box
   // forgets what the box kept and leaves a link's own values alone (#1817).
   async the_home_page_box_forgets_only_what_it_kept() {
@@ -3104,6 +3221,7 @@ const scenarios = {
     const ask = f.get("#landing-ask");
     assert.equal(JSON.parse(tab.get("form-link")).topic, LINK_TOPIC,
       "The link that opened this tab is still waiting for the form");
+    assert.equal(box.value, "", "and stays out of the box");
 
     // An empty box leaves the link's topic where it is.
     f.get("#landing-sign-in").onclick();

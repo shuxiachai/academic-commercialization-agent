@@ -6,7 +6,9 @@ from typing import get_args
 import pytest
 
 from academic_agent.check_rejections import CHECK_CODES, CheckRejectionRecorder, check_code
+from academic_agent.scoring_contract import make_scoring_guardrail
 from api.models import QualityCheckFailure
+from tests.test_scoring_guardrail import _KNOWN, _run
 
 UNKNOWN_SOURCE = "Evidence validation failed:\n- Finding F2 references unknown sources: A9."
 PLAN_ERROR = (
@@ -54,6 +56,26 @@ REPORT_UNKNOWN_SOURCES = (
 )
 def test_check_code_reads_each_marker(message: str, code: str) -> None:
     assert check_code(message) == code
+
+
+@pytest.mark.parametrize(
+    ("wrong", "code"),
+    [
+        ({"trl_source_ids": ["A9"]}, "score_source_ids"),
+        ({"trl_source_ids": ["A1", "paper 1"]}, "score_source_ids"),
+        ({"trl_rationale": "Pilot line demonstrated at industrial scale [A9]."}, "score_source_ids"),
+        ({"market_source_ids": []}, "score_without_sources"),
+        ({"market_source_ids": ["A1"]}, "score_wrong_domain"),
+        ({"mrl_source_ids": ["P1"]}, "score_wrong_domain"),
+        ({"trl_rationale": "Pilot line demonstrated at industrial scale [source A1]."}, "score_citation_form"),
+        ({"patent_rationale": "The patent registry is empty for this topic."}, "score_patent_claim"),
+        ({"key_opportunities": ["The search confirms freedom to operate."]}, "score_patent_claim"),
+    ],
+)
+def test_a_rejection_by_the_scorers_guardrail_has_the_code_of_its_check(wrong: dict, code: str) -> None:
+    ok, message = _run(make_scoring_guardrail(known_source_ids=_KNOWN), **wrong)
+    assert not ok
+    assert check_code(message) == code, message
 
 
 def test_every_check_code_is_known_to_api_model() -> None:
@@ -116,7 +138,7 @@ def test_a_guardrail_rejecting_every_attempt_is_kept_without_its_message() -> No
     assert recorder.failure == {"agent": "academic", "check": "unknown_source_ids", "attempts": 3}
 
 
-def test_a_guardrail_that_passes_on_retry_keeps_nothing() -> None:
+def test_a_guardrail_that_passes_on_retry_keeps_only_the_count() -> None:
     calls = 0
 
     def guardrail(output):  # noqa: ANN001
@@ -133,6 +155,22 @@ def test_a_guardrail_that_passes_on_retry_keeps_nothing() -> None:
     assert tasks[3]._guardrail(second) == (True, second)
     assert recorder.failure is None
     assert recorder.calls == {"writer": 2}
+    assert recorder.rejected_answers() == [{"agent": "writer", "check": "unknown_source_ids", "count": 1}]
+
+
+def test_rejected_answers_are_counted_by_agent_and_check() -> None:
+    messages = iter([UNKNOWN_SOURCE, "", UNKNOWN_SOURCE])
+    tasks = _tasks(lambda _output: (False, next(messages)))
+    recorder = CheckRejectionRecorder()
+    recorder.instrument(tasks)
+    assert recorder.rejected_answers() == []
+    for _ in range(3):
+        tasks[0]._guardrail(SimpleNamespace(raw="{}"))
+
+    assert recorder.rejected_answers() == [
+        {"agent": "academic", "check": "unknown_source_ids", "count": 2},
+        {"agent": "academic", "check": "other", "count": 1},
+    ]
 
 
 def test_both_guardrail_slots_are_the_wrapper() -> None:

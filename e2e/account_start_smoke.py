@@ -81,6 +81,15 @@ COPY = {
         "sent": "Sent. Check your inbox, and the spam folder.",
         "cooldown": "A message was sent moments ago. Give it a minute.",
         "verified": "Email verified. You can start assessments now.",
+        "verified_signed_in": (
+            "Email verified. You can start assessments now. "
+            "If you had entered a topic, it is in the tab where you signed up."
+        ),
+        "topic_kept": "Your topic is kept for the form: “{topic}”",
+        "web_address": (
+            "This is a web address, and the page behind it is not opened here. Type the title of the paper "
+            "or the name of the technology instead. You can attach a PDF in the form."
+        ),
         "verify_retry_title": "Could not confirm your email link",
         "verify_retry_text": (
             "The server could not answer just now, so your link may not have been checked yet "
@@ -112,6 +121,9 @@ COPY = {
         "sent": "已发送。请查看收件箱和垃圾邮件文件夹。",
         "cooldown": "刚刚已发过一封，请一分钟后再试。",
         "verified": "邮箱已验证，现在可以开始评估了。",
+        "verified_signed_in": "邮箱已验证，现在可以开始评估了。如果你之前填过课题，它在你注册时的那个标签页里。",
+        "topic_kept": "你的课题已保留，之后会填进表单：“{topic}”",
+        "web_address": "这是一个网址，这里不会打开它指向的网页。请改填论文标题或技术名称。PDF 可以在表单里附加。",
         "verify_retry_title": "暂时无法确认验证链接",
         "verify_retry_text": "服务器暂时没有答复，你的链接可能尚未完成验证，也可能已经验证过了。请重试以确认。",
         "retry": "重试",
@@ -517,7 +529,7 @@ def _case(browser, base: str, locale: str, name: str) -> dict:
             other = context.new_page()
             other.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
             _open(other, base, f"/verify?token={GOOD_TOKEN}")
-            _toast(other, copy["verified"])
+            _toast(other, copy["verified_signed_in"])
             expect(other.locator("html")).to_have_attribute("data-boot", "ready")
             assert audit["me"] == 0, "A hidden tab asks nothing"
             _open_phone_sidebar(page)
@@ -913,7 +925,7 @@ def _ended_case(browser, base: str, locale: str, viewport: dict, name: str) -> d
             expect(page).to_have_url(f"{base}/")
         elif name == "verify":
             # Refused after the link was used: nobody is signed in here after all.
-            _toast(page, copy["verified"])
+            _toast(page, copy["verified_signed_in"])
             expect(gate).to_be_visible()
             expect(note).to_have_text(copy["verified_sign_in"])
             expect(sentence).to_have_count(0)
@@ -1135,6 +1147,8 @@ def _landing_topic_case(browser, base: str, locale: str, viewport: dict, name: s
         page.locator("#landing-sign-in").click()
         expect(gate).to_be_visible()
         assert page.evaluate(kept) == {"topic": LINK_TOPIC}, page.evaluate(kept)
+        expect(page.locator("#account-topic")).to_have_text(copy["topic_kept"].replace("{topic}", LINK_TOPIC))
+        expect(box).to_have_value("")
         page.locator("#gate-back").click()
         expect(gate).to_be_hidden()
 
@@ -1196,6 +1210,104 @@ def _landing_topic_case(browser, base: str, locale: str, viewport: dict, name: s
     except Exception:  # noqa: BLE001 - preserve the browser's visible failure
         capture_failure(page, {"locale": locale, "case": f"landing_topic_{name}", "viewport": viewport,
                                "state": state, **audit})
+        raise
+    finally:
+        context.close()
+    return audit
+
+
+def _landing_kept_case(browser, base: str, locale: str) -> dict:
+    """Issue #1868: the topic is back in the box after a reload, the sign-in card
+    shows it, and the address of a web page is refused before the card opens."""
+    copy = COPY[locale]
+    state = {
+        "verified": True, "keys_saved": False, "trial_runs_left": 1, "expired_session": False,
+        "refused": False, "outage": None,
+    }
+    audit = {"requests": [], "me": 0, "unexpected": [], "page_errors": [], "seen": []}
+    context = _context(browser, base, locale, signed_in=False)
+    _routes(context, base, audit, state)
+    _ended_routes(context, state, [])
+    page = context.new_page()
+    page.set_viewport_size(PHONE)
+    page.on("pageerror", lambda error: audit["page_errors"].append(str(error)))
+    box, note = page.locator("#landing-topic"), page.locator("#landing-ask-short")
+    gate, line = page.locator("#gate"), page.locator("#account-topic")
+
+    def expect_on_card(topic: str) -> None:
+        expect(gate).to_be_visible()
+        expect(line).to_be_visible()
+        expect(line).to_have_text(copy["topic_kept"].replace("{topic}", topic))
+
+    def put_card_down() -> None:
+        page.locator("#gate-back").click()
+        expect(gate).to_be_hidden()
+
+    try:
+        _open(page, base)
+        page.locator("#landing-sign-in").click()
+        expect(gate).to_be_visible()
+        expect(line).to_be_hidden()
+        put_card_down()
+
+        # A web page is not opened: Enter and the button say so, until the next edit.
+        for press in (lambda: box.press("Enter"), lambda: page.locator("#landing-ask-button").click()):
+            box.fill("https://www.nature.com/articles/x")
+            press()
+            expect(note).to_be_visible()
+            expect(note).to_have_text(copy["web_address"])
+            expect(box).to_have_accessible_description(f'{copy["ask_hint"]} {copy["web_address"]}')
+            expect(gate).to_be_hidden()
+            box.press("End")
+            box.press("Backspace")
+            expect(note).to_be_hidden()
+        # The preview looks a paper up by these, so they are topics.
+        for topic in ("https://doi.org/10.1038/x", "https://arxiv.org/abs/2401.00001", "<b>x</b>"):
+            box.fill(topic)
+            box.press("Enter")
+            expect(note).to_be_hidden()
+            expect_on_card(topic)
+            put_card_down()
+
+        # The longest topic the box takes, without a space to break at: nothing
+        # is cut off sideways, and the card scrolls to its button.
+        box.fill("x" * 300)
+        box.press("Enter")
+        expect_on_card("x" * 300)
+        assert page.evaluate("""() => ["#account-topic", "#gate .gate__card"].every((selector) => {
+            const node = document.querySelector(selector);
+            return node.scrollWidth <= node.clientWidth;
+        })""")
+        page.locator("#account-submit").scroll_into_view_if_needed()
+        expect(page.locator("#account-submit")).to_be_in_viewport(ratio=1)
+        put_card_down()
+
+        # Reloaded, the box has the topic again, and "Create account" keeps it.
+        box.fill(TOPIC)
+        box.press("Enter")
+        expect_on_card(TOPIC)
+        page.reload(wait_until="domcontentloaded")
+        expect(gate).to_be_hidden()
+        expect(box).to_have_value(TOPIC)
+        page.locator("#landing-create").click()
+        expect_on_card(TOPIC)
+        page.locator("#account-toggle").click()  # Signing in shows it as well.
+        expect(page.locator("#account-title")).to_have_text(copy["ask_title_sign_in"])
+        expect_on_card(TOPIC)
+        page.locator("#account-toggle").click()
+        page.locator("#account-email-input").fill(EMAIL)
+        page.locator("#account-password").fill("secret-pass-123")
+        page.locator("#account-submit").click()
+        expect(gate).to_be_hidden()
+        expect(page.locator("#topic")).to_have_value(TOPIC)
+
+        assert [request["path"] for request in audit["requests"]] == ["/api/auth/register"], audit["requests"]
+        leaked = [entry for entry in audit["seen"] if TOPIC in entry]
+        assert leaked == [], leaked
+        assert not audit["unexpected"], audit["unexpected"]
+        assert not audit["page_errors"], audit["page_errors"]
+    except Exception:  # noqa: BLE001 - preserve the browser's visible failure
+        capture_failure(page, {"locale": locale, "case": "landing_kept", "viewport": PHONE, "state": state, **audit})
         raise
     finally:
         context.close()
@@ -1627,6 +1739,9 @@ def main() -> None:
                 _landing_topic_case(browser, base, locale, PHONE, name)
                 for locale in ("en-US", "zh-CN")
                 for name in LANDING_CASES
+            ] + [
+                _landing_kept_case(browser, base, locale)
+                for locale in ("en-US", "zh-CN")
             ]
         finally:
             browser.close()

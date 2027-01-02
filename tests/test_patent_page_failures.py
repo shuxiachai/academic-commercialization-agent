@@ -140,7 +140,7 @@ def facts(case):
     ("challenge", "no patent content"),
 ])
 def test_each_failure_is_told_apart_without_the_sites_own_words(site, case, why):
-    assert facts(case) == ([], "unreadable", {}, why)
+    assert facts(case) == ([], "unreadable", {}, why, "")
     # One request per page and hop, as before: a refusal is never retried.
     assert len(site.asked) == {"loop": 5, "sorry": 2}.get(case, 1)
 
@@ -149,7 +149,7 @@ def test_each_failure_is_told_apart_without_the_sites_own_words(site, case, why)
 def test_a_page_that_was_read_gives_no_reason(site):
     assert facts("ok")[:2] == (["Climeworks AG"], "named") and facts("ok")[3] == ""
     # Read, and it states its dates: naming no applicant is not a failure to read.
-    names, status, dates, why = facts("nobody")
+    names, status, dates, why, _title = facts("nobody")
     assert (names, status, why) == ([], "none", "") and dates["publication"] == date(2012, 5, 15)
 
 

@@ -699,21 +699,38 @@ class RetrievalShortfall(BaseModel):
         return self
 
 
+_CheckedAgent = Literal["academic", "patent", "market", "writer", "reviewer", "scorer"]
+_CheckCode = Literal[
+    "analysis_format",
+    "finding_without_sources",
+    "unknown_source_ids",
+    "duplicate_ids",
+    "estimate_without_limitations",
+    "correction_plan",
+    "report_shortened",
+    "score_source_ids",
+    "score_without_sources",
+    "score_wrong_domain",
+    "score_citation_form",
+    "score_patent_claim",
+    "other",
+]
+
+
 class QualityCheckFailure(BaseModel):
     """The agent whose answer failed its check on every attempt, and which check."""
 
-    agent: Literal["academic", "patent", "market", "writer", "reviewer", "scorer"]
-    check: Literal[
-        "analysis_format",
-        "finding_without_sources",
-        "unknown_source_ids",
-        "duplicate_ids",
-        "estimate_without_limitations",
-        "correction_plan",
-        "report_shortened",
-        "other",
-    ]
+    agent: _CheckedAgent
+    check: _CheckCode
     attempts: int = Field(strict=True, ge=1, le=10)
+
+
+class RejectedAnswers(BaseModel):
+    """How many of one agent's answers one check rejected."""
+
+    agent: _CheckedAgent
+    check: _CheckCode
+    count: int = Field(strict=True, ge=1)
 
 
 _QUALITY_CHECK_FAILURE_DESCRIPTION = (
@@ -810,6 +827,12 @@ class RunProgress(BaseModel):
     )
     quality_check_failure: QualityCheckFailure | None = Field(
         default=None, description=_QUALITY_CHECK_FAILURE_DESCRIPTION,
+    )
+    rejected_answers: list[RejectedAnswers] | None = Field(
+        default=None,
+        description="For a completed or failed run, how many answers each check rejected, by agent, "
+                    "including those that passed on a later attempt. Empty when none was rejected, null "
+                    "when the run saved no record. The messages and the answers are not returned.",
     )
     error_code: str | None = Field(
         default=None,
@@ -1356,6 +1379,10 @@ class RunSummary(BaseModel):
                     "requester holds ACCESS_CODE_ADMIN; every other viewer's "
                     "list is already scoped to their own code alone.",
     )
+    started_by_token: str | None = Field(
+        default=None,
+        description="The name, at that moment, of the access token that started or resumed this run. Null when no "
+                    "token did, and on another account's run in an administrator's list.")
 
 
 class ActiveRun(BaseModel):
@@ -2034,6 +2061,35 @@ class AccessTokenList(BaseModel):
     """Active access tokens belonging to the signed-in account."""
 
     tokens: list[AccessTokenSummary]
+
+
+class WebhookChange(BaseModel):
+    """Body for PUT /api/auth/webhook: the address to tell when an assessment ends."""
+
+    # No limits here: a refused address answers webhook_address_refused, whatever is wrong with it.
+    address: str = Field(description="An https address on port 443 that leads to public IPv4 addresses, "
+                                     "at most 500 characters.")
+    password: str = Field(max_length=200, description="Current account password, confirmed before the address is saved.")
+
+
+class WebhookSaved(BaseModel):
+    """Returned once when an address is saved; includes its signing secret."""
+
+    address: str
+    secret: str = Field(description="Signing secret (`whsec_`, Standard Webhooks), shown once.")
+
+
+class WebhookStatus(BaseModel):
+    """The address saved with the account, without its secret. All null when there is none."""
+
+    address: str | None = None
+    last_tried_at: AwareDatetime | None = None
+    last_result: Literal["received", "not_accepted", "timed_out", "no_connection", "address_refused"] | None = Field(
+        default=None,
+        description="`received`: an answer from 200 to 299. `not_accepted`: any other answer, redirects included. "
+                    "`no_connection`: also when the certificate is not valid for the name. "
+                    "`address_refused`: the address no longer meets the rules, or its name leads nowhere.")
+    last_status: int | None = Field(default=None, description="The HTTP status of the answer, when there was one.")
 
 
 class KeyCheckRequest(BaseModel):

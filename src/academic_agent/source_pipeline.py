@@ -159,6 +159,12 @@ _SOFTWARE_AI_MARKERS: tuple[str, ...] = (
     "software as a service", "cloud platform",
 )
 
+# Require an AI program term, not merely AI used in another industry.
+_SOFTWARE_AI_PROGRAM_PATTERN = re.compile(
+    r"\b(?:ai|artificial intelligence)(?:[- ](?:based|driven|powered|enabled|assisted))?[ -](?:[\w-]+ ){0,3}?"
+    r"(?:models?|software|algorithms?|agents?|assistants?|chatbots?|forecasting|prediction)\b"
+)
+
 
 def _is_medical_finding(lowered_topic: str) -> bool:
     """Identify human disease screening, diagnosis or imaging in a lower-cased topic."""
@@ -184,18 +190,19 @@ def _detect_weight_profile(topic: str) -> str:
         return "material_science"
     if any(m in t for m in _CLEAN_TECH_MARKERS):
         return "clean_tech"
-    if any(m in t for m in _SOFTWARE_AI_MARKERS):
+    if any(m in t for m in _SOFTWARE_AI_MARKERS) or _SOFTWARE_AI_PROGRAM_PATTERN.search(t):
         return "software_ai"
     return "industrial"
 SearchFunction = Callable[[str], dict[str, Any]]
 UrlChecker = Callable[[str], tuple[bool, str]]
 PageDater = Callable[[str, date], tuple[date | None, str]]
 # (names, status) or, from the page reader, (names, status, dates, why the page
-# was not read); a shorter lookup still names applicants, and dates nothing or
-# gives no reason.
+# was not read, English title); a shorter lookup still names applicants, and
+# dates nothing, gives no reason or has no title.
 ApplicantLookup = Callable[
     [str],
-    "tuple[list[str], str] | tuple[list[str], str, dict[str, date]] | tuple[list[str], str, dict[str, date], str]",
+    "tuple[list[str], str] | tuple[list[str], str, dict[str, date]] | tuple[list[str], str, dict[str, date], str]"
+    " | tuple[list[str], str, dict[str, date], str, str]",
 ]
 
 _DOI_PATTERN = re.compile(r"10\.\d{4,9}/[-._;()/:A-Z0-9]+", re.IGNORECASE)
@@ -802,7 +809,7 @@ _AUDIT_MARK = re.compile(
     r"^\[(?P<mark>OA-Recent-Abstract|OA-Recent|OA-Cited|OA-Syn|S2|PubMed|PubMed-MeSH: ?(?P<terms>[^\]]*)|arXiv|Lens\.org"
     r"|OA-Syn:.*|OA-Cluster:[^\]]*|OA-Snowball|Relaxed-Title-Gate|Serper-Fallback"
     r"|Relevance-Filter|Relevance-Recovery-Filter|Duplicate-Check|Deferred-Promotion"
-    r"|Page-Dates|Patent-Applicants|Patent-Dates)\](?: (?P<phrase>.*))?$", re.S)
+    r"|Page-Dates|Patent-Titles|Patent-Applicants|Patent-Dates)\](?: (?P<phrase>.*))?$", re.S)
 _SEARCHED_IN = {
     "OA-Recent": "OpenAlex, newest first",
     "OA-Recent-Abstract": "OpenAlex, title and abstract, newest first",
@@ -1100,6 +1107,71 @@ def _clean_text(value: str) -> str:
     return " ".join(html.unescape(_TAG_PATTERN.sub(" ", value)).split())
 
 
+# The signs that titles and abstracts use most. Greek letters stand apart because
+# TeX drops the space after them: "\mu m" is a micrometre.
+_LATEX_LETTERS = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε",
+    "zeta": "ζ", "eta": "η", "theta": "θ", "kappa": "κ", "lambda": "λ", "mu": "µ", "nu": "ν",
+    "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "phi": "φ", "varphi": "φ",
+    "chi": "χ", "psi": "ψ", "omega": "ω", "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ",
+    "Lambda": "Λ", "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+}
+_LATEX_SIGNS = {
+    "approx": "≈", "sim": "~", "simeq": "≃", "equiv": "≡", "propto": "∝", "pm": "±", "mp": "∓",
+    "times": "×", "cdot": "·", "div": "÷", "geq": "≥", "ge": "≥", "leq": "≤", "le": "≤",
+    "neq": "≠", "ne": "≠", "gg": "≫", "ll": "≪", "gtrsim": "≳", "lesssim": "≲", "gt": ">",
+    "lt": "<", "infty": "∞", "to": "→", "rightarrow": "→", "degree": "°",
+}
+# A formula has no space just inside its dollar signs, and no digit follows the
+# closing one unless the formula holds a "\", "^" or "_". So "$5 to $10" and
+# "$1,000-$5,000" are money. An escaped character outside a formula stands for itself.
+_LATEX_PATTERN = re.compile(
+    r"\\(?P<escaped>[%$&_#])"
+    r"|\$\$(?P<display>(?:\\.|[^$\\])+)\$\$"
+    r"|\\\((?P<inline>(?:\\[^()]|[^\\])+)\\\)"
+    r"|\$(?![\s$])(?P<dollar>(?:\\.|[^$\\])+)(?<!\s)\$(?!\d)"
+    r"|\$(?![\s$])(?=[^$]*[\\^_])(?P<marked>(?:\\.|[^$\\])+)(?<!\s)\$"
+)
+_LATEX_COMMAND = re.compile(r"\\([A-Za-z]+)(\s*)")
+_LATEX_UPRIGHT = re.compile(r"\\(?:mathrm|mathbf|mathit|mathsf|text|textrm|textbf|textit)\s*\{([^{}]*)\}")
+# Only a plain group may lose its braces: "x^{a+b}" without them would read as
+# x^a + b, and "10_{3}" without its "_" as 103.
+_LATEX_SUPERSCRIPT = re.compile(r"\^\s*\{\s*([-+−]?[^\W_]+(?:\.\d+)?[-+−]?)\s*\}(?!\d)")
+_LATEX_SUBSCRIPT = re.compile(r"(?<!\d)_\s*(?:\{\s*([^\W_]+(?:[.,][^\W_]+)*)\s*\}|([^\W_]))")
+
+
+def _latex_command(match: re.Match[str]) -> str:
+    name, space = match.groups()
+    if name in _LATEX_LETTERS:
+        return _LATEX_LETTERS[name] + (space if not match.string[match.end():match.end() + 1].isalpha() else "")
+    return _LATEX_SIGNS[name] + space if name in _LATEX_SIGNS else match.group()
+
+
+def _plain_formula(match: re.Match[str]) -> str:
+    if match["escaped"]:
+        return match["escaped"]
+    text = match["display"] or match["inline"] or match["dollar"] or match["marked"]
+    text = re.sub(r"\^\s*(?:\\circ(?![A-Za-z])|\{\s*\\circ\s*\})", "°", text)
+    text = re.sub(r"\\[,;: ]|~", " ", text).replace("{,}", ",")
+    previous = None
+    while text != previous:
+        previous = text
+        text = _LATEX_UPRIGHT.sub(r"\1", text)
+        text = _LATEX_COMMAND.sub(_latex_command, text)
+        text = _LATEX_SUPERSCRIPT.sub(r"^\1", text)
+        text = _LATEX_SUBSCRIPT.sub(lambda part: part[1] or part[2], text)
+    # Half a formula in plain characters could say something else, so one with an
+    # unknown command or a brace left in it stays as it was.
+    if re.search(r"[\\{}_]", re.sub(r"\\[%$&_#]", "", text)):
+        return match.group()
+    return " ".join(re.sub(r"\\([%$&_#])", r"\1", text).split())
+
+
+def _plain_latex(text: str) -> str:
+    """Write the simple LaTeX in a paper's title or abstract as plain characters."""
+    return _LATEX_PATTERN.sub(_plain_formula, text)
+
+
 def _safe_summary(snippet: str, title: str) -> str:
     """Build an evidence_summary that EvidenceSource will accept.
 
@@ -1169,7 +1241,7 @@ def _extract_doi(*values: str) -> str | None:
 def _crossref_title(item: dict[str, Any]) -> str:
     titles = item.get("title")
     if isinstance(titles, list) and titles:
-        return _clean_text(str(titles[0]))
+        return _plain_latex(_clean_text(str(titles[0])))
     return ""
 
 
@@ -1447,6 +1519,17 @@ def _academic_content_words(text: str) -> list[str]:
     ]
 
 
+def _academic_ai_pairs(phrase: str) -> set[tuple[str, str]]:
+    """Pairs of "AI" with the content word before it and the one after it."""
+    words = _WORD_PATTERN.findall(phrase.lower())
+    pairs = set()
+    for index, word in enumerate(words):
+        if word == "ai":
+            pairs.update((before, "ai") for before in _academic_content_words(" ".join(words[:index]))[-1:])
+            pairs.update(("ai", after) for after in _academic_content_words(" ".join(words[index + 1:]))[:1])
+    return pairs
+
+
 def _academic_phrase_matches(title: str, phrase: str) -> bool:
     """_title_matches_topic's test on stemmed words of three or more letters.
 
@@ -1454,9 +1537,12 @@ def _academic_phrase_matches(title: str, phrase: str) -> bool:
     adjacent in the phrase must also be adjacent in the title. Title word
     pairs for the adjacency check exclude "based" (``_ACADEMIC_EXTRA_STOPWORDS``)
     so compounds such as "lipid-based nanoparticles" keep "lipid" and
-    "nanoparticles" adjacent while leaving the shared-word count unchanged;
-    this departs from frozen R5 and changed none of the 494 replayed
-    decisions.
+    "nanoparticles" adjacent, and "X of Y" in the title also counts as the
+    pair "Y X" ("extraction of uranium" matches "uranium extraction"), while
+    the shared-word count is unchanged; both depart from frozen R5 and changed
+    none of the 494 replayed decisions. So does one more pair: "AI" and the
+    word next to it in the phrase ("AI weather") can meet the adjacency check
+    as well. "AI" still doesn't count as a shared word.
     """
     phrase_words = _academic_content_words(phrase)
     if not phrase_words:
@@ -1468,12 +1554,17 @@ def _academic_phrase_matches(title: str, phrase: str) -> bool:
     if len(set(phrase_words)) >= 3:
         pair_words = [word for word in title_words if word not in _ACADEMIC_EXTRA_STOPWORDS]
         title_bigrams = set(zip(pair_words, pair_words[1:], strict=False))
+        title_bigrams.update(
+            (right, left)
+            for left, mid, right in zip(pair_words, pair_words[1:], pair_words[2:], strict=False)
+            if mid == "of"
+        )
         matched_pairs = [
             pair
             for pair in zip(phrase_words, phrase_words[1:], strict=False)
             if pair[0] in overlap and pair[1] in overlap
         ]
-        if matched_pairs and not any(pair in title_bigrams for pair in matched_pairs):
+        if matched_pairs and title_bigrams.isdisjoint([*matched_pairs, *_academic_ai_pairs(phrase)]):
             return False
     return True
 
@@ -1682,7 +1773,7 @@ def _resolve_crossref_item(
     result: dict[str, Any],
     crossref: CrossrefClient,
 ) -> tuple[dict[str, Any] | None, str]:
-    title = _clean_text(str(result.get("title", "")))
+    title = _plain_latex(_clean_text(str(result.get("title", ""))))
     link = str(result.get("link", ""))
     snippet = str(result.get("snippet", ""))
 
@@ -1755,7 +1846,7 @@ def _academic_source(
         )
 
     abstract = item.get("abstract")
-    crossref_abstract = _clean_text(abstract) if isinstance(abstract, str) else ""
+    crossref_abstract = _plain_latex(_clean_text(abstract)) if isinstance(abstract, str) else ""
     snippet = str(result.get("snippet", ""))
     if (
         len(crossref_abstract) < _ABSTRACT_MIN_CHARS
@@ -2022,7 +2113,7 @@ def _academic_source_from_openalex(
     user_topic: str = "",
     title_gate: Callable[[str, str, str], bool] | None = None,
 ) -> tuple[EvidenceSource | None, str]:
-    title = _clean_text(str(work.get("title") or ""))
+    title = _plain_latex(_clean_text(str(work.get("title") or "")))
     doi_raw = str(work.get("doi") or "").lower().strip()
     # OpenAlex returns DOIs as full URLs: "https://doi.org/10.xxxx/..."
     if doi_raw.startswith("https://doi.org/"):
@@ -2056,7 +2147,7 @@ def _academic_source_from_openalex(
         else:
             return None, f"OpenAlex title not relevant to topic: {title!r}"
 
-    abstract = _openalex_abstract(work)
+    abstract = _plain_latex(_openalex_abstract(work))
     unanswered: str | None = None
     if len(abstract) < 60 and s2_client is not None:
         # OpenAlex serves no abstract for Elsevier works. Measured 2026-11-27
@@ -2073,6 +2164,7 @@ def _academic_source_from_openalex(
             fetched, unanswered = lookup(doi)
         else:
             fetched = s2_client.get_abstract_by_doi(doi)
+        fetched = _plain_latex(fetched)
         abstract = fetched if len(fetched) >= len(abstract) else abstract
     if len(abstract) < 60:
         if unanswered:
@@ -2181,8 +2273,8 @@ def _academic_source_from_s2(
     user_topic: str = "",
     title_gate: Callable[[str, str, str], bool] | None = None,
 ) -> tuple[EvidenceSource | None, str]:
-    title = _clean_text(str(paper.get("title") or ""))
-    abstract = _clean_text(str(paper.get("abstract") or ""))
+    title = _plain_latex(_clean_text(str(paper.get("title") or "")))
+    abstract = _plain_latex(_clean_text(str(paper.get("abstract") or "")))
     external_ids = paper.get("externalIds") or {}
     doi = str(external_ids.get("DOI") or "").lower().strip()
 
@@ -2255,8 +2347,8 @@ def _academic_source_from_arxiv(
     user_topic: str = "",
     title_gate: Callable[[str, str, str], bool] | None = None,
 ) -> tuple["EvidenceSource | None", str]:
-    title    = _clean_text(record.get("title") or "")
-    abstract = _clean_text(record.get("abstract") or "")
+    title    = _plain_latex(_clean_text(record.get("title") or ""))
+    abstract = _plain_latex(_clean_text(record.get("abstract") or ""))
     arxiv_url = str(record.get("arxiv_url") or "").strip()
     doi       = str(record.get("doi") or "").strip()
     pub_date_str = str(record.get("pub_date") or "")
@@ -2334,8 +2426,8 @@ def _academic_source_from_pubmed(
     user_topic: str = "",
     title_gate: Callable[[str, str, str], bool] | None = None,
 ) -> tuple["EvidenceSource | None", str]:
-    title    = _clean_text(record.get("title") or "")
-    abstract = _clean_text(record.get("abstract") or "")
+    title    = _plain_latex(_clean_text(record.get("title") or ""))
+    abstract = _plain_latex(_clean_text(record.get("abstract") or ""))
     doi      = str(record.get("doi") or "").lower().strip()
     pmid     = str(record.get("pmid") or "").strip()
     journal  = str(record.get("journal") or "PubMed").strip()
@@ -3222,6 +3314,23 @@ def _patent_title_score(title: str, topic: str, *, aliases: Sequence[str] = ()) 
     return max(_patent_title_score_for(title, phrase) for phrase in (topic, *aliases) if phrase)
 
 
+def _patent_title_rejection(title: str, topic: str, aliases: Sequence[str], typed_topic: str = "") -> str | None:
+    """Why a web patent's title is off topic, or None when it is on topic.
+
+    ``typed_topic`` is the topic in the reader's own language, where it has one.
+    """
+    score = _patent_title_score(title, topic, aliases=aliases)
+    if score < 2 and not _title_names_typed_topic(title, typed_topic):
+        return f"patent title not relevant to topic (score {score}): {title!r}"
+    # Reject patents targeting the opposite electrode when the topic
+    # is electrode-specific (e.g. "anode" topic → reject cathode patents).
+    keywords, words = _topic_keywords(topic), _normalise_text(title)
+    for wanted, other in (("anode", "cathode"), ("cathode", "anode")):
+        if wanted in keywords and other not in keywords and other in words and wanted not in words:
+            return f"patent targets {other}, topic focuses on {wanted}: {title!r}"
+    return None
+
+
 def _patent_title_score_for(title: str, topic: str) -> int:
     """Keep a negated battery noun from supplying a patent relevance match."""
     keywords = _topic_keywords(topic)
@@ -3334,6 +3443,48 @@ def _relevance_score(
     return score
 
 
+# Pairs of Chinese characters that say nothing about a topic (#1767).
+_COMMON_CHINESE_PAIRS: frozenset[str] = frozenset((
+    "系统", "方法", "装置", "设备", "应用", "用于", "一种", "及其", "制备", "材料", "技术",
+    "使用", "基于", "智能", "自动", "分析", "检测", "处理", "控制", "数据", "模型", "学习",
+    "深度", "研究", "工艺", "生产", "制造", "结构", "工业", "高效", "新型", "早期",
+    "図像", "图像", "識別",
+))
+_CHINESE_RUN = re.compile(r"[\u4e00-\u9fff]{2,}")
+_KATAKANA_WORD = re.compile(r"[\u30a1-\u30fa\u30fc]{3,}")
+_KOREAN_WORD = re.compile(r"[\uac00-\ud7a3]{2,}")
+_CYRILLIC_WORD = re.compile(r"[\u0400-\u04ff]{6,}")
+
+
+def _native_terms(text: str) -> frozenset[str]:
+    """The terms of a title or a typed topic that isn't in Latin letters.
+
+    Every pair of neighbouring Chinese characters but the common ones, Katakana
+    words of three or more characters, Korean words of two or more, and the
+    first six letters of Cyrillic words, which leaves out most case endings.
+    Latin text gives none.
+    """
+    text = unicodedata.normalize("NFKC", text)
+    pairs = {
+        run[i:i + 2] for run in _CHINESE_RUN.findall(text) for i in range(len(run) - 1)
+    }
+    return frozenset(
+        (pairs - _COMMON_CHINESE_PAIRS)
+        | set(_KATAKANA_WORD.findall(text))
+        | set(_KOREAN_WORD.findall(text))
+        | {word[:6].lower() for word in _CYRILLIC_WORD.findall(text)}
+    )
+
+
+def _title_names_typed_topic(title: str, typed_topic: str) -> bool:
+    """Whether a title shares two terms with the topic as the reader typed it.
+
+    The other gates compare a title with the English search phrase, so a title
+    in the reader's own language could not pass them, however well it fits.
+    """
+    return len(_native_terms(title) & _native_terms(typed_topic)) >= 2
+
+
 def _filter_by_relevance(
     sources: list["EvidenceSource"],
     topic: str,
@@ -3342,6 +3493,7 @@ def _filter_by_relevance(
     *,
     skip_domain_filter: bool = False,
     aliases: Sequence[str] = (),
+    typed_topic: str = "",
 ) -> tuple[list["EvidenceSource"], list[tuple["EvidenceSource", int]]]:
     """Filter low-relevance sources and sort survivors by relevance score descending.
 
@@ -3367,6 +3519,9 @@ def _filter_by_relevance(
     titles name inventions rather than their setting; market sources commonly
     use industry shorthand such as "PV" instead of "photovoltaic". Neither
     should acquire these gates.
+
+    typed_topic: the topic in the reader's own language. A source whose title
+    names it scores at least min_score, just enough to stay.
     """
     topic_variants = tuple(dict.fromkeys((topic, *aliases)))
     topic_specific_words = _topic_specific_words(topic)
@@ -3395,7 +3550,8 @@ def _filter_by_relevance(
             (
                 source,
                 max(
-                    _relevance_score(source, *profile) for profile in scoring_profiles
+                    *(_relevance_score(source, *profile) for profile in scoring_profiles),
+                    min_score if _title_names_typed_topic(source.title, typed_topic) else -1,
                 ),
             )
             for source in sources
@@ -3884,6 +4040,28 @@ def _market_query_limits(
     return limits
 
 
+_SHORT_QUERY_TRAILING_WORDS = frozenset({
+    "a", "an", "and", "as", "at", "by", "for", "from", "in", "into",
+    "of", "on", "or", "the", "through", "to", "using", "via", "with",
+})
+
+
+def _trim_short_query(text: str) -> str:
+    """Remove trailing joining words and punctuation from a shortened query."""
+    words = text.split()
+    if not words:
+        return ""
+    while len(words) > 1:
+        last = words[-1].rstrip(",;:")
+        if not last or last.lower() in _SHORT_QUERY_TRAILING_WORDS:
+            words.pop()
+        else:
+            words[-1] = last
+            break
+    words[-1] = words[-1].rstrip(",;:") or words[-1]
+    return " ".join(words)
+
+
 def _queries(
     topic: str,
     *,
@@ -3896,11 +4074,11 @@ def _queries(
     # Short-form topic for patent/market search: strip parenthetical qualifiers
     # and take the first N words so queries are search-engine-friendly.
     _pat_clean = re.sub(r"\s*\([^)]*\)", "", topic).strip()
-    _pat_short = _patent_keywords(_pat_clean, 4)
+    _pat_short = _trim_short_query(_patent_keywords(_pat_clean, 4))
     # Market short: 6 content words — specific enough to find sector reports
     # without including metric clauses (e.g. "improving X by 12.1%") that
     # appear in no market report.
-    _mkt_short = " ".join(_pat_clean.split()[:6])
+    _mkt_short = _trim_short_query(" ".join(_pat_clean.split()[:6]))
     component_terms = _component_terms(components)
     # Espacenet is not searched. Its pages reach the search engine with page
     # titles ("Espacenet – search results", "Classification search -
@@ -4223,10 +4401,15 @@ def _collect_domain(
     research_aliases: Sequence[str] = (),
     query_limits: Mapping[str, int] | None = None,
     user_topic: str = "",
+    typed_topic: str = "",
     market_kept: Sequence[EvidenceSource] = (),
     product_pages_first: Collection[str] = (),
+    foreign_titles: list[EvidenceSource] | None = None,
 ) -> tuple[list[EvidenceSource], list[SearchAudit]]:
     """Collect one domain's sources from web search.
+
+    ``foreign_titles`` receives the patents rejected for a title in another
+    script whose page can be looked up, for _add_patents_by_english_title().
 
     ``market_kept`` is what an earlier market pass of the same run already
     holds. The company-news and native-language passes collect for the same
@@ -4235,6 +4418,8 @@ def _collect_domain(
     ``academic_titles`` holds only this run's academic titles, kept separate
     from ``blocked_titles`` so whole-title matching never drops a market source
     for matching another market source.
+    ``typed_topic`` is the topic in the reader's own language: a patent or
+    market title that names it passes the gates that read English words.
     """
     prefix = {"academic": "A", "patent": "P", "market": "M"}[domain]
     accepted: list[EvidenceSource] = []
@@ -4388,34 +4573,18 @@ def _collect_domain(
                 source.evidence_summary, research_topic,
                 title=source.title,
                 url=str(source.url) if source.url is not None else "",
-            ):
+            ) and not _title_names_typed_topic(source.title, typed_topic):
                 audit.rejected_reasons.append(
                     f"market summary lacks core topic keywords: {source.title!r}"
                 )
                 continue
             if domain == "patent" and _pat_kws:
-                _title_norm = _normalise_text(source.title)
-                _tscore = _patent_title_score(source.title, research_topic, aliases=research_aliases)
-                if _tscore < 2:
-                    audit.rejected_reasons.append(
-                        f"patent title not relevant to topic"
-                        f" (score {_tscore}): {source.title!r}"
-                    )
+                off_topic = _patent_title_rejection(source.title, research_topic, research_aliases, typed_topic)
+                if off_topic is not None:
+                    audit.rejected_reasons.append(off_topic)
+                    if foreign_titles is not None and _title_in_another_script(source):
+                        foreign_titles.append(source)
                     continue
-                # Reject patents targeting the opposite electrode when the topic
-                # is electrode-specific (e.g. "anode" topic → reject cathode patents).
-                if "anode" in _pat_kws and "cathode" not in _pat_kws:
-                    if "cathode" in _title_norm and "anode" not in _title_norm:
-                        audit.rejected_reasons.append(
-                            f"patent targets cathode, topic focuses on anode: {source.title!r}"
-                        )
-                        continue
-                elif "cathode" in _pat_kws and "anode" not in _pat_kws:
-                    if "anode" in _title_norm and "cathode" not in _title_norm:
-                        audit.rejected_reasons.append(
-                            f"patent targets anode, topic focuses on cathode: {source.title!r}"
-                        )
-                        continue
             locator = source.doi or str(source.url)
             document = _document_keys(source)
             if locator.lower() in seen_locators or document & seen_documents:
@@ -4721,7 +4890,7 @@ def _collect_academic_primary(
     syn_works_map = {syn: _safe(f, f"OA-Syn:{syn[:20]}") for syn, f in syn_futures.items()}
 
     names = _topic_names(
-        topic, (_clean_text(str(work.get("title") or "")) for work in recent_works + cited_works),
+        topic, (_plain_latex(_clean_text(str(work.get("title") or ""))) for work in recent_works + cited_works),
     ) if names_from_titles else frozenset()
 
     # ── Phase 2: fill in priority order ───────────────────────────────────────
@@ -4773,6 +4942,13 @@ def _collect_academic_primary(
     cited_fallback  = [w for w in cited_works if (p := _openalex_published_date(w)) is not None and p < _cited_cutoff]
     _fill_oa(cited_preferred + cited_fallback, cited_audit, limit=maximum_sources)
 
+    def _alias_title_gate(title: str, alias: str, gate_user_topic: str) -> bool:
+        # A paper found by another name may say the topic's own words instead:
+        # "cultured meat" in the title, "cultivated meat" in the name (#1884).
+        return any(
+            _academic_title_matches(title, phrase, gate_user_topic) for phrase in (alias, topic)
+        )
+
     # Synonym expansion (each synonym adds a separate audit row)
     for syn, syn_works in syn_works_map.items():
         if len(accepted) >= maximum_sources:
@@ -4783,7 +4959,9 @@ def _collect_academic_primary(
             result_count=len(syn_works),
         )
         audits.append(syn_audit)
-        _fill_oa(syn_works, syn_audit, limit=maximum_sources, match_topic=syn)
+        _fill_oa(
+            syn_works, syn_audit, limit=maximum_sources, match_topic=syn, title_gate=_alias_title_gate,
+        )
 
     # S2 / PubMed / arXiv supplements when still short
     s2_audit: SearchAudit | None = None
@@ -5110,6 +5288,105 @@ def _ask_in_turn(lookup: ApplicantLookup, links: list[str]) -> "list[Future[Any]
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     return answers
+
+
+class _PatentPages:
+    """A page lookup for one run: no page is read twice, and none after a refusal."""
+
+    def __init__(self, lookup: ApplicantLookup) -> None:
+        self._lookup = lookup
+        self._answers: dict[str, Any] = {}
+        self._refused = False
+
+    def __call__(self, url: str) -> Any:
+        page = google_patents_url(url) or url
+        if page not in self._answers:
+            if self._refused:
+                return [], "unreadable", {}, NOT_ASKED, ""
+            answer = self._lookup(url)
+            _names, status, *extra = answer
+            self._refused = status == "unreadable" and len(extra) > 1 and is_refusal(extra[1])
+            self._answers[page] = answer
+        return self._answers[page]
+
+
+# A patent found with a Chinese or Japanese title shares no word with the English
+# topic, so it was rejected unread: 149 of 3,042 title rejections in the saved
+# runs (#1886). Its Google Patents page has an English title.
+_ENGLISH_TITLE_PAGES = 6
+
+
+def _title_in_another_script(source: EvidenceSource) -> bool:
+    """Whether a patent's title is not in Latin script and its page can be looked up."""
+    from academic_agent.language import detect_language
+
+    return (not detect_language(source.title).startswith("en")
+            and source.url is not None and google_patents_url(str(source.url), source.title) is not None)
+
+
+def _add_patents_by_english_title(
+    patents: list[EvidenceSource],
+    candidates: list[EvidenceSource],
+    free: int,
+    topic: str,
+    aliases: Sequence[str],
+    lookup: ApplicantLookup,
+) -> SearchAudit | None:
+    """Fill free patent places with candidates whose page gives an English title on the topic.
+
+    Adds to patents and returns the audit row, or None when no page was asked for.
+    """
+    def family(source: EvidenceSource, others: Sequence[EvidenceSource]) -> EvidenceSource | None:
+        return next((other for other in others
+                     if same_invention(source.title, str(source.url), other.title,
+                                       str(other.url) if other.url else None)), None)
+
+    pending: list[EvidenceSource] = []
+    for source in candidates:
+        if len(pending) < _ENGLISH_TITLE_PAGES and family(source, (*patents, *pending)) is None:
+            pending.append(source)
+    if free <= 0 or not pending:
+        return None
+    links = [google_patents_url(str(source.url), source.title) or str(source.url) for source in pending]
+    added: list[str] = []
+    notes: list[str] = []
+    titles = 0
+    for source, link, answer in zip(pending, links, _ask_in_turn(lookup, links), strict=True):
+        number = publication_number(link) or link
+        if isinstance(answer, str):
+            notes.append(f"{number}: {answer.replace('no applicant found', 'no title found')}")
+            continue
+        if answer.exception() is not None:
+            notes.append(f"{number}: page could not be read")
+            continue
+        _names, status, *extra = answer.result()
+        title = extra[2] if len(extra) > 2 else ""
+        if not title:
+            why = extra[1] if len(extra) > 1 else ""
+            notes.append(f"{number}: no title found ({status})" + (f"; {why}" if why else ""))
+            continue
+        titles += 1
+        english = source.model_copy(update={"title": f"{number} - {title}"})
+        reason = _patent_title_rejection(english.title, topic, aliases)
+        if reason is None and (kept := family(english, patents)) is not None:
+            reason = (f"duplicate patent family (same invention as "
+                      f"{publication_number(str(kept.url), kept.title)}): {english.title}")
+        if reason is None and free <= 0:
+            reason = f"no free place: {english.title!r}"
+        if reason is not None:
+            notes.append(reason)
+            continue
+        free -= 1
+        english.source_id = f"P{len(patents) + 1}"
+        patents.append(english)
+        added.append(english.source_id)
+    return SearchAudit(
+        domain="patent",
+        query=f"[Patent-Titles] English title from {titles} of {len(pending)} Google Patents pages",
+        result_count=len(pending),
+        accepted_source_ids=added,
+        rejected_reasons=notes,
+    )
 
 
 def _name_patent_applicants(
@@ -5571,6 +5848,7 @@ def collect_source_collection(
     # ── Patents: Lens.org primary → Serper fallback ───────────────────────────
     patents: list[EvidenceSource] = []
     patent_audits: list[SearchAudit] = []
+    patent_pages = _PatentPages(patent_applicant_lookup)
     lens_client = lens if lens is not None else LensPatentClient()
     if lens_client.api_key:
         seen_lens_ids: set[str] = set()
@@ -5643,6 +5921,7 @@ def collect_source_collection(
     if _gp_remaining > 0:
         _SUPPLEMENT_SLOTS = 3
         _gp_slots = _gp_remaining if not patents else min(_SUPPLEMENT_SLOTS, _gp_remaining)
+        _foreign_titles: list[EvidenceSource] = []
         try:
             serper_patents, serper_patent_audits = _collect_domain(
                 "patent",
@@ -5653,6 +5932,8 @@ def collect_source_collection(
                 maximum_sources=_gp_slots,
                 blocked_titles={p.title for p in patents},
                 research_aliases=topic_synonyms,
+                typed_topic=native_topic or "",
+                foreign_titles=_foreign_titles,
             )
         except SourceCollectionError as exc:
             # minimum_sources=0 means this cannot raise for finding too little;
@@ -5663,6 +5944,12 @@ def collect_source_collection(
             serper_patents, serper_patent_audits = [], getattr(exc, "audits", [])
         patent_audits.extend(serper_patent_audits)
         patents.extend(serper_patents)
+        _title_audit = _add_patents_by_english_title(
+            patents, _foreign_titles, _gp_slots - len(serper_patents),
+            normalized_topic, topic_synonyms, patent_pages,
+        )
+        if _title_audit is not None:
+            patent_audits.append(_title_audit)
 
     all_audits.extend(patent_audits)
 
@@ -5695,6 +5982,7 @@ def collect_source_collection(
             academic_titles=academic_titles,
             query_limits=_market_query_limits(query_map["market"], plan.components),
             product_pages_first=ema_queries if ema_first else (),
+            typed_topic=native_topic or "",
         )
     except SourceCollectionError as exc:
         # Losing the market domain used to lose the whole run, including the
@@ -5745,6 +6033,7 @@ def collect_source_collection(
                 blocked_titles=academic_titles | {src.title for src in market},
                 academic_titles=academic_titles,
                 market_kept=market,
+                typed_topic=native_topic or "",
             )
             all_audits.extend(_cn_audits)
             for _cn in _cn_sources:
@@ -5780,6 +6069,7 @@ def collect_source_collection(
                 blocked_titles=academic_titles | {src.title for src in market},
                 academic_titles=academic_titles,
                 market_kept=market,
+                typed_topic=native_topic or "",
             )
             all_audits.extend(native_market_audits)
             market.extend(native_market)
@@ -5861,14 +6151,14 @@ def collect_source_collection(
     # application domain, so the -1 rule would drop it — and -1 is excluded even
     # by the min_keep fallback, which is how a topic ended up with zero patents.
     patents, _pat_removed = _filter_by_relevance(patents, normalized_topic, min_score=1, min_keep=1,
-                                                 skip_domain_filter=True)
+                                                 skip_domain_filter=True, typed_topic=native_topic or "")
     _record_relevance_filter(_pat_removed, "patent", all_audits, min_score=1)
 
     # An alias is the same topic in other words, and market queries use only
     # the main phrase, so the scoring is the only place the alias is used.
     market, _mkt_removed = _filter_by_relevance(
         market, normalized_topic, min_score=2, min_keep=2,
-        skip_domain_filter=True, aliases=topic_synonyms,
+        skip_domain_filter=True, aliases=topic_synonyms, typed_topic=native_topic or "",
     )
     _record_relevance_filter(_mkt_removed, "market", all_audits, min_score=2)
     if paper_seed is not None:
@@ -5890,7 +6180,7 @@ def collect_source_collection(
     page_dates_audit = _date_market_pages(market, resolved_date, page_dater)
     if page_dates_audit is not None:
         all_audits.append(page_dates_audit)
-    applicant_names, applicant_audits = _name_patent_applicants(patents, patent_applicant_lookup)
+    applicant_names, applicant_audits = _name_patent_applicants(patents, patent_pages)
     all_audits.extend(applicant_audits)
     unread_patents = (
         list(unread_patent_pages({"audit": [a.model_dump() for a in applicant_audits]})[0])

@@ -147,6 +147,56 @@ class AcademicTitleGateTests(TestCase):
             "",
         ))
 
+    def test_ai_and_the_word_next_to_it_are_a_pair(self) -> None:
+        """Seen live: "AI weather models" shared no pair with "AI weather forecasting models" (#1885)."""
+        match = pipeline._academic_title_matches
+        topic = "AI weather forecasting models for national weather services"
+        for title in (
+            "High-resolution large ensemble for extreme precipitation forecasting with multiple AI weather models",
+            "Axolotl: Generation of Area Forecast Discussions From AI Weather Models",
+            "Evaluation of AI Weather Foundation Models for PWV and ZTD Forecasting Over China",
+        ):
+            with self.subTest(title=title):
+                self.assertTrue(match(title, topic, topic))
+                self.assertFalse(match(title.replace("AI ", "Regional "), topic, topic))
+        # The word before "AI" makes a pair too.
+        self.assertTrue(match(
+            "Generative AI in the design of protein binders", "protein design with generative AI models", "",
+        ))
+
+    def test_ai_is_not_one_of_the_two_shared_words(self) -> None:
+        match = pipeline._academic_title_matches
+        topic = "AI weather forecasting models for national weather services"
+        for title in ("AI models for the stock market", "AI weather apps in the classroom"):
+            with self.subTest(title=title):
+                self.assertFalse(match(title, topic, topic))
+
+    def test_an_ai_pair_never_rejects_a_title(self) -> None:
+        # "AI drug" is not in the title, and no other pair of the phrase is shared.
+        self.assertTrue(pipeline._academic_title_matches(
+            "Drug toxicity screening with graph networks", "AI drug discovery and toxicity prediction", "",
+        ))
+
+    def test_x_of_y_in_title_matches_y_x_pair(self) -> None:
+        """'extraction of uranium' in a title satisfies the topic pair 'uranium extraction'."""
+        topic = "Amidoxime-based adsorbent materials for uranium extraction from seawater"
+        self.assertTrue(pipeline._academic_title_matches(
+            "Amidoximated cellulose microspheres synthesized via homogenous reactions "
+            "for High-Performance extraction of uranium from seawater",
+            topic,
+            "",
+        ))
+        self.assertFalse(pipeline._academic_title_matches(
+            "High-performance extraction from uranium in coastal waters",
+            topic,
+            "",
+        ))
+        self.assertFalse(pipeline._academic_title_matches(
+            "Selective uranium recovery and electrochemical extraction methods",
+            topic,
+            "",
+        ))
+
     def test_without_user_words_the_planned_phrase_decides(self) -> None:
         self.assertEqual(pipeline._academic_anchor_topic("漂浮式海上风电", "floating offshore wind energy"), "")
         title = "Efficient preliminary floating offshore wind turbine design and testing methodologies"
@@ -423,6 +473,37 @@ class AcademicElementGateTests(TestCase):
                     synonyms=synonyms, pubmed=pubmed, arxiv=arxiv,
                 )
                 self.assertEqual([source.title for source in sources], expected)
+
+    def test_a_paper_found_by_another_name_is_compared_with_the_topic_too(self) -> None:
+        """Seen live: papers that say the topic's own words were off topic (#1884)."""
+        topic = "Mass production technology for cultured meat (cellular food)"
+        aliases = [
+            "Scalable bioprocess technology for cultivated meat production",
+            "Cellular agriculture manufacturing and scale-up for cell-based food",
+        ]
+        wanted = (
+            "Structuring the Future of Cultured Meat: Hybrid Gel-Based Scaffolds for Edibility and Functionality"
+        )
+        unrelated = "Smart radio environments"
+        works = [_openalex_work(wanted), _openalex_work(unrelated, index=2)]
+        s2 = Mock(spec=pipeline.SemanticScholarClient, last_error=None)
+        pubmed = Mock(spec=pipeline.PubMedClient, last_error=None)
+        arxiv = Mock(spec=pipeline.ArxivClient, last_error=None)
+        s2.search.return_value = pubmed.search.return_value = arxiv.search.return_value = []
+        for alias in aliases:
+            with self.subTest(alias=alias):
+                self.assertFalse(pipeline._academic_title_matches(wanted, alias))
+                openalex = Mock(spec=pipeline.OpenAlexClient, last_error=None)
+                openalex.search_recent.return_value = []
+                openalex.search.side_effect = lambda query, found_by=alias, **_: works if query == found_by else []
+                openalex.fetch_referenced_works.return_value = []
+                sources, audits = pipeline._collect_academic_primary(
+                    topic, openalex, s2, _DATE, maximum_sources=6, synonyms=aliases, pubmed=pubmed, arxiv=arxiv,
+                )
+                self.assertEqual([source.title for source in sources], [wanted])
+                (audit,) = (audit for audit in audits if audit.query == f"[OA-Syn] {alias}")
+                _source, reason = pipeline._academic_source_from_openalex(works[1], "A2", _DATE, alias)
+                self.assertEqual(audit.rejected_reasons, [reason])
 
     def test_relaxed_top_up_cannot_readmit_a_conflicting_element(self) -> None:
         sodium_title = "Solid-state sodium-ion batteries"

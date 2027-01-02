@@ -265,18 +265,23 @@ publication number as 1 January, and on 60 pages sampled on 2026-10-29 none of
 audit row counts the pages read and lists the rows dated and every replacement.
 
 
-The scorecard explicitly labels market-estimate comparability as not assessed.
-Fresh/restored score artifacts include `market_comparison`; the raw
-`market_uncertainty` string remains a legacy untyped diagnostic, not verified
-USD data. A missing or null flag must not be called a comparison pass. The
-historical numeric cap and existing report prose are unchanged. See the
+For new scores, the historical numeric cap counts only amounts marked in
+US dollars (including a bare `$`) in market claims, limitations and source
+summaries. If the largest amount is more than five times the smallest, the
+market score is limited to 3.5 out of 5. The rule makes no currency conversions.
+Saved scores and their `market_uncertainty` records stay as written. Older
+records may include counts and other currencies. The scorecard still marks
+comparability as not assessed in `market_comparison`. A missing or null flag
+does not establish that the estimates are comparable. See the
 [delivery contract](results-2026-09-11-market-score-delivery-disclosure.md).
 Inside that folded disclosure the result page now lists every market-size
 figure the saved market sources state, each under the market its own source
 names (read from the source title) with the publisher and the year written
 beside it. Figures are compared only within one market, one year and one
 currency, and only to say how far they differ; across markets they are listed,
-never converted or compared, and the score is untouched. Measured on 181 saved
+never converted or compared, and the score is untouched. Somebody's own money,
+such as a budget, a funding round or the price of a company, is left out unless
+its sentence speaks of a market. Measured on 181 saved
 runs before this was added: pooling every figure gave a median 157x spread, and
 the same title-scope and year still differed 7x between firms.
 
@@ -1291,6 +1296,15 @@ headers and redirect address are never saved. Retrieval health counts these
 pages as `Patent-Pages`. See the
 [check](results-2026-10-22-patent-applicants-check.md).
 
+A patent found with a title in another script, such as Chinese, shares no word
+with the English topic. When patent places are still free after the web
+searches, the pages of at most six such patents are read, with the same rules
+and a 20-second deadline of their own, and the English title decides. The patent
+is then listed with its number and that title. A `[Patent-Titles]` audit row
+says how many pages were asked for, how many gave a title, and why the others
+did not. The applicant and the dates come from the same read. After a refusal
+here the applicants' pages are not asked for either.
+
 The PDF-domain market prelude shares the ordinary query path's previous/current
 calendar-year window. This avoids stale hard-coded years, not stale results in
 general. The report-audit detail tab displays individual coverage counts and
@@ -1781,6 +1795,59 @@ account's saved or supplied keys, never inherits administrator rights or
 operator funding, never spends free-trial runs, and is revoked whenever the
 password is changed or reset, the email address is changed, the account is
 disabled or deleted, or the account database is restored from a backup.
+
+Setting `ACCOUNT_WEBHOOKS=1` lets an account give one address that is told when
+a run of its ends (off by default; read on demand). It needs `PUBLIC_URL`, which
+the link in the request is built on. `PUT /api/auth/webhook` takes the address
+and the account's password, in a signed-in session of an account with a verified
+email address (403 `email_unverified`), and answers with the signing secret,
+once; a second `PUT` replaces both. `GET` gives the address and when it was last
+tried with what result, and `DELETE` removes it. An access token may call none
+of them. The secret is sealed like saved keys, so a changed
+`ACCOUNT_KEYS_SECRET` means nothing is sent until the address is saved again.
+The address goes wherever the account's access tokens go.
+
+A run that completed, failed, was cancelled, reached its time limit
+(`timeout`) or was stopped by a restart of the server (`failed`) is sent as:
+
+```json
+{
+  "type": "assessment.ended",
+  "timestamp": "2026-12-31T08:00:00Z",
+  "data": {
+    "run_id": "<the run's ID>",
+    "state": "completed",
+    "result_url": "https://<the site>/api/runs/<the run's ID>/result"
+  }
+}
+```
+
+`timestamp` is when the run ended. A run that a restart stopped, or whose worker
+was killed, left no such time: it is then when the server started again or
+noticed. The signature follows
+[Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md):
+`webhook-id` is the run's ID and stays the same for every try, `webhook-timestamp`
+is the time of the try in seconds, and `webhook-signature` is `v1,` and the
+base64 of the HMAC-SHA256 of `{id}.{timestamp}.{body}`. Its key is the 32 bytes
+behind `whsec_`, decoded from base64. Anyone with a run's ID can read the run, so
+whoever runs the address can read the report.
+
+An answer from 200 to 299 means received; its body isn't read. Otherwise there
+are at most three tries: at once, at least 1 minute later, and at least 10
+minutes after that, each with 10 seconds in all. The count is in the run's
+directory (`.webhook`), so a restart doesn't begin again. A run that ended more
+than a day ago, or before the address was saved, is not sent. An address that is
+removed or replaced gets no further tries, and the new one isn't told about
+earlier runs. The maintenance loop starts a round every 30 seconds unless one is
+still going, and a round sends at most five requests at once. Tries that failed
+are logged as warnings, with the account's number, the run and the result.
+
+The server calls an address that a user typed in, so these rules are checked
+when it is saved (422 `webhook_address_refused`) and again before every try:
+`https`, port 443, no user name or password, at most 500 characters, and every
+IPv4 address its name leads to is public. IPv6 isn't used. The request goes to
+an address that was checked, the certificate has to be valid for the name, and
+redirects are not followed.
 
 A deployment may also pay for a newcomer's first assessment. Since sign-up
 opened, an account has had to bring a model key and a search key from two

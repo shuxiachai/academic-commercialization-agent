@@ -8,6 +8,7 @@ from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 from academic_agent import source_pipeline
+from academic_agent.claim_grounding import check_report
 from academic_agent.credibility_notes_zh import note_in_chinese
 from academic_agent.language import TopicSearchPlan
 
@@ -18,6 +19,7 @@ from academic_agent.source_pipeline import (
     SourceCollectionError,
     _academic_source,
     _detect_weight_profile,
+    _plain_latex,
     _web_source,
     collect_source_collection,
 )
@@ -1366,6 +1368,32 @@ class WeightProfileDetectionTests(TestCase):
         self.assertEqual(_detect_weight_profile("solid-state electrolyte for lithium battery"), "material_science")
         self.assertEqual(_detect_weight_profile("graphene deposition thin film"), "material_science")
         self.assertEqual(_detect_weight_profile("catalyst synthesis route"), "material_science")
+
+    def test_ai_program_topics_use_software_weights(self):
+        """AI programs must not fall back to industrial weights."""
+        for topic in (
+            "AI weather forecasting models for national weather services",
+            "AI assistant for customer service",
+            "Artificial intelligence model for demand forecasting",
+            "AI-assisted demand forecasting",
+            "AI national seasonal rainfall models",
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(_detect_weight_profile(topic), "software_ai")
+
+    def test_ai_program_detection_preserves_other_profiles(self):
+        """AI alone is not a software marker, and other domains keep priority."""
+        for topic, expected in (
+            ("AI chips for data centers", "industrial"),
+            ("AI data center cooling", "industrial"),
+            ("Mycelium packaging with edge AI anomaly detection", "industrial"),
+            ("AI national regional seasonal rainfall models", "industrial"),
+            ("AI algorithms for tumor detection", "biomedical"),
+            ("AI model for graphene synthesis", "material_science"),
+            ("AI model for solar power", "clean_tech"),
+        ):
+            with self.subTest(topic=topic):
+                self.assertEqual(_detect_weight_profile(topic), expected)
 
     def test_industrial_default(self):
         self.assertEqual(_detect_weight_profile("quantum computing hardware"), "industrial")
@@ -4092,6 +4120,78 @@ class PatentTitleGateWordsTests(TestCase):
         )
 
 
+class NativeTitleTermTests(TestCase):
+    """A title in the reader's own language is judged by the topic as it was typed (#1767)."""
+
+    TOPIC = "harmonic reducers for robots"
+    TYPED = "机器人谐波减速器"
+    PATENT_TITLE = "一种谐波减速器及其柔轮"
+    MARKET_TITLE = "国产谐波减速器厂商扩大产能"
+
+    def _collect(self, domain, title, typed_topic, topic=TOPIC):
+        from academic_agent.source_pipeline import _collect_domain
+
+        link, snippet = {
+            "patent": ("https://patents.google.com/patent/CN102489960A/zh", _LONG_PATENT_SNIPPET),
+            "market": ("https://www.reuters.com/technology/native-title", _LONG_MARKET_SNIPPET),
+        }[domain]
+        return _collect_domain(
+            domain, ["q"], lambda _query: {"organic": [{"title": title, "link": link, "snippet": snippet}]},
+            MatchingCrossref(), lambda _url: (True, ""), date(2026, 12, 31), topic,
+            minimum_sources=0, maximum_sources=3, typed_topic=typed_topic,
+        )
+
+    def _assert_kept(self, title, typed_topic):
+        from academic_agent.source_pipeline import _filter_by_relevance
+
+        for domain, min_score in (("patent", 1), ("market", 2)):
+            with self.subTest(domain=domain, title=title):
+                without, _audits = self._collect(domain, title, "")
+                self.assertEqual(without, [])
+                sources, _audits = self._collect(domain, title, typed_topic)
+                self.assertEqual(len(sources), 1)
+                # min_keep=0, so only the score can keep the source.
+                options = dict(min_score=min_score, min_keep=0, skip_domain_filter=True)
+                kept, removed = _filter_by_relevance(sources, self.TOPIC, typed_topic=typed_topic, **options)
+                self.assertEqual((kept, removed), (sources, []))
+                kept, removed = _filter_by_relevance(sources, self.TOPIC, **options)
+                self.assertEqual(kept, [])
+
+    def test_chinese_titles_that_share_two_terms_pass_all_three_places(self):
+        self._assert_kept(self.PATENT_TITLE, self.TYPED)
+        self._assert_kept(self.MARKET_TITLE, self.TYPED)
+
+    def test_japanese_korean_and_russian_titles_pass_in_the_same_way(self):
+        for title, typed_topic in (
+            ("ロボット向けハーモニックドライブの量産", "協働ロボット用ハーモニックドライブ減速機"),
+            ("하모닉 감속기 국산화 양산", "로봇용 하모닉 감속기"),
+            ("Волновой редуктор промышленного робота", "Волновые редукторы для промышленных роботов"),
+        ):
+            self._assert_kept(title, typed_topic)
+
+    def test_one_shared_term_or_only_common_pairs_leave_a_title_out(self):
+        for title, typed_topic in (
+            ("行星减速电机", self.TYPED),
+            ("智能化制造", "谐波减速器智能制造"),
+        ):
+            for domain in ("patent", "market"):
+                with self.subTest(domain=domain, title=title):
+                    sources, audits = self._collect(domain, title, typed_topic)
+                    self.assertEqual(sources, [])
+                    self.assertEqual(sum(len(audit.rejected_reasons) for audit in audits), 1)
+
+    def test_a_topic_typed_in_english_changes_nothing(self):
+        from academic_agent.source_pipeline import _native_terms
+
+        self.assertEqual(_native_terms(self.TOPIC), frozenset())
+        for domain in ("patent", "market"):
+            for title in (self.PATENT_TITLE, "Harmonic reducer for robot joints", "Garden furniture catalogue"):
+                with self.subTest(domain=domain, title=title):
+                    self.assertEqual(
+                        self._collect(domain, title, self.TOPIC), self._collect(domain, title, ""),
+                    )
+
+
 class OpenAlexRecencySplitTests(TestCase):
     """OpenAlex cited track recency split and leap-day cutoff handling (#1634)."""
 
@@ -4838,3 +4938,163 @@ class OpenAlexRecentAbstractFallbackTests(TestCase):
         self.assertTrue(all(s.published_date.year == 2021 for s in accepted))
         abstract_audit = next(a for a in audits if a.query.startswith("[OA-Recent-Abstract]"))
         self.assertTrue(any("request failed" in r for r in abstract_audit.rejected_reasons))
+
+
+class PlainLatexTests(TestCase):
+    """Simple LaTeX in a paper's title and abstract reads as plain characters (#1887)."""
+
+    def test_simple_latex_becomes_plain_characters(self) -> None:
+        for latex, plain in [
+            ("$43$", "43"),
+            (r"\(43\)", "43"),
+            ("$$43$$", "43"),
+            (r"80\% of R\&D, \$5, a\_b, \#1", "80% of R&D, $5, a_b, #1"),
+            (r"$80\%$", "80%"),
+            (r"$0.25^\circ\times0.25^\circ$", "0.25°×0.25°"),
+            ("$m^{2}/s^2$", "m^2/s^2"),
+            ("SiO$_{2}$", "SiO2"),
+            ("LiNi$_{0.8}$Co$_{0.1}$O$_2$", "LiNi0.8Co0.1O2"),
+            (r"$\approx$ $\pm$ $\geq$ $\leq$ $\mu$ $\alpha$", "≈ ± ≥ ≤ µ α"),
+            (r"$\mathrm{kWh}$ and $\text{kWh}$", "kWh and kWh"),
+            (r"$3 \times 10^{-5}$", "3 × 10^-5"),
+            (r"$10\,\mu m$", "10 µm"),
+            (r"$\sim$50 samples", "~50 samples"),
+        ]:
+            with self.subTest(latex=latex):
+                self.assertEqual(_plain_latex(latex), plain)
+
+    def test_money_and_unknown_formulas_stay_as_they_are(self) -> None:
+        for text in (
+            "$5 to $10",
+            "$1,000-$5,000",
+            "US$5-$6",
+            r"$\frac{a}{b}$",
+            r"$\mathcal{O}(n)$",
+            # Without its braces or "_" each of these would say something else.
+            "$x^{a+b}$",
+            "$x_{n-1}$",
+            "$10_{3}$",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(_plain_latex(text), text)
+
+    def _papers(self, title: str, abstract: str) -> dict[str, EvidenceSource]:
+        inverted: dict[str, list[int]] = {}
+        for position, word in enumerate(abstract.split()):
+            inverted.setdefault(word, []).append(position)
+        doi, today, topic = "10.1000/latex", date(2026, 12, 11), "weather forecasting"
+        gate = {"title_gate": lambda *_args: True}
+        record = {"title": title, "abstract": abstract, "doi": doi, "pmid": "1",
+                  "arxiv_url": "https://arxiv.org/abs/2401.00001", "pub_date": "2024-01-15"}
+        openalex = {"title": title, "doi": f"https://doi.org/{doi}", "abstract_inverted_index": inverted}
+        crossref = MagicMock()
+        crossref.lookup_doi.return_value = {
+            "DOI": doi, "title": [title], "publisher": "Journal of Weather", "abstract": abstract,
+        }
+        s2 = MagicMock()
+        s2.lookup_abstract.return_value = (abstract, None)
+        made = {
+            "OpenAlex": source_pipeline._academic_source_from_openalex(
+                openalex, "A1", today, topic, **gate),
+            "OpenAlex with the abstract of Semantic Scholar": source_pipeline._academic_source_from_openalex(
+                {**openalex, "abstract_inverted_index": None}, "A1", today, topic, s2_client=s2, **gate),
+            "Semantic Scholar": source_pipeline._academic_source_from_s2(
+                {"title": title, "abstract": abstract, "externalIds": {"DOI": doi}}, "A1", today, topic, **gate),
+            "PubMed": source_pipeline._academic_source_from_pubmed(record, "A1", today, topic, **gate),
+            "arXiv": source_pipeline._academic_source_from_arxiv(record, "A1", today, topic, **gate),
+            "Crossref": _academic_source(
+                {"title": title, "link": f"https://doi.org/{doi}", "snippet": ""}, "A1", crossref, today, topic),
+        }
+        for service, (source, reason) in made.items():
+            self.assertIsNotNone(source, f"{service}: {reason}")
+        return {service: source for service, (source, _reason) in made.items()}
+
+    def test_a_figure_written_in_latex_is_found_in_the_paper_of_every_service(self) -> None:
+        papers = self._papers(
+            r"Global weather forecasting at $0.25^\circ$ resolution",
+            "The weather forecasting model was trained after downloading $43$ years of hourly "
+            r"global weather data, and performs better on 80\% of the 880 reported predictands.",
+        )
+        for service, paper in papers.items():
+            with self.subTest(service=service):
+                self.assertEqual(paper.title, "Global weather forecasting at 0.25° resolution")
+                self.assertIn("43 years of hourly", paper.evidence_summary)
+                self.assertIn("80% of the 880", paper.evidence_summary)
+                finding = MagicMock(
+                    finding_id="F1", source_ids=["A1"],
+                    claim="The model was trained on 43 years of hourly data and is better on 80 percent of targets.",
+                )
+                result = check_report(MagicMock(findings=[finding], sources=[paper]))
+                self.assertIsNone(result.error)
+                self.assertEqual((result.checked_count, result.ungrounded_count), (1, 0))
+
+    def test_market_text_keeps_its_latex(self) -> None:
+        snippet = (
+            r"The weather forecasting market grew by 12\% in 2025, and $43$ vendors sell "
+            "weather forecasting services to airlines and energy companies."
+        )
+        self.assertIn(r"12\%", source_pipeline._safe_summary(snippet, "Weather forecasting market"))
+        self.assertIn("$43$", source_pipeline._safe_summary(snippet, "Weather forecasting market"))
+
+
+class ShortQueryTrimTests(TestCase):
+    """Shortened patent/market queries must not end on trailing joining words or punctuation."""
+
+    def test_market_and_patent_short_queries_trim_trailing_for(self) -> None:
+        from academic_agent.source_pipeline import _queries
+
+        topic = "Machine learning weather forecasting models for energy trading"
+        result = _queries(topic)
+        for query in (*result["patent"], *result["market"]):
+            if "models for " in query:
+                self.assertIn("models for energy", query, query)
+        self.assertTrue(
+            any(
+                q.startswith("Machine learning weather forecasting models market size")
+                for q in result["market"]
+            )
+        )
+
+    def test_patent_short_query_trims_trailing_using(self) -> None:
+        from academic_agent.source_pipeline import _queries
+
+        topic = "Early wildfire detection using satellite images"
+        patent_queries = _queries(topic)["patent"]
+        self.assertFalse(any("using site:" in q for q in patent_queries), patent_queries)
+        self.assertTrue(
+            any(q == "Early wildfire detection site:patents.google.com/patent" for q in patent_queries),
+            patent_queries,
+        )
+
+    def test_trailing_punctuation_and_multiple_joining_words_trimmed_keeping_one_word(self) -> None:
+        from academic_agent.source_pipeline import _queries
+
+        topic = "Solid-state hydrogen fuel cells, for the industrial transport sector"
+        result = _queries(topic)
+        self.assertTrue(
+            any(q.startswith("Solid-state hydrogen fuel cells market size") for q in result["market"]),
+            result["market"],
+        )
+        # Always keep at least one word even if all words are joining words.
+        single = _queries("using via")
+        self.assertTrue(any(q.startswith("using site:") for q in single["patent"]), single["patent"])
+        self.assertTrue(any(q.startswith("using market size") for q in single["market"]), single["market"])
+        mkt_only = _queries("for of")
+        self.assertTrue(any(q.startswith("for market size") for q in mkt_only["market"]), mkt_only["market"])
+
+    def test_topic_without_trailing_joining_word_keeps_unchanged_queries(self) -> None:
+        from academic_agent.source_pipeline import _queries
+
+        topic = "Solid-state sodium-ion batteries grid energy storage systems"
+        result = _queries(topic)
+        self.assertIn(
+            "Solid-state sodium-ion batteries grid site:patents.google.com/patent",
+            result["patent"],
+        )
+        self.assertTrue(
+            any(
+                q.startswith("Solid-state sodium-ion batteries grid energy storage market size")
+                for q in result["market"]
+            ),
+            result["market"],
+        )

@@ -1947,7 +1947,8 @@ export function failureText({
 const QUALITY_AGENTS = new Set(["academic", "patent", "market", "writer", "reviewer", "scorer"]);
 export const QUALITY_CHECKS = new Set([
   "analysis_format", "finding_without_sources", "unknown_source_ids", "duplicate_ids",
-  "estimate_without_limitations", "correction_plan", "report_shortened", "other",
+  "estimate_without_limitations", "correction_plan", "report_shortened",
+  "score_source_ids", "score_without_sources", "score_wrong_domain", "score_citation_form", "score_patent_claim", "other",
 ]);
 
 /* Which agent's answer failed which check, from the API's quality_check_failure; "" without one. */

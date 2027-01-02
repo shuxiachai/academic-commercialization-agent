@@ -141,6 +141,28 @@ const scenarios = {
     const unknown = flat(h.list).find((node) => node.dataset.runId === "run-0004");
     assert.ok(unknown.attributes["aria-label"].endsWith(`Deleted after ${date}`));
   },
+  // Which access token started a run, under its topic (#1814).
+  async started_by_token() {
+    const soon = new Date(Date.now() + 10 * 86_400_000).toISOString();
+    const older = { ...run(3), state: "failed", started_by_token: "first try" };
+    const history = [{ ...run(0), started_by_token: "nightly <b>scan</b> $&" }, run(1),
+      { ...run(2), state: "unknown", started_by_token: "nightly", deletes_after: soon },
+      { ...run(4), resumed_from: older.run_id, started_by_token: null }, older];
+    const h = harness(history, { run_row_started_by_token: "Started by the token “{name}”",
+      run_row_deleted_after: "Deleted after {date}" });
+    await h.refresh();
+    const item = (index) => flat(h.list).find((node) => node.dataset.runId === run(index).run_id);
+    const line = (index) => flat(item(index)).find((node) => node.className === "runitem__token");
+    assert.equal(line(0).textContent, "Started by the token “nightly <b>scan</b> $&”", "The name is shown as typed");
+    assert.equal(line(0).dir, "auto");
+    assert.equal(line(1), undefined, "A run nobody's token started has no such line");
+    assert.equal(line(4), undefined, "A resumed run says who resumed it...");
+    assert.equal(line(3).textContent, "Started by the token “first try”", "...and the one below it who started that");
+    // The label replaces the row's text, so it says both lines.
+    assert.match(item(2).attributes["aria-label"],
+      /^topic 2 — run_state_unknown — Started by the token “nightly” — Deleted after \d/);
+    assert.equal(item(0).attributes?.["aria-label"], undefined);
+  },
   async states() {
     const states = ["running", "completed", "failed", "cancelled", "timeout"];
     const history = states.map((state, index) => ({ ...run(index, `topic ${state}`), state }));

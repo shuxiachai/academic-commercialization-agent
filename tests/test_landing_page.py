@@ -59,7 +59,7 @@ SCENARIOS = (
     "a_session_that_ended_is_said_once_on_the_page_it_was_opened_for",
     "a_session_that_ended_is_said_before_the_refusal_has_been_read",
     "a_session_that_ended_is_not_said_after_another_answer",
-    "viewer_signs_in", "trial_said_on_the_way_in", "the_link_under_the_buttons_opens_the_key_guide",
+    "viewer_signs_in", "a_shared_report_ends_with_a_way_to_ones_own", "trial_said_on_the_way_in", "the_link_under_the_buttons_opens_the_key_guide",
     # The sample reader's "Create account" and "Sign in" are links to / that
     # name the form; and what the landing's own sample list says of each.
     "create_account_link", "sign_in_link", "create_account_link_when_sign_up_is_closed",
@@ -146,6 +146,9 @@ SCENARIOS = (
     "the_home_page_box_keeps_its_topic_for_the_form",
     "the_home_page_box_forgets_only_what_it_kept",
     "the_home_page_topic_stays_out_of_a_form_that_has_text",
+    # ...still there after a reload, and never the address of a web page (#1868).
+    "the_home_page_topic_is_back_after_a_reload",
+    "the_home_page_box_refuses_the_address_of_a_web_page",
 )
 
 
@@ -424,7 +427,8 @@ def test_email_link_missing_markup_and_strings():
 
 def test_every_landing_string_is_in_both_interface_languages():
     """i18n.apply() shows the key itself for a string one language lacks."""
-    keys = set(re.findall(r'data-i18n="(landing_\w+)"', _landing_markup())) | {"gate_back"}
+    keys = set(re.findall(r'data-i18n="(landing_\w+)"', _landing_markup())) | {
+        "gate_back", "landing_topic_web_address", "account_topic_kept"}
     assert len(keys) >= 18, sorted(keys)
     for key in sorted(keys):
         assert _STRINGS.count(f"    {key}: ") == 2, key

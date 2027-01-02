@@ -55,7 +55,7 @@ from academic_agent.run_terminal import (
 from api import accounts
 from api.audit_projection import project_audit_metadata
 from api.cleanup import CleanupAudit
-from api.models import QualityCheckFailure, ResumePreview, RetrievalShortfall, StepEvent
+from api.models import QualityCheckFailure, RejectedAnswers, ResumePreview, RetrievalShortfall, StepEvent
 from api.runtime_projection import project_runtime_metadata
 
 # A run is killed after this long. The bound belongs to the worker contract,
@@ -226,6 +226,25 @@ _SEARCH_PLAN_FILE = ".search_plan"
 # record does, and the first reads of a resume compare it with the model that
 # made the saved steps (_expected_reuse).
 _LAUNCH_MODEL_FILE = ".launch_model"
+# The name, at that moment, of the access token that started or resumed the
+# run, so it is still right once the token has ended. Only the account's own
+# history shows it: a run's page can be read by anyone with the link.
+_TOKEN_FILE = ".token"
+
+
+def _write_token_name(run_dir: Path, name: str) -> None:
+    # It only informs, so a write that fails does not stop the launch.
+    try:
+        (run_dir / _TOKEN_FILE).write_text(name, encoding="utf-8")
+    except OSError:
+        print("[api] access-token name could not be written", file=sys.stderr)
+
+
+def _read_token_name(run_dir: Path) -> str | None:
+    try:
+        return (run_dir / _TOKEN_FILE).read_text(encoding="utf-8") or None
+    except (OSError, ValueError):
+        return None
 
 
 def _write_search_plan(run_dir: Path, spec: RunSpec) -> None:
@@ -1363,6 +1382,7 @@ def _start_run_from_spec(
     owner: str | None = None,
     resume_from: str | None = None,
     auxiliary_pdf_reference: dict | None = None,
+    token_name: str | None = None,
 ) -> tuple[str, Path]:
     """Launch a worker subprocess. Returns (run_id, run_dir).
 
@@ -1430,6 +1450,8 @@ def _start_run_from_spec(
         _write_daily_charge(run_dir, charged_on)
         # A resume launches here too, from its parent's spec, so it gets the marker as well.
         _write_search_plan(run_dir, spec)
+        if token_name is not None:
+            _write_token_name(run_dir, token_name)
         if resume_from is not None:
             # Snapshot before Popen. The source can be deleted manually or by
             # retention while the child is starting; making the worker read
@@ -1590,6 +1612,7 @@ def start_run(
     auxiliary_pdf_reference: dict | None = None,
     search_plan: SearchPlan | None = None,
     paper_overrides: PaperOverrides | None = None,
+    token_name: str | None = None,
 ) -> tuple[str, Path]:
     """Launch a new worker from a durable, non-secret input contract."""
 
@@ -1603,7 +1626,7 @@ def start_run(
         paper_overrides,
     )
     return _start_run_from_spec(spec, byok=byok, owner=owner,
-                                auxiliary_pdf_reference=auxiliary_pdf_reference)
+                                auxiliary_pdf_reference=auxiliary_pdf_reference, token_name=token_name)
 
 
 def resume_run(
@@ -1611,6 +1634,7 @@ def resume_run(
     *,
     byok: BYOKCredentials | None = None,
     owner: str | None = None,
+    token_name: str | None = None,
 ) -> tuple[str, Path]:
     """Launch an immutable child run that may reuse the source's checkpoints.
 
@@ -1678,6 +1702,7 @@ def resume_run(
         byok=byok,
         owner=owner,
         resume_from=source_run_id,
+        token_name=token_name,
     )
 
 
@@ -2707,6 +2732,17 @@ def read_quality_check_failure(run_id: str, state: dict) -> QualityCheckFailure 
         return None
 
 
+def read_rejected_answers(run_id: str, state: dict) -> list[RejectedAnswers] | None:
+    """The saved count of rejected answers, or None for a run without a usable record."""
+    if not _is_valid_run_id(run_id) or state.get("state") not in {"completed", "failed"}:
+        return None
+    try:
+        saved = _read_status(run_dir_for(run_id)).get("rejected_answers")
+        return [RejectedAnswers.model_validate(item) for item in saved] if isinstance(saved, list) else None
+    except (StatusUnreadable, ValueError):
+        return None
+
+
 # Rows of the query audit that record the final relevance filter rather than a
 # search (source_pipeline._record_relevance_filter), and the note each removal
 # leaves there. A score of -1 is the filter's "names none of the setting's words".
@@ -3677,5 +3713,7 @@ def list_runs(limit: int = 50, owner: str | None = None, offset: int = 0) -> tup
             # unconditionally here because this function has no notion of
             # "admin"; that decision belongs to the caller, not this layer.
             "_owner": _read_owner(d),
+            # The API layer clears this on the runs of other accounts.
+            "started_by_token": _read_token_name(d),
         })
     return summaries, len(dirs)

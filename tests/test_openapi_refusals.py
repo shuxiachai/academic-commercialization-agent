@@ -100,6 +100,10 @@ _ACCOUNT_ROUTE_CODES = {
         401: {"invalid_credentials"}, 404: {"accounts_disabled"},
         429: {"locked"},
     },
+    ("PUT", "/api/auth/webhook"): {
+        401: {"invalid_credentials"}, 404: {"accounts_disabled"},
+        429: {"locked"},
+    },
     ("POST", "/api/admin/accounts/{user_id}/password-reset"): {
         401: {"invalid_credentials"},
         404: {"accounts_disabled", "unknown_account"},

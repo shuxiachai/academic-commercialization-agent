@@ -296,7 +296,7 @@ class EmailAndAccountClaimsTests(unittest.TestCase):
                           if not row[0].startswith("sqlite_")}
                 columns = {row[1] for row in db.execute("PRAGMA table_info(users)")}
             db.close()
-        self.assertEqual(tables, {"users", "sessions", "login_throttle", "email_tokens", "trial_days", "account_keys", "account_tokens", "email_corrections", "pending_email_changes", "email_change_issuances"},
+        self.assertEqual(tables, {"users", "sessions", "login_throttle", "email_tokens", "trial_days", "account_keys", "account_tokens", "account_webhooks", "email_corrections", "pending_email_changes", "email_change_issuances"},
                          "a new table in the account store must be described on the privacy page")
         self.assertEqual(columns, {"id", "email", "password_hash", "created_at", "disabled", "verified_at", "notify_done",
                                    "trial_used"},
@@ -306,11 +306,14 @@ class EmailAndAccountClaimsTests(unittest.TestCase):
                       "free trial assessments it has used", "disabled the account",
                       "when you corrected an unverified email address",
                       "Where this deployment offers access tokens",
-                      "The token is shown once and never written down."):
+                      "The token is shown once and never written down.",
+                      "a web address that is told when your assessments end", "an encrypted signing secret",
+                      "when it was last tried and with what result", "whoever runs that address can read the report"):
             self.assertIn(words, account_en)
         account_zh = _between(self.chinese, "<h3>你的账号</h3>", "<h3>")
         for words in ("账号的创建时间", "邮箱通过验证的时间", "结束通知", "免费试用评估", "停用",
-                      "更正未验证邮箱的时间", "如果本部署提供访问令牌", "令牌本身只显示一次，不会写下来。"):
+                      "更正未验证邮箱的时间", "如果本部署提供访问令牌", "令牌本身只显示一次，不会写下来。",
+                      "在评估结束时接收通知的网址", "加密的签名密钥", "最近一次发送的时间和结果", "管理这个网址的人可以读到报告"):
             self.assertIn(words, account_zh)
 
     def test_saved_api_keys_are_described_as_what_they_are(self):

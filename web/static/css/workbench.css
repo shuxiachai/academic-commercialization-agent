@@ -111,6 +111,20 @@
 }
 .viewer-bar[hidden] { display: none; }
 .viewer-bar__actions { display: flex; align-items: center; gap: var(--space-2); }
+/* The end of a shared report, as a sample ends (samples.css .samples__next). */
+.viewer-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  margin-top: var(--space-10);
+  padding: var(--space-5);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-lg);
+  background: var(--accent-subtle);
+}
+.viewer-next__text { margin: 0; font-weight: 600; }
 /* ═══ Sidebar ══════════════════════════════════════════════════════════ */
 
 .sidebar {
@@ -375,6 +389,10 @@
 .runitem__text .runitem__label { flex: none; width: 100%; }
 .runitem__time { color: var(--text-tertiary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .runitem:hover .runitem__time { color: var(--text-secondary); }
+/* The access token that started the run (sidebar.js). Its name is the user's own
+   text, up to 100 characters. */
+.runitem__token { max-width: 100%; color: var(--text-tertiary); font-size: var(--text-xs); text-align: start; overflow-wrap: anywhere; }
+.runitem:hover .runitem__token { color: var(--text-secondary); }
 /* A run in its last 14 days (sidebar.js): said in words, the colour is extra. */
 .runitem__expiry { color: var(--warning); font-size: var(--text-xs); text-align: start; }
 
@@ -1758,6 +1776,8 @@
   color: var(--text-secondary);
   line-height: var(--leading-normal);
 }
+/* The visitor's own text: a long word or an address breaks instead of leaving the card. */
+.gate__topic { margin-bottom: 0; overflow-wrap: anywhere; }
 /* A field's name, above it, where it stays when the field has text (#1223). */
 .gate__label, .gate__saved-model-label { font-size: var(--text-sm); color: var(--text-secondary); }
 .gate__label { margin-bottom: calc(var(--space-2) - var(--space-3)); }
@@ -2549,6 +2569,7 @@ select.gate__input option { background: var(--bg-raised); color: var(--text-prim
   [data-viewer="true"] .mobilebar,
   .scrim,
   .viewer-bar,
+  .viewer-next,
   .active-run,
   #storage-notice,
   #paid-receipt-notice,

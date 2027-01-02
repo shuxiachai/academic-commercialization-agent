@@ -37,6 +37,8 @@ class Identity:
     is_admin: bool
     user: accounts.User | None = None
     token_permission: account_tokens.Permission | None = None
+    #: The access token's name; None for a session or an access code.
+    token_name: str | None = None
 
     @property
     def anonymous(self) -> bool:
@@ -103,6 +105,7 @@ def resolve(request: Request) -> Identity:
             is_admin=False,
             user=auth.user,
             token_permission=auth.permission,
+            token_name=auth.name,
         )
     try:
         user = accounts.session_user(token)

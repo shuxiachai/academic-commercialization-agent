@@ -2023,6 +2023,8 @@ async function openRun(runId, { known, push = true, scroll, place, tab, focusTit
         result.render(body, runId, progress, { tab: pendingTab, onTab, ownRun: mayModify(progress),
           exportSources: (sources) => sourceExport(
             sources, runView.markdownDownloadName(progress.topic, runId).replace(/\.md$/, ""), t("sources_export")) });
+        if (progress.state === "completed" && progress.artifacts.includes("report") && viewerMode && !viewerSessionEnded
+            && !mayModify(progress)) body.append(viewerNextStep());
       }
     },
     onError(err) {
@@ -2429,6 +2431,8 @@ const LANDING_ORIGIN = "landing";
 const LANDING_TOPIC_MIN = 3;
 
 function takeFormLink() {
+  // The Chinese home page has the same box, and its topic survives a reload too.
+  if (location.pathname === "/zh") formLink = keptFormLink();
   if (location.pathname !== "/") return;
   const given = readFormLink(location.hash);
   if (!given) {
@@ -2459,17 +2463,23 @@ function keepLandingTopic() {
   keepFormLink(formLink);
 }
 
-/** Whether the box says why it cannot carry a press yet: one or two
- * characters are not a topic, and the note names the words for that. */
-function landingTopicTooShort() {
+// The addresses the preview looks a paper up by (api/paper_lookup.py).
+const PAPER_ADDRESS = /^https?:\/\/(?:(?:dx\.|www\.)?doi\.org|(?:www\.|export\.)?arxiv\.org)\//i;
+
+/** Why the box cannot carry a press yet, as the key of the words for it, or
+ * null: one or two characters are not a topic, and a web page is not opened. */
+function landingTopicProblem() {
   const typed = String($("#landing-topic").value ?? "").trim();
-  return typed.length > 0 && typed.length < LANDING_TOPIC_MIN;
+  if (typed.length > 0 && typed.length < LANDING_TOPIC_MIN) return "topic_too_short";
+  return isBareWebAddress(typed) && !PAPER_ADDRESS.test(typed) ? "landing_topic_web_address" : null;
 }
 
-function paintLandingTopicShort(short) {
+function paintLandingTopicNote(key) {
   const note = $("#landing-ask-short");
-  note.hidden = !short;
-  const text = note.hidden ? "" : t("topic_too_short");
+  note.hidden = !key;
+  // The key goes with the words: a change of language repaints from it (i18n.apply).
+  if (key) note.dataset.i18n = key;
+  const text = key ? t(key) : "";
   // Written only when it changes, so a repaint is not announced again.
   if (note.textContent !== text) note.textContent = text;
   // The field is described by the note while it stands, as the composer's is by
@@ -2482,13 +2492,16 @@ function paintLandingTopicShort(short) {
  * is open and after: the same as "Create account", with the topic kept. */
 function pressLandingAsk(event) {
   event.preventDefault();
-  if (landingTopicTooShort()) {
-    paintLandingTopicShort(true);
-    return false;
-  }
-  paintLandingTopicShort(false);
+  const problem = landingTopicProblem();
+  paintLandingTopicNote(problem);
+  if (problem) return false;
   keepLandingTopic();
   return true;
+}
+
+/** Whether the form can hold a value: one it could not is left out, not cut. */
+function fitsField(field, value) {
+  return typeof value === "string" && value.length <= (fieldMaxLength(field) || value.length);
 }
 
 /* Fills in the form once it belongs to somebody, and once only. It sets
@@ -2502,9 +2515,7 @@ function fillFromLink() {
   const typed = given.origin === LANDING_ORIGIN;
   formLink = null;
   keepFormLink(null);
-  const fits = (field, value) => typeof value === "string"
-    && value.length <= (fieldMaxLength(field) || value.length);
-  if (!fits(topic, given.topic)) return;
+  if (!fitsField(topic, given.topic)) return;
   const filled = !hasComposerInput();
   if (filled) {
     fillComposer({
@@ -2513,7 +2524,7 @@ function fillFromLink() {
       profile: given.profile,
       decision_context: Object.fromEntries(decisionContextInputs
         .map((input) => [input.dataset.contextField, given[input.dataset.contextField], input])
-        .filter(([, value, input]) => value && fits(input, value))),
+        .filter(([, value, input]) => value && fitsField(input, value))),
     });
     saveComposerDraft();
   }
@@ -4176,7 +4187,8 @@ async function consumeVerificationLink() {
 }
 
 /* What came of a verification link, until the boot knows who is visiting.
- * With a session stored it is said at once, in a short message. Without one
+ * With a session stored it is said at once, in a short message, which also
+ * says that a topic typed before signing up is in another tab. Without one
  * it goes into the sign-in card, where it stays: many people open the link in
  * another browser than the one they signed up in, and a message that leaves by
  * itself left them on a page for newcomers. A stored session that the access
@@ -4186,7 +4198,7 @@ let linkResult = null;
 function noteLinkResult(key, variant) {
   const stored = Boolean(api.getSessionToken());
   linkResult = { key: key === "verify_done" ? "verify_done_sign_in" : key, variant, said: stored };
-  if (stored) toast(t(key), variant);
+  if (stored) toast(t(key === "verify_done" ? "verify_done_signed_in" : key), variant);
 }
 
 /* The result as showGate's options, once. Where there is no sign-in card to
@@ -4995,6 +5007,25 @@ function enterViewer({ sessionEnded = false } = {}) {
   $("#viewer-sign-in").onclick = open(false);
 }
 
+/* The end of a shared report, for whoever has just read it: a way to one of
+ * their own, as a sample ends (samples.js nextStep). The bar may be closed by
+ * then. Its button is the bar's, so the report stays open behind the card. */
+function viewerNextStep() {
+  const way = authConfig?.signup_open ? "create" : "sign_in";
+  const block = document.createElement("aside");
+  block.className = "viewer-next";
+  const text = document.createElement("p");
+  text.className = "viewer-next__text";
+  text.textContent = t("viewer_next");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn--primary";
+  button.textContent = t(`viewer_${way}`);
+  button.onclick = $(way === "create" ? "#viewer-create" : "#viewer-sign-in").onclick;
+  block.append(text, button);
+  return block;
+}
+
 /* The reader closed the bar: it stays closed until the tab does, or for this
  * page only where sessionStorage refuses. */
 const NOTICE_HIDDEN_KEY = "viewer-notice-hidden";
@@ -5068,8 +5099,13 @@ function paintLanding() {
     if (pressLandingAsk(event)) landingPress = true;
   };
   $("#landing-topic").oninput = () => {
-    if (!landingTopicTooShort()) paintLandingTopicShort(false);
+    // Any edit answers the note about an address; a topic still too short keeps its own.
+    if ($("#landing-ask-short").dataset.i18n !== "topic_too_short"
+      || landingTopicProblem() !== "topic_too_short") paintLandingTopicNote(null);
   };
+  // After a reload the box is empty while the tab still holds its topic, and
+  // an empty box forgets it. A link's topic stays out of the box.
+  if (formLink?.origin === LANDING_ORIGIN) $("#landing-topic").value = formLink.topic;
   $("#landing-keys-link").onclick = openLandingKeyGuide;
   paintLandingSamples();
   paintLandingRetention();
@@ -6133,6 +6169,10 @@ function showGate(errorKey = null, { keysOnly = false, creating: startCreating =
     say($("#account-title"), creating ? "account_title_create" : "account_title");
     say(accountSubmit, creating ? "account_create" : "account_sign_in");
     say($("#account-toggle"), creating ? "account_toggle_to_sign_in" : "account_toggle_to_create");
+    // The topic that waits for the form, where the form can hold it (fillFromLink).
+    const kept = $("#account-topic");
+    kept.hidden = !formLink || !fitsField(topic, formLink.topic);
+    kept.textContent = kept.hidden ? "" : t("account_topic_kept").replace("{topic}", () => formLink.topic);
     $("#account-toggle").hidden = !creating && !authConfig?.signup_open;
     $("#account-to-code").hidden = !authConfig?.access_codes;
     // Only when the deployment can send the link; a visitor creating an

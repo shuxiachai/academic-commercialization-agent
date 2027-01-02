@@ -798,6 +798,25 @@ function nonMarketAmount(text, start, end) {
   return false;
 }
 
+// Somebody's own money is no market size: a public budget, the price of a
+// company, a round of venture funding, a company's cash or its contracts. A
+// sentence about a market or the size of an industry keeps its amount. Without
+// one, a source whose title names no market is mostly news or a company's own
+// page, and in a market report the amount goes when such a word is close to it,
+// in the same table cell.
+const MARKET_SENTENCE_RE = /\b(?:markets?|industry\s+(?:size|value|revenue))\b/iu;
+const OWN_MONEY_RE = /\b(?:acquir(?:e[sd]?|ing)|acquisitions?|purchas(?:e[sd]?|ing)|rais(?:e[sd]?|ing)|fund(?:s|ed|ing)?|financ(?:e[sd]?|ing)|invest(?:s|ed|ing|ments?|ors?)?|ventures?|loan(?:s|ed)?|contract(?:s|ed)?|appropriat(?:e[sd]?|ing|ions?)|commit(?:s|ted|ting|ments?)?|earmark(?:s|ed|ing)?|prepayments?|cash|profits?|sales|GAAP|award(?:s|ed|ing)?|budget(?:s|ed|ing)?|receiv(?:e[sd]?|ing)|secur(?:e[sd]?|ing)|reported)\b/iu;
+
+function ownMoneyAmount(text, start, end, scope) {
+  const [sentFrom, sentTo] = estimateSentence(text, start, end);
+  if (MARKET_SENTENCE_RE.test(text.slice(sentFrom, sentTo))) return false;
+  if (!scope) return true;
+  const [from, to] = estimateWindow(text, start, end);
+  const before = text.slice(from, start).split("|").pop();
+  const after = text.slice(end, to).split("|")[0];
+  return OWN_MONEY_RE.test(before) || OWN_MONEY_RE.test(after);
+}
+
 const YEAR_BEFORE_AMOUNT_RE = /\b(20\d{2})[\s),:]*$/u;
 const YEAR_AFTER_LABEL_RE = /^\s+(?!(?:in|by|for|to|of|at|from|during|through|until)\s+20\d{2}\b)(?:[A-Za-z][A-Za-z-]*\s+){0,2}[A-Za-z][A-Za-z-]*[\s,:(]+(20\d{2})\b/u;
 
@@ -822,25 +841,45 @@ function growthRangeEnd(text, start, end) {
   return range[2];
 }
 
-// The year for an amount inside its own sentence, following the summary's
-// layout ("year-first", "amount-first", or "neither": the end of a growth
-// range, else first year after it, else last one before it).
+// A label with its year directly before the amount, in a table or a list:
+// "Market Size in 2025 | USD 3.59 Billion", "2026 Market Size: USD 5 billion",
+// "Revenue (2024): USD 5 billion". At most four words stand between the year
+// and the ":" or "|". A year right behind the amount before ("USD 1.6 billion
+// (2025) | USD 2 billion") is that amount's, not a label's.
+const YEAR_LABEL_BEFORE_RE = /\b(20\d{2})\)?(?:\s+[A-Za-z][A-Za-z&'’-]*){0,4}\s*[:|]\s*$/u;
+const AMOUNT_BEHIND_RE = new RegExp(`(?:${ESTIMATE_RE.source})[\\s(,]*(?:(?:in|by|for)\\s+)?$`, "iu");
+// "In 2026, the industry size … is estimated at USD 303.1 million."
+const SENTENCE_OPENING_YEAR_RE = /^\s*in\s+(20\d{2})\b/iu;
+
+// The year for an amount inside its own sentence. A label's year directly
+// before it comes first, whatever the layout: reading such labels by changing
+// the layout rule was tried first, and two sources lost a right year (#1889).
+// Then the summary's layout ("year-first", "amount-first", or "neither": the
+// end of a growth range, else first year after it, else last one before it).
+// Last, a year opening the sentence, when it is the only year up to the
+// amount and no other amount stands before it ("In 2026, revenue rose from
+// USD 2 million to USD 3 million" gives the second amount no year).
 function estimateYear(text, start, end, layout = "neither") {
+  const [sentFrom] = estimateSentence(text, start, end);
+  const sentBefore = text.slice(sentFrom, start);
+  const label = sentBefore.match(YEAR_LABEL_BEFORE_RE);
+  if (label && !AMOUNT_BEHIND_RE.test(sentBefore.slice(0, label.index))) return label[1];
   const [from, to] = estimateWindow(text, start, end);
-  if (layout === "year-first") {
-    const match = text.slice(from, start).match(YEAR_BEFORE_AMOUNT_RE);
-    return match ? match[1] : null;
+  let match = null;
+  if (layout === "year-first") match = text.slice(from, start).match(YEAR_BEFORE_AMOUNT_RE);
+  else if (layout === "amount-first") match = text.slice(end, to).match(YEAR_AFTER_LABEL_RE);
+  else {
+    const rangeEnd = growthRangeEnd(text, start, end);
+    if (rangeEnd) return rangeEnd;
+    const after = text.slice(end, to).match(ESTIMATE_YEAR_RE);
+    if (after) return after[1];
+    const before = [...text.slice(from, start).matchAll(ESTIMATE_YEARS_RE)];
+    if (before.length) return before[before.length - 1][1];
   }
-  if (layout === "amount-first") {
-    const match = text.slice(end, to).match(YEAR_AFTER_LABEL_RE);
-    return match ? match[1] : null;
-  }
-  const rangeEnd = growthRangeEnd(text, start, end);
-  if (rangeEnd) return rangeEnd;
-  const after = text.slice(end, to).match(ESTIMATE_YEAR_RE);
-  if (after) return after[1];
-  const before = [...text.slice(from, start).matchAll(ESTIMATE_YEARS_RE)];
-  return before.length ? before[before.length - 1][1] : null;
+  if (match) return match[1];
+  const opening = sentBefore.match(SENTENCE_OPENING_YEAR_RE);
+  const onlyYear = [...sentBefore.matchAll(ESTIMATE_YEARS_RE)].length === 1;
+  return opening && onlyYear && sentBefore.search(ESTIMATE_RE) === -1 ? opening[1] : null;
 }
 
 // A title often also gives the year of the report ("HVDC Transmission Industry
@@ -890,6 +929,7 @@ export function marketEstimates(sources) {
       const value = Number(match[2].replace(/,/g, ""));
       if (!Number.isFinite(value) || value <= 0) continue;
       if (nonMarketAmount(where, match.index, match.index + match[0].length)) continue;
+      if (ownMoneyAmount(where, match.index, match.index + match[0].length, scope)) continue;
       const unit = (match[3] || match[4]).toLowerCase();
       const scale = unit === "trillion" ? 1000 : unit === "million" || unit === "mn" || unit === "m" ? 0.001 : 1;
       const billions = value * scale;
@@ -4718,7 +4758,8 @@ export function draftWording(progress) {
 
 const REVIEW_QUALITY_CHECKS = new Set([
   "analysis_format", "finding_without_sources", "unknown_source_ids", "duplicate_ids",
-  "estimate_without_limitations", "correction_plan", "report_shortened", "other",
+  "estimate_without_limitations", "correction_plan", "report_shortened",
+  "score_source_ids", "score_without_sources", "score_wrong_domain", "score_citation_form", "score_patent_claim", "other",
 ]);
 
 /* Why the reviewer's answer was rejected, from quality_review; "" without one. */
