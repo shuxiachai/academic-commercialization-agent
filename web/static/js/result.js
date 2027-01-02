@@ -885,6 +885,9 @@ const YEAR_LABEL_BEFORE_RE = /\b(20\d{2})\)?(?:\s+[A-Za-z][A-Za-z&'’-]*){0,4}\
 const AMOUNT_BEHIND_RE = new RegExp(`(?:${ESTIMATE_RE.source})[\\s(,]*(?:(?:in|by|for)\\s+)?$`, "iu");
 // "In 2026, the industry size … is estimated at USD 303.1 million."
 const SENTENCE_OPENING_YEAR_RE = /^\s*in\s+(20\d{2})\b/iu;
+// "sets the 2025 base at USD 12.31 billion": the year stands directly before
+// the amount, followed by up to four of these words and then "at" or "of".
+const YEAR_BEFORE_AMOUNT_PHRASE_RE = /\b(20\d{2})(?:\s+(?:base|current|year|base-year|current-year|value|valuation|size|figure|estimate|market|revenue|revenues|is|was|estimated|valued|projected|expected|forecast)){0,4}\s+(?:at|of)\s*$/iu;
 
 // The year for an amount inside its own sentence. A label's year directly
 // before it comes first, whatever the layout: reading such labels by changing
@@ -897,6 +900,8 @@ const SENTENCE_OPENING_YEAR_RE = /^\s*in\s+(20\d{2})\b/iu;
 function estimateYear(text, start, end, layout = "neither") {
   const [sentFrom] = estimateSentence(text, start, end);
   const sentBefore = text.slice(sentFrom, start);
+  const phrase = sentBefore.match(YEAR_BEFORE_AMOUNT_PHRASE_RE);
+  if (phrase) return phrase[1];
   const label = sentBefore.match(YEAR_LABEL_BEFORE_RE);
   if (label && !AMOUNT_BEHIND_RE.test(sentBefore.slice(0, label.index))) return label[1];
   const [from, to] = estimateWindow(text, start, end);
