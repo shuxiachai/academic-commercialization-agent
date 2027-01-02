@@ -1310,6 +1310,12 @@ says how many pages were asked for, how many gave a title, and why the others
 did not. The applicant and the dates come from the same read. After a refusal
 here the applicants' pages are not asked for either.
 
+A patent title found by web search can have too few words of the topic and
+still hold its proper name, such as "Hyperloop". The names come from the way
+the titles of the papers write them. Such a patent waits, and takes a place
+that is still free at the end. A `[Patent-Names]` audit row lists the names and
+the patents they added, and says which were duplicates or found no free place.
+
 The PDF-domain market prelude shares the ordinary query path's previous/current
 calendar-year window. This avoids stale hard-coded years, not stale results in
 general. The report-audit detail tab displays individual coverage counts and

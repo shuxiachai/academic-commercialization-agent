@@ -59,6 +59,7 @@ _NOT_RETRIEVAL = frozenset({
     "Duplicate-Check",
     "Page-Dates",
     "Patent-Titles",
+    "Patent-Names",
     "Patent-Applicants",
     "Patent-Dates",
 })
