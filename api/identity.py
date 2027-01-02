@@ -39,6 +39,10 @@ class Identity:
     token_permission: account_tokens.Permission | None = None
     #: The access token's name; None for a session or an access code.
     token_name: str | None = None
+    #: The access token's number and its own daily limit; None as above, and
+    #: the limit also for a token without one.
+    token_id: int | None = None
+    token_daily_limit: int | None = None
 
     @property
     def anonymous(self) -> bool:
@@ -106,6 +110,8 @@ def resolve(request: Request) -> Identity:
             user=auth.user,
             token_permission=auth.permission,
             token_name=auth.name,
+            token_id=auth.token_id,
+            token_daily_limit=auth.daily_limit,
         )
     try:
         user = accounts.session_user(token)

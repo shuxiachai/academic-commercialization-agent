@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from api import main
+from api import account_tokens, main
 
 
 app = main.app
@@ -20,6 +20,12 @@ _UNRESOLVED_STATUS_ALLOWLIST = {
         "ReceiptError is defined outside main.py and its statuses are asserted "
         "by test_out_of_route_refusal_sources_are_documented"
     ),
+}
+
+# Codes the walker finds through a shared helper on a route that can never answer them.
+_UNREACHABLE_CODES = {
+    # _admission_code serves every paid route, but no access token may upload a paper.
+    ("POST", "/api/papers"): {"token_daily_limit"},
 }
 
 _POST_RECEIPT_CODES = {
@@ -356,7 +362,7 @@ def _refusals(source: str) -> dict[tuple[str, str], dict[int, set[str]]]:
                     )
                 found_codes = _header_codes(call, helper, functions)
                 for status in found_statuses:
-                    statuses[status].update(found_codes)
+                    statuses[status].update(found_codes - _UNREACHABLE_CODES.get(route, set()))
         routes[route] = dict(statuses)
     return routes
 
@@ -495,6 +501,22 @@ def _documented_codes(schema: dict, route: tuple[str, str], status: int) -> set[
         .get("schema", {})
         .get("enum", [])
     )
+
+
+def test_only_the_routes_an_access_token_may_start_runs_on_name_its_daily_limit():
+    """Catch the token's limit missing from a route that counts for it, or named where no token gets in."""
+    schema = app.openapi()
+    named = {
+        (method.upper(), path)
+        for path, operations in schema["paths"].items()
+        for method, operation in operations.items()
+        if "429" in operation.get("responses", {})
+        and "token_daily_limit" in _documented_codes(schema, (method.upper(), path), 429)
+    }
+
+    assert named == {("POST", "/api/runs"), ("POST", "/api/runs/{run_id}/resume")}
+    for method, path in _UNREACHABLE_CODES:
+        assert not account_tokens.allows("run", method, path), (method, path)
 
 
 def test_out_of_route_refusal_sources_are_documented():
