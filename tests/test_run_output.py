@@ -521,6 +521,59 @@ class RunOutputTests(TestCase):
             with self.subTest(rationale=rationale):
                 self.assertEqual(self._saved_reason("trl", score, rationale), rationale)
 
+    def test_more_ways_an_items_own_score_is_written_on_the_shown_scale(self) -> None:
+        """Issue #1933: wordings from live runs and a capped market score."""
+        cases = [
+            ("trl", 7, "so 70 (TRL 7) is appropriate", "so 7 (TRL 7) is appropriate"),
+            ("market", 3.5, "filing majority support 35 rather than a more open score",
+             "filing majority support 3.5 rather than a more open score"),
+            ("market", 3.5, "故評為 35（多個試點", "故評為 3.5（多個試點"),
+            ("market", 2.8, "Se puntúa 28 porque el registro", "Se puntúa 2.8 porque el registro"),
+            ("market", 7, "se puntúa en el ancla 70 y no por encima",
+             "se puntúa en el ancla 7 y no por encima"),
+            ("market", 4, "Se puntúa con un 40, no más", "Se puntúa con un 4, no más"),
+            ("trl", 3.5, "35 (2024) patents and 35% coverage", "35 (2024) patents and 35% coverage"),
+            ("market", 3.5, "35(2024) patents", "35(2024) patents"),
+        ]
+        for item, score, rationale, expected in cases:
+            with self.subTest(rationale=rationale):
+                self.assertEqual(self._saved_reason(item, score, rationale), expected)
+                self.assertEqual(self._saved_reason(item, score, expected), expected)
+
+    def test_a_capped_market_score_rewrites_the_number_before_the_cap(self) -> None:
+        """The reason was written before the cap: rewrite the pre-cap score too."""
+        from academic_agent.run_output import save_scores
+
+        applied = {
+            "version": "legacy-market-cap-audit-v1",
+            "pre_cap_score": 4,
+            "post_cap_score": 3.5,
+            "cap": 3.5,
+            "triggered": True,
+            "applied": True,
+            "deduction": 0.5,
+            "reason": "legacy_untyped_spread_gt_5",
+        }
+        rationale = "Se puntúa en el ancla 40 porque hay productos"
+        payload = {"market_accessibility": 3.5, "market_rationale": rationale,
+                   "market_cap_audit": applied}
+        with TemporaryDirectory() as temporary_directory:
+            path = save_scores(json.dumps(payload, ensure_ascii=False), "run-cap",
+                               output_root=Path(temporary_directory))
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["market_rationale"],
+                         "Se puntúa en el ancla 4 porque hay productos")
+        # Not applied: only the delivered score is used. 40 is not ten times 3.5.
+        not_applied = {**applied, "pre_cap_score": 3.5, "applied": False,
+                       "deduction": 0, "triggered": False, "reason": "legacy_cap_not_triggered"}
+        payload = {"market_accessibility": 3.5, "market_rationale": rationale,
+                   "market_cap_audit": not_applied}
+        with TemporaryDirectory() as temporary_directory:
+            path = save_scores(json.dumps(payload, ensure_ascii=False), "run-nocap",
+                               output_root=Path(temporary_directory))
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["market_rationale"], rationale)
+
     def test_reviewer_notes_uses_run_directory(self) -> None:
         from academic_agent.run_output import save_reviewer_notes
 
