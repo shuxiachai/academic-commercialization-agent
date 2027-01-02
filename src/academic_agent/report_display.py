@@ -15,8 +15,8 @@ badly as delivered:
   carries an English heading ("## References") and English labels and codes.
   Shown, the doubled stops go (a cut title's "..." stays as one ellipsis
   character), a report in another language of HEADING_TRANSLATIONS shows the
-  list under that language's heading, and a Chinese report also gets Chinese
-  labels, including "个人发明人" for a patent with no company applicant. A
+  list under that language's heading and with its labels (_ENTRY_LABELS), and a
+  Chinese report also reads "个人发明人" for a patent with no company applicant. A
   patent dated 1 January whose note gives only that same publication year,
   without the applicant sentence that marks a page read, shows the year alone
   ("Published: 2017." / 「发布：2017」); the saved date is not changed. For
@@ -306,6 +306,62 @@ SOURCE_TYPES: dict[str, dict[str, str]] = {
         "government": "政府來源", "standards_body": "標準機構", "research_institute": "研究機構",
         "market_report": "市場報告", "reputable_news": "新聞報導", "other": "其他",
     },
+    "Japanese": {
+        "academic_paper": "学術論文", "patent": "特許", "company_disclosure": "企業の開示情報", "government": "政府の情報源",
+        "standards_body": "標準化団体", "research_institute": "研究機関", "market_report": "市場レポート",
+        "reputable_news": "報道記事", "other": "その他",
+    },
+    "Korean": {
+        "academic_paper": "학술 논문", "patent": "특허", "company_disclosure": "기업 공개 자료", "government": "정부 자료",
+        "standards_body": "표준화 기구", "research_institute": "연구 기관", "market_report": "시장 보고서",
+        "reputable_news": "뉴스 보도", "other": "기타",
+    },
+    "German": {
+        "academic_paper": "Wissenschaftliche Arbeit", "patent": "Patent",
+        "company_disclosure": "Unternehmensangabe", "government": "Behördliche Quelle",
+        "standards_body": "Normungsorganisation", "research_institute": "Forschungsinstitut",
+        "market_report": "Marktbericht", "reputable_news": "Nachrichtenbericht", "other": "Sonstiges",
+    },
+    "French": {
+        "academic_paper": "Article scientifique", "patent": "Brevet",
+        "company_disclosure": "Publication d'entreprise", "government": "Source gouvernementale",
+        "standards_body": "Organisme de normalisation", "research_institute": "Institut de recherche",
+        "market_report": "Étude de marché", "reputable_news": "Article de presse", "other": "Autre",
+    },
+    "Spanish": {
+        "academic_paper": "Artículo académico", "patent": "Patente",
+        "company_disclosure": "Información de la empresa", "government": "Fuente gubernamental",
+        "standards_body": "Organismo de normalización", "research_institute": "Instituto de investigación",
+        "market_report": "Informe de mercado", "reputable_news": "Noticia", "other": "Otro",
+    },
+    "Italian": {
+        "academic_paper": "Articolo scientifico", "patent": "Brevetto",
+        "company_disclosure": "Informazione aziendale", "government": "Fonte governativa",
+        "standards_body": "Ente di normazione", "research_institute": "Istituto di ricerca",
+        "market_report": "Rapporto di mercato", "reputable_news": "Notizia", "other": "Altro",
+    },
+    "Portuguese": {
+        "academic_paper": "Artigo acadêmico", "patent": "Patente",
+        "company_disclosure": "Divulgação da empresa", "government": "Fonte governamental",
+        "standards_body": "Organismo de normalização", "research_institute": "Instituto de pesquisa",
+        "market_report": "Relatório de mercado", "reputable_news": "Notícia", "other": "Outro",
+    },
+    "Russian": {
+        "academic_paper": "Научная статья", "patent": "Патент", "company_disclosure": "Информация компании",
+        "government": "Государственный источник", "standards_body": "Орган по стандартизации",
+        "research_institute": "Исследовательский институт", "market_report": "Отчёт о рынке",
+        "reputable_news": "Новостная публикация", "other": "Другое",
+    },
+    "Arabic": {
+        "academic_paper": "ورقة أكاديمية", "patent": "براءة اختراع", "company_disclosure": "إفصاح شركة",
+        "government": "مصدر حكومي", "standards_body": "هيئة معايير", "research_institute": "معهد أبحاث",
+        "market_report": "تقرير سوق", "reputable_news": "تقرير إخباري", "other": "أخرى",
+    },
+    "Hindi": {
+        "academic_paper": "शोध पत्र", "patent": "पेटेंट", "company_disclosure": "कंपनी की जानकारी",
+        "government": "सरकारी स्रोत", "standards_body": "मानक संस्था", "research_institute": "शोध संस्थान",
+        "market_report": "बाज़ार रिपोर्ट", "reputable_news": "समाचार रिपोर्ट", "other": "अन्य",
+    },
 }
 # source_pipeline.py's notes for rows typed by URL shape alone. Kept as a copy
 # for the same reason _LEGENDS is one; tests/test_report_display.py holds them
@@ -342,8 +398,113 @@ _URL_SHAPE_SOURCE_TYPES: dict[str, dict[str, str]] = {
         "company_disclosure": "公司類網頁（未核實）",
         "other": "機構網站（未核實）",
     },
+    "Japanese": {
+        "reputable_news": "ニュース形式のページ（未確認）",
+        "company_disclosure": "企業サイト形式のページ（未確認）",
+        "other": "団体のサイト（未確認）",
+    },
+    "Korean": {
+        "reputable_news": "뉴스 형식 페이지(미확인)",
+        "company_disclosure": "기업 형식 페이지(미확인)",
+        "other": "기관 사이트(미확인)",
+    },
+    "German": {
+        "reputable_news": "Nachrichtenartige Seite (ungeprüft)",
+        "company_disclosure": "Unternehmensartige Seite (ungeprüft)",
+        "other": "Website einer Organisation (ungeprüft)",
+    },
+    "French": {
+        "reputable_news": "Page de type actualité (non vérifiée)",
+        "company_disclosure": "Page de type entreprise (non vérifiée)",
+        "other": "Site d'organisation (non vérifié)",
+    },
+    "Spanish": {
+        "reputable_news": "Página de tipo noticia (sin verificar)",
+        "company_disclosure": "Página de tipo empresa (sin verificar)",
+        "other": "Sitio de una organización (sin verificar)",
+    },
+    "Italian": {
+        "reputable_news": "Pagina di tipo notizia (non verificata)",
+        "company_disclosure": "Pagina di tipo aziendale (non verificata)",
+        "other": "Sito di un'organizzazione (non verificato)",
+    },
+    "Portuguese": {
+        "reputable_news": "Página de tipo notícia (não verificada)",
+        "company_disclosure": "Página de tipo empresa (não verificada)",
+        "other": "Site de organização (não verificado)",
+    },
+    "Russian": {
+        "reputable_news": "Страница новостного типа (не проверено)",
+        "company_disclosure": "Страница корпоративного типа (не проверено)",
+        "other": "Сайт организации (не проверено)",
+    },
+    "Arabic": {
+        "reputable_news": "صفحة إخبارية الطابع (غير متحقق منها)",
+        "company_disclosure": "صفحة ذات طابع تجاري (غير متحقق منها)",
+        "other": "موقع منظمة (غير متحقق منه)",
+    },
+    "Hindi": {
+        "reputable_news": "समाचार जैसा पेज (असत्यापित)",
+        "company_disclosure": "कंपनी जैसा पेज (असत्यापित)",
+        "other": "संगठन की साइट (असत्यापित)",
+    },
 }
-_TIERS_ZH = {"high": "高", "medium": "中", "low": "低"}
+# The words of a reference entry whose list is not in English, in the order an
+# entry gives them; "tiers" are high, medium and low. result.js reads the
+# entries back for the citation cards (citationIndex), so a label changed here
+# changes there too; tests/test_web_result_readability.py compares the two.
+_ENTRY_LABELS: dict[str, dict[str, str | tuple[str, str, str]]] = {
+    "Simplified Chinese": {
+        "published": "发布：", "accessed": "访问：", "type": "类型：", "credibility": "可信度：",
+        "rationale": "依据：", "undated": "未注明", "tiers": ("高", "中", "低"),
+    },
+    "Traditional Chinese": {
+        "published": "發布：", "accessed": "存取：", "type": "類型：", "credibility": "可信度：",
+        "rationale": "依據：", "undated": "未註明", "tiers": ("高", "中", "低"),
+    },
+    "Japanese": {
+        "published": "発行：", "accessed": "アクセス：", "type": "種類：", "credibility": "信頼性：",
+        "rationale": "根拠：", "undated": "記載なし", "tiers": ("高", "中", "低"),
+    },
+    "Korean": {
+        "published": "발행:", "accessed": "접속:", "type": "유형:", "credibility": "신뢰도:",
+        "rationale": "근거:", "undated": "날짜 없음", "tiers": ("높음", "중간", "낮음"),
+    },
+    "German": {
+        "published": "Veröffentlicht:", "accessed": "Abgerufen:", "type": "Art:", "credibility": "Glaubwürdigkeit:",
+        "rationale": "Begründung:", "undated": "o. D.", "tiers": ("hoch", "mittel", "gering"),
+    },
+    "French": {
+        "published": "Publié :", "accessed": "Consulté :", "type": "Type :", "credibility": "Fiabilité :",
+        "rationale": "Justification :", "undated": "s. d.", "tiers": ("élevée", "moyenne", "faible"),
+    },
+    "Spanish": {
+        "published": "Publicado:", "accessed": "Consultado:", "type": "Tipo:", "credibility": "Fiabilidad:",
+        "rationale": "Justificación:", "undated": "s. f.", "tiers": ("alta", "media", "baja"),
+    },
+    "Italian": {
+        "published": "Pubblicato:", "accessed": "Consultato:", "type": "Tipo:", "credibility": "Affidabilità:",
+        "rationale": "Motivazione:", "undated": "s.d.", "tiers": ("alta", "media", "bassa"),
+    },
+    "Portuguese": {
+        "published": "Publicado:", "accessed": "Acessado:", "type": "Tipo:", "credibility": "Credibilidade:",
+        "rationale": "Justificativa:", "undated": "s.d.", "tiers": ("alta", "média", "baixa"),
+    },
+    "Russian": {
+        "published": "Опубликовано:", "accessed": "Дата обращения:", "type": "Тип:", "credibility": "Достоверность:",
+        "rationale": "Обоснование:", "undated": "б. д.", "tiers": ("высокая", "средняя", "низкая"),
+    },
+    "Arabic": {
+        "published": "النشر:", "accessed": "الاطلاع:", "type": "النوع:", "credibility": "الموثوقية:",
+        "rationale": "الأساس:", "undated": "دون تاريخ", "tiers": ("عالية", "متوسطة", "منخفضة"),
+    },
+    "Hindi": {
+        "published": "प्रकाशित:", "accessed": "देखा गया:", "type": "प्रकार:", "credibility": "विश्वसनीयता:",
+        "rationale": "आधार:", "undated": "तिथि नहीं", "tiers": ("उच्च", "मध्यम", "निम्न"),
+    },
+}
+_TIERS = ("high", "medium", "low")
+_CHINESE = ("Simplified Chinese", "Traditional Chinese")
 
 # pdf_extractor._PLACEHOLDER_DOI_PREFIX, joined to https://doi.org/ by the
 # pinned evidence.py. Kept as a copy for the same reason _LEGENDS is one;
@@ -1172,6 +1333,12 @@ def _references(
     if at == -1:
         return report
     body, refs = report[:at], report[at:]
+    # The entries are written in the language of the heading above them. A
+    # Chinese heading over a report that is not Chinese changes nothing here.
+    if language in _CHINESE:
+        list_language = language
+    else:
+        list_language = "English" if heading_language in _CHINESE else heading_language
     lines = []
     for line in refs.split("\n"):
         entry = _ENTRY.match(line)
@@ -1188,7 +1355,7 @@ def _references(
         )
         if entry["id"].startswith("A"):
             head = without_database_publisher(head)
-        if language in ("Simplified Chinese", "Traditional Chinese"):
+        if language in _CHINESE:
             head = _individual_inventor_zh(head, language)
         why = entry["why"].rstrip(". ")
         published = _published_for_display(entry["id"], entry["published"], why)
@@ -1201,28 +1368,30 @@ def _references(
         rationale = why + "."
         guess_note = _URL_SHAPE_NOTES.get(entry["type"])
         if guess_note and (rationale == guess_note or rationale.startswith(guess_note + " ")):
-            kind = _URL_SHAPE_SOURCE_TYPES.get(language, _URL_SHAPE_SOURCE_TYPES["English"])[entry["type"]]
+            kind = _URL_SHAPE_SOURCE_TYPES.get(list_language, _URL_SHAPE_SOURCE_TYPES["English"])[entry["type"]]
         else:
-            kind = SOURCE_TYPES.get(language, SOURCE_TYPES["English"]).get(entry["type"], entry["type"])
-        if language == "Simplified Chinese":
-            lines.append(
-                f"[{entry['id']}] {head}. 发布：{'未注明' if published == 'n.d.' else published} · "
-                f"访问：{entry['accessed']} · 类型：{kind} · "
-                f"可信度：{_TIERS_ZH[entry['credibility']]} · 依据：{note_in_chinese(rationale) or rationale} "
-                f"{url}"
-            )
-        elif language == "Traditional Chinese":
-            lines.append(
-                f"[{entry['id']}] {head}. 發布：{'未註明' if published == 'n.d.' else published} · "
-                f"存取：{entry['accessed']} · 類型：{kind} · "
-                f"可信度：{_TIERS_ZH[entry['credibility']]} · 依據：{note_in_chinese(rationale, language) or rationale} "
-                f"{url}"
-            )
-        else:
+            kind = SOURCE_TYPES.get(list_language, SOURCE_TYPES["English"]).get(entry["type"], entry["type"])
+        words = _ENTRY_LABELS.get(list_language)
+        if words is None:
             lines.append(
                 f"[{entry['id']}] {head}. Published: {published.rstrip('.')}. Accessed: {entry['accessed']}. "
                 f"Type: {kind}. Credibility: {entry['credibility']}. Rationale: {why}. {url}"
             )
+            continue
+        if list_language in _CHINESE:
+            rationale = note_in_chinese(rationale, list_language) or rationale
+        values = {
+            "published": words["undated"] if published == "n.d." else published,
+            "accessed": entry["accessed"],
+            "type": kind,
+            "credibility": words["tiers"][_TIERS.index(entry["credibility"])],
+            "rationale": rationale,
+        }
+        # A full-width colon brings its own space; an ordinary one needs one.
+        details = " · ".join(
+            f"{words[name]}{'' if words[name].endswith('：') else ' '}{value}" for name, value in values.items()
+        )
+        lines.append(f"[{entry['id']}] {head}. {details} {url}")
     refs = "\n".join(lines)
     if language == "Simplified Chinese":
         heading = "\n## 参考文献\n"
@@ -1257,9 +1426,8 @@ def _after_the_scope(
     reference list between them is not: a source's title is the source's,
     apart from the patent site's name on it. Its heading is shown in the
     report's heading language (a Chinese report still follows its own rule),
-    its labels are translated for a Chinese report, its source types are words
-    in English or Chinese, and otherwise the list is shown as evidence.py
-    wrote it.
+    its labels and source types are words in that language, and otherwise the
+    list is shown as evidence.py wrote it.
     """
     at = rest.find(_REFERENCES)
     body, tail = (rest, "") if at == -1 else (rest[:at], rest[at:])

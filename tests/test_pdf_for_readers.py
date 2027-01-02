@@ -899,7 +899,7 @@ def _upload_report_run(root: Path, run_id: str, language: str, legend: str) -> t
     ("20261227T090000Z-33333333333333333333333333333333", "Japanese",
      "*引用コード：**A** = 学術論文 · **P** = 特許 · **M** = 市場/業界情報*",
      "参考文献", "Uploaded paper, no public link",
-     ("Solid Electrolyte Study", "Kim et al", "2024-05-01", "Type: Academic paper.", "Credibility: medium.")),
+     ("Solid Electrolyte Study", "Kim et al", "2024-05-01", "種類：学術論文", "信頼性：中")),
 ])
 def test_uploaded_paper_placeholder_doi_is_hidden_in_display_and_pdf_without_changing_saved_file(
     root, run_id, language, legend, heading, phrase, kept,

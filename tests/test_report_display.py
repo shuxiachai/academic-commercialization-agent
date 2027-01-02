@@ -259,12 +259,12 @@ def test_the_paragraph_still_decides_where_there_is_one():
     """The legend is asked only when the paragraph is absent, so a delivered
     report is shown exactly as it was before the legend was read."""
     gate = DecisionContext().gate_snapshot()
-    for block_language, legend, chinese in (("English", ZH_LEGEND, False), ("Simplified Chinese", EN_LEGEND, True),
-                                            ("Japanese", ZH_LEGEND, False)):
+    dates = ("Published: 2021-05-01", "发布：2021-05-01", "発行：2021-05-01")
+    for block_language, legend, dated in (("English", ZH_LEGEND, dates[0]), ("Simplified Chinese", EN_LEGEND, dates[1]),
+                                          ("Japanese", ZH_LEGEND, dates[2])):
         delivered = add_applicability_block(_bare(legend), decision_gate=gate, output_language=block_language)
         shown = report_for_display(delivered)
-        assert ("发布：2021-05-01" in shown) is chinese, (block_language, legend)
-        assert ("Published: 2021-05-01" in shown) is (not chinese), (block_language, legend)
+        assert [date for date in dates if date in shown] == [dated], (block_language, legend)
         if block_language == "English":
             assert "## References" in shown and "## 参考文献" not in shown
         else:
@@ -280,13 +280,13 @@ def test_only_the_line_under_the_heading_is_the_legend():
     assert "## References" in report_for_display(moved)
 
 
-def test_the_other_legends_name_languages_the_list_is_not_translated_into():
+def test_the_other_legends_name_the_language_of_the_list():
     from academic_agent import report_display
 
     japanese = "*引用コード：**A** = 学術論文 · **P** = 特許 · **M** = 市場/業界情報*"
     assert report_display._report_language(_bare(japanese)) == "Japanese"
     shown = report_for_display(_bare(japanese))
-    assert "## 参考文献" in shown and "Published: 2021-05-01. Accessed: 2026-10-21." in shown
+    assert "## 参考文献" in shown and "発行：2021-05-01 · アクセス：2026-10-21 · 種類：学術論文" in shown
     assert "\n## Reviewer Notes\n" in shown
 
 
@@ -786,7 +786,7 @@ def test_a_traditional_chinese_report_shows_chinese_reference_labels_throughout(
     assert ("發布：未註明 · 存取：2026-12-01 · 類型：公司揭露資訊 · 可信度：中 · "
             "依據：新聞稿發布平台；對具名的公司公告而言屬一手來源。") in refs
 
-    # Simplified, English and Japanese keep their own existing formats.
+    # Simplified, English and Japanese lists have their own labels.
     zh_shown = report_for_display(saved.replace(report_display._LEGENDS["Traditional Chinese"], ZH_LEGEND))
     assert "发布：2024-05-02 · 访问：2026-12-01 · 类型：学术论文 · 可信度：高 · 依据：" in zh_shown
     assert "个人发明人：Lin Mei." in zh_shown
@@ -795,7 +795,7 @@ def test_a_traditional_chinese_report_shows_chinese_reference_labels_throughout(
     ja_shown = report_for_display(
         saved.replace(report_display._LEGENDS["Traditional Chinese"], report_display._LEGENDS["Japanese"])
     )
-    assert "Published: 2024-05-02. Accessed: 2026-12-01. Type: Academic paper. Credibility: high. Rationale:" in ja_shown
+    assert "発行：2024-05-02 · アクセス：2026-12-01 · 種類：学術論文 · 信頼性：高 · 根拠：" in ja_shown
 
 
 def test_uploaded_paper_placeholder_doi_is_shown_as_a_phrase_without_link():
@@ -828,8 +828,8 @@ def test_uploaded_paper_placeholder_doi_is_shown_as_a_phrase_without_link():
         (EN_LEGEND, "Uploaded paper, no public link", "Published: 2024-05-01.", "Type: Academic paper.",
          "Credibility: medium."),
         (ZH_LEGEND, "上传的论文，没有公开链接", "发布：2024-05-01", "类型：学术论文", "可信度：中"),
-        (report_display._LEGENDS["Japanese"], "Uploaded paper, no public link", "Published: 2024-05-01.",
-         "Type: Academic paper.", "Credibility: medium."),
+        (report_display._LEGENDS["Japanese"], "Uploaded paper, no public link", "発行：2024-05-01",
+         "種類：学術論文", "信頼性：中"),
     )
     for legend, phrase, date_text, type_text, tier_text in cases:
         shown = report_for_display("# 报告\n\n正文 [A1]。\n\n## References\n\n" + legend + "\n\n" + entries)
@@ -1109,15 +1109,15 @@ def test_url_shape_source_types_match_source_pipeline_constants():
     (
         report_display._LEGENDS["Japanese"],
         {
-            "reputable_news": "Type: News-style page (unverified). Credibility: medium.",
-            "company_disclosure": "Type: Company-style page (unverified). Credibility: medium.",
-            "other": "Type: Organisation site (unverified). Credibility: medium.",
+            "reputable_news": "種類：ニュース形式のページ（未確認） · 信頼性：中",
+            "company_disclosure": "種類：企業サイト形式のページ（未確認） · 信頼性：中",
+            "other": "種類：団体のサイト（未確認） · 信頼性：中",
         },
         {
-            "reputable_news": "Type: News report. Credibility: medium.",
-            "company_disclosure": "Type: Company disclosure. Credibility: medium.",
-            "market_report": "Type: Market report. Credibility: medium.",
-            "other": "Type: Other. Credibility: medium.",
+            "reputable_news": "種類：報道記事 · 信頼性：中",
+            "company_disclosure": "種類：企業の開示情報 · 信頼性：中",
+            "market_report": "種類：市場レポート · 信頼性：中",
+            "other": "種類：その他 · 信頼性：中",
         },
     ),
 ])
@@ -1166,6 +1166,81 @@ def test_url_shape_source_types_change_only_when_type_and_note_match(legend, gue
         assert guessed["other"] not in line
 
 
+# The entries of a list in the other ten languages (#1828), written out from
+# the issue rather than read from the module, so that a word changed there by
+# mistake fails here: a paper, a market page without a date, and a page known
+# only by its address.
+_TRANSLATED_ENTRIES = {
+    "Japanese": (
+        "発行：2021-05-01 · アクセス：2026-10-21 · 種類：学術論文 · 信頼性：高 · 根拠：",
+        "発行：記載なし · アクセス：2026-10-21 · 種類：市場レポート · 信頼性：中 · 根拠：",
+        "発行：2026-04-22 · アクセス：2026-11-08 · 種類：ニュース形式のページ（未確認） · 信頼性：低 · 根拠：",
+    ),
+    "Korean": (
+        "발행: 2021-05-01 · 접속: 2026-10-21 · 유형: 학술 논문 · 신뢰도: 높음 · 근거: ",
+        "발행: 날짜 없음 · 접속: 2026-10-21 · 유형: 시장 보고서 · 신뢰도: 중간 · 근거: ",
+        "발행: 2026-04-22 · 접속: 2026-11-08 · 유형: 뉴스 형식 페이지(미확인) · 신뢰도: 낮음 · 근거: ",
+    ),
+    "German": (
+        "Veröffentlicht: 2021-05-01 · Abgerufen: 2026-10-21 · Art: Wissenschaftliche Arbeit · Glaubwürdigkeit: hoch · Begründung: ",
+        "Veröffentlicht: o. D. · Abgerufen: 2026-10-21 · Art: Marktbericht · Glaubwürdigkeit: mittel · Begründung: ",
+        "Veröffentlicht: 2026-04-22 · Abgerufen: 2026-11-08 · Art: Nachrichtenartige Seite (ungeprüft) · Glaubwürdigkeit: gering · Begründung: ",
+    ),
+    "French": (
+        "Publié : 2021-05-01 · Consulté : 2026-10-21 · Type : Article scientifique · Fiabilité : élevée · Justification : ",
+        "Publié : s. d. · Consulté : 2026-10-21 · Type : Étude de marché · Fiabilité : moyenne · Justification : ",
+        "Publié : 2026-04-22 · Consulté : 2026-11-08 · Type : Page de type actualité (non vérifiée) · Fiabilité : faible · Justification : ",
+    ),
+    "Spanish": (
+        "Publicado: 2021-05-01 · Consultado: 2026-10-21 · Tipo: Artículo académico · Fiabilidad: alta · Justificación: ",
+        "Publicado: s. f. · Consultado: 2026-10-21 · Tipo: Informe de mercado · Fiabilidad: media · Justificación: ",
+        "Publicado: 2026-04-22 · Consultado: 2026-11-08 · Tipo: Página de tipo noticia (sin verificar) · Fiabilidad: baja · Justificación: ",
+    ),
+    "Italian": (
+        "Pubblicato: 2021-05-01 · Consultato: 2026-10-21 · Tipo: Articolo scientifico · Affidabilità: alta · Motivazione: ",
+        "Pubblicato: s.d. · Consultato: 2026-10-21 · Tipo: Rapporto di mercato · Affidabilità: media · Motivazione: ",
+        "Pubblicato: 2026-04-22 · Consultato: 2026-11-08 · Tipo: Pagina di tipo notizia (non verificata) · Affidabilità: bassa · Motivazione: ",
+    ),
+    "Portuguese": (
+        "Publicado: 2021-05-01 · Acessado: 2026-10-21 · Tipo: Artigo acadêmico · Credibilidade: alta · Justificativa: ",
+        "Publicado: s.d. · Acessado: 2026-10-21 · Tipo: Relatório de mercado · Credibilidade: média · Justificativa: ",
+        "Publicado: 2026-04-22 · Acessado: 2026-11-08 · Tipo: Página de tipo notícia (não verificada) · Credibilidade: baixa · Justificativa: ",
+    ),
+    "Russian": (
+        "Опубликовано: 2021-05-01 · Дата обращения: 2026-10-21 · Тип: Научная статья · Достоверность: высокая · Обоснование: ",
+        "Опубликовано: б. д. · Дата обращения: 2026-10-21 · Тип: Отчёт о рынке · Достоверность: средняя · Обоснование: ",
+        "Опубликовано: 2026-04-22 · Дата обращения: 2026-11-08 · Тип: Страница новостного типа (не проверено) · Достоверность: низкая · Обоснование: ",
+    ),
+    "Arabic": (
+        "النشر: 2021-05-01 · الاطلاع: 2026-10-21 · النوع: ورقة أكاديمية · الموثوقية: عالية · الأساس: ",
+        "النشر: دون تاريخ · الاطلاع: 2026-10-21 · النوع: تقرير سوق · الموثوقية: متوسطة · الأساس: ",
+        "النشر: 2026-04-22 · الاطلاع: 2026-11-08 · النوع: صفحة إخبارية الطابع (غير متحقق منها) · الموثوقية: منخفضة · الأساس: ",
+    ),
+    "Hindi": (
+        "प्रकाशित: 2021-05-01 · देखा गया: 2026-10-21 · प्रकार: शोध पत्र · विश्वसनीयता: उच्च · आधार: ",
+        "प्रकाशित: तिथि नहीं · देखा गया: 2026-10-21 · प्रकार: बाज़ार रिपोर्ट · विश्वसनीयता: मध्यम · आधार: ",
+        "प्रकाशित: 2026-04-22 · देखा गया: 2026-11-08 · प्रकार: समाचार जैसा पेज (असत्यापित) · विश्वसनीयता: निम्न · आधार: ",
+    ),
+}
+
+
+@pytest.mark.parametrize("language", _TRANSLATED_ENTRIES)
+def test_an_entry_has_the_labels_of_the_language_its_list_is_headed_in(language):
+    from academic_agent import source_pipeline
+
+    note = source_pipeline._NEWS_URL_SHAPE_NOTE
+    page = _market_entry("M2", "reputable_news", note).replace("Credibility: medium", "Credibility: low")
+    saved = _bare(EN_LEGEND, "## Executive Summary\n\nEvidence is thin [A1].\n").replace(ENTRIES, f"{ENTRIES}\n{page}\n")
+    shown = report_for_display(saved, language)
+    dated, undated, by_address = _TRANSLATED_ENTRIES[language]
+    assert f"\n{HEADING_TRANSLATIONS[language][-1]}\n" in shown
+    assert [line for line in shown.splitlines() if line.startswith("[")] == [
+        f"[A1] A title ending in a stop. Some Journal. {dated}OpenAlex record, 12 citations. https://doi.org/10.1/x",
+        f"[M1] A market page. Yahoo. {undated}Commercial market estimate. https://e.test/m1",
+        f"[M2] Some page. Example. {by_address}{note} https://example.test/m2",
+    ]
+
+
 def test_url_shape_source_types_keep_citation_index_fields():
     import json
     import shutil
@@ -1184,7 +1259,7 @@ def test_url_shape_source_types_keep_citation_index_fields():
         "en": ("News-style page (unverified)", "Company-style page (unverified)", "Organisation site (unverified)"),
         "zh": ("新闻类网页（未核实）", "公司类网页（未核实）", "机构网站（未核实）"),
         "tw": ("新聞類網頁（未核實）", "公司類網頁（未核實）", "機構網站（未核實）"),
-        "ja": ("News-style page (unverified)", "Company-style page (unverified)", "Organisation site (unverified)"),
+        "ja": ("ニュース形式のページ（未確認）", "企業サイト形式のページ（未確認）", "団体のサイト（未確認）"),
     }
     legends = {
         "en": EN_LEGEND,
@@ -1202,6 +1277,7 @@ def test_url_shape_source_types_keep_citation_index_fields():
             expected = (
                 f"类型：{label} ·" if key == "zh"
                 else f"類型：{label} ·" if key == "tw"
+                else f"種類：{label} ·" if key == "ja"
                 else f"Type: {label}."
             )
             assert expected in line, (key, source_id, line)
