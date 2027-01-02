@@ -417,6 +417,43 @@ def test_a_gate_or_a_denial_in_another_language_stays_unread(sentence):
     assert _one(sentence)["status"] == "not_stated"
 
 
+# What the conclusion is about, after a NO-GO or a DEFER (#1922).
+@pytest.mark.parametrize("verdict, sentence", [
+    ("no_go", "La conclusión es NO-GO para la compra de módulos tándem en la planta de 50 MW."),  # production, 2027-01-02
+    ("defer", "La conclusión es DEFER para la compra de módulos tándem en la planta de 50 MW."),
+    ("no_go", "Decisión: **NO-GO** para la compra [A1], hasta que haya datos."),
+    ("no_go", "A conclusão é NO-GO para a compra dos módulos tandem."),
+    ("defer", "La conclusione è DEFER per l'acquisto dei moduli tandem."),
+    ("no_go", "Die Schlussfolgerung lautet NO-GO für den Kauf der Tandemmodule."),
+    ("no_go", "La conclusion est NO-GO pour l'achat de modules tandem."),
+    ("defer", "Решение: DEFER для закупки тандемных модулей."),
+])
+def test_a_no_go_or_a_defer_that_says_what_it_is_about_is_read(verdict, sentence):
+    found = _one(sentence)
+    assert (found["status"], found["verdict"]) == ("stated", verdict), found
+
+
+# An "if" or a "when" makes it depend on something, and a GO for one part is no full GO.
+@pytest.mark.parametrize("sentence", [
+    "La conclusión es NO-GO para la compra si falta la garantía.",
+    "La conclusión es DEFER para la compra, cuando falte la garantía.",
+    "La conclusión es GO para un piloto.",
+    "A conclusão é NO-GO para a compra caso falte a garantia.",
+    "A conclusão é GO para um piloto.",
+    "La conclusione è NO-GO per l'acquisto qualora manchi la garanzia.",
+    "La conclusione è GO per un progetto pilota.",
+    "Die Schlussfolgerung lautet DEFER für den Kauf, sobald die Garantie fehlt.",
+    "Die Schlussfolgerung lautet GO für einen Piloten.",
+    "La conclusion est NO-GO pour l'achat s'il manque la garantie.",
+    "La conclusion est NO-GO pour l’achat s’ils manquent.",
+    "La conclusion est GO pour un pilote.",
+    "Решение: NO-GO для закупки при отсутствии гарантии.",
+    "Решение: GO для пилотного проекта.",
+])
+def test_a_scope_with_a_condition_or_after_a_go_stays_unread(sentence):
+    assert _one(sentence)["status"] == "not_stated"
+
+
 def test_a_conditional_go_by_name_takes_its_reason_from_the_next_sentence():
     assert decision_verdict._says_only_the_verdict("La conclusión es GO condicionado.")
     assert decision_verdict._says_only_the_verdict("結論：条件付きGO。")

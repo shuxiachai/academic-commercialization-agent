@@ -241,19 +241,25 @@ _OTHER_STATEMENT = re.compile(
 
 def _language_conclusion(
     *, labels: str, statement: str, conditions: str, reasons: str, until: str, name: str,
+    about: str = "", about_if: str = "",
 ) -> re.Pattern[str]:
     """A conclusion line in one language, after a label or as a plain sentence:
     the verdict alone, a GO with a condition, or a verdict with its reason.
-    DEFER and NO-GO may also go on with an "until". The words that open what
-    follows are fixed lists, so an "if" after the verdict, a denial and any
-    other word leave the line unread."""
+    DEFER and NO-GO may also go on with an "until", or with what they are
+    about (`about`, the word for "for"), unless one of the words in `about_if`
+    follows. A GO may not: "GO for a pilot" is a GO for one part only. The
+    words that open what follows are fixed lists, so an "if" after the
+    verdict, a denial and any other word leave the line unread."""
     lead = r"\s*[,，،;(（—–-]?\s*"
     end = r"(?!\w)"
+    held = rf"{reasons}|{until}"
+    if about:
+        held += rf"|{about}(?!.*\b(?:{about_if})\b)"
     return re.compile(
         rf"^(?:(?:{labels})\s*[:：]|{statement})\s*(?P<rest>"
         rf"(?P<conditional>CONDITIONAL[ _-]GO|{name}|GO(?={lead}(?:{conditions}){end}))(?:{lead}(?:{conditions}|{reasons}){end}.*)?"
-        rf"|(?P<no_go>NO[ _-]GO)(?:{lead}(?:{reasons}|{until}){end}.*)?"
-        rf"|(?P<defer>DEFER)(?:{lead}(?:{reasons}|{until}){end}.*)?"
+        rf"|(?P<no_go>NO[ _-]GO)(?:{lead}(?:{held}){end}.*)?"
+        rf"|(?P<defer>DEFER)(?:{lead}(?:{held}){end}.*)?"
         rf"|(?P<go>GO)(?:{lead}(?:{reasons}){end}.*)?"
         r")\s*[.。]?$",
         re.IGNORECASE,
@@ -272,6 +278,7 @@ _LANGUAGE_CONCLUSIONS = (
         reasons=r"porque|debido\s+a|ya\s+que|dado\s+que|puesto\s+que",
         until=r"hasta(?:\s+que)?",
         name=r"GO\s+(?:condicionad[oa]|condicional)(?!\s+a\b)",
+        about=r"para", about_if=r"si|cuando",
     ),
     _language_conclusion(  # Portuguese
         labels=r"conclusão|decisão|recomendação",
@@ -280,6 +287,7 @@ _LANGUAGE_CONCLUSIONS = (
         reasons=r"porque|devido\s+[aà]|dado\s+que|já\s+que|uma\s+vez\s+que|pois",
         until=r"até(?:\s+que)?",
         name=r"GO\s+(?:condicionad[oa]|condicional)(?!\s+[aà]\b)",
+        about=r"para", about_if=r"se|caso|quando",
     ),
     _language_conclusion(  # Italian
         labels=r"conclusione|decisione|raccomandazione",
@@ -288,6 +296,7 @@ _LANGUAGE_CONCLUSIONS = (
         reasons=r"perché|poiché|dato\s+che|a\s+causa\s+di",
         until=r"finché|fino\s+a",
         name=r"GO\s+condizionat[oa](?!\s+a\b)",
+        about=r"per", about_if=r"se|qualora|quando",
     ),
     _language_conclusion(  # German
         labels=r"entscheidung|schlussfolgerung|fazit|empfehlung",
@@ -296,6 +305,7 @@ _LANGUAGE_CONCLUSIONS = (
         reasons=r"weil|da|denn|wegen|aufgrund|mangels",
         until=r"bis",
         name=r"bedingtes\s+GO",
+        about=r"für", about_if=r"wenn|falls|sofern|sobald",
     ),
     _language_conclusion(  # French
         # The saved report has the mode's code, "de mode decision_support" (#1729).
@@ -306,6 +316,7 @@ _LANGUAGE_CONCLUSIONS = (
         reasons=r"car|parce\s+que|faute\s+de|en\s+raison\s+de|puisque",
         until=r"jusqu['’]\s?(?:à|au|aux|en)",
         name=r"GO\s+conditionnel",
+        about=r"pour", about_if=r"si|s['’]ils?|quand|lorsque",
     ),
     _language_conclusion(  # Russian
         labels=r"итог(?:\s+решения)?|решение|вывод|рекомендация",
@@ -314,6 +325,7 @@ _LANGUAGE_CONCLUSIONS = (
         reasons=r"так\s+как|потому\s+что|поскольку|из-за",
         until=r"пока|до",
         name=r"условное\s+GO",
+        about=r"для", about_if=r"если|когда|при",
     ),
     _language_conclusion(  # Arabic (#1772)
         # "Subject to", "because" and "in view of" join the word after them:
