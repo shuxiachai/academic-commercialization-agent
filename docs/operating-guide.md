@@ -941,7 +941,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v55`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v56`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1132,6 +1132,13 @@ In v55, when a run was asked for a conclusion and the report's can't be read, or
 it names two that contradict each other, the brief chooses the first step as
 under DEFER: the first gate, else the route after "If the decision is to
 proceed, the preferred route is:".
+
+In v56, the brief reads the French route names `route primaire`, `route principale`
+and their forms with `de commercialisation`, also followed by `retenue` or
+`recommandée`. A gate table's columns can be headed `Jalon` or `Porte`, and
+`Élément probant requis`, `Preuve requise` or their plurals. In every language, a
+list entry that is only a quotation, with at most source codes and a full stop
+after it, is not the first step.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

@@ -2033,6 +2033,8 @@ const ROUTE_LABEL = "(?:primary|preferred)(?: commerciali[sz]ation)? route|(?:�
   + "|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
   + "|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
   + "|itin[éÉ]raire (?:de commercialisation )?principal"
+  + "|route (?:de commercialisation (?:primaire|principale)|(?:primaire|principale)(?: de commercialisation)?)"
+  + "(?: (?:retenue|recommand[éÉ]e))?"
   + "|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
   + "|(?:[Ее]динственный )?(?:[Оо]сновной|[Пп]редпочтительный) маршрут(?: коммерциализации)?"
   + "|المسار(?: التجاري)? (?:الرئيسي|الأساسي)(?: (?:المقترح|الواحد))?";
@@ -2064,6 +2066,8 @@ const ROUTE_HEADING = new RegExp("^#{3,}\\s+(?:\\d+(?:\\.\\d+)*[.)]?\\s+)?(?:" +
 const BOLD_ONLY = /^\*\*[^*]+\*\*$/;
 const LIST_ENTRY = /^(?:[-*]\s|\d+[.)]\s|\*[^*\s])/;
 const NUMBERED_OPPORTUNITY = /^(?:opportunity|机遇|机会|路径|機遇|機會|路徑|途徑)\s*[\d一二三四五六七八九十]+\s*[:：.]/iu;
+// A list entry that is only a quotation ("- « … » [M1].") repeats a condition the reader typed in (#1961).
+const ONLY_A_QUOTATION = /^(?:«[^«»]+»|“[^“”]+”|„[^„“]+“|「[^「」]+」|『[^『』]+』|"[^"]+")[.。।]?$/u;
 
 /** Whether the bold-only line at `index` heads the entries under it. */
 function headsAList(lines, index) {
@@ -2079,6 +2083,8 @@ function headsAList(lines, index) {
 function recommendationIn(lines, routeOnly) {
   let inside = false;
   let labelled = false;  // the last candidate was only a label: its text is the next line
+  let underRoute = false;  // the label names the route: quotations under it don't end it
+  let quoted = false;  // a quotation stood under that label
   for (const [index, line] of lines.entries()) {
     if (/^##\s/.test(line)) { inside = RECOMMENDATION_HEADINGS.test(line); labelled = false; continue; }
     const text = line.trim();
@@ -2089,15 +2095,18 @@ function recommendationIn(lines, routeOnly) {
       if (route) {
         const name = (route[1] ?? "").trim();
         if (name) return sentencesOf(name)[0] || null;
-        labelled = true;
-      }
+        labelled = underRoute = true;
+        quoted = false;
+      } else if (quoted) labelled = quoted = false;
       continue;
     }
     // A list item, or a paragraph that opens with a bold heading ("**Opportunity 1: …**").
-    const item = line.match(/^\s*(?:[-*]|\d+[.)])\s+(.+)$/) ?? line.match(/^\s*(\*\*.+)$/);
+    const entry = line.match(/^\s*(?:[-*]|\d+[.)])\s+(.+)$/);
+    const item = entry ?? line.match(/^\s*(\*\*.+)$/);
     const candidate = item ? item[1] : labelled ? text : null;
     if (!candidate) continue;
     const whole = candidate.replace(/\*+/g, "").trim();
+    if (entry && ONLY_A_QUOTATION.test(cleaned(whole))) { labelled = quoted = labelled && underRoute; continue; }
     const namesRoute = ROUTE_LEAD.test(whole);
     if (routeOnly && !labelled && !namesRoute) continue;
     if (RECOMMENDATION_PREAMBLE.test(whole) || SECTION_NOTE.test(whole)) { labelled = false; continue; }
@@ -2107,11 +2116,14 @@ function recommendationIn(lines, routeOnly) {
       const sentences = namesRoute ? sentencesOf(plain) : [];
       if (sentences.length > 1 && !/[:：]$/.test(sentences[0])) return sentences[0];
       labelled = true;
+      underRoute = namesRoute;
+      quoted = false;
       continue;
     }
     // A route's name over its own reasons is the step, as an opportunity's title is.
     if (BOLD_ONLY.test(text) && !namesRoute && !NUMBERED_OPPORTUNITY.test(plain) && headsAList(lines, index)) {
       labelled = true;
+      underRoute = quoted = false;
       continue;
     }
     return sentencesOf(plain)[0] || null;
@@ -2155,8 +2167,8 @@ function firstRecommendation(markdown) {
  * other conclusions, or in a run that was not asked, use the recommendation
  * directly. report_brief._first_step is the same rule. */
 const NOT_YET = new Set(["defer", "no_go", "not_stated", "conflicting"]);
-const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)$/i;
-const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠|必要なエビデンス/i;
+const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|jalon|porte|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)$/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[éÉ]l[éÉ]ment probant requis|[éÉ]l[éÉ]ments probants requis|preuve requise|preuves requises|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠|必要なエビデンス/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?(\*\*|\*)([^*\s](?:[^*]*[^*\s])?)\1(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
   "^(?:(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
