@@ -183,7 +183,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: "게이트" as the first step.
 #: v52: the brief skips German, Portuguese, Russian and Chinese opening lines,
 #: reads inline gate steps and italic gate names, and recognizes G1/G2 gates.
-DISPLAY_MARK = "report-display:v52"
+#: v53: the list of sources has the labels, kinds of source and credibility of
+#: the other ten report languages.
+DISPLAY_MARK = "report-display:v53"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",
