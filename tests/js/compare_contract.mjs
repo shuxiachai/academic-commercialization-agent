@@ -299,6 +299,36 @@ const scenarios = {
     const same = compare.comparison(run(A, "completed", SCORES_A), run(A, "completed", SCORES_A));
     assert.equal(same.same, true);
   },
+  later_minus_earlier() {
+    const on = (id, overall, topic = "hyperloop") =>
+      run(id, "completed", { ...SCORES_A, overall_score: overall }, REPORT, { topic });
+    const shown = (left, right) => {
+      const container = new Element("div");
+      compare.render(container, compare.comparison(left, right));
+      const row = container.find((n) => n.className === "compare__row--overall");
+      return { letters: container.all((n) => n.className === "compare__letter").map((n) => n.textContent),
+        heading: container.find((n) => n.tag === "thead").children[0].children.at(-1).textContent,
+        cells: row.children.slice(1).map((n) => n.textContent), sign: row.children.at(-1).dataset.sign };
+    };
+    const [earlier, later] = [on(A, 59.2), on(B, 55.7)];
+    assert.deepEqual(shown(later, earlier),
+      { letters: ["A", "B"], heading: "A − B", cells: ["55.7", "59.2", "-3.5"], sign: "down" },
+      "A is the later run on the same topic: the score fell by 3.5");
+    assert.deepEqual(shown(earlier, later),
+      { letters: ["A", "B"], heading: "B − A", cells: ["59.2", "55.7", "-3.5"], sign: "down" },
+      "after a swap the sides and the heading change, and the number stays");
+    const dims = (left, right) => compare.comparison(left, right).rows.map((r) => r.delta);
+    const [low, high] = [run(A, "completed", SCORES_A, REPORT, { topic: "hyperloop" }),
+      run(B, "completed", SCORES_B, REPORT, { topic: "Hyperloop." })];
+    assert.deepEqual(dims(high, low), [12.6, 1, 0, 1, 1], "every row, not the overall score alone");
+    assert.deepEqual(dims(low, high), [12.6, 1, 0, 1, 1]);
+    // Two topics, a run without a start time, and a run without a topic stay at B minus A.
+    const up = { heading: "B − A", cells: ["55.7", "59.2", "+3.5"], sign: "up", letters: ["A", "B"] };
+    assert.deepEqual(shown(on(B, 55.7, "sodium batteries"), earlier), up);
+    assert.deepEqual(shown(later, on("no-start-time", 59.2)), up);
+    assert.deepEqual(shown(on("no-start-time", 55.7), earlier), up);
+    assert.deepEqual(shown(on(B, 55.7, ""), on(A, 59.2, "")), up);
+  },
   drawn() {
     const container = new Element("div");
     const opened = [];
