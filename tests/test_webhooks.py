@@ -415,7 +415,8 @@ class TlsSettingsTests(_Case):
 class AddressTests(_WebhookCase):
     SHAPES = (f"http://{HOST}/", f"https://{HOST}:8443/", f"https://user@{HOST}/", f"https://user:pw@{HOST}/",
               "https://", HOST, "", "https://[::1]/", "https://[64:ff9b::a00:1]/", f"ftp://{HOST}/",
-              f"https://{HOST}/{'a' * 500}", "https://a b/", f"https://{HOST}/\ud800")
+              f"https://{HOST}/{'a' * 500}", "https://a b/", f"https://{HOST}/\ud800",
+              "https://xn--/", "https://xn--a.example.com/")
     INTERNAL = ("127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "224.0.0.1")
 
     def _assert_refused(self, address, *never):
