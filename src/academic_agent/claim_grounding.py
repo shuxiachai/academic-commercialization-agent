@@ -1174,8 +1174,10 @@ class _WordRange:
         return (self.low, self.unit), (self.high, self.unit)
 
 
-def _word_ranges(text: str) -> list[_WordRange]:
+def _word_ranges(text: str, unknown_units: bool = False) -> list[_WordRange]:
     """Ranges written without a dash, in text with normalised separators.
+
+    One with an unknown unit is left out unless `unknown_units` asks for it.
 
     `_extract_figures()` reads their two ends as separate figures and drops a
     small lower end, because its unit stands only after the upper one.
@@ -1198,7 +1200,9 @@ def _word_ranges(text: str) -> list[_WordRange]:
             continue
         unit = _figure_unit(last, text)
         low_unit = match.group("low_unit")
-        if unit.startswith(_UNKNOWN_UNIT) or (low_unit and _normalize_unit(low_unit) != unit):
+        if (unit.startswith(_UNKNOWN_UNIT) and not unknown_units) or (
+            low_unit and _normalize_unit(low_unit) != unit
+        ):
             continue
         # "500 MW in 2020 to 4,500 MW": a year, unless "from" or "between" opens
         # the range. "$2000 to $4500" and "2000~4500 MW" can't be read that way.
@@ -1245,6 +1249,165 @@ def _stated_as_bounded_figure(number: str, unit: str, haystack: str) -> bool:
         if _same_numeric_value(number, candidate):
             return True
     return False
+
+
+def _figure_number(match: re.Match) -> str:
+    """The number of a figure as `_read_figures()` gives it: a value, a range or the raw notation."""
+    raw = match.group("num")
+    try:
+        return _normalize_number(raw)
+    except (ValueError, InvalidOperation):
+        bounds = _parse_range(raw)
+        return raw if bounds is None else f"{bounds[0]}–{bounds[1]}"
+
+
+#: An ordinary word, also a hyphenated one, that isn't part of a longer notation
+#: ("cycles/foo"). Chinese and Japanese don't separate words, so a run of their
+#: characters isn't one.
+_ORDINARY_WORD = (
+    r"[^\W\d_" + _CJK_LETTERS + r"]+(?:" + _UNIT_HYPHEN + r"[^\W\d_" + _CJK_LETTERS + r"]+)*"
+    r"(?![\w°℃%/^*·⁺⁻−]|" + _UNIT_HYPHEN + r")"
+)
+_WORD_AFTER_NUMBER = re.compile(rf"\s*(?P<word>{_ORDINARY_WORD})")
+_MIN_WORD_LETTERS = 4
+#: Words that only begin a unit. The word after them has to be the same too.
+_BEGINS_A_UNIT = {"square", "cubic", "metric", "short", "long"}
+#: The rest of a unit written in words: "pounds per square inch" aren't pounds,
+#: and "degrees C" aren't "degrees F".
+_PER = re.compile(r"\s+per(?=\s)", re.IGNORECASE)
+_DEGREE_SCALE = re.compile(r"(?<=degree|egrees)\s+(C|F|K|Celsius|Fahrenheit|Kelvin)\b", re.IGNORECASE)
+#: "mmol g-1" and "mmol / g": the word is only the first part of a unit.
+_UNIT_GOES_ON = re.compile(
+    r"\s*[·/*×]|\s+[A-Za-zµμΩ]+(?:\^[-+−]?\d|[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]|[-+−]\d(?!\d))"
+)
+#: How many words of "80,000 production hours or more" may stand before the limit.
+_WORDS_BEFORE_LIMIT = 3
+
+
+def _fold_word(word: str) -> str:
+    """Ignore case, but keep a short word's first m: "mbar" isn't "Mbar"."""
+    folded = word.casefold()
+    return word[0] + folded[1:] if len(word) <= 5 and folded[0] == "m" else folded
+
+
+def _words_after_number(match: re.Match, text: str) -> tuple[tuple[str, ...], int] | None:
+    """The word after a figure without a known unit, and where it ends in `text`.
+
+    More than one when the first only begins a unit or a "per" goes on with it.
+    None when there is no ordinary word there, or when it belongs to a longer
+    notation or to the next sentence.
+    """
+    if match.group("unit") or match.group("num").endswith((".", ",")):
+        return None
+    words: list[str] = []
+    end = match.end()
+    while True:
+        found = _WORD_AFTER_NUMBER.match(text, end)
+        if found is None or (not words and sum(map(str.isalpha, found.group("word"))) < _MIN_WORD_LETTERS):
+            return None
+        words.append(_fold_word(found.group("word")))
+        end = found.end()
+        if words[-1] in _BEGINS_A_UNIT:
+            continue
+        scale = _DEGREE_SCALE.match(text, end)
+        if scale:
+            words.append(scale.group(1)[0].upper())
+            end = scale.end()
+        per = _PER.match(text, end)
+        if per is None:
+            break
+        words.append("per")
+        end = per.end()
+    return None if _UNIT_GOES_ON.match(text, end) else (tuple(words), end)
+
+
+@dataclass(frozen=True)
+class _WordFigure:
+    """A figure whose unit the screen doesn't know, with the word after its number."""
+
+    #: As `_read_figures()` gives it.
+    figure: tuple[str, str]
+    #: The value, or the two ends of a range.
+    value: tuple[Decimal, ...] | None
+    words: tuple[str, ...] | None
+    is_limit: bool
+
+    def states_the_same_as(self, other: _WordFigure) -> bool:
+        return None not in (self.value, self.words) and (self.value, self.words) == (other.value, other.words)
+
+
+def _word_figures(text: str) -> list[_WordFigure]:
+    """Every figure of `text` with an unknown unit, repeated ones too.
+
+    "300,000 cubic metres and 300,000 cubic feet" are one figure to
+    `_read_figures()`, which knows only "cubic".
+    """
+    ranges = {stated.span[1]: stated for stated in _word_ranges(text, unknown_units=True)}
+    figures = []
+    for match in _FIGURE_RE.finditer(text):
+        unit, _end = _read_unit(match, text)
+        if not unit.startswith(_UNKNOWN_UNIT):
+            continue
+        number = _figure_number(match)
+        # "1,000 to 5,000 production hours" is a range, not the figure 5,000.
+        word_range = ranges.get(match.end())
+        stated, start = (word_range.figure[0], word_range.span[0]) if word_range else (number, match.start())
+        try:
+            value = tuple(Decimal(part) for part in stated.split("–"))
+        except InvalidOperation:
+            value = None
+        words, is_limit = None, False
+        found = _words_after_number(match, text)
+        if found is not None:
+            words, end = found
+            is_limit = _stated_as_limit(text, start, end)
+            for _ in range(_WORDS_BEFORE_LIMIT):
+                following = _WORD_AFTER_NUMBER.match(text, end)
+                if is_limit or following is None:
+                    break
+                end = following.end()
+                is_limit = _stated_as_limit(text, start, end)
+        figures.append(_WordFigure((number, unit), value, words, is_limit))
+    return figures
+
+
+def _find_by_word(
+    figure: tuple[str, str], claimed: list[_WordFigure], stated: list[_WordFigure],
+) -> str | None:
+    """Whether the sources have this figure of the claim with the same word after it.
+
+    "found", or "limit" when they give it only as a limit or an estimate. None
+    when the screen can't tell. A figure the claim repeats needs every one of them.
+    """
+    result = None
+    for own in (c for c in claimed if c.figure == figure):
+        same = [s for s in stated if own.states_the_same_as(s)]
+        if not same:
+            return None
+        if all(s.is_limit for s in same):
+            result = "limit"
+        elif result is None:
+            result = "found"
+    return result
+
+
+def _only_unit_unread(number: str, unit: str, haystack: str) -> bool:
+    """Whether the sources state this number, and only a unit can't be read.
+
+    That is the claim's own unit or, when the claim's is known, the source's.
+    """
+    claim_unread = unit.startswith(_UNKNOWN_UNIT)
+
+    def same(observed: str) -> bool:
+        return "".join(number.split()) == "".join(observed.split()) or _same_figure_value(number, observed)
+
+    return any(
+        (claim_unread or _figure_unit(match, haystack).startswith(_UNKNOWN_UNIT)) and same(_figure_number(match))
+        for match in _FIGURE_RE.finditer(haystack)
+    ) or any(
+        (claim_unread or stated.unit.startswith(_UNKNOWN_UNIT)) and same(stated.figure[0])
+        for stated in _word_ranges(haystack, unknown_units=True)
+    ) or _stated_as_bounded_power(number, haystack)
 
 
 def _c_unit_collision(number: str, unit: str, present: list[tuple[str, str]],
@@ -1418,14 +1581,21 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
         unreadable = [(number, unit) for number, unit in figures if unit.startswith(_UNKNOWN_UNIT)]
 
         hit = [_render(*stated.figure) for stated in found_ranges]
-        miss, bounded_in_source = [], []
-        source_unknown_collision = False
+        missing, not_comparable, bounded_in_source = [], [], []
         named_cache: dict[str, tuple[list[tuple[str, str]], str]] = {}
         for number, unit in left_out:
             if _supported(number, unit, present, haystack):
                 hit.append(_render(number, unit))
             else:
-                source_unknown_collision = True
+                not_comparable.append((number, unit))
+        if unreadable:
+            # The screen doesn't know "production hours". The same number with
+            # the same word after it in a source is the same figure anyway.
+            claimed, stated_words = _word_figures(claim_text), _word_figures(haystack)
+            by_word = {figure: _find_by_word(figure, claimed, stated_words) for figure in unreadable}
+            hit.extend(_render(*figure) for figure in unreadable if by_word[figure] == "found")
+            bounded_in_source.extend(_render(*figure) for figure in unreadable if by_word[figure] == "limit")
+            unreadable = [figure for figure in unreadable if by_word[figure] is None]
         for number, unit in readable:
             if _supported(number, unit, present, haystack):
                 hit.append(_render(number, unit))
@@ -1438,46 +1608,54 @@ def _check_report(report: Any, sources: Any = None) -> GroundingReport:
                 number, haystack) or _c_unit_collision(
                 number, unit, full_figures, full_text
             ) or _year_rate_collision(number, unit, full_figures):
-                source_unknown_collision = True
+                not_comparable.append((number, unit))
             elif "–" not in number and _supported_by_named_source(
                 number, unit, claim, spans.get(_render(number, unit)), cited_ids, by_id, named_cache
             ):
                 hit.append(_render(number, unit))
             else:
-                miss.append(_render(number, unit))
+                missing.append((number, unit))
 
-        if not checkable and (miss or unreadable or source_unknown_collision):
+        if not checkable:
+            open_figures = [*unreadable, *not_comparable, *missing]
+            if not all(_only_unit_unread(number, unit, haystack) for number, unit in open_figures):
+                checks.append(ClaimCheck(
+                    finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
+                    source_ids=cited_ids, grounded=tuple(hit), spans=spans,
+                    unverifiable_reason=(
+                        "every cited source carries only a search snippet, which is "
+                        "a fragment — a figure missing from it is not evidence the "
+                        "source lacks it"
+                    ),
+                ))
+                unverifiable += 1
+                continue
+            # The excerpts have every number, so none is missing. Name the
+            # figures whose unit, here or in the excerpt, can't be read.
+            unreadable, not_comparable, missing = open_figures, [], []
+
+        if missing:
             checks.append(ClaimCheck(
                 finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
-                source_ids=cited_ids, grounded=tuple(hit), spans=spans,
-                unverifiable_reason=(
-                    "every cited source carries only a search snippet, which is "
-                    "a fragment — a figure missing from it is not evidence the "
-                    "source lacks it"
-                ),
-            ))
-            unverifiable += 1
-            continue
-
-        if miss:
-            checks.append(ClaimCheck(
-                finding_id=str(getattr(finding, "finding_id", "")), claim=claim,
-                source_ids=cited_ids, grounded=tuple(hit), ungrounded=tuple(miss), spans=spans,
+                source_ids=cited_ids, grounded=tuple(hit), ungrounded=tuple(_render(*figure) for figure in missing), spans=spans,
             ))
             checked += 1
             ungrounded += 1
             continue
 
-        if unreadable or source_unknown_collision or bounded_in_source:
-            # Unknown units cannot earn a pass or a false accusation. Keep
+        if unreadable or not_comparable or bounded_in_source:
+            # An unknown unit cannot earn a false accusation, nor a pass unless
+            # a source has the same word after the same number. Keep
             # this outside the checked denominator, visible in the audit.
             if unreadable:
-                bad_figures = [_as_written(claim, spans[_render(number, unit)]) for number, unit in unreadable]
+                bad_figures = dict.fromkeys(
+                    _as_written(claim, spans[_render(number, unit)]) for number, unit in unreadable
+                )
                 reason = (
                     "unrecognised numeric or unit notation prevents numeric comparison: "
                     + ", ".join(bad_figures)
                 )
-            elif source_unknown_collision:
+            elif not_comparable:
                 reason = "unrecognised numeric or unit notation prevents numeric comparison"
             else:
                 reason = (
