@@ -939,7 +939,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v52`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v53`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1112,6 +1112,11 @@ opening lines (`Gegenstand dieser Bewertung ist`, `Die Bewertung stützt sich`,
 `Ответственный за решение`, `Стоимость и сроки`), appends a named gate's
 inline step when no evidence is listed, and recognizes `G1`/`G2` and italic
 gate lines with Russian `Необходимые доказательства`.
+
+In v53, the entries in the list of sources have their labels, kinds of source
+and credibility in the report's language in Japanese, Korean, German, French,
+Spanish, Italian, Portuguese, Russian, Arabic and Hindi too ("発行：2024-05-02 ·
+アクセス：…"). The sentence that gives the reason stays English.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first
