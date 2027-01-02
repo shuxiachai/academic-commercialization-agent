@@ -591,14 +591,29 @@ class RunLineage(BaseModel):
     combined: CombinedSpend
 
 
-class DailyQuota(BaseModel):
-    """Paid operations today against the caller's cap: the operator's budget
-    for an access code, the account's own allowance for an account."""
+class TokenQuota(BaseModel):
+    """Assessments started or resumed today with one access token, against its own limit."""
 
     limit: int
     used: int
     remaining: int
+
+
+class DailyQuota(BaseModel):
+    """Paid operations today against the caller's cap: the operator's budget
+    for an access code, the account's own allowance for an account.
+
+    The three numbers are null only for an access token with a daily limit whose
+    account has no allowance: then `token` has the only limit there is."""
+
+    limit: int | None
+    used: int | None
+    remaining: int | None
     resets_at: AwareDatetime
+    token: TokenQuota | None = Field(
+        default=None,
+        description="The limit of the access token that asks, when it has one of its own; null for everyone else. "
+                    "A run needs both this and the account's allowance.")
 
 
 # Which saved text the `draft` artifact is, for a run that stopped without a
@@ -860,7 +875,8 @@ class RunProgress(BaseModel):
     )
     daily_charge: Literal["charged", "refunded", "not_charged", "not_recorded", "unreadable"] = Field(
         default="not_recorded",
-        description="Whether this run spent one of its owner's daily paid operations: charged; "
+        description="Whether this run spent one of its owner's daily paid operations, or one of the runs its "
+                    "access token may start a day: charged; "
                     "refunded (see daily_charge_reason); not_charged (own key, or no cap); "
                     "not_recorded (the run predates the marker); unreadable. A run that launched "
                     "and then failed stays charged, unless the provider could not be reached or a restart "
@@ -1211,7 +1227,8 @@ class RunStatus(BaseModel):
     )
     daily_charge: Literal["charged", "refunded", "not_charged", "not_recorded", "unreadable"] = Field(
         default="not_recorded",
-        description="Whether this run spent one of its owner's daily paid operations: charged; "
+        description="Whether this run spent one of its owner's daily paid operations, or one of the runs its "
+                    "access token may start a day: charged; "
                     "refunded (see daily_charge_reason); not_charged (own key, or no cap); "
                     "not_recorded (the run predates the marker); unreadable. A run that launched "
                     "and then failed stays charged, unless the provider could not be reached or a restart "
@@ -2031,6 +2048,11 @@ class AccessTokenCreate(BaseModel):
         default=None,
         description="Optional UTC/offset-aware expiry timestamp; omitted or null means no expiry.",
     )
+    daily_limit: int | None = Field(
+        default=None, strict=True,
+        description="Optional number of assessments the token may start or resume per UTC day, from 1 and not above "
+                    "the account's own daily allowance; omitted or null means no limit of its own.",
+    )
     password: str = Field(max_length=200, description="Current account password, confirmed before minting a token.")
 
     @field_validator("name", mode="before")
@@ -2049,6 +2071,8 @@ class AccessTokenSummary(BaseModel):
     created_at: AwareDatetime
     expires_at: AwareDatetime | None = None
     last_used_at: AwareDatetime | None = None
+    daily_limit: int | None = Field(
+        default=None, description="Assessments it may start or resume per UTC day; null when it has no limit of its own.")
 
 
 class AccessTokenCreated(AccessTokenSummary):

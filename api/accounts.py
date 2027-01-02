@@ -151,7 +151,8 @@ CREATE TABLE IF NOT EXISTS account_tokens (
     permission TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     expires_at INTEGER,
-    last_used_at INTEGER
+    last_used_at INTEGER,
+    daily_limit INTEGER
 );
 CREATE INDEX IF NOT EXISTS account_tokens_user_id ON account_tokens(user_id);
 CREATE TABLE IF NOT EXISTS account_webhooks (
@@ -331,6 +332,9 @@ def _migrate(connection) -> None:
     # Nothing spent: an account that was here before trials gets its number too.
     if "trial_used" not in columns:
         connection.execute("ALTER TABLE users ADD COLUMN trial_used INTEGER NOT NULL DEFAULT 0")
+    # A token from before the column has no limit of its own.
+    if "daily_limit" not in {row["name"] for row in connection.execute("PRAGMA table_info(account_tokens)")}:
+        connection.execute("ALTER TABLE account_tokens ADD COLUMN daily_limit INTEGER")
 
 
 def keep_numbers_above(db, highest: int) -> bool:

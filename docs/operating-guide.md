@@ -639,7 +639,7 @@ unusual saved value can still be read and resumed.
 | GET | `/health/ready` | Explicit provider/configuration, output and paid-accounting readiness |
 | GET | `/api/health/retrieval?window=20` | Per-lane counts of empty and refused retrieval across recent runs' audits; owner-filtered like `/api/runs`, no topics or run ids |
 | POST | `/api/papers` | PDF contribution extraction; paid LLM admission applies |
-| GET | `/api/quota` | Paid operations left today for the calling code; `null` when uncapped |
+| GET | `/api/quota` | Paid operations left today for the calling code or account; `null` when uncapped. An access token with a daily limit also gets `token` |
 | GET, PUT, PATCH, DELETE | `/api/auth/keys` | The signed-in account's saved API keys: whether any are saved and which (never a key), save a set in place of any saved before, change the model the saved keys are used with (`PATCH`, body `llm_model` alone), remove them |
 | POST | `/api/auth/keys/check` | Ask the providers whether they still accept the keys saved with the signed-in account; no body, the same answer and the same limit as `/api/keys/check`; 409 `no_saved_keys` when none are saved |
 | GET | `/api/auth/export` | One ZIP file with the reports of the signed-in account, sent while it is made: `report.md`, `scores.json` and `sources.json` of each run, and `index.json`; 409 `export_running` while the account has one going, 503 `export_busy` when every place is taken |
@@ -865,8 +865,10 @@ key values. It cannot verify balance, endpoint connectivity or report quality.
 
 Admission errors retain their HTTP 429 and string `detail` for existing clients.
 An additive `X-Error-Code` distinguishes `concurrency_limit` (wait for capacity),
-`daily_quota_exceeded` (00:00 UTC reset), and `rate_limited` (short wait, existing
-`Retry-After` guidance). The first two cover run, recovery and paper endpoints.
+`daily_quota_exceeded` and, for an access token with a daily limit of its own,
+`token_daily_limit` (both 00:00 UTC reset), and `rate_limited` (short wait, existing
+`Retry-After` guidance). The first two cover run, recovery and paper endpoints;
+`token_daily_limit` covers run and recovery, as a token can't upload a paper.
 The browser translates known reasons and keeps the original detail for unknown
 or legacy errors rather than calling every 429 a full slot. See the
 [composer/configuration regression](results-2026-09-06-composer-paid-operation-integrity.md).
@@ -1800,6 +1802,22 @@ account's saved or supplied keys, never inherits administrator rights or
 operator funding, never spends free-trial runs, and is revoked whenever the
 password is changed or reset, the email address is changed, the account is
 disabled or deleted, or the account database is restored from a backup.
+
+A token can have a daily limit of its own, so that a script with a mistake in
+a loop can't use the whole day: `daily_limit` in `POST /api/auth/tokens`, a
+whole number from 1 and not above `API_ACCOUNT_DAILY_CAP` (422
+`invalid_token_input`; any number when that cap is off). Left out, the token
+has none, like every token made before the setting existed. Each run that the
+token starts or resumes counts for it and for the account, in one write of
+the paid-operation ledger, where the token's key is `token:<id>`. The
+account's allowance is checked first (`account_daily_quota_exceeded`), then
+the token's (429 `token_daily_limit`, until 00:00 UTC). Previews don't count.
+A run that is given back to the account's day is given back to the token's
+too: `.daily_charge` in the run's directory keeps the token's number for that.
+`GET /api/quota`, asked with such a token, adds `token` with its `limit`,
+`used` and `remaining`. The limit also holds with `API_ACCOUNT_DAILY_CAP=0`,
+and the account's three numbers are then `null` beside it; such a run's
+`daily_charge` says `charged`, as it used one of the token's.
 
 Setting `ACCOUNT_WEBHOOKS=1` lets an account give one address that is told when
 a run of its ends (off by default; read on demand). It needs `PUBLIC_URL`, which

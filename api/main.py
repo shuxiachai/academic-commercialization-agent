@@ -1072,6 +1072,8 @@ def _admission_code(exc: Exception) -> str:
         return "concurrency_limit"
     if isinstance(exc, runs.AccountDailyCapReached):
         return "account_daily_quota_exceeded"
+    if isinstance(exc, runs.TokenDailyLimitReached):
+        return "token_daily_limit"
     return "daily_quota_exceeded"
 
 
@@ -1081,6 +1083,7 @@ def _admission_refusal(exc: Exception) -> HTTPException:
         "account_busy": " Wait for it to finish, or cancel it, then start this one.",
         "concurrency_limit": " Retry once another paid operation finishes.",
         "account_daily_quota_exceeded": " The account's allowance resets at 00:00 UTC.",
+        "token_daily_limit": " The token's limit resets at 00:00 UTC.",
         "daily_quota_exceeded": " The daily paid-operation budget resets at 00:00 UTC.",
     }[code]
     return HTTPException(status_code=429, detail=f"{exc}.{tail}", headers={"X-Error-Code": code})
@@ -1946,6 +1949,7 @@ def _token_summary(record: account_tokens.TokenRecord) -> AccessTokenSummary:
         created_at=datetime.fromtimestamp(record.created_at, tz=UTC),
         expires_at=datetime.fromtimestamp(record.expires_at, tz=UTC) if record.expires_at is not None else None,
         last_used_at=datetime.fromtimestamp(record.last_used_at, tz=UTC) if record.last_used_at is not None else None,
+        daily_limit=record.daily_limit,
     )
 
 
@@ -1966,7 +1970,7 @@ def _token_summary(record: account_tokens.TokenRecord) -> AccessTokenSummary:
             "no_saved_keys",
         ),
         422: _account_error_response(
-            "Invalid token name, permission, or expiry",
+            "Invalid token name, permission, expiry, or daily limit",
             "invalid_token_input",
             validation=True,
         ),
@@ -2004,6 +2008,8 @@ def auth_create_token(
             name=request.name,
             permission=request.permission,
             expires_at=expires_ts,
+            daily_limit=request.daily_limit,
+            account_daily_cap=runs.ACCOUNT_DAILY_CAP,
             confirmed_password_hash=confirmed_hash,
         )
     except accounts.AccountError as exc:
@@ -2578,6 +2584,13 @@ async def check_saved_keys(http_request: Request, response: Response) -> KeyChec
                                search=keys.search, search_api_key=keys.search_api_key)
 
 
+def _token_limit(who: identity.Identity) -> runs.TokenLimit | None:
+    """The asking access token with its own daily limit; None without one."""
+    if who.token_id is None or who.token_daily_limit is None:
+        return None
+    return runs.TokenLimit(token_id=who.token_id, daily_limit=who.token_daily_limit)
+
+
 @app.get("/api/quota", response_model=DailyQuota | None, tags=["runs"],
          responses={401: _refusal_response("Sign in, then retry", "sign_in_required"),
                     503: _refusal_response("Quota accounting is unavailable; retry later")})
@@ -2587,10 +2600,16 @@ def daily_quota(http_request: Request) -> DailyQuota | None:
     Counted per validated code (the admin code too) against the operator's
     budget, and per account against the account's own allowance, exactly as
     admission counts them. A BYOK visitor without an account has neither.
+
+    An access token with a daily limit of its own also gets `token`. Where its
+    account has no allowance, the account's three numbers are null beside it.
     """
     who = identity.resolve(http_request)
+    limit = _token_limit(who)
     try:
         quota = runs.daily_quota(who.tag if who.kind in ("code", "user") else None)
+        if limit is not None:
+            quota = {**(quota or runs.uncapped_quota()), "token": runs.token_quota(limit)}
     except runs.PaidLedgerUnavailable as exc:
         _LOGGER.exception("Paid-operation ledger unreadable for the quota view")
         raise HTTPException(status_code=503, detail="Daily quota is temporarily unavailable.") from exc
@@ -3305,7 +3324,7 @@ def _receipt_body(record: dict) -> dict:
                 return {"detail": body["detail"], "error_code": code, "auxiliary_usage": body["auxiliary_usage"]}
             if code not in {None, "concurrency_limit", "daily_quota_exceeded", "account_busy",
                                               "account_daily_quota_exceeded", "upload_capacity", "rate_limited",
-                                              "trial_daily_exhausted", "byok_required", "not_a_pdf",
+                                              "token_daily_limit", "trial_daily_exhausted", "byok_required", "not_a_pdf",
                                               "paper_extraction_failed", "paper_storage_failed",
                                               "paid_accounting_unavailable", "worker_start_failed",
                                               "run_not_found", "run_still_running",
@@ -3409,7 +3428,7 @@ def get_paid_receipt(http_request: Request, response: Response) -> PaidReceipt:
         429: _refusal_response(
             "Wait for the active operation or quota window to clear, then retry",
             "account_busy", "account_daily_quota_exceeded", "concurrency_limit",
-            "daily_quota_exceeded", "trial_daily_exhausted", "rate_limited"),
+            "daily_quota_exceeded", "token_daily_limit", "trial_daily_exhausted", "rate_limited"),
         500: _refusal_response("The worker could not start; retry later", "worker_start_failed"),
         503: _refusal_response(
             "Paid-operation accounting is unavailable; retry later", "paid_accounting_unavailable"),
@@ -3516,7 +3535,8 @@ def _submit_run_without_receipt(request: RunRequest, http_request: Request) -> R
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     byok = _byok_credentials(request)
-    token_name = identity.resolve(http_request).token_name
+    who = identity.resolve(http_request)
+    token_name, token_limit = who.token_name, _token_limit(who)
     trial_claim = _claim_trial(http_request) if byok is None else None
 
     try:
@@ -3533,6 +3553,7 @@ def _submit_run_without_receipt(request: RunRequest, http_request: Request) -> R
                 owner=owner,
                 search_plan=request.search_plan,
                 **({"token_name": token_name} if token_name is not None else {}),
+                **({"token_limit": token_limit} if token_limit is not None else {}),
             )
         except BaseException:
             # No worker started, whatever the reason: the trial was not spent.
@@ -3587,7 +3608,7 @@ def _submit_run_without_receipt(request: RunRequest, http_request: Request) -> R
         429: _refusal_response(
             "Wait for the active operation or quota window to clear, then retry",
             "account_busy", "account_daily_quota_exceeded", "concurrency_limit",
-            "daily_quota_exceeded", "rate_limited"),
+            "daily_quota_exceeded", "token_daily_limit", "rate_limited"),
         500: _refusal_response(
             "The worker could not resume the run; retry later", "worker_start_failed"),
         503: _refusal_response(
@@ -3634,12 +3655,14 @@ def _resume_run_without_receipt(run_id: str, request: ResumeRunRequest, http_req
     owner = _paid_owner(http_request, byok=request.byok,
                         detail="Provide the access code, or fresh BYOK credentials to resume.")
     byok = _byok_credentials(request)
-    token_name = identity.resolve(http_request).token_name
+    who = identity.resolve(http_request)
+    token_name, token_limit = who.token_name, _token_limit(who)
 
     try:
         child_id, child_directory = runs.resume_run(
             run_id, byok=byok, owner=owner,
             **({"token_name": token_name} if token_name is not None else {}),
+            **({"token_limit": token_limit} if token_limit is not None else {}),
         )
     except runs.RunNotFound as exc:
         raise HTTPException(
