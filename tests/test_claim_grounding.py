@@ -564,7 +564,7 @@ class SilenceIsNotDisagreementTests(TestCase):
 
     def test_excerpts_alone_keep_their_reason_unless_they_state_a_limit(self):
         for claim, summary, reason in (
-            ("it took 24.5 furlongs", "It took 24.5 furlongs.", "only a search snippet"),
+            ("it took 24.5 furlongs", "It took a while.", "only a search snippet"),
             ("it is 5–10% better", "It is better.", "only a search snippet"),
             ("efficiency reached 26.1%", "It costs 5–10 USD.", "only a search snippet"),
             ("it stores 400 Wh/kg", "It stores up to 400 Wh/kg.", "only as a limit or an estimate"),
@@ -1384,6 +1384,97 @@ class TeslaAndPeakWattTests(TestCase):
                     (result.checked_count, result.ungrounded_count, result.unverifiable_count),
                     (1, ungrounded, 0),
                 )
+
+
+class SameWordAfterTheNumberTests(TestCase):
+    """A figure without a known unit is found by the word after its number (#1888)."""
+
+    _NOTATION = "unrecognised numeric or unit notation prevents numeric comparison: "
+    _LIMIT = "only as a limit or an estimate"
+    _SNIPPET = "only a search snippet"
+
+    def _check(self, claim: str, source: str, snippet: bool = False):
+        cited = (_Source("A1", source, summary_source="search_snippet") if snippet
+                 else _Source("A1", _abstract(source)))
+        return check_report(_Report([_Finding("F1", claim, ["A1"])], [cited])).checks[0]
+
+    def test_the_same_number_with_the_same_word_is_found(self):
+        for claim, source in (
+            ("reportedly releasing 80,000 production hours",
+             "It releases 80,000 production hours and stabilises quality."),
+            ("12,500 color fundus images", "A set consisting of 12,500 color fundus images."),
+            ("80,000 production hours", "80000 Production hours were released."),
+            ("300,000 cubic metres", "It holds 300,000 cubic metres."),
+            ("24.5 degrees C", "It was 24.5 degrees Celsius."),
+            ("1,500 litres per hour", "It pumps 1,500 litres per hour."),
+            ("1,000–5,000 production hours", "between 1,000 and 5,000 production hours"),
+            ("80,000 production hours", "up to 80,000 production hours, and 80,000 production hours in May"),
+        ):
+            with self.subTest(claim=claim, source=source):
+                self.assertEqual(self._check(claim, source).status, "grounded")
+
+    def test_anything_else_after_the_number_is_not_a_match(self):
+        for claim, source in (
+            ("80,000 production hours", "80,000 working hours"),
+            ("80,000 production hours", "90,000 production hours"),
+            ("300,000 cubic metres", "300,000 cubic feet"),
+            # Both are "300,000 cubic" to the unit reader, so each needs its own match.
+            ("300,000 cubic metres and 300,000 cubic feet", "300,000 cubic metres"),
+            # The word belongs to the next sentence, or to a longer unit.
+            ("80,000 production hours", "It reached 80,000. Production rose."),
+            ("5.5 mmol g-1", "5.5 mmol kg-1"),
+            ("24.5 furlongs/day", "24.5 furlongs/hour"),
+            # The unit goes on in words.
+            ("24.5 degrees C", "24.5 degrees F"),
+            ("24.5 pounds", "24.5 pounds per square inch"),
+            ("1,500 litres per hour", "1,500 litres per day"),
+            # Milli and mega; fewer than four letters.
+            ("24.5 mbar", "24.5 Mbar"),
+            ("24.5 dB", "24.5 dB"),
+            # A range is compared only with the same range.
+            ("5,000 production hours", "1,000 to 5,000 production hours"),
+            ("1,000–5,000 production hours", "5,000 production hours"),
+            ("1,000–5,000 production hours", "1,000–6,000 production hours"),
+        ):
+            with self.subTest(claim=claim, source=source):
+                check = self._check(claim, source)
+                self.assertEqual(check.status, "unverifiable")
+                self.assertTrue(check.unverifiable_reason.startswith(self._NOTATION), check.unverifiable_reason)
+
+    def test_a_limit_or_an_estimate_in_the_source_is_named_as_one(self):
+        for source in ("up to 80,000 production hours", "80,000 production hours or more",
+                       "about 80,000 production hours"):
+            for snippet in (False, True):
+                with self.subTest(source=source, snippet=snippet):
+                    check = self._check("80,000 production hours", source, snippet)
+                    self.assertEqual(check.status, "unverifiable")
+                    self.assertIn(self._LIMIT, check.unverifiable_reason)
+
+    def test_a_missing_figure_is_still_missing_beside_one_found_by_its_word(self):
+        check = self._check("80,000 production hours and 26.1%", "80,000 production hours")
+        self.assertEqual((check.status, check.ungrounded), ("ungrounded", ("26.1%",)))
+
+    def test_a_snippet_with_the_number_gives_the_reason_about_the_unit(self):
+        for claim, snippet, figure in (
+            ("GBP 7,500 grants", "GBP 7,500 government grants", "7,500 grants"),
+            ("it reached 26.1%", "It reached 26.1 furlongs.", "26.1%"),
+            ("it gained 5–10%", "It gained 5 to 10 furlongs.", "5–10%"),
+        ):
+            with self.subTest(claim=claim):
+                check = self._check(claim, snippet, snippet=True)
+                self.assertEqual((check.status, check.unverifiable_reason),
+                                 ("unverifiable", self._NOTATION + figure))
+
+    def test_a_figure_missing_from_a_snippet_keeps_the_reason_about_the_snippet(self):
+        for claim, snippet in (
+            ("GBP 7,500 grants", "GBP 9,000 government grants"),
+            ("it reached 26.1%", "It reached 26.1 million."),
+            ("GBP 7,500 grants and 26.1%", "GBP 7,500 government grants"),
+        ):
+            with self.subTest(claim=claim):
+                check = self._check(claim, snippet, snippet=True)
+                self.assertEqual(check.status, "unverifiable")
+                self.assertIn(self._SNIPPET, check.unverifiable_reason)
 
 
 class RangeAndRateUnitTests(TestCase):

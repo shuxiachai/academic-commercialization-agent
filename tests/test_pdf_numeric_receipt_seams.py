@@ -72,7 +72,7 @@ def test_pdf_candidate_cannot_become_registry_identity_via_http_and_storage(paid
     ('Power 100 mW', 'Power 100 mW', 'grounded'),
     ('Figure 26.1 furlongs', 'Figure 26.1%', 'unverifiable'),
     ('Figure 26.1%', 'Figure 26.1 furlongs', 'unverifiable'),
-    ('Figure 26.1 qubits', 'Figure 26.1 qubits', 'unverifiable'),
+    ('Figure 26.1 qubits', 'Figure 26.1 qubits', 'grounded'),
     ('Figure 26.1 kg/mystery', 'Figure 26.1 kg', 'unverifiable'),
     ('Figure 26.1', 'Figure 26.1 unknownunit', 'unverifiable'),
     ('Resistance 26.1 Ω', 'Figure 26.1%', 'unverifiable'),
