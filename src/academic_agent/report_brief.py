@@ -355,6 +355,8 @@ _ROUTE_LABEL = (
     r"|rota (?:primária|principal)(?: única)?(?: de comercialização)?(?: proposta)?"
     r"|voie (?:de commercialisation principale|principale(?: de commercialisation(?: et de mise en [œŒ]uvre)?)?)(?: recommandée)?"
     r"|itin[éÉ]raire (?:de commercialisation )?principal"
+    r"|route (?:de commercialisation (?:primaire|principale)|(?:primaire|principale)(?: de commercialisation)?)"
+    r"(?: (?:retenue|recommand[éÉ]e))?"
     r"|(?:एकमात्र )?प्राथमिक(?: व्यावसायीकरण)? मार्ग"
     r"|(?:[Ее]динственный )?(?:[Оо]сновной|(?u:[Пп]редпочтительный)) (?u:маршрут(?: коммерциализации)?)"
     r"|المسار(?: التجاري)? (?:الرئيسي|الأساسي)(?: (?:المقترح|الواحد))?"
@@ -377,6 +379,9 @@ _SUMMARY_ITEM = re.compile(_js(r"^(?:[-*]|\d+[.)])\s+(" + _DOT + r"+)\Z"), _A)
 _STEP_ITEM = re.compile(_js(r"^\s*(?:[-*]|\d+[.)])\s+(" + _DOT + r"+)\Z"), _A)
 _BOLD_LEAD = re.compile(_js(r"^\s*(\*\*" + _DOT + r"+)\Z"), _A)
 _LEADING_BOLD = re.compile(r"^\*\*[^*]+\*\*", _A)
+# A list entry that is only a quotation ("- « … » [M1].") repeats a condition the reader typed in (#1961).
+_ONLY_A_QUOTATION = re.compile(
+    r"^(?:«[^«»]+»|“[^“”]+”|„[^„“]+“|「[^「」]+」|『[^『』]+』|\"[^\"]+\")[.。।]?\Z", _A)
 _LINES = re.compile(r"\r?\n")
 
 
@@ -435,6 +440,8 @@ def _recommendation_in(lines: list[str], route_only: bool) -> str | None:
     """result.js recommendationIn."""
     inside = False
     labelled = False
+    under_route = False  # the label names the route: quotations under it don't end it
+    quoted = False  # a quotation stood under that label
     for index, line in enumerate(lines):
         if _H2.search(line):
             inside = bool(_RECOMMENDATION_HEADINGS.search(line))
@@ -449,13 +456,20 @@ def _recommendation_in(lines: list[str], route_only: bool) -> str | None:
                 name = _trim(route.group(1) or "")
                 if name:
                     return (sentences_of(name) or [None])[0] or None
-                labelled = True
+                labelled = under_route = True
+                quoted = False
+            elif quoted:
+                labelled = quoted = False
             continue
-        item = _STEP_ITEM.search(line) or _BOLD_LEAD.search(line)
+        entry = _STEP_ITEM.search(line)
+        item = entry or _BOLD_LEAD.search(line)
         candidate = item.group(1) if item else text if labelled else None
         if not candidate:
             continue
         whole = _trim(re.sub(r"\*+", "", candidate))
+        if entry and _ONLY_A_QUOTATION.search(_cleaned(whole)):
+            labelled = quoted = labelled and under_route
+            continue
         names_route = bool(_ROUTE_LEAD.search(whole))
         if route_only and not labelled and not names_route:
             continue
@@ -469,10 +483,13 @@ def _recommendation_in(lines: list[str], route_only: bool) -> str | None:
             if len(sentences) > 1 and not re.search(r"[:：]\Z", sentences[0]):
                 return sentences[0]
             labelled = True
+            under_route = names_route
+            quoted = False
             continue
         if (_BOLD_ONLY.search(text) and not names_route and not _NUMBERED_OPPORTUNITY.search(plain)
                 and _heads_a_list(lines, index)):
             labelled = True
+            under_route = quoted = False
             continue
         return (sentences_of(plain) or [None])[0] or None
     return None
@@ -503,9 +520,10 @@ def _first_recommendation(markdown: str) -> tuple[str | None, str]:
 
 
 _GATE_COLUMN = re.compile(
-    r"^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)\Z", _AI)
+    r"^(?:gates?|stages?|phase|etapa|jalon|porte|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)\Z", _AI)
 _EVIDENCE_COLUMN = re.compile(
     r"^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz"
+    r"|[éÉ]l[éÉ]ment probant requis|[éÉ]l[éÉ]ments probants requis|preuve requise|preuves requises"
     r"|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠|必要なエビデンス", _AI)
 _LISTED_GATE_LINE = re.compile(
     _js(r"^\s*(?:(?:[-*]|\d+[.)])\s+)?(\*\*|\*)([^*\s](?:[^*]*[^*\s])?)\1(" + _DOT + r"*)\Z"), _A)

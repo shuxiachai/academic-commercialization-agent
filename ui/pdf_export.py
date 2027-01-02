@@ -189,7 +189,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: and reads Japanese gate tables headed 必要なエビデンス.
 #: v55: where the conclusion asked for can't be read, the brief's first step is
 #: chosen as under DEFER.
-DISPLAY_MARK = "report-display:v55"
+#: v56: the brief reads the French "Route primaire" and gate tables headed "Jalon"
+#: or "Porte", and passes over a list entry that is only a quotation.
+DISPLAY_MARK = "report-display:v56"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

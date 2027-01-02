@@ -1634,3 +1634,123 @@ def test_german_portuguese_russian_and_chinese_opening_lines_are_skipped_in_brie
         assert (ours["summary"], ours["next"]) == (summary, step)
         assert (page["summary"], page["next"]) == (summary, step)
     _same(cases)
+
+
+_FR_CONDITION = ("Au moins une opération de logements sociaux imprimés en 3D est déjà construite "
+                 "et habitée en France")
+_FR_ROUTE = ("### 5.2 Route de commercialisation primaire\n\n"
+             "**Route primaire retenue : l'achat d'une prestation de murs en béton imprimés auprès d'un "
+             "constructeur établi.** Cette route limite l'investissement [A1].\n\n")
+_FR_GATES = ("### 5.3 Jalons\n\n"
+             "| Jalon | Nature | Élément probant requis | Critère de passage | Critère d'arrêt |\n"
+             "|---|---|---|---|---|\n"
+             "| J1 — Référence française construite et habitée | Externe | Documentation publique d'une "
+             "opération de logements sociaux [M1] | Opération habitée | Aucune opération |\n"
+             "| J2 — Coût | Interne | Devis comparatif | Coût égal | Coût supérieur |\n")
+_FR_GATE_STEP = ("J1 — Référence française construite et habitée: "
+                 "Documentation publique d'une opération de logements sociaux")
+_FR_ROUTE_STEP = "L'achat d'une prestation de murs en béton imprimés auprès d'un constructeur établi."
+_FR_FALLBACK = "Fallback opportunity"
+
+
+def _french_report(route: str = "", gates: str = "") -> str:
+    """Section 5 as the live French report has it (#1961): the reader's two conditions are quoted first."""
+    return ("# Évaluation de commercialisation académique : murs imprimés\n\n"
+            "## Résumé exécutif\n\nLes murs imprimés sont démontrés à l'échelle du bâtiment [A1].\n\n"
+            "## 5. Opportunités de commercialisation et recommandations\n\n"
+            "### 5.1 Conditions de succès\n\n"
+            f"- « {_FR_CONDITION} » [M1].\n"
+            "- « Le coût du mur ne dépasse pas celui d'un mur coulé. »\n\n"
+            f"{route}{gates}")
+
+
+def _steps_are(expected: list[tuple[str, str | None, str | None]]) -> None:
+    """Each (markdown, verdict, first step): that step from the page's script and from Python."""
+    scores = {"overall_score": 50.0, "key_opportunities": [_FR_FALLBACK]}
+    cases = [{"scores": scores, "markdown": markdown, "verdict": verdict, "lang": "English"}
+             for markdown, verdict, _ in expected]
+    for case, page, (_, verdict, step) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(scores, case["markdown"], verdict=verdict, language="English")
+        assert (ours["next"], page["next"]) == (step, step), case["markdown"]
+    _same(cases)
+
+
+def test_a_french_report_gives_its_route_or_first_gate_and_never_a_quoted_condition():
+    """#1961: "Route primaire" and "Jalon" were unknown, so a condition the reader had typed in,
+    which the report only quoted, was shown as the preferred route."""
+    _steps_are([
+        (_french_report(_FR_ROUTE, _FR_GATES), "defer", _FR_GATE_STEP),
+        (_french_report(_FR_ROUTE, _FR_GATES), "go", _FR_ROUTE_STEP),
+        (_french_report(_FR_ROUTE), "defer", "If the decision is to proceed, the preferred route is: "
+         + _FR_ROUTE_STEP),
+        (_french_report(), "defer", _FR_FALLBACK),
+        (_french_report(), "go", _FR_FALLBACK),
+        (_french_report() + "- Demander un devis à un constructeur.\n", "go", "Demander un devis à un constructeur."),
+    ])
+
+
+def test_every_french_route_name_and_gate_column_is_read():
+    names = [f"route {name}" for name in (
+        "primaire", "principale", "de commercialisation primaire", "de commercialisation principale",
+        "primaire de commercialisation", "principale de commercialisation")]
+    routes = [f"- **{(name + remark).capitalize()} :** céder la licence." for name in names
+              for remark in ("", " retenue", " recommandée")]
+    headings = [f"### 5.2 {name.capitalize()}\n\nCéder la licence." for name in names]
+    evidence = ("Élément probant requis", "Éléments probants requis", "Preuve requise", "preuves requises")
+    tables = [f"| {gate} | {needed} |\n|---|---|\n| J1 | Un devis signé |"
+              for gate in ("Jalon", "Porte") for needed in evidence]
+    _steps_are([(_report("x", "- Premier point.\n\n" + text), None, "Céder la licence.") for text in routes + headings]
+               + [(_report("x", text), "defer", "J1: Un devis signé") for text in tables]
+               # A route of another kind, or a column that only begins with the word, is not one of these.
+               + [(_report("x", "- Premier point.\n\n- **Route secondaire :** céder la licence."), None, "Premier point."),
+                  (_report("x", "| Porteur | Preuve requise |\n|---|---|\n| Mairie | Un devis signé |"), "defer",
+                   _FR_FALLBACK)])
+
+
+@pytest.mark.parametrize("quotation", [
+    "« The wall is certified »", "“The wall is certified”", "„The wall is certified“",
+    "「The wall is certified」", "『The wall is certified』", '"The wall is certified"',
+])
+def test_a_list_entry_that_is_only_a_quotation_is_not_a_step(quotation):
+    step = "Ask the supplier for a quote."
+    bare = quotation[:-1].rstrip()
+    passed_over = [
+        quotation, quotation + ".", quotation + "。", quotation + " [A1]", quotation + " [A1].",
+        quotation + ". [A1]", quotation + " [A1][M2].", quotation + " [A1] and [P2].", f"**{quotation}** [A1, M2].",
+        bare + "." + quotation[-1],
+    ]
+    kept = [
+        (f"Ask the supplier for its {quotation}", f"Ask the supplier for its {quotation}"),
+        (f"{quotation} is the first thing to prove [A1].", f"{quotation} is the first thing to prove."),
+        (f"{quotation} and {quotation}", f"{quotation} and {quotation}"),
+    ]
+    _steps_are(
+        [(_report("x", f"{marker} {entry}\n{marker} {step}"), None, step)
+         for entry in passed_over for marker in ("-", "*", "1.", "2)")]
+        + [(_report("x", f"- {entry}\n- {step}"), None, text) for entry, text in kept]
+        # A labelled route that is or holds a quotation is still the route.
+        + [(_report("x", f"- First entry.\n- **Primary route:** {quotation}"), None, quotation),
+           (_report("x", f"- First entry.\n- **Primary route:** Sell the {quotation} label."), None,
+            f"Sell the {quotation} label."),
+           # The text after the quoted conditions isn't what their label announced.
+           (_report("x", f"**Success conditions:**\n- {quotation}\n\nBoth were supplied by the client."), None,
+            _FR_FALLBACK)])
+
+
+@pytest.mark.parametrize("label", ["### 5.2 Route de commercialisation primaire", "**Primary route:**"])
+def test_the_route_under_its_label_is_read_past_a_quotation(label):
+    quotation = "- « The wall is certified » [M1].\n"
+    _steps_are([
+        (_report("x", f"- First entry.\n\n{label}\n\n{quotation}{quotation}\nLicense the process.\n\n- Another."), None,
+         "License the process."),
+        (_report("x", f"- First entry.\n\n{label}\n\n{quotation}\n- License the process."), None, "License the process."),
+        # The text of the next sub-heading is not the route.
+        (_report("x", f"- First entry.\n\n{label}\n\n{quotation}\n### 5.3 Risks\n\nThe main risk is cost."), None,
+         "First entry."),
+    ])
+
+
+def test_a_step_that_only_contains_a_quotation_is_still_a_step():
+    step = 'Ask the supplier for its "declaration of performance"'
+    _steps_are([(_report("x", f"- {step}"), verdict, text) for verdict, text in (
+        (None, step), ("go", step), ("defer", f"If the decision is to proceed, the preferred route is: {step}"))])
