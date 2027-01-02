@@ -476,6 +476,40 @@ function ageText(years) {
   return years === 1 ? t("source_age_one") : t("source_age_many").replace("{n}", String(years));
 }
 
+/* Published, accessed, credibility, the word for "n.d.", and high / medium / low
+ * in the other report languages: a copy of report_display.py's _ENTRY_LABELS.
+ * tests/test_web_result_readability.py reads that module's entries through this table. */
+const ENTRY_WORDS = [
+  ["発行：", "アクセス：", "信頼性：", "記載なし", ["高", "中", "低"]],
+  ["발행:", "접속:", "신뢰도:", "날짜 없음", ["높음", "중간", "낮음"]],
+  ["Veröffentlicht:", "Abgerufen:", "Glaubwürdigkeit:", "o. D.", ["hoch", "mittel", "gering"]],
+  ["Publié :", "Consulté :", "Fiabilité :", "s. d.", ["élevée", "moyenne", "faible"]],
+  ["Publicado:", "Consultado:", "Fiabilidad:", "s. f.", ["alta", "media", "baja"]],
+  ["Pubblicato:", "Consultato:", "Affidabilità:", "s.d.", ["alta", "media", "bassa"]],
+  ["Publicado:", "Acessado:", "Credibilidade:", "s.d.", ["alta", "média", "baixa"]],
+  ["Опубликовано:", "Дата обращения:", "Достоверность:", "б. д.", ["высокая", "средняя", "низкая"]],
+  ["النشر:", "الاطلاع:", "الموثوقية:", "دون تاريخ", ["عالية", "متوسطة", "منخفضة"]],
+  ["प्रकाशित:", "देखा गया:", "विश्वसनीयता:", "तिथि नहीं", ["उच्च", "मध्यम", "निम्न"]],
+].map(([published, accessed, credibility, undated, tiers]) => ({
+  // The labels are ordinary words that a title can hold too ("State of the
+  // Art: …"), so an entry is read by all of them in their order.
+  entry: new RegExp(`^(.*?)\\. ${published} ?(.+?) · ${accessed} ?(\\S+) · .* · ${credibility} ?(${tiers.join("|")}) · `),
+  undated, tiers,
+}));
+
+/** The parts of an entry with the labels of one of those languages, or null. */
+function translatedEntry(text) {
+  for (const { entry, undated, tiers } of ENTRY_WORDS) {
+    const match = text.match(entry);
+    if (match) {
+      return { label: match[1], published: match[2] === undated ? null : match[2],
+               accessed: ISO_DAY.test(match[3]) ? match[3] : null,
+               credibility: ["high", "medium", "low"][tiers.indexOf(match[4])] };
+    }
+  }
+  return null;
+}
+
 export function citationIndex(md) {
   const index = new Map();
   for (const raw of String(md ?? "").split("\n")) {
@@ -489,15 +523,16 @@ export function citationIndex(md) {
                    || (url.endsWith(")") && url.split(")").length > url.split("(").length))) {
       url = url.slice(0, -1);
     }
+    const words = translatedEntry(text);
     // English as saved, or the Simplified / Traditional Chinese labels report_display.py shows.
-    const published = text.match(/Published:\s*([^\s.][^.]*?)\.(?:\s|$)/)?.[1]
+    const published = words ? words.published : text.match(/Published:\s*([^\s.][^.]*?)\.(?:\s|$)/)?.[1]
       ?? text.match(/(?:发布|發布)：\s*([^\s·]+)/)?.[1] ?? null;
-    const accessed = text.match(/Accessed:\s*(\d{4}-\d{2}-\d{2})/)?.[1]
+    const accessed = words ? words.accessed : text.match(/Accessed:\s*(\d{4}-\d{2}-\d{2})/)?.[1]
       ?? text.match(/(?:访问|存取)：\s*(\d{4}-\d{2}-\d{2})/)?.[1] ?? null;
-    const credibility = text.match(/Credibility:\s*(high|medium|low)\b/i)?.[1].toLowerCase()
+    const credibility = words ? words.credibility : text.match(/Credibility:\s*(high|medium|low)\b/i)?.[1].toLowerCase()
       ?? { 高: "high", 中: "medium", 低: "low" }[text.match(/可信度：\s*([高中低])/)?.[1]] ?? null;
     const cut = text.search(/\s(?:Published|Accessed|Type|Credibility):|\s(?:发布|發布|访问|存取|类型|類型|可信度)：/);
-    const label = (cut > 0 ? text.slice(0, cut) : text.replace(/https?:\/\/\S+\s*$/, ""))
+    const label = (words ? words.label : cut > 0 ? text.slice(0, cut) : text.replace(/https?:\/\/\S+\s*$/, ""))
       .trim().replace(/[.\s]+$/, "");
     const dated = ["n.d", "未注明", "未註明"].includes(published) ? null : published;
     index.set(match[1], { label, published: dated, accessed, credibility,

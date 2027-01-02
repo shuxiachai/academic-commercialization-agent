@@ -131,9 +131,11 @@ def _parse(address: object) -> tuple[str, bytes]:
         raise AddressRefused(f"The address may have at most {MAX_ADDRESS_LENGTH} characters.")
     try:
         url = httpx.URL(address)
+        # Reading the name decodes it, which fails for one that is not valid Punycode.
+        host = url.host
     except (httpx.InvalidURL, UnicodeError):
         raise AddressRefused("This is not a web address.") from None
-    if url.scheme != "https" or not url.host:
+    if url.scheme != "https" or not host:
         raise AddressRefused("The address has to start with https://.")
     if url.port not in (None, 443):
         raise AddressRefused("The address has to use port 443.")

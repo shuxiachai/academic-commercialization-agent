@@ -1002,6 +1002,49 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual(meta[0], "Published 2023-05-01 · Over 3 years old when collected · Credibility medium")
         self.assertNotIn("old when collected", meta[1])
 
+    def test_a_list_in_any_language_gives_the_same_citation_cards(self):
+        """#1828: the labels of a list follow its language; what its cards say does not."""
+        from academic_agent import report_display
+        from academic_agent.report_display import report_for_display
+
+        saved = (
+            "# Report\n\nText [A1] [P1] [M1] [M2].\n\n## References\n\n"
+            "*Reference codes: **A** = Academic paper · **P** = Patent · **M** = Market/industry source*\n\n"
+            # "Art:" is the German label for the kind of source, too.
+            "[A1] State of the Art: a review. Some Journal. Published: 2024-05-02. Accessed: 2026-10-21. "
+            "Type: academic_paper. Credibility: high. Rationale: OpenAlex record. https://doi.org/10.1/a1\n\n"
+            "[P1] A year-only patent - Google Patents. Acme AG. Published: 2017-01-01. Accessed: 2026-10-21. "
+            "Type: patent. Credibility: medium. Rationale: Secondary patent aggregator record; "
+            "publication year: 2017; legal scope still requires claim review. https://e.test/p1\n\n"
+            "[M1] Old market note. Example Firm. Published: 2023-05-01. Accessed: 2026-10-21. "
+            "Type: market_report. Credibility: low. Rationale: Commercial market estimate. https://e.test/m1\n\n"
+            "[M2] Undated page. Example Firm. Published: n.d.. Accessed: 2026-10-21. "
+            "Type: other. Credibility: medium. Rationale: A reason. https://e.test/m2\n"
+        )
+
+        def cards(language):
+            shown = report_for_display(saved, language)
+            return shown, self._run(markdown=shown, card={"ids": ["A1", "P1", "M1", "M2"], "markdown": shown})
+
+        _, english = cards("English")
+        self.assertEqual(
+            [(entry["label"], entry["published"], entry["credibility"]) for entry in english["index"].values()],
+            [("State of the Art: a review. Some Journal", "2024-05-02", "high"),
+             ("A year-only patent. Acme AG", "2017", "medium"),
+             ("Old market note. Example Firm", "2023-05-01", "low"),
+             ("Undated page. Example Firm", None, "medium")],
+        )
+        self.assertNotIn("Published", english["card_meta"][3])
+        for language, words in report_display._ENTRY_LABELS.items():
+            if language in report_display._CHINESE:
+                continue  # needs its own legend; the tests above and below cover it
+            with self.subTest(language=language):
+                shown, translated = cards(language)
+                self.assertIn(words["undated"], shown)
+                self.assertNotIn("Credibility:", shown)
+                self.assertEqual(translated["index"], english["index"])
+                self.assertEqual(translated["card_meta"], english["card_meta"])
+
     def test_the_chinese_reference_list_gives_the_age_in_chinese(self):
         shown = ("## 参考文献\n\n[M1] 旧新闻。示例新闻。发布：2025-06-01 · 访问：2026-10-21 · "
                  "类型：权威新闻 · 可信度：中。https://e.test/m1\n")
