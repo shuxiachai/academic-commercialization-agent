@@ -4805,8 +4805,7 @@ def _report_export_summary(run_id: str, run_dir: Path, state: dict, shown: str, 
         mode=gate.get("mode") if isinstance(gate, dict) else None, question=question,
         markdown=shown, language=language,
         asset_given=isinstance(provided, list) and "asset_description" in provided,
-        verdict=decision.conclusion.verdict
-        if decision.asked and decision.conclusion and decision.conclusion.status == "stated" else None,
+        verdict=run_result.first_step_verdict(decision),
         checks=None if draft else report_checks.checks_line(state, language),
     )
 

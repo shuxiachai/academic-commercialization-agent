@@ -529,8 +529,9 @@ _TABLE_RULE = re.compile(_js(r"^\|?\s*:?-{3,}"), _A)
 _LINE_BREAK = re.compile(r"<br\s*/?>", _AI)
 _HAN = re.compile("[\u3400-\u9fff]")
 #: The conclusions under which a listed gate, with its evidence or its name
-#: alone, takes priority over the route.
-NOT_YET = frozenset({"defer", "no_go"})
+#: alone, takes priority over the route. A conclusion that was asked for and
+#: cannot be read may be either of them, so a route is not shown as advice.
+NOT_YET = frozenset({"defer", "no_go", "not_stated", "conflicting"})
 
 
 def _cells(row: str) -> list[str]:
@@ -668,9 +669,10 @@ def brief_lines(scores: dict[str, Any], markdown: str, *, verdict: str | None = 
 
     `markdown` is the report as displayed (report_display.report_for_display),
     which is what the page reads. `verdict` is the conclusion the report
-    states (decision_verdict.find_verdict, for a run that was asked for one)
-    and `language` the report's, for the words that lead a route under a
-    DEFER or NO_GO conclusion. Each line is given twice: `summary`, `next`
+    states (decision_verdict.find_verdict, for a run that was asked for one),
+    or that reading's status, "not_stated" or "conflicting", where it names
+    none; None is a run that was not asked. `language` is the report's, for
+    the words that lead a route under any of NOT_YET. Each line is given twice: `summary`, `next`
     as the brief shows them (cut to 240 characters where longer), and
     `summary_whole`, `next_whole` uncut, which the page shows when "Show the
     whole sentence" is pressed and None where nothing was cut. `risk` is

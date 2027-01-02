@@ -241,6 +241,28 @@ def test_a_run_asked_for_no_conclusion_has_none(root):
     assert _get().json()["conclusion"] is None
 
 
+@pytest.mark.parametrize(("conclusion", "status"), [
+    ("The technology is worth watching.", "not_stated"),
+    ("The conclusion is GO.\n\nThe conclusion is NO_GO.", "conflicting")])
+def test_a_conclusion_that_cannot_be_read_gives_the_gate_and_stays_null(root, conclusion, status):
+    run_dir = _completed(root)
+    route = "- **Primary commercialization route:** buy the modules now [A1]."
+    gate = ("\n\n| Gate | Evidence needed |\n|---|---|\n| G1. Stability | Field data over one year [A1] |\n"
+            "| G2. Cost | A quote [A1] |\n")
+    led = "If the decision is to proceed, the preferred route is: Buy the modules now."
+    for plan, step in ((route + gate, "G1. Stability: Field data over one year"), (route, led)):
+        (run_dir / "commercialization_report.md").write_text(
+            "# Report\n\n## Executive Summary\n\nPilot lines exist [A1].\n\n"
+            f"## Commercialization Opportunities and Recommendations\n\n{plan}\n\n{conclusion}\n", encoding="utf-8")
+        assert _get("/decision").json()["conclusion"]["status"] == status
+        answer = _get().json()
+        assert (answer["conclusion"], answer["first_step"]) == (None, step)
+        made = {}
+        with patch("ui.pdf_export._generate_pdf", side_effect=lambda *a, made=made, **k: made.update(k) or 1 / 0):
+            assert TestClient(app).get(f"/api/runs/{RUN_ID}/report.pdf").status_code == 500
+        assert made["summary"]["brief"][-1][1] == step
+
+
 def test_a_patent_of_which_only_the_year_is_known_has_only_the_year(root):
     note = "Google Patents result; publication year: 2018."
     _completed(root, sources={"academic_sources": [], "market_sources": [], "patent_sources": [
