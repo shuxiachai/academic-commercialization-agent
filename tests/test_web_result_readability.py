@@ -1190,10 +1190,8 @@ class ResultReadabilityTests(unittest.TestCase):
         for text in (caveat["receipt_text"], zh["receipt_text"]):
             self.assertNotRegex(text, r"USD|legacy|untyped|旧版|未分类")
 
-    def test_a_cap_that_changed_nothing_is_one_sentence_and_its_reason(self):
-        """Production, 2026-12-08: a 2.5 / 5 market score under a triggered
-        cap read "2.5 → 2.5 / 5. Actual deduction: 0. The cap did not reduce
-        the score." and joined the Chinese labels with ASCII ": " and ". "."""
+    @staticmethod
+    def _unchanged_cap_scores():
         audit = {"version": "legacy-market-cap-audit-v1", "pre_cap_score": 2.5, "post_cap_score": 2.5,
                  "cap": 3.5, "triggered": True, "applied": False, "deduction": 0,
                  "reason": "legacy_untyped_spread_gt_5"}
@@ -1201,6 +1199,13 @@ class ResultReadabilityTests(unittest.TestCase):
                      "market_uncertainty": "high (10× spread: 0.0068–0.0696 bn USD)", "market_cap_audit": audit}
         quiet = {"overall_score": 50.0, "market_accessibility": 2.5, "market_uncertainty": None,
                  "market_cap_audit": {**audit, "triggered": False, "reason": "legacy_cap_not_triggered"}}
+        return triggered, quiet
+
+    def test_a_cap_that_changed_nothing_is_one_sentence_and_its_reason(self):
+        """Production, 2026-12-08: a 2.5 / 5 market score under a triggered
+        cap read "2.5 → 2.5 / 5. Actual deduction: 0. The cap did not reduce
+        the score." and joined the Chinese labels with ASCII ": " and ". "."""
+        triggered, quiet = self._unchanged_cap_scores()
         en = self._run(scores=triggered)["caveat"]["receipt_text"]
         self.assertEqual(en, "The cap did not change the market score (2.5 / 5). The market figures collected differ "
                              "by more than 5×, which limits the score to 3.5 / 5, and it was already within that. "
@@ -1218,6 +1223,39 @@ class ResultReadabilityTests(unittest.TestCase):
             self.assertNotRegex(text, r"→|deduction|扣分|USD|legacy|旧版")
         for text in (zh, zh_quiet):
             self.assertNotRegex(text, r"[:.] ")
+
+    def test_cap_reason_when_no_market_size_is_listed(self):
+        """A budget can trigger the cap without being a market size (#1931)."""
+        triggered, quiet = self._unchanged_cap_scores()
+        budget = _market(("Agency programme", "The bill would authorize $105 million for fiscal year 2026.", "A"))
+        figure = _market(("Cell Therapy Market", "USD 2 billion in 2025", "B"))
+        cases = (
+            (quiet, "No market-size figure was found, so there was nothing to compare.",
+             "没有找到市场规模数字，所以没有可以比较的内容。"),
+            (self._CAPPED,
+             "Why: amounts in the market sources differ by more than 5×. None of them is listed above as a market size. "
+             "They may be budgets, prices or contracts, so this is not a verified disagreement between sources.",
+             "原因：市场来源里的金额相差 5 倍以上，但上面没有把它们列为市场规模。"
+             "它们可能是预算、价格或合同金额，所以这不是已核实的分歧。"),
+            (triggered,
+             "Amounts in the market sources differ by more than 5×, which limits the score to 3.5 / 5, and it was "
+             "already within that. None of them is listed above as a market size: they may be budgets, prices or contracts.",
+             "市场来源里的金额相差 5 倍以上，这会把分数限制在 3.5 / 5 以内，而原分数本来就在这一范围内。"
+             "上面没有把它们列为市场规模：它们可能是预算、价格或合同金额。"),
+        )
+        for scores, en, zh in cases:
+            for language, reason in (("English", en), ("Simplified Chinese", zh)):
+                with self.subTest(language=language, reason=reason):
+                    args = {"scores": scores, "language": language}
+                    shown = self._run(**args, sources_for_scorecard=budget)
+                    self.assertEqual(shown["market_block"]["figures"], "0")
+                    receipt = shown["caveat"]["receipt_text"]
+                    self.assertTrue(receipt.endswith(reason), receipt)
+                    # The existing wording is pinned above for runs without a sources artifact.
+                    original = self._run(**args)["caveat"]["receipt_text"]
+                    for sources in (figure, {"market_sources": "unreadable"}):
+                        other = self._run(**args, sources_for_scorecard=sources)
+                        self.assertEqual(other["caveat"]["receipt_text"], original)
 
     def test_the_scope_line_is_a_sentence_with_the_codes_kept_aside(self):
         gate = {"mode": "orientation", "go_no_go_allowed": False,
