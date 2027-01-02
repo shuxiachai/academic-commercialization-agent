@@ -781,6 +781,45 @@ class OpenAlexPeerReviewFilterTests(TestCase):
         self.assertIsNone(src)
         self.assertIn("peer-review artifact", reason)
 
+    def test_quoted_peer_review_prefixes_rejected(self) -> None:
+        """Each supported prefix and opening quotation mark denotes an artifact."""
+        prefixes = (
+            "Review for ", "Review of ", "Peer review for ", "Peer review of ",
+            "Decision letter for ", "Author response for ",
+        )
+        for prefix in prefixes:
+            for opening, closing in (('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’"),
+                                     ("„", "“"), ("«", "»")):
+                title = f"{prefix}{opening}Nanomaterial drug delivery study{closing}"
+                with self.subTest(title=title):
+                    src, reason = self._convert(_make_oa_work(title, abstract=_LONG_OA_ABSTRACT))
+                    self.assertIsNone(src)
+                    self.assertIn("peer-review artifact", reason)
+
+    def test_genuine_review_of_paper_passes(self) -> None:
+        """A topical review article must survive the peer-review artifact filter."""
+        title = "Review of task allocation for human-robot collaboration in assembly"
+        abstract = (
+            "This review surveys task allocation methods for human-robot collaboration in "
+            "assembly, including approaches to coordinating human workers and robots."
+        )
+        src, reason = _academic_source_from_openalex(
+            _make_oa_work(title, abstract=abstract),
+            "A1", self._ACCESSED, "task allocation for human-robot collaboration in assembly",
+        )
+        self.assertIsNotNone(src)
+        self.assertEqual(reason, "")
+
+    def test_unquoted_off_topic_review_still_fails_title_gate(self) -> None:
+        """Keeping review titles must not bypass the ordinary relevance check."""
+        src, reason = self._convert(_make_oa_work(
+            "Review of task allocation for human-robot collaboration in assembly",
+            abstract=_LONG_OA_ABSTRACT,
+        ))
+        self.assertIsNone(src)
+        self.assertIn("off-topic paper", reason)
+        self.assertNotIn("peer-review artifact", reason)
+
     def test_normal_paper_passes(self) -> None:
         src, reason = self._convert(_make_oa_work(
             "Nanomaterials for tumor treatment and drug delivery",

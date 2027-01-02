@@ -2125,13 +2125,18 @@ def _academic_source_from_openalex(
 
     if not title:
         return None, "OpenAlex work has no title"
-    # OpenAlex indexes peer review meta-documents (review reports, decision letters,
-    # author responses) as separate works.  These are not papers and have no abstract.
+    # OpenAlex indexes peer-review meta-documents as separate works; their titles
+    # quote the paper they concern. A prefix alone also matches genuine review articles,
+    # so unquoted titles must reach the ordinary relevance and abstract checks.
     _PEER_REVIEW_PREFIXES = (
         "Review for ", "Decision letter for ", "Author response for ",
-        "Review of ", "Peer review of ",
+        "Review of ", "Peer review of ", "Peer review for ",
     )
-    if any(title.startswith(pfx) for pfx in _PEER_REVIEW_PREFIXES):
+    _PEER_REVIEW_QUOTES = ('"', "'", "“", "‘", "„", "«")
+    if any(
+        title.startswith(pfx) and title[len(pfx):len(pfx) + 1] in _PEER_REVIEW_QUOTES
+        for pfx in _PEER_REVIEW_PREFIXES
+    ):
         return None, f"OpenAlex peer-review artifact (not a paper): {title!r}"
     if not doi:
         return None, f"OpenAlex work has no DOI: {title!r}"
