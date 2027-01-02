@@ -2299,6 +2299,22 @@ class MarketEstimatesTests(unittest.TestCase):
             with self.subTest(summary=summary):
                 self.assertEqual(self._figures(summary), expected)
 
+    def test_a_year_directly_before_an_amount_with_label_words_is_the_amount_s(self):
+        """#1960: a year just before the amount (with a few label words and
+        "at/of") is the amount's year, not a later year in the same sentence."""
+        for summary, expected in (
+            ("sets the 2025 base at USD 12.31 billion, 2026 at USD 17.28 billion, and 2035 at USD 231.32 billion",
+             [("USD 12.31 billion", "2025"), ("USD 17.28 billion", "2026"), ("USD 231.32 billion", "2035")]),
+            ("a 2026 current-year value of USD 16.4 billion against a 2025 base of USD 12.5 billion",
+             [("USD 16.4 billion", "2026"), ("USD 12.5 billion", "2025")]),
+            ("The market size in 2026 is estimated at USD 29.94 billion, growing from 2025 value of USD 27.96 billion with 2031 projections showing USD 42.15 billion",
+             [("USD 29.94 billion", "2026"), ("USD 27.96 billion", "2025"), ("USD 42.15 billion", "2031")]),
+            ("The market reached USD 5 billion in 2024", [("USD 5 billion", "2024")]),
+            ("USD 9 billion by 2030", [("USD 9 billion", "2030")]),
+        ):
+            with self.subTest(summary=summary):
+                self.assertEqual(self._figures(summary), expected)
+
     def test_explore_at_the_start_of_a_title_is_not_part_of_the_market_name(self):
         found = self._run(estimates=_market(
             ("Explore the Global HVDC Transmission Systems Market— analysis of key trends",
