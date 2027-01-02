@@ -168,8 +168,8 @@ class DetectionTests(TestCase):
             ("1 600 cycles", "2 600 cycles", "ungrounded"),
             ("600 cycles", "between 1 600 and 2 000 cycles", "ungrounded"),
             ("between 1,600 and 2,000 cycles", "between 1 600 and 2 000 cycles", "grounded"),
-            ("1,600 cycles", "1 600 ppm", "unverifiable"),
-            ("600 cycles", "1 600 ppm", "ungrounded"),
+            ("1,600 cycles", "1 600 dB", "unverifiable"),
+            ("600 cycles", "1 600 dB", "ungrounded"),
         ]:
             with self.subTest(claim=claim, source=source):
                 result = check_report(self._report("The coating lasts " + claim,
@@ -889,7 +889,7 @@ class FigureNotationBoundaryTests(TestCase):
 
     def test_ranges_powers_and_unknown_units_abstain_rather_than_guess(self):
         self.assertEqual(checkable_figures("10–20%"), [("10–20", "%")])
-        for text in ("5 ×10^3 K", "328.5 ppm", "1.5 ppm"):
+        for text in ("5 ×10^3 K", "328.5 dB", "1.5 dB"):
             with self.subTest(text=text):
                 figures = checkable_figures(text)
                 self.assertEqual(len(figures), 1)
@@ -1007,13 +1007,13 @@ class ScreenEdgeTests(TestCase):
 
     def test_an_unrecognised_unit_in_the_claim_is_reported_as_notation_not_as_a_result(self):
         """The production walkthrough's own case was 328 mAh/g, which the screen now
-        reads; 1.5 ppm is still a real figure this screen cannot compare, and the
+        reads; 1.5 dB is still a real figure this screen cannot compare, and the
         source saying the same thing must not turn it into a pass, nor its
         silence into an accusation. (This used 328 μM until #1084 taught the
         screen molar units.)"""
         report = _Report(
-            findings=[_Finding("F1", "Concentration reached 1.5 ppm.", ["A1"])],
-            sources=[_Source("A1", _abstract("A concentration of 1.5 ppm was measured."))],
+            findings=[_Finding("F1", "Attenuation reached 1.5 dB.", ["A1"])],
+            sources=[_Source("A1", _abstract("An attenuation of 1.5 dB was measured."))],
         )
         audit = check_report(report).as_dict()
         self.assertEqual((audit["checked"], audit["ungrounded"], audit["unverifiable"]), (0, 0, 1))
@@ -1121,8 +1121,8 @@ class ScreenEdgeTests(TestCase):
 
     def test_readable_figures_are_checked_even_when_another_figure_is_unreadable(self):
         missing_readable = check_report(_Report(
-            findings=[_Finding("F1", "Reached 1.5 ppm and 73.67% inhibition.", ["A1"])],
-            sources=[_Source("A1", _abstract("Reached 1.5 ppm and 50.0% inhibition."))],
+            findings=[_Finding("F1", "Reached 1.5 dB and 73.67% inhibition.", ["A1"])],
+            sources=[_Source("A1", _abstract("Reached 1.5 dB and 50.0% inhibition."))],
         ))
         self.assertEqual((missing_readable.checked_count, missing_readable.ungrounded_count,
                           missing_readable.unverifiable_count), (1, 1, 0))
@@ -1130,13 +1130,13 @@ class ScreenEdgeTests(TestCase):
         self.assertEqual(missing_readable.checks[0].ungrounded, ("73.67%",))
 
         all_readable_found = check_report(_Report(
-            findings=[_Finding("F1", "Reached 1.5 ppm and 73.67% inhibition.", ["A1"])],
-            sources=[_Source("A1", _abstract("Reached 1.5 ppm and 73.67% inhibition."))],
+            findings=[_Finding("F1", "Reached 1.5 dB and 73.67% inhibition.", ["A1"])],
+            sources=[_Source("A1", _abstract("Reached 1.5 dB and 73.67% inhibition."))],
         ))
         self.assertEqual((all_readable_found.checked_count, all_readable_found.ungrounded_count,
                           all_readable_found.unverifiable_count), (0, 0, 1))
         self.assertEqual(all_readable_found.checks[0].status, "unverifiable")
-        self.assertIn("1.5 ppm", all_readable_found.checks[0].unverifiable_reason)
+        self.assertIn("1.5 dB", all_readable_found.checks[0].unverifiable_reason)
 
     def test_a_small_source_figure_with_an_unreadable_unit_abstains_instead_of_accusing(self):
         """A Semantic Scholar abstract dropped the degree sign, so "4 °C" was
@@ -1299,6 +1299,54 @@ class PerGramAndAreaUnitTests(TestCase):
                                       sources=[_Source("A1", _abstract(source))]))
         self.assertEqual((result.checked_count, result.unverifiable_count), (1, 0))
         self.assertEqual(result.checks[0].status, "grounded")
+
+
+class LoadingAndTraceAmountUnitTests(TestCase):
+    """mg/g, µg/g, g/g, ppm and ppb are read, and compared only with the same unit (#1831)."""
+
+    def _status(self, claim: str, source: str) -> str:
+        return check_report(_Report(
+            findings=[_Finding("F1", f"The sorbent reached {claim}.", ["A1"])],
+            sources=[_Source("A1", _abstract(f"The sorbent reached {source} in the test."))],
+        )).checks[0].status
+
+    def test_a_figure_is_found_in_every_spelling_of_its_unit(self):
+        for claim, source in (
+            ("9.7 mg/g", "9.7 mg g-1"),
+            ("9.7 mg/g", "9.7 mg g⁻¹"),
+            ("9.7 mg/g", "9.7 mg g−1"),
+            ("312 µg/g", "312 ug g-1"),
+            ("312 µg/g", "312 μg g⁻¹"),  # Greek mu in the source
+            ("0.5 g/g", "0.5 g/g"),
+            ("0.5 g/g", "0.5 g g-1"),
+            ("120 ppm", "120 ppm"),
+            ("5 ppb", "5 ppb"),
+        ):
+            with self.subTest(claim=claim, source=source):
+                self.assertEqual(self._status(claim, source), "grounded")
+
+    def test_the_same_number_in_another_unit_is_not_a_match(self):
+        for claim, source in (
+            ("9.7 mg/g", "9.7 mg/L"),
+            ("9.7 mg/g", "9.7 mAh/g"),
+            ("9.7 mg/g", "9.7 µg/g"),
+            ("9.7 mg/g", "9.7 g/g"),
+            ("9.7 mg/g", "9.7 mg"),
+            ("120 ppm", "120 ppb"),
+        ):
+            with self.subTest(claim=claim, source=source):
+                self.assertEqual(self._status(claim, source), "ungrounded")
+
+    def test_equal_amounts_in_two_units_are_not_converted(self):
+        self.assertEqual(self._status("1.5 mg/g", "1500 ppm"), "ungrounded")
+        self.assertEqual(self._status("1500 ppm", "1.5 mg/g"), "ungrounded")
+
+    def test_a_longer_unit_is_not_cut_to_one_of_these(self):
+        for text in ("9.7 mg g-1 h-1", "9.7 mg/g/h", "10.5 ppm K-1", "10.5 ppm/°C", "10.5 ppmv"):
+            with self.subTest(text=text):
+                figures = checkable_figures(text)
+                self.assertEqual(len(figures), 1, figures)
+                self.assertTrue(figures[0][1].startswith("?unknown:"), figures)
 
 
 class VoltageHardnessMicroAmpAndFormulaTests(TestCase):
@@ -1891,7 +1939,7 @@ def test_shared_unit_list_in_excerpt_is_read(claim, expected_status, expected_gr
     "phase-3 and 14%",
     "refs 3, 4 and 14%",
     "[3] and 14%",
-    "5 and 10 ppm",
+    "5 and 10 dB",
     "5 and 10",
     "10^5 and 10^6 cycles",
     "5–10 and 15%",
@@ -2078,7 +2126,7 @@ def test_figures_missing_beside_a_word_range_are_reported(claim, source, missing
     "5–10 to 20%",
     "5 ± 1 to 10%",
     "5 to 10 ± 1%",
-    "5 to 10 ppm",
+    "5 to 10 dB",
     "10^5 to 10^6 cycles",
     "H2 to 45%",
 ])
