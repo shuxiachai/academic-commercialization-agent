@@ -809,7 +809,7 @@ _AUDIT_MARK = re.compile(
     r"^\[(?P<mark>OA-Recent-Abstract|OA-Recent|OA-Cited|OA-Syn|S2|PubMed|PubMed-MeSH: ?(?P<terms>[^\]]*)|arXiv|Lens\.org"
     r"|OA-Syn:.*|OA-Cluster:[^\]]*|OA-Snowball|Relaxed-Title-Gate|Serper-Fallback"
     r"|Relevance-Filter|Relevance-Recovery-Filter|Duplicate-Check|Deferred-Promotion"
-    r"|Page-Dates|Patent-Titles|Patent-Applicants|Patent-Dates)\](?: (?P<phrase>.*))?$", re.S)
+    r"|Page-Dates|Patent-Titles|Patent-Names|Patent-Applicants|Patent-Dates)\](?: (?P<phrase>.*))?$", re.S)
 _SEARCHED_IN = {
     "OA-Recent": "OpenAlex, newest first",
     "OA-Recent-Abstract": "OpenAlex, title and abstract, newest first",
@@ -3322,6 +3322,10 @@ def _patent_title_rejection(title: str, topic: str, aliases: Sequence[str], type
     score = _patent_title_score(title, topic, aliases=aliases)
     if score < 2 and not _title_names_typed_topic(title, typed_topic):
         return f"patent title not relevant to topic (score {score}): {title!r}"
+    return _patent_electrode_rejection(title, topic)
+
+
+def _patent_electrode_rejection(title: str, topic: str) -> str | None:
     # Reject patents targeting the opposite electrode when the topic
     # is electrode-specific (e.g. "anode" topic → reject cathode patents).
     keywords, words = _topic_keywords(topic), _normalise_text(title)
@@ -3329,6 +3333,15 @@ def _patent_title_rejection(title: str, topic: str, aliases: Sequence[str], type
         if wanted in keywords and other not in keywords and other in words and wanted not in words:
             return f"patent targets {other}, topic focuses on {wanted}: {title!r}"
     return None
+
+
+def _patent_title_has_name(title: str, topic: str, names: Collection[str]) -> bool:
+    """Whether a title has a proper name of the topic (_topic_names) as a whole word.
+
+    "Battery" in "battery-free" names nothing, as in _patent_title_score_for().
+    """
+    wanted = {_name_key(word) for word in _TITLE_WORD.findall(_BATTERY_FREE_PATTERN.sub(" ", topic))}.intersection(names)
+    return not wanted.isdisjoint(map(_name_key, _TITLE_WORD.findall(title)))
 
 
 def _patent_title_score_for(title: str, topic: str) -> int:
@@ -4405,11 +4418,15 @@ def _collect_domain(
     market_kept: Sequence[EvidenceSource] = (),
     product_pages_first: Collection[str] = (),
     foreign_titles: list[EvidenceSource] | None = None,
+    topic_names: Collection[str] = (),
+    named_titles: list[EvidenceSource] | None = None,
 ) -> tuple[list[EvidenceSource], list[SearchAudit]]:
     """Collect one domain's sources from web search.
 
     ``foreign_titles`` receives the patents rejected for a title in another
     script whose page can be looked up, for _add_patents_by_english_title().
+    ``named_titles`` receives those rejected for sharing too few words whose
+    title has one of ``topic_names``, for _add_patents_by_topic_name().
 
     ``market_kept`` is what an earlier market pass of the same run already
     holds. The company-news and native-language passes collect for the same
@@ -4584,6 +4601,10 @@ def _collect_domain(
                     audit.rejected_reasons.append(off_topic)
                     if foreign_titles is not None and _title_in_another_script(source):
                         foreign_titles.append(source)
+                    if (named_titles is not None
+                            and _patent_title_has_name(source.title, research_topic, topic_names)
+                            and _patent_electrode_rejection(source.title, research_topic) is None):
+                        named_titles.append(source)
                     continue
             locator = source.doi or str(source.url)
             document = _document_keys(source)
@@ -4760,6 +4781,7 @@ def _collect_academic_primary(
     user_topic: str = "",
     names_from_titles: bool = False,
     relaxed_reserve: list[Callable[..., tuple[list[EvidenceSource], SearchAudit]]] | None = None,
+    topic_names: set[str] | None = None,
 ) -> tuple[list[EvidenceSource], list[SearchAudit]]:
     """Collect academic sources via concurrent multi-API fetch with synonym,
     topic-cluster, MeSH, and citation-snowball expansion.
@@ -4770,6 +4792,9 @@ def _collect_academic_primary(
 
     When ``relaxed_reserve`` is a list, a top-up function is appended to it;
     see _relaxed_top_up_factory.
+
+    When ``topic_names`` is a set, the topic's proper names are added to it,
+    whatever script the topic was typed in, for the patent search.
     """
     from concurrent.futures import ThreadPoolExecutor
 
@@ -4889,9 +4914,12 @@ def _collect_academic_primary(
     ax_papers     = _safe(f_arxiv,  "arXiv")
     syn_works_map = {syn: _safe(f, f"OA-Syn:{syn[:20]}") for syn, f in syn_futures.items()}
 
-    names = _topic_names(
+    found_names = _topic_names(
         topic, (_plain_latex(_clean_text(str(work.get("title") or ""))) for work in recent_works + cited_works),
-    ) if names_from_titles else frozenset()
+    )
+    if topic_names is not None:
+        topic_names.update(found_names)
+    names = found_names if names_from_titles else frozenset()
 
     # ── Phase 2: fill in priority order ───────────────────────────────────────
     recent_audit = SearchAudit(
@@ -5324,6 +5352,12 @@ def _title_in_another_script(source: EvidenceSource) -> bool:
             and source.url is not None and google_patents_url(str(source.url), source.title) is not None)
 
 
+def _same_invention_in(source: EvidenceSource, others: Sequence[EvidenceSource]) -> EvidenceSource | None:
+    return next((other for other in others
+                 if same_invention(source.title, str(source.url), other.title,
+                                   str(other.url) if other.url else None)), None)
+
+
 def _add_patents_by_english_title(
     patents: list[EvidenceSource],
     candidates: list[EvidenceSource],
@@ -5336,14 +5370,9 @@ def _add_patents_by_english_title(
 
     Adds to patents and returns the audit row, or None when no page was asked for.
     """
-    def family(source: EvidenceSource, others: Sequence[EvidenceSource]) -> EvidenceSource | None:
-        return next((other for other in others
-                     if same_invention(source.title, str(source.url), other.title,
-                                       str(other.url) if other.url else None)), None)
-
     pending: list[EvidenceSource] = []
     for source in candidates:
-        if len(pending) < _ENGLISH_TITLE_PAGES and family(source, (*patents, *pending)) is None:
+        if len(pending) < _ENGLISH_TITLE_PAGES and _same_invention_in(source, (*patents, *pending)) is None:
             pending.append(source)
     if free <= 0 or not pending:
         return None
@@ -5368,7 +5397,7 @@ def _add_patents_by_english_title(
         titles += 1
         english = source.model_copy(update={"title": f"{number} - {title}"})
         reason = _patent_title_rejection(english.title, topic, aliases)
-        if reason is None and (kept := family(english, patents)) is not None:
+        if reason is None and (kept := _same_invention_in(english, patents)) is not None:
             reason = (f"duplicate patent family (same invention as "
                       f"{publication_number(str(kept.url), kept.title)}): {english.title}")
         if reason is None and free <= 0:
@@ -5384,6 +5413,42 @@ def _add_patents_by_english_title(
         domain="patent",
         query=f"[Patent-Titles] English title from {titles} of {len(pending)} Google Patents pages",
         result_count=len(pending),
+        accepted_source_ids=added,
+        rejected_reasons=notes,
+    )
+
+
+def _add_patents_by_topic_name(
+    patents: list[EvidenceSource],
+    waiting: Sequence[EvidenceSource],
+    free: int,
+    names: Collection[str],
+) -> SearchAudit | None:
+    """Fill free patent places with patents whose title has a proper name of the topic.
+
+    Adds to patents and returns the audit row, or None when no patent waited.
+    """
+    if not waiting:
+        return None
+    added: list[str] = []
+    notes: list[str] = []
+    for source in waiting:
+        if any(_document_keys(source) & _document_keys(kept) or _title_key(source.title) == _title_key(kept.title)
+               for kept in patents):
+            notes.append(f"duplicate source: {source.url}")
+        elif (kept := _same_invention_in(source, patents)) is not None:
+            notes.append(f"duplicate patent family (same invention as "
+                         f"{publication_number(str(kept.url), kept.title)}): {source.title}")
+        elif len(added) >= free:
+            notes.append(f"no free place: {source.title!r}")
+        else:
+            source.source_id = f"P{len(patents) + 1}"
+            patents.append(source)
+            added.append(source.source_id)
+    return SearchAudit(
+        domain="patent",
+        query=f"[Patent-Names] free places filled with titles that name the topic ({', '.join(sorted(names))})",
+        result_count=len(waiting),
         accepted_source_ids=added,
         rejected_reasons=notes,
     )
@@ -5708,6 +5773,7 @@ def collect_source_collection(
 
     # ── Academic: OpenAlex primary, S2 supplement, Serper+Crossref fallback ──
     relaxed_reserve: list[Callable[..., tuple[list[EvidenceSource], SearchAudit]]] = []
+    topic_names: set[str] = set()
     academic, oa_audits = _collect_academic_primary(
         normalized_topic, resolved_openalex, resolved_s2, resolved_date,
         maximum_sources=maximum_sources,
@@ -5718,6 +5784,7 @@ def collect_source_collection(
         user_topic=academic_anchor,
         names_from_titles=is_native,
         relaxed_reserve=relaxed_reserve,
+        topic_names=topic_names,
     )
     all_audits.extend(oa_audits)
 
@@ -5917,6 +5984,8 @@ def collect_source_collection(
     # every run still ended with exactly 3, across all ten benchmark topics.
     # A supplement's ceiling must not survive the failure of the primary source,
     # so Serper takes the full remaining budget once Lens contributes nothing.
+    _named_titles: list[EvidenceSource] = []
+    _places_for_names = 0
     _gp_remaining = max(0, maximum_sources - len(patents))
     if _gp_remaining > 0:
         _SUPPLEMENT_SLOTS = 3
@@ -5934,6 +6003,8 @@ def collect_source_collection(
                 research_aliases=topic_synonyms,
                 typed_topic=native_topic or "",
                 foreign_titles=_foreign_titles,
+                topic_names=topic_names,
+                named_titles=_named_titles,
             )
         except SourceCollectionError as exc:
             # minimum_sources=0 means this cannot raise for finding too little;
@@ -5943,6 +6014,7 @@ def collect_source_collection(
             failed_domains["patent"] = str(exc)
             serper_patents, serper_patent_audits = [], getattr(exc, "audits", [])
         patent_audits.extend(serper_patent_audits)
+        _places_for_names = _gp_slots + len(patents)
         patents.extend(serper_patents)
         _title_audit = _add_patents_by_english_title(
             patents, _foreign_titles, _gp_slots - len(serper_patents),
@@ -5950,6 +6022,7 @@ def collect_source_collection(
         )
         if _title_audit is not None:
             patent_audits.append(_title_audit)
+        _places_for_names -= len(patents)
 
     all_audits.extend(patent_audits)
 
@@ -6153,6 +6226,11 @@ def collect_source_collection(
     patents, _pat_removed = _filter_by_relevance(patents, normalized_topic, min_score=1, min_keep=1,
                                                  skip_domain_filter=True, typed_topic=native_topic or "")
     _record_relevance_filter(_pat_removed, "patent", all_audits, min_score=1)
+    # After the filter: it keeps a patent without a word of the topic only while
+    # no other has one, so a patent added before it could push that one out.
+    _name_audit = _add_patents_by_topic_name(patents, _named_titles, _places_for_names, topic_names)
+    if _name_audit is not None:
+        all_audits.append(_name_audit)
 
     # An alias is the same topic in other words, and market queries use only
     # the main phrase, so the scoring is the only place the alias is used.
