@@ -456,6 +456,17 @@ if (input.feedback) {
     status_live: status.attributes["aria-live"] ?? "",
   };
 }
+if (input.step_parts) {
+  // The pieces of the first step's card under its label, before and after the press that completes it.
+  const { report_lang: reportLang, ...brief } = input.step_parts;
+  const data = mod.decisionBrief(brief);
+  const card = flat(mod.renderDecisionBrief(data, { reportLang })).find(n => n.dataset?.card === "next");
+  const pieces = () => card.children.slice(1).filter(n => n.tagName)
+    .map(n => [n.className, n.lang ?? "", n.dir ?? "", n.textContent || flat(n).map(c => c.text ?? "").join("")]);
+  const before = pieces();
+  flat(card).find(n => n.className === "brief__expand")?.onclick();
+  out.step_parts = { next: data.next, next_whole: data.nextWhole, before, after: pieces() };
+}
 if (input.report_lang_parts) {
   const { report_lang: reportLang, scores, brief_data, verdict_view } = input.report_lang_parts;
   const briefNodes = flat(mod.renderDecisionBrief(brief_data, { reportLang }));
@@ -1416,6 +1427,33 @@ class ResultReadabilityTests(unittest.TestCase):
         self.assertEqual(ar["rationale"], {"lang": "ar", "dir": "rtl"})
         self.assertEqual(ar["note_chip"], {"lang": "en", "dir": "ltr"})
         self.assertEqual(ar["verdict_dirs"], ["rtl", "rtl"])
+
+    def _step_parts(self, route, verdict):
+        report = ("# Report\n\n## Executive Summary\n\nShort.\n\n## Commercialization Opportunities\n\n"
+                  f"- **Primary commercialization route:** {route}\n")
+        return self._run(language="Simplified Chinese", step_parts={
+            "scores": _SCORES, "markdown": report, "sources": _SOURCES, "progress": _ASKED, "report_lang": "ar",
+            "conclusion": {"state": "stated", "verdict": verdict}})["step_parts"]
+
+    def test_the_words_before_a_deferred_route_are_not_in_the_reports_language(self):
+        lead = "如果决定推进，首选路线是："
+        route = "ترخيص التقنية لشركة مصنعة للوحدات."
+        shown = self._step_parts(route, "defer")
+        self.assertEqual(shown["next"], lead + route, "the step is still one text for whoever reads it whole")
+        self.assertEqual(shown["before"], [["brief__lead", "", "", lead], ["brief__text", "ar", "rtl", route]])
+        # A long route: one press completes the report's words and leaves the page's.
+        long = "ترخيص التقنية لشركة مصنعة للوحدات " * 12 + "في السوق."
+        cut = self._step_parts(long, "defer")
+        self.assertEqual(cut["next_whole"], lead + long)
+        (own, words, button), (own_after, words_after, _) = cut["before"], cut["after"]
+        self.assertEqual((own, own_after), (["brief__lead", "", "", lead],) * 2)
+        self.assertEqual(words[:3], ["brief__text", "ar", "rtl"])
+        self.assertTrue(words[3].endswith("…") and long.startswith(words[3][:-1]))
+        self.assertEqual(words_after, ["brief__text", "ar", "rtl", long])
+        self.assertEqual(button[:3], ["brief__expand", "", ""])
+        # A step with no words of the page before it is one piece, as it was.
+        plain = self._step_parts(route, "go")
+        self.assertEqual(plain["before"], [["brief__text", "ar", "rtl", route]])
 
     def test_scorecard_source_ids_open_their_sources_and_unknown_ids_stay_text(self):
         """#872: the reasons were one plain string, so "(A2)" opened nothing

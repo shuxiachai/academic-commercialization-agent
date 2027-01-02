@@ -2265,7 +2265,8 @@ function firstStep(markdown, verdict) {
   if (gate) return { text: gate, kind: "gate" };
   if (!rec) return { text: null, kind: "step" };
   if (DECLINING_ROUTE.test(rec.text)) return rec;
-  return { text: labelBefore("brief_next_if_proceeding") + rec.text, kind: "step" };
+  const lead = labelBefore("brief_next_if_proceeding");
+  return { text: lead + rec.text, lead, kind: "step" };
 }
 
 const SOURCE_LISTS = ["academic_sources", "patent_sources", "market_sources"];
@@ -2563,6 +2564,8 @@ export function decisionBrief({ scores, markdown = "", sources = null, progress 
     // way to read on (2026-11-18).
     next: step.text ? quoted(step.text) : markdown !== null ? opportunity : null,
     nextWhole: step.text && step.text.length > BRIEF_SENTENCE_LIMIT ? step.text : null,
+    // The page's own words at the head of both; the rest is the report's.
+    nextLead: step.lead ?? null,
     nextKind: step.text ? step.kind : markdown !== null && opportunity ? "opportunity" : "step",
     changers: whatWouldChange(scores, progress, text),
     assetGiven: givenAsset ?? assetGiven(progress?.decision_gate),
@@ -2743,9 +2746,12 @@ export function renderDecisionBrief(data, { note = t("brief_note"), reportLang =
     card("evidence", evidenceLabel, el("p", "brief__text brief__empty", t("brief_evidence_none")));
   }
   card("risk", t("brief_risk"), data.risk ? citedText(data.risk, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_risk_none")));
-  const next = data.next ? citedText(data.next, "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_next_none"));
+  // The words in front of the step are the interface's and stay out of the report's language.
+  const lead = data.nextLead ?? "";
+  const next = data.next ? citedText(data.next.slice(lead.length), "brief__text", reportLang) : el("p", "brief__text brief__empty", t("brief_next_none"));
   const nextLabel = nextStepLabel(data.nextKind);
-  card("next", t(nextLabel), next, ...(data.nextWhole ? [" ", expandButton(next, data.nextWhole)] : []));
+  card("next", t(nextLabel), ...(lead ? [el("span", "brief__lead", lead)] : []), next,
+    ...(data.nextWhole ? [" ", expandButton(next, data.nextWhole.slice(lead.length))] : []));
   // A report that was not read is not one that names no next step.
   if (!data.next && !data.reportRead) next.textContent = t("brief_next_unread");
   wrap.append(cards);
