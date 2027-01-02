@@ -482,6 +482,86 @@ def test_a_deferred_conclusion_gives_the_first_gate_or_the_route_as_conditional(
     _same(cases)
 
 
+def test_brief_skips_english_and_japanese_report_openings():
+    """#1893: mode and missing-context openings hid the actual technology finding."""
+    english = ("The academic evidence describes a technology that has moved from hindcast "
+               "capability claims toward operational-trust questions.")
+    japanese = "技術成熟度：定性評価では、研究室検証からパイロット実証へ移行中の段階にある。"
+    expected = [
+        (f"No decision {word}, budget, schedule, jurisdiction, or owner-approved success "
+         f"criteria were supplied, so the assessment is provisional. {english}", english)
+        for word in ("owner", "context")
+    ]
+    expected += [
+        ("評価は意思決定支援モード（意思決定支援）で行い、提供された意思決定コンテキストである投資を対象とする。"
+         + japanese, japanese),
+        (f"NO DECISION OWNER was supplied. {english}", english),
+        (f"No decision ownership has changed. {english}", "No decision ownership has changed."),
+    ]
+    # The twelve-character bound counts Unicode code points, as the page's /u does.
+    for between in ("", "判" * 12, "判" * 13, "𠮷" * 12, "𠮷" * 13):
+        opening = f"評価は{between}モードで行う。"
+        expected.append((opening + japanese, japanese if len(between) <= 12 else opening))
+    cases = [{"scores": {"overall_score": 50.0}, "markdown": _report(summary)} for summary, _ in expected]
+    for case, page, (_, finding) in zip(cases, _page(cases), expected, strict=True):
+        ours = brief_lines(case["scores"], case["markdown"])
+        assert ours["summary"] == page["summary"] == finding, case["markdown"]
+        assert {field: ours[field] for field in _FIELDS} == {field: page[field] for field in _FIELDS}
+
+
+def test_brief_skips_japanese_decision_owner_labels():
+    """#1893: an owner label is neither the summary finding nor the first action."""
+    finding = "技術成熟度：定性評価では、研究室検証からパイロット実証へ移行中の段階にある。"
+    step = "ゲート0（即時）：投資前に公表された技術経済分析を確認する。"
+    cases = []
+    for prefix in ("", "責任ある", "最終"):
+        for owner in ("意思決定主体", "意思決定者", "意思決定責任者", "意思決定権者"):
+            for colon in (":", "："):
+                label = f"**{prefix}{owner}{colon}** 食品企業の新規事業責任者。"
+                cases.append({"scores": {"overall_score": 50.0},
+                              "markdown": _report(f"{label}\n\n{finding}", f"{label}\n\n- {step}")})
+    for case, page in zip(cases, _page(cases), strict=True):
+        ours = brief_lines(case["scores"], case["markdown"])
+        assert (ours["summary"], ours["next"]) == (finding, step), case["markdown"]
+        assert (page["summary"], page["next"]) == (finding, step), case["markdown"]
+        assert {field: ours[field] for field in _FIELDS} == {field: page[field] for field in _FIELDS}
+
+
+def test_brief_keeps_japanese_decision_owner_sentences_without_a_colon():
+    """#1893: a recommendation addressed to the decision maker is substantive text."""
+    sentences = [f"{prefix}{owner}は最初に費用を確認するべきである。"
+                 for prefix in ("", "責任ある", "最終")
+                 for owner in ("意思決定主体", "意思決定者", "意思決定責任者", "意思決定権者")]
+    cases = [{"scores": {"overall_score": 50.0},
+              "markdown": _report(sentence, f"- {sentence}\n- 次の段階を確認する。")}
+             for sentence in sentences]
+    for case, page, sentence in zip(cases, _page(cases), sentences, strict=True):
+        ours = brief_lines(case["scores"], case["markdown"])
+        assert (ours["summary"], ours["next"]) == (sentence, sentence)
+        assert (page["summary"], page["next"]) == (sentence, sentence)
+        assert {field: ours[field] for field in _FIELDS} == {field: page[field] for field in _FIELDS}
+
+
+def test_brief_reads_japanese_evidence_column():
+    """#1893: a katakana evidence heading must yield the gate, not a conditional route."""
+    route = "食品企業に技術を許諾する。"
+    gate = "ゲート0（即時）：投資前に公表された技術経済分析を確認する。"
+    cases = []
+    for header in ("必要なエビデンス", "必要なエビデンスと作業", "必要な証拠", "必要証拠"):
+        for verdict in ("defer", "no_go", None):
+            markdown = _report("技術はパイロット実証へ移行中である。",
+                               f"**主たる事業化ルート：** {route}\n\n"
+                               f"| ゲート | {header} |\n| --- | --- |\n"
+                               "| ゲート0（即時） | 投資前に公表された技術経済分析を確認する。 |\n")
+            cases.append({"scores": {"overall_score": 50.0}, "markdown": markdown, "verdict": verdict})
+    for case, page in zip(cases, _page(cases), strict=True):
+        expected = (gate, "gate") if case["verdict"] else (route, "route")
+        ours = brief_lines(case["scores"], case["markdown"], verdict=case["verdict"])
+        assert (ours["next"], ours["next_kind"]) == expected, case["markdown"]
+        assert (page["next"], page["next_kind"]) == expected, case["markdown"]
+        assert {field: ours[field] for field in _FIELDS} == {field: page[field] for field in _FIELDS}
+
+
 def test_a_route_that_declines_to_proceed_is_already_a_first_step():
     """The LK-99 brief prefixed its recommendation to decline with 'if proceeding' (#1144)."""
     zh = "Simplified Chinese"

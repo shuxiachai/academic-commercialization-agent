@@ -939,7 +939,7 @@ report repeats ("Assessment mode: decision_support") as words ("decision
 support", 决策支持), each reference entry's source type as a phrase ("Type:
 Market report", 类型：市场报告) and a patent's title without Google Patents'
 " - Google Patents"; a PDF exported before any of these rules is rebuilt once
-on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v53`).
+on its next download (`ui/pdf_export.DISPLAY_MARK`, now `report-display:v54`).
 In v7, citation codes in the report link to their matching reference entries
 inside the PDF. In v8, a list that starts on the line directly after a sentence
 is printed as a list, as the web report shows it, not run into the sentence.
@@ -1117,6 +1117,14 @@ In v53, the entries in the list of sources have their labels, kinds of source
 and credibility in the report's language in Japanese, Korean, German, French,
 Spanish, Italian, Portuguese, Russian, Arabic and Hindi too ("発行：2024-05-02 ·
 アクセス：…"). The sentence that gives the reason stays English.
+
+In v54, the brief skips English openings about a missing decision owner or
+context (`No decision owner`, `No decision context`) and Japanese mode lines
+(`評価は…モード`, with at most twelve characters between). Japanese decision-owner
+labels (`意思決定主体`, `意思決定者`, `意思決定責任者`, `意思決定権者`, optionally
+preceded by `責任ある` or `最終`) are skipped only when followed by a colon; a
+sentence such as `意思決定者は最初に費用を確認するべきである。` stays. A gate table's
+evidence column also accepts `必要なエビデンス` alongside `必要な証拠`.
 
 The PDF is what a reader passes on, so since 2026-11-21 it carries what the
 page shows beside the report (`academic_agent/report_summary.py`). Its first

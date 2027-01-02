@@ -185,7 +185,9 @@ FAILED_STATUS_MARK = "run-status:failed:v1"
 #: reads inline gate steps and italic gate names, and recognizes G1/G2 gates.
 #: v53: the list of sources has the labels, kinds of source and credibility of
 #: the other ten report languages.
-DISPLAY_MARK = "report-display:v53"
+#: v54: the brief skips English missing-context and Japanese mode/owner lines,
+#: and reads Japanese gate tables headed 必要なエビデンス.
+DISPLAY_MARK = "report-display:v54"
 
 _REPORT_LANGUAGE_TAGS = {
     "English": "en",

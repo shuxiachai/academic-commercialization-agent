@@ -1783,6 +1783,7 @@ const ABOUT_THE_REPORT = new RegExp("^(?:"
   + "|(?:this|it) is an?\\s+(?:[\\w-]+\\s+){0,3}(?:assessment|report|analysis|evaluation|brief)\\b"
   + "|it is written in (?:orientation|decision[- ]support)\\b"
   + "|assessment mode\\b|no actor-specific\\b|actor-specific go\\s*\\/\\s*no[_-]go\\b"
+  + "|no decision (?:owner|context)\\b|評価は.{0,12}モード"
   + "|(?:all )?(?:conclusions|findings) (?:are|remain) (?:provisional|preliminary|tentative)\\b"
   + "|本(?:报告|评估|分析|文)|本(?:報告書?(?![\\u3040-\\u30ff書])|評估)|本(?:報告|評価|分析)書?は|本レポートは"
   + "|需要(?:明确|说明|指出|明確|說明|釐清)的是|评估模式|評估模式|評価モード"
@@ -1994,7 +1995,8 @@ function executiveSummaryLead(markdown) {
 // "**Decision Owner**: Not established." Read as the first item, the first of
 // them was the brief's "first recommended step" for 80 of the 193 saved runs
 // with a scorecard on the maintainer's machine (2026-11-11).
-const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|entscheid(?:er|ungstr[äÄ]ger):|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|[Оо]тветственный за решение|[Сс]тоимость и сроки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n|modo de avalia[çÇ][ãÃ]o|(?:propriet[áÁ]rio|respons[áÁ]vel) (?:pela|da) decis[ãÃ]o|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
+// A colon distinguishes an owner label from advice addressed to the owner (#1893).
+const RECOMMENDATION_PREAMBLE = /^(?:assessment mode|(?:responsible )?decision (?:owner|context)|评估模式|决策(?:主体|所有者|负责人|责任人|背景)|評估模式|決策(?:主體|所有者|負責人|責任人|背景|情境|者[:：])|評価モード|(?:責任ある|最終)?意思決定(?:主体|者|責任者|権者)[:：]|평가 (?:방식|모드)|(?:책임 )?의사결정자[:：]|bewertungsmodus|verantwortlicher entscheidungsträger|entscheid(?:er|ungstr[äÄ]ger):|mode d['’][éÉ]valuation|(?:propri[éÉ]taire|responsable)(?: responsable)? de la d[éÉ]cision|d[éÉ]cideur responsable|[Рр]ежим оценки|[Оо]тветственный за решение|[Сс]тоимость и сроки|نمط التقييم|مالك القرار|modo de evaluaci[óÓ]n|modo de avalia[çÇ][ãÃ]o|(?:propriet[áÁ]rio|respons[áÁ]vel) (?:pela|da) decis[ãÃ]o|(?:propietario|responsable|titular)(?: responsable)? de la decisi[óÓ]n|आकलन (?:का )?प्रकार|(?:जिम्मेदार )?निर्णय-मालिक)/iu;
 // "**Primary Commercialization Route:**" on a line of its own heads the
 // sentence under it; alone it recommends nothing (13 more of the 193). The
 // same heading is also written without its colon. A label is short: a whole
@@ -2151,7 +2153,7 @@ function firstRecommendation(markdown) {
  * is the same rule. */
 const NOT_YET = new Set(["defer", "no_go"]);
 const GATE_COLUMN = /^(?:gates?|stages?|phase|etapa|[Ээ]тап|门控|关口|阶段|門控|關口|關卡|階段|段階|门槛|フェーズ|ステージ|ゲート|단계)$/i;
-const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠/i;
+const EVIDENCE_COLUMN = /^(?:evidence (?:needed|required)|evidência e trabalho necessários|证据需求|證據需求|필요한 증거|benötigte evidenz|[Нн]еобходимые доказательства)|所需证据|所需(?:證據|佐證)|必要な?証拠|必要なエビデンス/i;
 const LISTED_GATE_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?(\*\*|\*)([^*\s](?:[^*]*[^*\s])?)\1(.*)$/;
 const LISTED_GATE_NAME = new RegExp(
   "^(?:(?:(?:gate|stage|phase|milestone|meilenstein|hito|marco|jalon|[éÉ]tape|puerta|etapa|fase|stufe"
