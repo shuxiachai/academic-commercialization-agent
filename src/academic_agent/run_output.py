@@ -488,14 +488,15 @@ _NOT_PART_OF_A_FIGURE = (
     r"/.,\-\u2010-\u2015\u2212])"
 )
 _CLOSES_ITS_CLAUSE = (
-    r"(?=[，。；、：）।]|[,.;:)](?!\d)|\s*$"
+    r"(?=[，。；、：）।（]|[,.;:)](?!\d)|\s*(?:$|\(TRL|\(MRL|rather than\b)"
     # Japanese, Korean and Hindi put "scored as" after the number. "로" also
     # starts nouns ("로봇", a robot), so nothing may be joined to it.
     r"|とし|と評価|으로|로(?![가-힣])|\s*रखा)"
 )
 _SCORE_WORD_BEFORE = (
     r"(?P<prefix>(?<!\w)(?:(?:score|puntuación|pontuação)(?:\s+de)?"
-    r"|punteggio(?:\s+di)?|Punktzahl(?:\s+von)?|оценк[аеу]|स्कोर)\s+)"
+    r"|punteggio(?:\s+di)?|Punktzahl(?:\s+von)?|оценк[аеу]|स्कोर"
+    r"|se\s+puntúa(?:\s+(?:con|en)(?:\s+un|\s+el\s+ancla)?)?)\s+)"
 )
 # "80 以上區間", "40 区间". A range ("60 至 80 區間") is left whole.
 _ZH_SCORE_TIER_PATTERN = re.compile(
@@ -567,6 +568,12 @@ def _normalize_delivered_score_rationales(scores_json: str) -> str:
         if rationale_field in _TIER_RATIONALE_FIELDS:
             normalized = _rescale_tier_phrases(normalized)
         normalized = _rescale_own_score(normalized, payload.get(score_field))
+        if score_field == "market_accessibility":
+            audit = payload.get("market_cap_audit")
+            if isinstance(audit, dict) and audit.get("applied") is True:
+                pre_cap = audit.get("pre_cap_score")
+                if type(pre_cap) in (int, float) and pre_cap != payload.get(score_field):
+                    normalized = _rescale_own_score(normalized, pre_cap)
         if normalized != rationale:
             payload[rationale_field] = normalized
             changed = True
